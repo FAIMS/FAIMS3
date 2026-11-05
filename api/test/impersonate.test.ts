@@ -22,9 +22,12 @@ import {beforeEach, describe, expect, it} from 'vitest';
 import request from 'supertest';
 import {
   generateJwtFromUser,
+  generateUserToken,
   upgradeCouchUserToExpressUser,
 } from '../src/auth/keySigning/create';
 import {validateToken} from '../src/auth/keySigning/read';
+import {refreshCookieName} from '../src/authRefreshCookie';
+import {getTokenByToken} from '../src/couchdb/refreshTokens';
 import {keyService} from '../src/buildconfig';
 import {
   createUser,
@@ -176,5 +179,64 @@ describe('user impersonation', () => {
     const decoded = await validateToken(refreshed.token);
     expect(decoded!.user_id).toBe(targetUsername);
     expect(decoded!.impersonatingUserId).toBe(opsAdminUsername);
+  });
+
+  it('cookie-mode impersonation sets only the target cookie', async () => {
+    const admin = (await getCouchUserFromEmailOrUserId(opsAdminUsername))!;
+    const target = (await getCouchUserFromEmailOrUserId(targetUsername))!;
+    const adminExpress = await upgradeCouchUserToExpressUser({dbUser: admin});
+    const adminRefresh = (await generateUserToken(adminExpress, true))
+      .refreshToken!;
+
+    const res = await request(app)
+      .post(impersonateUrl(targetUsername))
+      .set('Authorization', `Bearer ${opsAdminToken}`)
+      .set('Origin', 'http://localhost:3001')
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .expect(200);
+
+    expect(res.body).not.toHaveProperty('refreshToken');
+    expect(res.body.accessToken).toEqual(expect.any(String));
+    const raw = res.headers['set-cookie'];
+    const cookies = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    const targetName = refreshCookieName(target._id, true);
+    const adminName = refreshCookieName(admin._id, true);
+    expect(cookies.some(header => header.startsWith(`${targetName}=`))).toBe(
+      true
+    );
+    expect(cookies.some(header => header.startsWith(`${adminName}=`))).toBe(
+      false
+    );
+
+    const targetHeader = cookies.find(header =>
+      header.startsWith(`${targetName}=`)
+    )!;
+    const targetToken = decodeURIComponent(
+      targetHeader.split(';')[0].slice(targetName.length + 1)
+    );
+
+    await request(app)
+      .put('/api/auth/logout')
+      .set('Authorization', `Bearer ${res.body.accessToken}`)
+      .set('Origin', 'http://localhost:3001')
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${targetName}=${targetToken}`)
+      .send({username: targetUsername})
+      .expect(200);
+    expect((await getTokenByToken(targetToken))?.enabled).toBe(false);
+
+    const adminAgain = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', 'http://localhost:3001')
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${adminName}=${adminRefresh}`)
+      .send({username: opsAdminUsername})
+      .expect(200);
+    const decoded = await validateToken(adminAgain.body.token);
+    expect(decoded!.user_id).toBe(opsAdminUsername);
+    expect(decoded!.impersonatingUserId).toBeUndefined();
   });
 });

@@ -19,7 +19,6 @@ import {
   PostRegisterInputSchema,
   PostResetPasswordInput,
   PostResetPasswordInputSchema,
-  PutLogoutInputSchema,
 } from '@faims3/data-model';
 import {NextFunction, RequestHandler, Router} from 'express';
 import passport from 'passport';
@@ -31,20 +30,14 @@ import {
   markCodeAsUsed,
   validateEmailCode,
 } from '../couchdb/emailReset';
-import {revokeUnusedGrantsForUser} from '../couchdb/downloadGrants';
-import {getTokenByToken, invalidateToken} from '../couchdb/refreshTokens';
+import {registerLogoutRoute} from './logoutRoute';
 import {
   getCouchUserFromEmailOrUserId,
   saveCouchUser,
   updateUserPassword,
 } from '../couchdb/users';
 import {createVerificationChallenge} from '../couchdb/verificationChallenges';
-import {
-  InternalSystemError,
-  TooManyRequestsException,
-  UnauthorizedException,
-} from '../exceptions';
-import {requireAuthenticationAPI} from '../middleware';
+import {TooManyRequestsException} from '../exceptions';
 import {AuthAction, CustomRequest, CustomSessionData} from '../types';
 import {
   sendEmailVerificationChallenge,
@@ -661,50 +654,10 @@ export function addAuthRoutes(
   /**
    * PUT Logout - logging out is an optional client 'good will' process in which
    * the client indicates they wish for the specific refresh token to be
-   * invalidated.
+   * invalidated. Cookie-mode browsers use `PUT /api/auth/logout` instead,
+   * because the refresh cookie is scoped to `/api/auth`.
    */
-  app.put(
-    '/auth/logout',
-    requireAuthenticationAPI,
-    validate({
-      body: PutLogoutInputSchema,
-    }),
-    async ({user, body: {refreshToken}}, res) => {
-      if (!user) {
-        throw new UnauthorizedException();
-      }
-
-      // Logout invalidates unused export grants so a leftover cookie cannot redeem
-      await revokeUnusedGrantsForUser(user.user_id);
-
-      // token
-      const refresh = await getTokenByToken(refreshToken);
-
-      if (!refresh) {
-        // It's fine - just let client think logout succeeded- this refresh
-        // token is invalid anyway
-        return res.sendStatus(200);
-      }
-
-      // User's should not be able to disable other people's token - but let's
-      // not give info here - just return 200
-      if (refresh.userId !== user._id) {
-        return res.sendStatus(200);
-      }
-
-      try {
-        await invalidateToken(refreshToken);
-      } catch (e) {
-        console.error('Invalidation of token failed unexpectedly. Error: ', e);
-        throw new InternalSystemError(
-          'Unexpected failure to invalidate token.'
-        );
-      }
-
-      // job done
-      return res.sendStatus(200);
-    }
-  );
+  registerLogoutRoute(app, '/auth/logout');
 
   /*
    * Handle forgot password requests
