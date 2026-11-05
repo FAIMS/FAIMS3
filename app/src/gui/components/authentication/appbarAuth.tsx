@@ -30,7 +30,9 @@ import {
 } from '@mui/material';
 import React from 'react';
 import {NavigateFunction, NavLink, useNavigate} from 'react-router-dom';
+import {IS_WEB_PLATFORM} from '../../../buildconfig';
 import * as ROUTES from '../../../constants/routes';
+import {logoutServerSession} from '../../../utils/apiOperations/auth';
 import {
   listAllConnections,
   removeServerConnection,
@@ -44,11 +46,7 @@ import {addAlert} from '../../../context/slices/alertSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
 import {theme} from '../../themes';
 import {Server} from '../../../context/slices/projectSlice';
-import {
-  Action,
-  globalRolesGrantAction,
-  PutLogoutInput,
-} from '@faims3/data-model';
+import {Action, globalRolesGrantAction} from '@faims3/data-model';
 import ImpersonateDialog from './impersonate-dialog';
 
 const SignInButtonComponent = () => {
@@ -171,18 +169,25 @@ const AuthenticatedDisplayComponent = () => {
     const targetUser: TokenInfo | undefined =
       authServers[serverId]?.users[username];
 
-    // invalidate the refresh token - client nicety to do this so don't stress
-    // too much about errors here
-    await fetch(`${conductorUrl}/auth/logout`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${targetUser?.token ?? ''}`,
-      },
-      body: JSON.stringify({
-        refreshToken: targetUser?.refreshToken ?? '',
-      } satisfies PutLogoutInput),
-    });
+    // invalidate the refresh session - client nicety, so ignore failures
+    try {
+      if (IS_WEB_PLATFORM) {
+        await logoutServerSession({
+          serverUrl: conductorUrl,
+          username,
+          accessToken: targetUser?.token,
+        });
+      } else if (targetUser?.refreshToken) {
+        await logoutServerSession({
+          serverUrl: conductorUrl,
+          username,
+          accessToken: targetUser.token,
+          refreshToken: targetUser.refreshToken,
+        });
+      }
+    } catch {
+      // The local connection is still removed below.
+    }
 
     // remove the server connection on logout
     dispatch(removeServerConnection({serverId, username}));

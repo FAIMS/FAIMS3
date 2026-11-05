@@ -25,6 +25,7 @@ import {
   Server,
 } from '../../../context/slices/projectSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
+import {IS_WEB_PLATFORM} from '../../../buildconfig';
 import {parseToken} from '../../../users';
 
 async function getListingForConductorUrl(
@@ -145,7 +146,11 @@ export function AuthReturn() {
       // We have the URL - do the exchange
       const response = await fetch(serverUrl + '/api/auth/exchange', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        credentials: IS_WEB_PLATFORM ? 'include' : 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(IS_WEB_PLATFORM ? {'X-FAIMS-Auth-Mode': 'cookie'} : {}),
+        },
         body: JSON.stringify({
           exchangeToken: decodedExchangeToken,
         } satisfies PostExchangeTokenInput),
@@ -162,8 +167,14 @@ export function AuthReturn() {
       const {accessToken, refreshToken} = PostExchangeTokenResponseSchema.parse(
         await response.json()
       );
+      if (IS_WEB_PLATFORM && refreshToken) {
+        throw new Error('Refresh token was returned to the browser');
+      }
 
-      await storeToken({token: accessToken, refreshToken});
+      await storeToken({
+        token: accessToken,
+        refreshToken: IS_WEB_PLATFORM ? undefined : refreshToken,
+      });
     };
 
     const params = new URLSearchParams(window.location.search);

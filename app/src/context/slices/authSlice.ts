@@ -6,9 +6,12 @@ import {
   createSlice,
   PayloadAction,
 } from '@reduxjs/toolkit';
-import {config} from '../../buildconfig';
+import {config, IS_WEB_PLATFORM} from '../../buildconfig';
 import {parseToken} from '../../users';
-import {requestTokenRefresh} from '../../utils/apiOperations/auth';
+import {
+  logoutServerSession,
+  requestTokenRefresh,
+} from '../../utils/apiOperations/auth';
 import {impersonateUser} from '../../utils/apiOperations/users';
 import {AppDispatch, RootState} from '../store';
 import {initialiseProjects, updateDatabaseCredentials} from './projectSlice';
@@ -89,6 +92,8 @@ export const isTokenValid = (tokenInfo: TokenInfo | undefined): boolean => {
 
 const isTokenRefreshable = (tokenInfo: TokenInfo | undefined): boolean => {
   if (!tokenInfo) return false;
+  // Browser sessions refresh with the HttpOnly cookie and a username hint.
+  if (IS_WEB_PLATFORM) return true;
   return !!tokenInfo.refreshToken;
 };
 
@@ -157,7 +162,7 @@ const authSlice = createSlice({
 
       state.servers[serverId].users[username] = {
         token,
-        refreshToken,
+        refreshToken: IS_WEB_PLATFORM ? undefined : refreshToken,
         parsedToken,
         expiresAt,
         impersonatingUser,
@@ -412,8 +417,16 @@ export const setActiveUserAndRefreshProjects = createAsyncThunk<
     const dispatch = rawDispatch as AppDispatch;
     const stateBefore = (getState() as RootState).auth;
     const previousToken = stateBefore.activeUser?.token;
+
+    if (IS_WEB_PLATFORM) {
+      await dispatch(
+        refreshToken({serverId: args.serverId, username: args.username})
+      );
+    }
+
+    const stateNow = (getState() as RootState).auth;
     const newToken =
-      stateBefore.servers[args.serverId]?.users[args.username]?.token;
+      stateNow.servers[args.serverId]?.users[args.username]?.token;
 
     dispatch(setActiveUser(args));
 
@@ -448,6 +461,7 @@ export const refreshToken = createAsyncThunk<
         severity: 'warning',
       })
     );
+    return;
   }
 
   if (!isTokenRefreshable(connection)) {
@@ -457,12 +471,15 @@ export const refreshToken = createAsyncThunk<
         severity: 'warning',
       })
     );
+    return;
   }
 
   try {
-    const {token} = await requestTokenRefresh(serverId, username, {
-      refreshToken: connection.refreshToken!,
-    });
+    const {token} = await requestTokenRefresh(
+      serverId,
+      username,
+      IS_WEB_PLATFORM ? {username} : {refreshToken: connection.refreshToken!}
+    );
     const parsedToken = parseToken(token);
 
     // Update this connection with newest token
@@ -473,13 +490,44 @@ export const refreshToken = createAsyncThunk<
         serverId,
         token,
         username,
-        refreshToken: connection.refreshToken,
+        refreshToken: IS_WEB_PLATFORM ? undefined : connection.refreshToken,
       })
     );
   } catch (error) {
     console.warn('Token refresh failed:', error);
+    if (IS_WEB_PLATFORM) {
+      appDispatch(
+        addAlert({
+          message: `Sign-in required for ${username}. Records already on this device stay here.`,
+          severity: 'warning',
+        })
+      );
+    }
   }
 });
+
+/**
+ * After rehydration, restore browser sessions from HttpOnly cookies.
+ * Failure does not remove connections or local databases.
+ */
+export const bootstrapWebSessions = createAsyncThunk<void, void>(
+  'auth/bootstrapWebSessions',
+  async (_, {dispatch, getState}) => {
+    if (!IS_WEB_PLATFORM) {
+      return;
+    }
+    const state = getState() as RootState;
+    const appDispatch = dispatch as AppDispatch;
+    const connections = listAllConnections({state: state.auth});
+    for (const conn of connections) {
+      const username = conn.parsedToken?.username;
+      if (!username) {
+        continue;
+      }
+      await appDispatch(refreshToken({serverId: conn.serverId, username}));
+    }
+  }
+);
 
 /**
  * Atomic async operation on store to refresh the active user's token
@@ -588,7 +636,7 @@ export const startImpersonation = createAsyncThunk<
           serverId,
           username: parsedToken.username,
           token: accessToken,
-          refreshToken,
+          refreshToken: IS_WEB_PLATFORM ? undefined : refreshToken,
           parsedToken,
           impersonatingUser: adminUsername,
         })
@@ -634,6 +682,34 @@ export const stopImpersonation = createAsyncThunk<void, void>(
     const {serverId} = activeUser;
     const impersonatedUsername = activeUser.username;
     const adminUsername = activeUser.impersonatingUser;
+
+    if (IS_WEB_PLATFORM) {
+      const serverUrl = state.projects.servers[serverId]?.serverUrl;
+      if (serverUrl) {
+        try {
+          await logoutServerSession({
+            serverUrl,
+            username: impersonatedUsername,
+            accessToken: activeUser.token,
+          });
+        } catch (error) {
+          console.warn('Failed to invalidate impersonation session:', error);
+        }
+      }
+      const adminConnection =
+        state.auth.servers[serverId]?.users[adminUsername];
+      if (adminConnection) {
+        await appDispatch(
+          setActiveUserAndRefreshProjects({serverId, username: adminUsername})
+        );
+      } else {
+        appDispatch(clearActiveConnection());
+      }
+      appDispatch(
+        removeServerConnection({serverId, username: impersonatedUsername})
+      );
+      return;
+    }
 
     // Restore the admin as the active user if their connection still exists.
     const adminConnection = state.auth.servers[serverId]?.users[adminUsername];

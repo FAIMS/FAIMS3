@@ -21,7 +21,7 @@ import {
   type PersistedState,
 } from 'redux-persist';
 import {PersistGate} from 'redux-persist/integration/react';
-import {config} from '../buildconfig';
+import {config, IS_WEB_PLATFORM} from '../buildconfig';
 import LoadingApp from '../gui/components/loadingApp';
 import {logError as logAppError} from '../logging';
 import {initialise} from '../sync/initialize';
@@ -29,7 +29,9 @@ import alertsReducer, {addAlert} from './slices/alertSlice';
 import contextualLayersReducer, {
   bindContextualLayersStore,
 } from './slices/contextualLayersSlice';
+import {authPersistConfig} from './authPersist';
 import authReducer, {
+  bootstrapWebSessions,
   refreshAllUsers,
   refreshIsAuthenticated,
   selectIsAuthenticated,
@@ -51,8 +53,6 @@ import {
 // @ts-ignore
 import storage from 'redux-persist-indexeddb-storage';
 
-// Configure persistence for the auth slice
-const authPersistConfig = {key: 'auth', storage: storage('faims-auth-db')};
 const persistedAuthReducer = persistReducer(authPersistConfig, authReducer);
 
 const PERSIST_MIGRATION_LOG = '[redux-persist-migration]';
@@ -342,6 +342,11 @@ export const InitialiseGate: React.FC<{children: React.ReactNode}> = ({
     mounted.current = true;
 
     const init = async () => {
+      if (IS_WEB_PLATFORM) {
+        // Do not await: a failed cookie refresh must not block startup or
+        // offline work. Success re-arms CouchDB credentials in the background.
+        void dispatch(bootstrapWebSessions());
+      }
       await initialise()
         .then(({offlineMapsDBReset}) => {
           if (offlineMapsDBReset) {

@@ -135,7 +135,9 @@ function useInviteHandoff(onRedeemed?: () => void) {
     );
     const handoff = chooseInviteHandoff({
       tokenValid: isTokenValid(connection?.info),
-      tokenRefreshable: !!connection?.info.refreshToken,
+      tokenRefreshable: IS_WEB_PLATFORM
+        ? !!connection
+        : !!connection?.info.refreshToken,
       signedIn: !!auth.activeUser,
     });
 
