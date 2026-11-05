@@ -491,8 +491,15 @@ export type LongLivedTokenV5ExistingDocument = z.infer<
 // V6 Definition
 // =============
 
-// V6 - existing record types unchanged
-export const RefreshRecordV6FieldsSchema = RefreshRecordV5FieldsSchema;
+// V6 refresh records add optional rotation bookkeeping. Absent on every
+// record that has not been rotated, so existing documents stay valid and the
+// auth DB migration target does not move.
+export const RefreshRecordV6FieldsSchema = RefreshRecordV5FieldsSchema.extend({
+  /** Immediately previous refresh-token value, kept for the grace window. */
+  previousToken: z.string().optional(),
+  /** When `previousToken` was rotated out, unix ms. */
+  previousTokenRotatedAtMs: z.number().optional(),
+});
 export const EmailCodeV6FieldsSchema = EmailCodeV5FieldsSchema;
 export const VerificationChallengeV6FieldsSchema =
   VerificationChallengeV5FieldsSchema;
@@ -579,6 +586,19 @@ export type AuthRecordV6ExistingDocument = z.infer<
 >;
 
 export type RefreshRecordV6Fields = z.infer<typeof RefreshRecordV6FieldsSchema>;
+
+export const RefreshRecordV6DocumentSchema = CouchDocumentSchema.extend(
+  RefreshRecordV6FieldsSchema.shape
+);
+export type RefreshRecordV6Document = z.infer<
+  typeof RefreshRecordV6DocumentSchema
+>;
+
+export const RefreshRecordV6ExistingDocumentSchema =
+  CouchExistingDocumentSchema.extend(RefreshRecordV6FieldsSchema.shape);
+export type RefreshRecordV6ExistingDocument = z.infer<
+  typeof RefreshRecordV6ExistingDocumentSchema
+>;
 export type EmailCodeV6Fields = z.infer<typeof EmailCodeV6FieldsSchema>;
 export type VerificationChallengeV6Fields = z.infer<
   typeof VerificationChallengeV6FieldsSchema
@@ -626,11 +646,11 @@ export type LongLivedTokenFields = LongLivedTokenV6Fields;
 export type DownloadGrantFields = DownloadGrantV6Fields;
 
 // refresh token
-export const RefreshRecordDocumentSchema = RefreshRecordV5DocumentSchema;
-export type RefreshRecordDocument = RefreshRecordV5Document;
+export const RefreshRecordDocumentSchema = RefreshRecordV6DocumentSchema;
+export type RefreshRecordDocument = RefreshRecordV6Document;
 export const RefreshRecordExistingDocumentSchema =
-  RefreshRecordV5ExistingDocumentSchema;
-export type RefreshRecordExistingDocument = RefreshRecordV5ExistingDocument;
+  RefreshRecordV6ExistingDocumentSchema;
+export type RefreshRecordExistingDocument = RefreshRecordV6ExistingDocument;
 
 // email code
 export const EmailCodeDocumentSchema = EmailCodeV5DocumentSchema;

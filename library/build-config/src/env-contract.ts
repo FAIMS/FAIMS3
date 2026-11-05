@@ -251,6 +251,8 @@ const apiContract: Record<string, EnvResolver> = {
     SHARED_DEFAULTS.restoreUploadMaxBytes,
   DOWNLOAD_COOKIE_SAMESITE: runtime =>
     runtime.limits.downloadCookieSameSite ?? 'lax',
+  AUTH_REFRESH_COOKIE_SAME_SITE: runtime =>
+    runtime.limits.authRefreshCookieSameSite ?? 'lax',
   RECORDS_HYDRATED_PAGE_LIMIT: runtime =>
     runtime.limits.recordsHydratedPageLimit ??
     SHARED_DEFAULTS.recordsHydratedPageLimit,
