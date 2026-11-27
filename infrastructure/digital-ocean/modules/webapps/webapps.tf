@@ -38,15 +38,16 @@ resource "digitalocean_app" "fieldmark-app" {
       name              = "app"
       catchall_document = "index.html"
       environment_slug  = "node-js"
+      build_command     = var.app_build_command
 
       github {
-        branch         = "main"
-        deploy_on_push = false
-        repo           = "FAIMS/FAIMS3"
+        branch         = var.branch
+        deploy_on_push = var.deploy_on_push
+        repo           = var.repository
       }
 
-      source_dir = "/"
-      output_dir = "app/build"
+      source_dir = var.source_dir
+      output_dir = var.app_output_dir
 
       # Add VITE environment variables for build
       dynamic "env" {
@@ -86,15 +87,16 @@ resource "digitalocean_app" "fieldmark-dashboard" {
       name              = "dashboard"
       catchall_document = "index.html"
       environment_slug  = "node-js"
+      build_command     = var.web_build_command
 
       github {
-        branch         = "main"
-        deploy_on_push = false
-        repo           = "FAIMS/FAIMS3"
+        branch         = var.branch
+        deploy_on_push = var.deploy_on_push
+        repo           = var.repository
       }
 
-      source_dir = "/"
-      output_dir = "web/dist"
+      source_dir = var.source_dir
+      output_dir = var.web_output_dir
 
       # Add VITE environment variables for build
       dynamic "env" {

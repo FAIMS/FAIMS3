@@ -37,6 +37,23 @@ The shared logic for generating application env values lives in the reusable mod
 
 `do.json` remains a deployment/infrastructure input and is read by the root deployment to configure DigitalOcean-specific resources (region, instance sizing, storage, etc.), not to derive application env variables.
 
+The PWA and Control Centre static builds are configurable under `webapps`.
+The defaults use `main`, disable push-triggered deployment, build the monorepo
+explicitly with pnpm, and publish `app/build` and `web/dist`:
+
+```json
+"webapps": {
+  "repository": "FAIMS/FAIMS3",
+  "branch": "main",
+  "deployOnPush": false,
+  "sourceDir": "/",
+  "appBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-app",
+  "appOutputDir": "app/build",
+  "webBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-web",
+  "webOutputDir": "web/dist"
+}
+```
+
 The Conductor image defaults to `GHCR/faims/faims3-api`. Override the optional
 `conductor.image` object when deploying a fork or alternate registry:
 

@@ -107,6 +107,34 @@ test('parseDoConfig accepts an overridden conductor image', () => {
   );
 });
 
+test('parseDoConfig accepts webapps deployment settings', () => {
+  assert.deepEqual(
+    parseDoConfig({
+      ...validConfig,
+      webapps: {
+        repository: 'example/faims-fork',
+        branch: 'release/staging',
+        deployOnPush: false,
+        sourceDir: '/',
+        appBuildCommand: 'pnpm run build-app',
+        appOutputDir: 'app/build',
+        webBuildCommand: 'pnpm run build-web',
+        webOutputDir: 'web/dist',
+      },
+    }).webapps,
+    {
+      repository: 'example/faims-fork',
+      branch: 'release/staging',
+      deployOnPush: false,
+      sourceDir: '/',
+      appBuildCommand: 'pnpm run build-app',
+      appOutputDir: 'app/build',
+      webBuildCommand: 'pnpm run build-web',
+      webOutputDir: 'web/dist',
+    }
+  );
+});
+
 test('parseDoConfig accepts an existing CouchDB certificate name', () => {
   assert.equal(
     parseDoConfig({

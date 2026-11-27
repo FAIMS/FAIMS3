@@ -24,7 +24,21 @@ locals {
   couch_swap_size_gib      = try(local.do_config.couch.swapSize, 1)
   couch_admin_ssh_cidrs    = try(local.do_config.couch.adminSshCidrs, [])
   couch_certificate_name   = try(local.do_config.couch.certificateName, "")
-  backup_on_calendar       = try(local.do_config.backup.schedule.onCalendar, "daily")
+  webapps_repository       = try(local.do_config.webapps.repository, "FAIMS/FAIMS3")
+  webapps_branch           = try(local.do_config.webapps.branch, "main")
+  webapps_deploy_on_push   = try(local.do_config.webapps.deployOnPush, false)
+  webapps_source_dir       = try(local.do_config.webapps.sourceDir, "/")
+  webapps_app_build_command = try(
+    local.do_config.webapps.appBuildCommand,
+    "pnpm install --frozen-lockfile && pnpm run build-app"
+  )
+  webapps_app_output_dir = try(local.do_config.webapps.appOutputDir, "app/build")
+  webapps_web_build_command = try(
+    local.do_config.webapps.webBuildCommand,
+    "pnpm install --frozen-lockfile && pnpm run build-web"
+  )
+  webapps_web_output_dir = try(local.do_config.webapps.webOutputDir, "web/dist")
+  backup_on_calendar     = try(local.do_config.backup.schedule.onCalendar, "daily")
   backup_randomized_delay_seconds = try(
     local.do_config.backup.schedule.randomizedDelayMinutes * 60,
     900
@@ -153,7 +167,14 @@ module "apps" {
   env_b64           = base64encode(local.generated_apps_env)
   do_token          = var.do_token
   region            = local.region
-  contact_email     = local.contact_email
+  repository        = local.webapps_repository
+  branch            = local.webapps_branch
+  deploy_on_push    = local.webapps_deploy_on_push
+  source_dir        = local.webapps_source_dir
+  app_build_command = local.webapps_app_build_command
+  app_output_dir    = local.webapps_app_output_dir
+  web_build_command = local.webapps_web_build_command
+  web_output_dir    = local.webapps_web_output_dir
 }
 
 module "api" {

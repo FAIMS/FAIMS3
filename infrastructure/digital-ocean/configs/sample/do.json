@@ -17,6 +17,16 @@
       "repository": "faims3-api"
     }
   },
+  "webapps": {
+    "repository": "FAIMS/FAIMS3",
+    "branch": "main",
+    "deployOnPush": false,
+    "sourceDir": "/",
+    "appBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-app",
+    "appOutputDir": "app/build",
+    "webBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-web",
+    "webOutputDir": "web/dist"
+  },
   "storage": {
     "bucket": "fieldmark-map-assets",
     "endpoint": "https://syd1.digitaloceanspaces.com"
