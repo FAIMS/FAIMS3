@@ -1,3 +1,18 @@
+output "droplet_id" {
+  description = "ID of the CouchDB Droplet, used to detect replacement."
+  value       = digitalocean_droplet.couchdb.id
+}
+
+output "load_balancer_id" {
+  description = "ID of the CouchDB load balancer, used to detect replacement."
+  value       = digitalocean_loadbalancer.couchdb-lb.id
+}
+
+output "load_balancer_ip" {
+  description = "Public IP of the CouchDB load balancer."
+  value       = digitalocean_loadbalancer.couchdb-lb.ip
+}
+
 output "backup_timer_configuration" {
   description = "Effective non-secret CouchDB backup schedule and retention configuration"
   value = {

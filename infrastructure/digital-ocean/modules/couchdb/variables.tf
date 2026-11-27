@@ -72,6 +72,12 @@ variable "couch_domain" {
   type        = string
 }
 
+variable "certificate_name" {
+  description = "Optional existing DigitalOcean certificate name to reuse"
+  type        = string
+  default     = ""
+}
+
 variable "admin_ssh_cidrs" {
   description = "Optional CIDR blocks allowed to SSH to CouchDB droplets; leave empty to disable public SSH ingress"
   type        = list(string)

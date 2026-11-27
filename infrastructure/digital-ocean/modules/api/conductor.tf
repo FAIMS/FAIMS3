@@ -79,4 +79,11 @@ resource "digitalocean_app" "conductor_app_service" {
 
     }
   }
+
+  lifecycle {
+    precondition {
+      condition     = trimspace(var.couchdb_readiness_token) != ""
+      error_message = "CouchDB must be reachable before deploying the API."
+    }
+  }
 }

@@ -57,6 +57,13 @@ The Conductor image defaults to `GHCR/faims/faims3-api`. Override the optional
 The tag remains explicitly pinned and `latest` is rejected. Private third-party
 images can use the existing `registry_credentials` Terraform input.
 
+For an environment that is destroyed and rebuilt frequently, set
+`couch.certificateName` to the name of an existing DigitalOcean Let’s Encrypt
+certificate for `db.<base-domain>`. Terraform will validate that the named
+certificate exists and reuse it instead of requesting a new one. If this field
+is omitted, Terraform creates an environment-specific Let's Encrypt certificate
+as before.
+
 DigitalOcean-only secrets live separately in `do-secrets.enc.json`. The
 deployment requires the backup credentials and a long-lived signing key pair
 at `signingKeys.privateKey` and `signingKeys.publicKey`. Both signing keys are
@@ -94,7 +101,8 @@ The API uses the public, load-balanced CouchDB URL for both
 does not have private-network access to the CouchDB Droplet; its HTTPS request
 terminates at the load balancer, which forwards HTTP to CouchDB on port 5984.
 The API module therefore also sets the CouchDB and Conductor external ports to
-443.
+443. The CouchDB A record belongs to the deployment's base DNS zone alongside
+the other service records.
 
 Deployment/runtime secrets should come from `secrets.enc.json` and be decrypted at deploy time via SOPS. The generated API env is loaded into DigitalOcean App Platform as `type = "SECRET"` entries. Terraform inputs should be limited to deployment credentials such as `do_token` (and registry auth if required), not a second source of app secrets.
 
@@ -111,6 +119,12 @@ Review the deployment plan:
 ```bash
 terraform plan
 ```
+
+When creating or replacing CouchDB, Terraform waits for the load balancer to
+serve the public CouchDB HTTPS endpoint before creating or updating the API.
+The check uses the load balancer IP while preserving the CouchDB hostname for
+TLS SNI, so it is not delayed by cached negative DNS answers on the Terraform
+runner. Terraform fails after 20 minutes if CouchDB does not become reachable.
 
 The plan exposes four generated-config outputs to support local verification:
 

@@ -1,4 +1,14 @@
+locals {
+  managed_certificate_name = var.certificate_name != "" ? data.digitalocean_certificate.existing[0].name : digitalocean_certificate.lb_certificate[0].name
+}
+
+data "digitalocean_certificate" "existing" {
+  count = var.certificate_name != "" ? 1 : 0
+  name  = var.certificate_name
+}
+
 resource "digitalocean_certificate" "lb_certificate" {
+  count   = var.certificate_name == "" ? 1 : 0
   name    = "lb-certificate-${replace(var.deployment_domain, ".", "-")}"
   type    = "lets_encrypt"
   domains = [var.couch_domain]
@@ -10,10 +20,22 @@ resource "digitalocean_domain" "couchdb" {
   name = var.couch_domain
 
   lifecycle {
-    # Existing deployments stored the LB IP on this resource. Keep that legacy
-    # state stable during migration to the separate A record.
+    # The legacy child zone remains during migration because the active
+    # Let's Encrypt certificate is associated with it.
     ignore_changes = [ip_address]
   }
+}
+
+data "digitalocean_domain" "deployment" {
+  name = var.deployment_domain
+}
+
+resource "digitalocean_record" "couchdb" {
+  domain = digitalocean_domain.couchdb.name
+  type   = "A"
+  name   = "@"
+  value  = digitalocean_loadbalancer.couchdb-lb.ip
+  ttl    = 300
 }
 
 resource "digitalocean_loadbalancer" "couchdb-lb" {
@@ -26,7 +48,7 @@ resource "digitalocean_loadbalancer" "couchdb-lb" {
 
     target_port      = 5984
     target_protocol  = "http"
-    certificate_name = digitalocean_certificate.lb_certificate.name
+    certificate_name = local.managed_certificate_name
   }
 
   healthcheck {
@@ -41,10 +63,10 @@ resource "digitalocean_loadbalancer" "couchdb-lb" {
   droplet_ids = [digitalocean_droplet.couchdb.id]
 }
 
-resource "digitalocean_record" "couchdb" {
-  domain = digitalocean_domain.couchdb.name
+resource "digitalocean_record" "couchdb_deployment_zone" {
+  domain = data.digitalocean_domain.deployment.name
   type   = "A"
-  name   = "@"
+  name   = trimsuffix(var.couch_domain, ".${var.deployment_domain}")
   value  = digitalocean_loadbalancer.couchdb-lb.ip
   ttl    = 300
 }

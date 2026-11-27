@@ -23,6 +23,7 @@ locals {
   couch_volume_snapshot_id = try(local.do_config.couch.snapshotId, "")
   couch_swap_size_gib      = try(local.do_config.couch.swapSize, 1)
   couch_admin_ssh_cidrs    = try(local.do_config.couch.adminSshCidrs, [])
+  couch_certificate_name   = try(local.do_config.couch.certificateName, "")
   backup_on_calendar       = try(local.do_config.backup.schedule.onCalendar, "daily")
   backup_randomized_delay_seconds = try(
     local.do_config.backup.schedule.randomizedDelayMinutes * 60,
@@ -101,6 +102,46 @@ module "couchdb" {
   couchdb_volume_size         = local.couch_volume_size
   couchdb_volume_snapshot_id  = local.couch_volume_snapshot_id
   swap_size_gib               = local.couch_swap_size_gib
+  certificate_name            = local.couch_certificate_name
+}
+
+resource "terraform_data" "couchdb_ready" {
+  triggers_replace = [
+    module.couchdb.droplet_id,
+    module.couchdb.load_balancer_id,
+    module.couchdb.load_balancer_ip,
+    local.couch_domain,
+  ]
+
+  depends_on = [module.couchdb]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -eu
+      attempt=1
+      while [ "$attempt" -le 120 ]; do
+        if curl --fail --silent --show-error \
+          --noproxy "*" \
+          --connect-timeout 5 --max-time 10 \
+          --resolve "$COUCHDB_HEALTH_HOST:443:$COUCHDB_LOAD_BALANCER_IP" \
+          "$COUCHDB_HEALTH_URL/" >/dev/null; then
+          echo "CouchDB is reachable through the load balancer at $COUCHDB_LOAD_BALANCER_IP"
+          exit 0
+        fi
+        echo "Waiting for CouchDB load balancer readiness ($attempt/120)"
+        sleep 10
+        attempt=$((attempt + 1))
+      done
+      echo "CouchDB did not become reachable through the load balancer within 20 minutes" >&2
+      exit 1
+    EOT
+
+    environment = {
+      COUCHDB_HEALTH_URL       = "https://${local.couch_domain}"
+      COUCHDB_HEALTH_HOST      = local.couch_domain
+      COUCHDB_LOAD_BALANCER_IP = module.couchdb.load_balancer_ip
+    }
+  }
 }
 
 module "apps" {
@@ -120,6 +161,7 @@ module "api" {
   deployment_domain          = local.base_domain
   api_domain                 = local.api_domain
   couchdb_public_url         = "https://${local.couch_domain}"
+  couchdb_readiness_token    = terraform_data.couchdb_ready.id
   contact_email              = local.contact_email
   do_token                   = var.do_token
   conductor_env_b64          = base64encode(module.config_api.public_env)

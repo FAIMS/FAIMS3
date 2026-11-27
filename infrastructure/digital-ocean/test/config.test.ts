@@ -107,6 +107,19 @@ test('parseDoConfig accepts an overridden conductor image', () => {
   );
 });
 
+test('parseDoConfig accepts an existing CouchDB certificate name', () => {
+  assert.equal(
+    parseDoConfig({
+      ...validConfig,
+      couch: {
+        ...validConfig.couch,
+        certificateName: 'lb-certificate-test.fieldmark.app',
+      },
+    }).couch.certificateName,
+    'lb-certificate-test.fieldmark.app'
+  );
+});
+
 test('parseDoConfig requires all currently consumed fields', () => {
   const {storage: _storage, ...withoutStorage} = validConfig;
   assert.throws(() => parseDoConfig(withoutStorage), ZodError);

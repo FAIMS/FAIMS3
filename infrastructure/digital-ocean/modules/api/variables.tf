@@ -31,6 +31,14 @@ variable "couchdb_public_url" {
     error_message = "couchdb_public_url must be an HTTPS FQDN URL."
   }
 }
+variable "couchdb_readiness_token" {
+  description = "Completion token from the CouchDB load-balancer readiness gate"
+  type        = string
+  validation {
+    condition     = trimspace(var.couchdb_readiness_token) != ""
+    error_message = "couchdb_readiness_token must be supplied after the readiness check completes."
+  }
+}
 variable "contact_email" {
   description = "Contact email address for Let's Encrypt SSL certificate"
   type        = string

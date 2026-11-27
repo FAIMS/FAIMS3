@@ -60,6 +60,7 @@ export const DoConfigSchema = z
         swapSize: positiveInt.optional(),
         adminSshCidrs: z.array(nonEmptyString).optional(),
         snapshotId: z.string().trim().min(1).optional(),
+        certificateName: z.string().trim().min(1).optional(),
       })
       .strict(),
     storage: z
