@@ -205,9 +205,9 @@ describe('useDeviceHeading', () => {
     mocks.getPlatform.mockReturnValue('android');
     mockGrantedNativeListener();
     const checkError = new Error('native bridge unavailable');
-    mocks.getAndroidCompassSensorAvailability.mockRejectedValue(checkError);
+    mocks.getAndroidCompassSensorAvailability.mockRejectedValueOnce(checkError);
 
-    renderHook(() => useDeviceHeading());
+    const first = renderHook(() => useDeviceHeading());
     await flushNativeStart();
 
     expect(mocks.startListening).toHaveBeenCalledTimes(1);
@@ -215,6 +215,20 @@ describe('useDeviceHeading', () => {
       'Failed to check Android compass sensor availability; continuing with Capgo Compass:',
       checkError
     );
+
+    first.unmount();
+    await flushNativeStart();
+
+    // A later session retries the capability check instead of reusing the rejection.
+    mocks.getAndroidCompassSensorAvailability.mockResolvedValueOnce({
+      accelerometerAvailable: true,
+      magneticFieldAvailable: false,
+    });
+    renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+
+    expect(mocks.getAndroidCompassSensorAvailability).toHaveBeenCalledTimes(2);
+    expect(mocks.startListening).toHaveBeenCalledTimes(1);
   });
 
   it('checks iOS compass availability and starts Capgo when supported', async () => {
@@ -683,10 +697,11 @@ describe('useDeviceHeading', () => {
     });
   });
 
-  it('warns when web orientation permission throws', async () => {
+  it('warns when web orientation permission throws and allows retrying', async () => {
     const requestPermission = vi
       .fn()
-      .mockRejectedValue(new Error('must be a gesture'));
+      .mockRejectedValueOnce(new Error('must be a gesture'))
+      .mockResolvedValueOnce('granted');
     Object.defineProperty(window, 'DeviceOrientationEvent', {
       configurable: true,
       writable: true,
@@ -704,6 +719,14 @@ describe('useDeviceHeading', () => {
         'Failed to request device orientation permission:',
         expect.any(Error)
       );
+    });
+
+    act(() => {
+      result.current.requestWebPermission();
+    });
+
+    await waitFor(() => {
+      expect(requestPermission).toHaveBeenCalledTimes(2);
     });
   });
 

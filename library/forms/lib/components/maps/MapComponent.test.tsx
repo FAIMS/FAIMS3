@@ -3,7 +3,7 @@
 /*
  * Description:
  *   MapComponent compass wiring: live-cursor triangle from mocked heading
- *   plus GPS, and the iOS Safari permission gesture on pointer down.
+ *   plus GPS, and the iOS Safari permission gesture on pointer up.
  */
 
 import {Position} from '@capacitor/geolocation';
@@ -419,10 +419,10 @@ describe('MapComponent heading', () => {
     expect(headingTriangle(map)).toBeUndefined();
   });
 
-  it('requests web orientation permission on pointer down', async () => {
+  it('requests web orientation permission on pointer up', async () => {
     const map = await renderMap();
 
-    fireEvent.pointerDown(map.getTargetElement());
+    fireEvent.pointerUp(map.getTargetElement());
 
     expect(headingState.requestWebPermission).toHaveBeenCalledTimes(1);
   });

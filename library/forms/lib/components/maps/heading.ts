@@ -79,7 +79,7 @@ export function resolveMapHeading({
  * `t = 1` snaps to `to`. Handles wrap-around (359° → 1° is 2°, not 358°).
  */
 export function lerpHeading(from: number, to: number, t: number): number {
-  const delta = ((to - from + 540) % 360) - 180;
+  const delta = signedHeadingDelta(from, to);
   return normalizeHeading(from + delta * t);
 }
 

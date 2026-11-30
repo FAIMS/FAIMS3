@@ -39,7 +39,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import {useDeviceHeading} from '../../hooks/useDeviceHeading';
+import {
+  type DeviceHeadingUpdate,
+  useDeviceHeading,
+} from '../../hooks/useDeviceHeading';
 import {getCoordinates, useCurrentLocation} from '../../hooks/useLocation';
 import {logWarn} from '../../logging';
 import {
@@ -266,15 +269,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
 
   /** Update map refs and redraw the triangle for each compass sample. */
   const handleHeadingChange = useCallback(
-    ({
-      headingDeg,
-      reference,
-    }: {
-      // Current smoothed compass bearing, or null when it is unavailable.
-      headingDeg: number | null;
-      // Whether the bearing is relative to true or magnetic north.
-      reference: CompassReference | null;
-    }) => {
+    ({headingDeg, reference}: DeviceHeadingUpdate) => {
       compassHeadingRef.current = headingDeg;
       compassReferenceRef.current = reference;
       liveCursorRef.current?.updateHeadingTriangle();
@@ -820,8 +815,9 @@ const MapComponentImpl = (props: MapComponentProps) => {
       <Box sx={{position: 'relative', flex: 1, minHeight: 0, width: '100%'}}>
         <Box
           ref={refCallback} // will create the map
-          // iOS Safari DeviceOrientationEvent.requestPermission needs a gesture.
-          onPointerDown={requestWebPermission}
+          // iOS Safari DeviceOrientationEvent.requestPermission needs a gesture
+          // (pointerup/touchend/click; touch pointerdown does not grant activation).
+          onPointerUp={requestWebPermission}
           sx={{
             height: '100%',
             width: '100%',

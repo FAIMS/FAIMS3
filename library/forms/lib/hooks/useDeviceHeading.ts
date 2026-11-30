@@ -12,7 +12,7 @@
  *
  *   Web: DeviceOrientationEvent. iOS Safari only starts after
  *   `requestPermission()` from a user gesture — MapComponent calls
- *   `requestWebPermission` on pointer down. Desktop usually yields
+ *   `requestWebPermission` on pointer up. Desktop usually yields
  *   nothing; GPS heading remains the fallback.
  *
  *   Capgo start/stop is process-global, so maps share one ref-counted
@@ -24,7 +24,7 @@ import {Capacitor} from '@capacitor/core';
 import {CapgoCompass} from '@capgo/capacitor-compass';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {
-  CompassReference,
+  type CompassReference,
   createHeadingSmoothingState,
   isFiniteHeading,
   smoothHeadingSample,
@@ -38,7 +38,7 @@ import {getAndroidCompassSensorAvailability} from '../native/androidCompassSenso
 import {getIOSCompassAvailability} from '../native/iosCompassAvailability';
 import {logWarn} from '../logging';
 
-// Clear Android compass data after this long without a valid sensor update.
+/** Clear Android compass data after this long without a valid sensor update. */
 export const ANDROID_HEADING_STALE_AFTER_MS = 1500;
 // Minimum heading change (in degrees) required to publish an update.
 const HEADING_UPDATE_THRESHOLD_DEG = 0.05;
@@ -94,13 +94,14 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
   const platform = Capacitor.getPlatform();
 
   if (platform === 'android') {
+    // Capgo can produce plausible readings without a magnetometer, so check
+    // the actual hardware before treating its output as a compass heading.
+    const availabilityPromise =
+      androidSensorAvailabilityPromise ??
+      (androidSensorAvailabilityPromise =
+        getAndroidCompassSensorAvailability());
     try {
-      // Capgo can produce plausible readings without a magnetometer, so check
-      // the actual hardware before treating its output as a compass heading.
-      androidSensorAvailabilityPromise ??=
-        getAndroidCompassSensorAvailability();
-
-      const availability = await androidSensorAvailabilityPromise;
+      const availability = await availabilityPromise;
       const missingSensors: string[] = [];
       if (!availability.accelerometerAvailable) {
         missingSensors.push('accelerometer');
@@ -115,6 +116,10 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
         return null;
       }
     } catch (error) {
+      // Clear a failed check so later sessions can retry rather than caching a rejection.
+      if (androidSensorAvailabilityPromise === availabilityPromise) {
+        androidSensorAvailabilityPromise = null;
+      }
       // A failed bridge check does not confirm missing hardware; retain the
       // existing Capgo startup path and report the check failure separately.
       logWarn(
@@ -380,9 +385,8 @@ export function useDeviceHeading(
 
     // Chrome Android fires the non-standard absolute event; Safari uses
     // deviceorientation + webkitCompassHeading. Listen to both.
-    const absoluteName = 'deviceorientationabsolute';
     window.addEventListener(
-      absoluteName as 'deviceorientation',
+      'deviceorientationabsolute',
       handleOrientation,
       true
     );
@@ -390,7 +394,7 @@ export function useDeviceHeading(
 
     return () => {
       window.removeEventListener(
-        absoluteName as 'deviceorientation',
+        'deviceorientationabsolute',
         handleOrientation,
         true
       );
@@ -416,7 +420,11 @@ export function useDeviceHeading(
       | undefined;
 
     // Other browsers do not expose this permission API and need no prompt.
-    if (typeof OrientationEvent?.requestPermission === 'function') {
+    if (typeof OrientationEvent?.requestPermission !== 'function') {
+      return;
+    }
+
+    try {
       void OrientationEvent.requestPermission()
         .then(state => {
           if (state !== 'granted') {
@@ -424,8 +432,12 @@ export function useDeviceHeading(
           }
         })
         .catch((error: unknown) => {
+          webPermissionRequestedRef.current = false;
           logWarn('Failed to request device orientation permission:', error);
         });
+    } catch (error: unknown) {
+      webPermissionRequestedRef.current = false;
+      logWarn('Failed to request device orientation permission:', error);
     }
   }, []);
 
