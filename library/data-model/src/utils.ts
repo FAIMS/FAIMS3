@@ -30,6 +30,99 @@ export const slugify = (str: string) => {
 };
 
 /**
+ * Max length of a CSV / GIS column name derived from `exportName`.
+ *
+ * Notebooks are not always authored in designer, so this is applied at
+ * export time rather than assumed from stored field values.
+ */
+export const MAX_EXPORT_COLUMN_NAME_LENGTH = 100;
+
+/** Used when `exportName` sanitises to empty (e.g. only quotes / controls). */
+export const EMPTY_EXPORT_COLUMN_FALLBACK = 'field';
+
+/**
+ * Make a stored `exportName` safe as a CSV / GIS column (and as a KML
+ * `Data` name). Does not assume designer slugify ran.
+ *
+ * Strips ASCII controls (CR/LF/NUL — header and CSV-row injection), path
+ * separators, quotes, and other characters outside `[A-Za-z0-9._-]`. Leading
+ * formula / hidden-file prefixes (`=`, `+`, `-`, `@`, `.`) are removed.
+ * Designer-produced names such as `Site-Name` are unchanged.
+ *
+ * Not a download filename on its own: attachment ZIP path segments run this
+ * then `slugify` (see `generateFilenameForAttachment`), and
+ * Content-Disposition filenames use the download-filename sanitizers.
+ */
+export function sanitizeExportColumnName(
+  raw: string,
+  fallback = EMPTY_EXPORT_COLUMN_FALLBACK
+): string {
+  const withoutControls = Array.from(raw ?? '')
+    .filter(ch => {
+      const code = ch.charCodeAt(0);
+      return code >= 32 && code !== 127;
+    })
+    .join('');
+
+  let cleaned = withoutControls
+    .replace(/[/\\]/g, '_')
+    .replace(/[^A-Za-z0-9._-]/g, '_')
+    .replace(/_{2,}/g, '_')
+    .replace(/^[._=+\-@_]+/, '')
+    .replace(/[._]+$/, '');
+
+  if (cleaned.length > MAX_EXPORT_COLUMN_NAME_LENGTH) {
+    cleaned = cleaned
+      .slice(0, MAX_EXPORT_COLUMN_NAME_LENGTH)
+      .replace(/[._]+$/, '');
+  }
+
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+/**
+ * {@link sanitizeExportColumnName} plus a numeric suffix when the result
+ * collides with an already-used column name in this export.
+ *
+ * `extraNames(candidate)` lists columns this field would also emit (GPS
+ * `_latitude`, address `_road`, annotation, …). A candidate is skipped when
+ * any of those extras is already reserved, and the extras are reserved with
+ * the chosen name so a later field cannot reuse them.
+ */
+export function uniqueExportColumnName(
+  raw: string,
+  used: Set<string>,
+  fallback = EMPTY_EXPORT_COLUMN_FALLBACK,
+  extraNames?: (candidate: string) => readonly string[]
+): string {
+  const extrasFor = extraNames ?? (() => []);
+  const isTaken = (name: string) =>
+    used.has(name) || extrasFor(name).some(extra => used.has(extra));
+
+  const base = sanitizeExportColumnName(raw, fallback);
+  let candidate = base;
+  let n = 1;
+  while (isTaken(candidate)) {
+    const suffix = `_${n}`;
+    // Strip a trailing `.` / `_` left by the cut: `abc_` + `_1` would
+    // re-sanitise to `abc_1` and diverge on a second uniquify pass.
+    const truncated =
+      base.length + suffix.length > MAX_EXPORT_COLUMN_NAME_LENGTH
+        ? base
+            .slice(0, MAX_EXPORT_COLUMN_NAME_LENGTH - suffix.length)
+            .replace(/[._]+$/, '')
+        : base;
+    candidate = `${truncated}${suffix}`;
+    n += 1;
+  }
+  used.add(candidate);
+  for (const extra of extrasFor(candidate)) {
+    if (extra) used.add(extra);
+  }
+  return candidate;
+}
+
+/**
  * Formats file size in human-readable format
  */
 export function formatFileSize(bytes: number): string {
@@ -57,6 +150,54 @@ export function differenceSets<T>(setA: Set<T>, setB: Set<T>): Set<T> {
     }
   }
   return result;
+}
+
+/**
+ * Run `mapper` over `items` with at most `concurrency` calls in flight.
+ * Result order matches input order.
+ *
+ * Fails fast without abandoning work: after the first rejection no further
+ * items are started, calls already in flight are awaited, and only then does
+ * the returned promise reject with that first error. Nothing is still
+ * running when this settles. `concurrency: 1` behaves exactly like a
+ * sequential `for … await` loop.
+ *
+ * A `concurrency` below 1 (or not a number) is treated as 1.
+ */
+export async function mapWithConcurrencyLimit<T, R>({
+  items,
+  concurrency,
+  mapper,
+}: {
+  items: readonly T[];
+  concurrency: number;
+  mapper: (item: T, index: number) => Promise<R>;
+}): Promise<R[]> {
+  const results: R[] = Array.from({length: items.length});
+  const workerCount = Math.max(
+    1,
+    Math.min(Math.floor(concurrency) || 1, items.length)
+  );
+  const failures: unknown[] = [];
+  let next = 0;
+
+  const worker = async () => {
+    while (failures.length === 0 && next < items.length) {
+      const index = next;
+      next += 1;
+      try {
+        results[index] = await mapper(items[index], index);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({length: workerCount}, worker));
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+  return results;
 }
 
 /**

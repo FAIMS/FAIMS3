@@ -5,7 +5,10 @@ PouchDB.plugin(PouchDBFind);
 PouchDB.plugin(require('pouchdb-security-helper'));
 
 import type {
+  ListingSearch,
+  ListingSearchPointer,
   NotebookDefinition,
+  SetupValues,
   RegisteredPlan,
   TemplateApiDocument,
   TemplateApiListItem,
@@ -26,21 +29,31 @@ import {
   TEMPLATES_BY_TEAM_ID,
   TEMPLATES_LISTING_BY_TEAM_ID,
   TEMPLATES_LISTING_BY_TEMPLATE_ID,
+  isListingViewRow,
+  listingViewPrefixRange,
+  queryListingPage,
+  queryListingSearchPage,
+  templateListingViewAndPrefix,
+  templateSearchViewAndPrefix,
+  toPaginatedList,
   getPlanTypeDefinition,
   normalizeNotebookTemplateUiSpecification,
   normalizeRootDescriptionForStore,
+  omitSetupFromMetadata,
+  validateSetupValues,
   notebookUiSpecificationValidationMessage,
   buildUiSpecProperties,
 } from '@faims3/data-model';
 import {getTemplatesDb} from '.';
 import * as Exceptions from '../exceptions';
+import {assertUiSpecIfMatch} from '../utils/uiSpecIfMatch';
 import {nowIso} from '../time';
 import {generateRandomString} from '../utils';
 import {
   clearTemplateIdFromProjectsReferencingTemplate,
   createNotebook,
 } from './notebooks';
-import {getTeamById} from './teams';
+import {assertTeamNotArchived, getTeamById} from './teams';
 import {stripTemplateRolesForTemplateId} from './users';
 
 /**
@@ -62,7 +75,7 @@ export const getTemplates = async ({
       ? await templatesDb.query<TemplateListItem>(
           TEMPLATES_LISTING_BY_TEAM_ID,
           {
-            key: teamId,
+            ...listingViewPrefixRange([teamId]),
             include_docs: false,
           }
         )
@@ -72,9 +85,88 @@ export const getTemplates = async ({
             include_docs: false,
           }
         );
-    return resultList.rows
-      .filter(row => row.value != null && row.id && !row.id.startsWith('_'))
-      .map(row => row.value!);
+    return resultList.rows.filter(isListingViewRow).map(row => row.value);
+  } catch (error) {
+    throw new Exceptions.InternalSystemError(
+      'An error occurred while reading templates from the Template DB.'
+    );
+  }
+};
+
+/** One GET /api/templates page: visible rows plus optional `nextStartKey`. */
+export type PaginatedTemplateList = {
+  templates: TemplateListItem[];
+  nextStartKey?: string;
+};
+
+/**
+ * Page of thin listing-view rows the caller may read, newest `updatedAt`
+ * first. `limit` counts visible rows after archive + visibility + `canRead`.
+ * Paging, the exclusive JSON `[updatedAtMs, templateId]` cursor and the scan
+ * cap come from the shared {@link queryListingPage}.
+ *
+ * With `search`, the page holds the non-archived templates whose name
+ * matches, in word order; the caller must not combine it with
+ * `includeArchived`.
+ */
+export const getTemplatesPage = async ({
+  teamId,
+  includeArchived,
+  search,
+  limit,
+  startKey,
+  visibility,
+  canRead,
+}: {
+  teamId?: string;
+  includeArchived: boolean;
+  search?: ListingSearch;
+  limit: number;
+  startKey?: string;
+  visibility?: 'public' | 'private';
+  canRead: (template: TemplateListItem) => boolean;
+}): Promise<PaginatedTemplateList> => {
+  const templatesDb = getTemplatesDb();
+  const include = (item: TemplateListItem) => {
+    const archived = item.archived === true;
+    if (includeArchived ? !archived : archived) return false;
+    if (visibility === 'public' && item.isPublic !== true) return false;
+    if (visibility === 'private' && item.isPublic === true) return false;
+    return canRead(item);
+  };
+  try {
+    if (search) {
+      const {view, prefix, listingView} = templateSearchViewAndPrefix({
+        teamId,
+      });
+      return toPaginatedList(
+        await queryListingSearchPage<TemplateListItem>({
+          query: (name, options) =>
+            templatesDb.query<ListingSearchPointer>(name, options),
+          view,
+          prefix,
+          search,
+          loadRows: keys =>
+            templatesDb.query<TemplateListItem>(listingView, {
+              keys,
+              include_docs: false,
+            }),
+          limit,
+          startKey,
+          include,
+        }),
+        'templates'
+      );
+    }
+    const page = await queryListingPage<TemplateListItem>({
+      query: (view, options) =>
+        templatesDb.query<TemplateListItem>(view, options),
+      ...templateListingViewAndPrefix({teamId, includeArchived}),
+      limit,
+      startKey,
+      include,
+    });
+    return toPaginatedList(page, 'templates');
   } catch (error) {
     throw new Exceptions.InternalSystemError(
       'An error occurred while reading templates from the Template DB.'
@@ -233,11 +325,14 @@ export const createTemplate = async ({
   // Get a unique id for the template Id
   const templateId = generateTemplateId(payload.name);
 
-  // if there is a team id provided, it must be an actual team
+  // if there is a team id provided, it must be an actual, non-archived team
   if (payload.teamId) {
     try {
-      await getTeamById(payload.teamId);
+      await assertTeamNotArchived(payload.teamId);
     } catch (error) {
+      if (error instanceof Exceptions.InvalidRequestException) {
+        throw error;
+      }
       throw new Exceptions.InternalSystemError(
         'The specified team ID does not exist.'
       );
@@ -347,7 +442,8 @@ export const updateExistingTemplate = async (
 };
 
 /**
- * Updates the team associated with a template.
+ * Updates the team associated with a template. Omitting `teamId` removes
+ * team ownership.
  */
 export const changeTemplateTeam = async (
   templateId: string,
@@ -364,22 +460,30 @@ export const changeTemplateTeam = async (
     );
   }
 
-  // check that it is a valid team
-  try {
-    await getTeamById(payload.teamId);
-  } catch (error) {
-    throw new Exceptions.InternalSystemError(
-      'The specified team ID does not exist.'
-    );
+  if (payload.teamId) {
+    try {
+      await assertTeamNotArchived(payload.teamId);
+    } catch (error) {
+      if (error instanceof Exceptions.InvalidRequestException) {
+        throw error;
+      }
+      throw new Exceptions.InternalSystemError(
+        'The specified team ID does not exist.'
+      );
+    }
   }
 
   const newDocument: TemplateDocument = {
     ...existingTemplate,
     _id: templateId,
     _rev: existingTemplate._rev,
-    ownedByTeamId: payload.teamId,
     updatedAt: nowIso(),
   };
+  if (payload.teamId) {
+    newDocument.ownedByTeamId = payload.teamId;
+  } else {
+    delete newDocument.ownedByTeamId;
+  }
 
   // Now on the new put, we make sure to include the _rev of previous document which allows replacement
   const templateDb = getTemplatesDb();
@@ -401,12 +505,14 @@ export const changeTemplateTeam = async (
 
 /**
  * Replaces the full uiSpecification bundle and bumps version.
+ * Optional If-Match (uiSpec hash) refuses the write when the live design moved.
  */
 export const updateTemplateUiSpecification = async (
   templateId: string,
   uiSpecification:
     | PutUpdateTemplateUiSpecificationInput
-    | NotebookUiSpecificationInput
+    | NotebookUiSpecificationInput,
+  options?: {ifMatchHeader?: string}
 ): Promise<ExistingTemplateDocument> => {
   let normalizedUiSpecification;
   try {
@@ -427,6 +533,10 @@ export const updateTemplateUiSpecification = async (
       'An error occurred while trying to fetch an existing template. Are you sure the ID is correct?'
     );
   }
+  assertUiSpecIfMatch(
+    existingTemplate.uiSpecProperties.hash,
+    options?.ifMatchHeader
+  );
 
   // Now on the new put, we make sure to include the _rev of previous document which allows replacement
   const templateDb = getTemplatesDb();
@@ -594,6 +704,7 @@ export const createNotebookFromTemplate = async ({
   createdBy,
   teamId,
   planConfigs,
+  setupValues,
 }: {
   template: ExistingTemplateDocument;
   projectName: string;
@@ -601,6 +712,7 @@ export const createNotebookFromTemplate = async ({
   createdBy: string;
   teamId?: string;
   planConfigs?: Record<string, Record<string, unknown>>;
+  setupValues?: SetupValues;
 }) => {
   if (template.archived === true) {
     throw new Exceptions.InvalidRequestException(
@@ -608,9 +720,11 @@ export const createNotebookFromTemplate = async ({
     );
   }
 
-  // create the proto notebook definition from the template's uiSpecification
+  // create the proto notebook definition from the template's uiSpecification.
+  // Drop leftover metadata.setup so a notebook-turned-template cannot ship
+  // the previous notebook's values when the setup form has been removed.
   const uiSpecification: NotebookDefinition = {
-    metadata: {...template.uiSpecification.metadata},
+    metadata: omitSetupFromMetadata(template.uiSpecification.metadata),
     uiSpec: template.uiSpecification.uiSpec,
   };
 
@@ -702,6 +816,25 @@ export const createNotebookFromTemplate = async ({
 
   if (plans.length > 0) {
     uiSpecification.plans = plans;
+  }
+
+  // Does the template define a setup form for notebook metadata (#2216)
+  const setupForm = template.uiSpecification.uiSpec.settings.setupForm;
+  if (setupForm) {
+    if (!setupValues) {
+      // required whenever the template defines a form, matching planConfig
+      throw new Exceptions.InvalidRequestException(
+        `The template ${template._id} has a setup form, so setup values must be provided.`
+      );
+    }
+    const errors = validateSetupValues(setupForm, setupValues);
+    if (errors.length > 0) {
+      throw new Exceptions.InvalidRequestException(
+        `The setup values provided are invalid: ${errors.join(' ')}`
+      );
+    }
+    // values land in the notebook's typed setup metadata
+    uiSpecification.metadata.setup = setupValues;
   }
 
   return await createNotebook({
