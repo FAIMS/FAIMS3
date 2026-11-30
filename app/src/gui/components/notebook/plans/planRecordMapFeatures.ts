@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Turn a Map Collection plan's entries into the GeoJSON the plan record
  * map plots: one feature per planned geometry, tagged with the entry it

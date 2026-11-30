@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The spatial import pipeline: source -> format adapter -> explode
  * geometry -> group into entries -> extract fields -> build geometry ->

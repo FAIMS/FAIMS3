@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Types of the spatial import pipeline that turns a spatial file into a
  * Map Collection plan's config. Each stage is its own module so a new file

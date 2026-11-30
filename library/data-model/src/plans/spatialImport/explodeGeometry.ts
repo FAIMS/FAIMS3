@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Explode a GeoJSON geometry into the simple geometries a spatial field
  * stores: a Multi* becomes one geometry per part, a GeometryCollection one per

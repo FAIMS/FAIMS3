@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file GeoJSON adapter: a FeatureCollection with one Feature per planned
  * entry, given as file text or an already-parsed JSON value. Geometry is

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The view for a Map Collection plan: the plan's entries on a map and as
  * a list, each created or pending, beside the survey tabs a form's records are

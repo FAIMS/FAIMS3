@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {DOMParser} from '@xmldom/xmldom';
 import {INPUT_LIMITS} from '../src/inputLimits';
 import {countPositions} from '../src/plans/spatialImport/coordinates';

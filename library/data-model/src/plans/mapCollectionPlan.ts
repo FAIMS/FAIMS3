@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The Map Collection plan type: collect records against a spatially
  * referenced list. Each planned entry carries geometry for one spatial field

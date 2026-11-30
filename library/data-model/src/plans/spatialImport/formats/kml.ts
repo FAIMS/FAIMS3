@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file KML adapter: one Placemark per planned entry, given as file text or
  * an already-parsed XML document. Conversion to GeoJSON is done by

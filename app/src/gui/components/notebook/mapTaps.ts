@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The tap handling the notebook's maps share: reading taps off the map
  * and the guards a popover opened by a tap needs. The OverviewMap (saved

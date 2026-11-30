@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Group simple features into planned entries. One source feature is one
  * entry for now; a format or option that groups several features under one

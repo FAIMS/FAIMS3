@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {INPUT_LIMITS} from '../src/inputLimits';
 import {
   MAP_COLLECTION_PLAN_TYPE,

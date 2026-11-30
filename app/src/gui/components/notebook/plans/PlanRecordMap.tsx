@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The Map Collection plan's record map: every planned entry's geometry
  * plotted from the plan itself (no record hydration, so it works offline and

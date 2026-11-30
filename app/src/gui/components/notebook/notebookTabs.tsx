@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The tab chrome the notebook views share: a panel that renders only
  * while its tab is shown, and the props pairing a tab with that panel. Every

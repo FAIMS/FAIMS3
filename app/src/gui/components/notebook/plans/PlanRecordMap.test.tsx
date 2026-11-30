@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Tests for the Map Collection plan's record map. OpenLayers draws
  * nothing in jsdom, so the map is a stub that holds the vector layers the

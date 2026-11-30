@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The form field components whose values hold record geometry. A leaf module,
  * so the plans and uiSpecification modules can both read it without importing

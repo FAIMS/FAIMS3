@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Tests for the map tap handling the notebook's maps share: the tap
  * detection that stands in for click on touch devices, and the popover guards.

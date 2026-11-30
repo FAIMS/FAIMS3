@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The GeoJSON a plan can carry: simple Point / LineString / Polygon
  * features in a FeatureCollection, the shape the MapFormField stores. Kept in

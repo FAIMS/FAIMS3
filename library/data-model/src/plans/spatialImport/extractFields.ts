@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Pick a planned entry's field values out of a feature's attributes.
  * Attributes are matched by the field's export name (never its opaque id), and

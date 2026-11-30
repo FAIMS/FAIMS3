@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Config form for a Map Collection plan: upload a spatial file (GeoJSON
  * or KML) holding one feature per planned record, run it through the spatial

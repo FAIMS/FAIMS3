@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Coordinate checks for spatial imports. Plan geometry is stored and
  * drawn as WGS 84 longitude/latitude (EPSG:4326), as RFC 7946 GeoJSON and KML

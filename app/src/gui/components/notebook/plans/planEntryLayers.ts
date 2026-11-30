@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file The Map Collection plan's planned entries as overlays in the map's
  * Layers panel: one for entries whose record exists and one for entries still
