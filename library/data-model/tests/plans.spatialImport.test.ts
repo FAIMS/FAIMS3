@@ -23,6 +23,7 @@ const context: SpatialImportContext = {
     Count: 'faims-core::Integer',
     Flag: 'faims-core::Bool',
   },
+  attributeNames: {Name: 'Name', Count: 'Count', Flag: 'Flag'},
   spatial: {componentName: 'MapFormField'},
 };
 
@@ -513,6 +514,7 @@ describe('spatial import: kml', () => {
           name: 'faims-core::String',
           description: 'faims-core::String',
         },
+        attributeNames: {name: 'name', description: 'description'},
         spatial: {componentName: 'MapFormField'},
       },
     });
@@ -630,5 +632,66 @@ describe('spatial import: kml', () => {
         {index: 2, message: 'Missing required field Name'},
       ]);
     }
+  });
+});
+
+describe('spatial import: attribute names', () => {
+  // Designer field ids are opaque; files name attributes by export name
+  const opaque: SpatialImportContext = {
+    template: {
+      recordFields: [
+        {fieldId: 'f_3a9c01', required: true},
+        {fieldId: 'f_77be2d', required: false},
+      ],
+      spatialFieldId: 'f_location',
+    },
+    fieldTypes: {
+      f_3a9c01: 'faims-core::String',
+      f_77be2d: 'faims-core::Integer',
+    },
+    attributeNames: {f_3a9c01: 'Site-Code', f_77be2d: 'Priority'},
+    spatial: {componentName: 'MapFormField'},
+  };
+  const point = {type: 'Point', coordinates: [151, -33]};
+
+  test('reads each field from its export name, storing it by field id', () => {
+    const result = parseSpatialImport({
+      format: 'geojson',
+      source: collection(
+        feature(point, {'Site-Code': 'HS-001', Priority: '2'})
+      ),
+      context: opaque,
+    });
+    expect(result.ok && result.recordData['planned-1'].fields).toEqual({
+      f_3a9c01: 'HS-001',
+      f_77be2d: 2,
+    });
+  });
+
+  test('an attribute named by field id is not matched', () => {
+    const result = parseSpatialImport({
+      format: 'geojson',
+      source: collection(feature(point, {f_3a9c01: 'HS-001'})),
+      context: opaque,
+    });
+    expect(result).toEqual({
+      ok: false,
+      errors: [{index: 0, message: 'Missing required field Site-Code'}],
+    });
+  });
+
+  test('value errors name the attribute', () => {
+    const result = parseSpatialImport({
+      format: 'geojson',
+      source: collection(
+        feature(point, {'Site-Code': 'HS-001', Priority: 'high'})
+      ),
+      context: opaque,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.errors[0].message).toBe(
+        'Priority: "high" is not an integer'
+      );
   });
 });

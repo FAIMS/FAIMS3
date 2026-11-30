@@ -338,6 +338,62 @@ describe('MapCollectionPlanConfigForm', () => {
     expect(lastCall(onChange).allowExtraRecords).toBe(true);
   });
 
+  test('reads attributes by export name, not by the opaque field id', async () => {
+    const onChange = vi.fn();
+    render(
+      <MapCollectionPlanConfigForm
+        template={{
+          ...mapTemplate,
+          recordFields: [{fieldId: 'f_3a9c01', required: true}],
+          spatialFieldId: 'f_location',
+        }}
+        uiSpec={{
+          viewsets: {FORM1: {label: 'Form One', views: ['SECTION1']}},
+          views: {SECTION1: {fields: ['f_3a9c01', 'f_location']}},
+          fields: {
+            f_3a9c01: {
+              exportName: 'Site-Code',
+              'component-parameters': {label: 'Site code'},
+              'type-returned': 'faims-core::String',
+            },
+            f_location: {
+              exportName: 'Location',
+              'component-name': 'MapFormField',
+              'component-parameters': {label: 'Where', featureType: 'Point'},
+              'type-returned': 'faims-core::JSON',
+            },
+          },
+        }}
+        onChange={onChange}
+      />
+    );
+    expect(
+      screen.getByTestId('plan-config-spatial-attributes').textContent
+    ).toBe('Site-Code fills Site code (required)');
+
+    const input = screen.getByTestId('plan-config-spatial-file');
+    fireEvent.change(input, {
+      target: {
+        files: [geoJsonFile([pointFeature([151, -33], {f_3a9c01: 'HS-001'})])],
+      },
+    });
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Feature 1: Missing required field Site-Code/
+    );
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          geoJsonFile([pointFeature([151, -33], {'Site-Code': 'HS-001'})]),
+        ],
+      },
+    });
+    await waitFor(() => expect(lastCall(onChange)).toBeDefined());
+    expect(lastCall(onChange).recordData['planned-1'].fields).toEqual({
+      f_3a9c01: 'HS-001',
+    });
+  });
+
   test('stays incomplete and lists the problems when a feature is unusable', async () => {
     const {onChange, input} = renderForm();
 

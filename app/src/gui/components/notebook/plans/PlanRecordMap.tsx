@@ -60,6 +60,8 @@ export type PlanRecordMapProps = {
   features: PlanRecordFeatureCollection;
   /** The entries, to describe the tapped one. */
   entries: Record<string, MapCollectionPlanEntry>;
+  /** Each pre-filled field's label, keyed by field id. */
+  fieldLabels: Record<string, string>;
   /** What one record is called, e.g. the form's label. */
   recordLabel: string;
   canCreateRecord: boolean;
@@ -127,6 +129,7 @@ export const PlanRecordMap = ({
   planId,
   features,
   entries,
+  fieldLabels,
   recordLabel,
   canCreateRecord,
   onCreate,
@@ -374,7 +377,7 @@ export const PlanRecordMap = ({
             <Typography variant="body2" component="div" sx={{mt: 0.5}}>
               {Object.entries(selectedEntry.fields).map(([key, value]) => (
                 <div key={key}>
-                  <strong>{key}:</strong> {String(value)}
+                  <strong>{fieldLabels[key] ?? key}:</strong> {String(value)}
                 </div>
               ))}
             </Typography>

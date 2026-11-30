@@ -364,6 +364,72 @@ export type FieldSummary = {
   isSpatial?: boolean;
 };
 
+/** The parts of a field definition its export column names depend on. */
+type ExportColumnFieldInfo = {
+  exportName?: string;
+  'component-namespace'?: string;
+  'component-name'?: string;
+  meta?: {
+    annotation?: {include?: boolean; label?: string};
+    uncertainty?: {include?: boolean; label?: string};
+  };
+};
+
+/**
+ * The uiSpec slice export column names are derived from. Structural, so
+ * callers holding a partial uiSpec (such as the Control Centre's plan config
+ * forms) can work out the same names the export writes.
+ */
+export type ExportColumnUiSpec = {
+  viewsets: Record<string, {views: string[]} | undefined>;
+  views: Record<string, {fields: string[]} | undefined>;
+  fields: Record<string, ExportColumnFieldInfo | undefined>;
+};
+
+const exportColumnField = (
+  fieldInfo: ExportColumnFieldInfo
+): Required<ExportColumnField> => ({
+  componentNamespace: fieldInfo['component-namespace'] ?? '',
+  componentName: fieldInfo['component-name'] ?? '',
+  annotation: fieldInfo.meta?.annotation?.include
+    ? slugify(fieldInfo.meta.annotation.label ?? '')
+    : '',
+  uncertainty: fieldInfo.meta?.uncertainty?.include
+    ? slugify(fieldInfo.meta.uncertainty.label ?? '')
+    : '',
+});
+
+/**
+ * The column (CSV) or attribute (GeoJSON / KML) name each field of a form is
+ * exported under, keyed by field id. Matches {@link getNotebookFieldTypes}:
+ * the stored `exportName`, sanitised and made unique in form order. Field ids
+ * are opaque storage keys, so anything matching user-supplied columns or
+ * attributes to fields should use these names instead.
+ */
+export const getExportColumnNames = ({
+  uiSpecification,
+  viewID,
+}: {
+  uiSpecification: ExportColumnUiSpec;
+  viewID: string;
+}): Record<string, string> => {
+  const names: Record<string, string> = {};
+  const used = new Set<string>();
+  for (const view of uiSpecification.viewsets[viewID]?.views ?? []) {
+    for (const field of uiSpecification.views[view]?.fields ?? []) {
+      const fieldInfo = uiSpecification.fields[field];
+      if (!fieldInfo) continue;
+      const name = uniqueFieldExportColumnName(
+        fieldInfo.exportName || field,
+        used,
+        exportColumnField(fieldInfo)
+      );
+      names[field] ??= name;
+    }
+  }
+  return names;
+};
+
 /**
  * Get a list of fields for a notebook with relevant information
  * on each for the export.
@@ -397,20 +463,15 @@ export const getNotebookFieldTypes = ({
   views.forEach((view: string) => {
     uiSpecification.views[view].fields.forEach((field: string) => {
       const fieldInfo = uiSpecification.fields[field];
-      const componentNamespace = fieldInfo['component-namespace'] ?? '';
-      const componentName = fieldInfo['component-name'];
-      const annotation = fieldInfo.meta?.annotation.include
-        ? slugify(fieldInfo.meta.annotation.label)
-        : '';
-      const uncertainty = fieldInfo.meta?.uncertainty.include
-        ? slugify(fieldInfo.meta.uncertainty.label)
-        : '';
+      const columnField = exportColumnField(fieldInfo);
+      const {componentNamespace, componentName, annotation, uncertainty} =
+        columnField;
       fields.push({
         name: field,
         exportName: uniqueFieldExportColumnName(
           fieldInfo.exportName || field,
           usedExportNames,
-          {componentNamespace, componentName, annotation, uncertainty}
+          columnField
         ),
         componentNamespace,
         componentName,

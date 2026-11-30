@@ -190,6 +190,7 @@ const renderMap = ({
     projectId: PROJECT_ID,
     planId: PLAN_ID,
     entries,
+    fieldLabels: {Name: 'Site name'},
     recordLabel: 'Site',
     canCreateRecord,
     onCreate,
@@ -334,6 +335,7 @@ describe('PlanRecordMap', () => {
     });
 
     expect(screen.getByText('Site: planned-1')).toBeInTheDocument();
+    expect(screen.getByText('Site name:')).toBeInTheDocument();
     expect(screen.getByText('Site 1')).toBeInTheDocument();
     expect(screen.getByText('Record created')).toBeInTheDocument();
 

@@ -112,7 +112,10 @@ const renderView = ({
         tab: {current: currentTab, select: vi.fn()},
         uiSpecification: {
           viewsets: {Site: {label: 'Site'}},
-          fields: {Location: {'component-name': spatialComponent}},
+          fields: {
+            Location: {'component-name': spatialComponent},
+            Name: {'component-parameters': {label: 'Site name'}},
+          },
           visible_types: [],
         },
         records: {
@@ -233,7 +236,7 @@ describe('MapCollectionPlanView', () => {
       } as unknown as RegisteredPlan,
     });
     expect(screen.getByTestId('planned-entry-planned-1')).toHaveTextContent(
-      'Name: Site 1'
+      'Site name: Site 1'
     );
     expect(screen.getByTestId('planned-entry-planned-1')).toHaveTextContent(
       'Geometry: Point'

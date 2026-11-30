@@ -1,6 +1,7 @@
 /**
  * @file Pick a planned entry's field values out of a feature's attributes.
- * Attributes are matched by field id, and coerced to the field's returned type
+ * Attributes are matched by the field's export name (never its opaque id), and
+ * coerced to the field's returned type
  * the way the list-of-records config table does: numbers for Integer and
  * Number, booleans for Bool, strings otherwise.
  */
@@ -59,24 +60,31 @@ export type ExtractFieldsResult =
   | {ok: false; messages: string[]};
 
 /**
- * Extract the template's record fields from a feature's attributes. Unknown
- * attributes are dropped; absent ones are left out rather than set.
+ * Extract the template's record fields from a feature's attributes, reading
+ * each field from its attribute name. Unknown attributes are dropped; absent
+ * ones are left out rather than set.
  */
 export const extractFields = ({
   properties,
   recordFields,
   fieldTypes,
+  attributeNames,
 }: {
   properties: Record<string, unknown>;
   recordFields: MapCollectionRecordField[];
   fieldTypes: Record<string, string | undefined>;
+  attributeNames: Record<string, string>;
 }): ExtractFieldsResult => {
   const fields: Record<string, unknown> = {};
   const messages: string[] = [];
   for (const {fieldId} of recordFields) {
-    const coerced = coerceFieldValue(properties[fieldId], fieldTypes[fieldId]);
+    const attribute = attributeNames[fieldId];
+    const coerced = coerceFieldValue(
+      attribute === undefined ? undefined : properties[attribute],
+      fieldTypes[fieldId]
+    );
     if (!coerced.ok) {
-      messages.push(`${fieldId}: ${coerced.message}`);
+      messages.push(`${attribute}: ${coerced.message}`);
       continue;
     }
     if (coerced.value !== undefined) fields[fieldId] = coerced.value;

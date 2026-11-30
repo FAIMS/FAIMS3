@@ -119,7 +119,7 @@ export const parseSpatialImport = ({
 
   const drafts = groupEntries(simple, grouping);
   const recordData: Record<string, MapCollectionPlanEntry> = {};
-  const {template, fieldTypes, spatial} = context;
+  const {template, fieldTypes, attributeNames, spatial} = context;
 
   drafts.forEach((draft, position) => {
     const index = draft.indices[0];
@@ -157,6 +157,7 @@ export const parseSpatialImport = ({
       properties: draft.properties,
       recordFields: template.recordFields,
       fieldTypes,
+      attributeNames,
     });
     if (!extracted.ok) {
       extracted.messages.forEach(message => errors.push({index, message}));
@@ -168,7 +169,11 @@ export const parseSpatialImport = ({
       fields: extracted.ok ? extracted.fields : {},
       spatial: toFeatureCollection(draft),
     };
-    const issues = mapCollectionEntryIssues({template, entry});
+    const issues = mapCollectionEntryIssues({
+      template,
+      entry,
+      fieldNames: attributeNames,
+    });
     if (issues.length > 0) {
       issues.forEach(message => errors.push({index, message}));
       return;

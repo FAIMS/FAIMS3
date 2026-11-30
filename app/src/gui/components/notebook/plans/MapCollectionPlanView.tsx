@@ -5,6 +5,7 @@
  * details and settings).
  */
 import {
+  getFieldLabel,
   MAP_COLLECTION_PLAN_TYPE,
   mapCollectionGeometrySummary,
   mapCollectionInitialRecordData,
@@ -111,6 +112,18 @@ export const MapCollectionPlanView = (props: NotebookViewComponentProps) => {
   const spatialComponentName = plan
     ? uiSpecification.fields[plan.spatialFieldId]?.['component-name']
     : undefined;
+
+  // Field ids are opaque, so entries' values are shown under field labels
+  const fieldLabels = useMemo(
+    () =>
+      Object.fromEntries(
+        (plan?.recordFields ?? []).map(({fieldId}) => [
+          fieldId,
+          getFieldLabel(uiSpecification, fieldId),
+        ])
+      ),
+    [plan, uiSpecification]
+  );
 
   const createFromEntry = useCallback(
     (reference: string) => {
@@ -280,6 +293,7 @@ export const MapCollectionPlanView = (props: NotebookViewComponentProps) => {
             planId={plan.planId}
             features={features}
             entries={plan.records}
+            fieldLabels={fieldLabels}
             recordLabel={recordLabel}
             canCreateRecord={status.isAllowedToAddRecords}
             onCreate={createFromEntry}
@@ -304,6 +318,7 @@ export const MapCollectionPlanView = (props: NotebookViewComponentProps) => {
                   <PlannedEntryCard
                     reference={reference}
                     entry={entry}
+                    fieldLabels={fieldLabels}
                     title={recordLabel}
                     created={created.has(planReference)}
                     canCreateRecord={status.isAllowedToAddRecords}
@@ -378,6 +393,7 @@ const StaleWarning = () => (
 const PlannedEntryCard = ({
   reference,
   entry,
+  fieldLabels,
   title,
   created,
   canCreateRecord,
@@ -386,6 +402,8 @@ const PlannedEntryCard = ({
 }: {
   reference: string;
   entry: MapCollectionPlanEntry;
+  /** Each pre-filled field's label, keyed by field id. */
+  fieldLabels: Record<string, string>;
   title: string;
   created: boolean;
   canCreateRecord: boolean;
@@ -400,7 +418,7 @@ const PlannedEntryCard = ({
       <Typography variant="body2" component="div">
         {Object.entries(entry.fields).map(([key, value]) => (
           <div key={key}>
-            <strong>{key}:</strong> {String(value)}
+            <strong>{fieldLabels[key] ?? key}:</strong> {String(value)}
           </div>
         ))}
         <div>

@@ -60,6 +60,12 @@ export type SpatialImportContext = {
   template: Pick<MapCollectionPlanTemplate, 'recordFields' | 'spatialFieldId'>;
   /** The `type-returned` of each record field, to coerce attribute values. */
   fieldTypes: Record<string, string | undefined>;
+  /**
+   * The attribute each record field is read from, keyed by field id: the
+   * field's export name (see `getExportColumnNames`), so a file exported from
+   * a notebook reads back in. Field ids are opaque and never matched.
+   */
+  attributeNames: Record<string, string>;
   /** The spatial field's component and, for a MapFormField, its feature type. */
   spatial: {
     componentName: string | undefined;

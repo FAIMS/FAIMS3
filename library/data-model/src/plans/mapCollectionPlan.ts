@@ -135,16 +135,21 @@ export type MapCollectionPlan = z.infer<typeof mapCollectionPlanSchema>;
 export const mapCollectionEntryIssues = ({
   template,
   entry,
+  fieldNames,
 }: {
   template: Pick<MapCollectionPlanTemplate, 'recordFields'>;
   entry: {fields: Record<string, unknown>; spatial?: {features: unknown[]}};
+  /** How to name each field in messages, keyed by field id; the id otherwise. */
+  fieldNames?: Record<string, string>;
 }): string[] => {
   const issues: string[] = [];
   for (const field of template.recordFields) {
     if (!field.required) continue;
     const value = entry.fields[field.fieldId];
     if (value === undefined || value === null || value === '') {
-      issues.push(`Missing required field ${field.fieldId}`);
+      issues.push(
+        `Missing required field ${fieldNames?.[field.fieldId] ?? field.fieldId}`
+      );
     }
   }
   if (!entry.spatial || entry.spatial.features.length < 1) {

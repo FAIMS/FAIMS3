@@ -82,7 +82,7 @@ source -> format adapter -> explode geometry -> group into entries
     explode stage; a Placemark's `<name>`, `<description>` and
     `<ExtendedData>` (`<Data name=…>` and `<SchemaData><SimpleData name=…>`)
     become properties keyed by that name, so attributes match record fields
-    by field id exactly as GeoJSON properties do. GroundOverlays and
+    by export name exactly as GeoJSON properties do. GroundOverlays and
     NetworkLinks are dropped; a document with no Placemarks, or whose root is
     not `<kml>`, is refused. XML parsing uses whatever `DOMParser` is on
     `globalThis` (browsers have one; Node callers pass an `@xmldom/xmldom`
@@ -92,9 +92,14 @@ source -> format adapter -> explode geometry -> group into entries
   geometries, so one source feature can yield several spatial references.
 - **`groupEntries`** makes one entry per feature; a strategy that groups
   several features under one entry slots in here.
-- **`extractFields`** reads `properties[fieldId]` for each record field, by
-  field id rather than label, and coerces to the field's `type-returned` as the
-  list-of-records table does. Other attributes are dropped.
+- **`extractFields`** reads each record field from the attribute named by the
+  field's export name, and coerces it to the field's `type-returned` as the
+  list-of-records table does. Other attributes are dropped. The caller passes
+  the names in the context's `attributeNames`, built with
+  `getExportColumnNames`: the stored `exportName`, sanitised and made unique
+  exactly as the CSV / GeoJSON / KML export does, so a notebook's own export
+  reads back in. Field ids are opaque storage keys (the designer mints
+  `f_<hex>`) and are never matched; messages name fields by attribute too.
 - **`parseSpatialImport`** runs the stages, checks each entry's geometry suits
   the spatial field (a `MapFormField`'s `featureType`; a `TakePoint` takes one
   Point), applies `mapCollectionEntryIssues`, and mints reference ids
@@ -124,7 +129,7 @@ file but serve different ends:
 | ------------- | ----------------------------------------------------------- | -------------------------------------------------- |
 | Purpose       | Reference overlay drawn under the data                      | One record to collect per feature                  |
 | Processing    | GDAL on the spatial worker, to PMTiles                      | In the browser, to the notebook's `plans`          |
-| Attributes    | Dropped                                                     | Pre-fill the record's fields, matched by field id  |
+| Attributes    | Dropped                                                     | Pre-fill the record's fields, by export name       |
 | Formats       | GeoJSON, KML, GeoPackage, zipped shapefile/FileGDB, rasters | GeoJSON, KML                                       |
 | CRS           | Any GDAL can read; reprojected                              | WGS 84 only; others refused                        |
 | On the device | Downloaded on demand, kept per survey                       | Synced with the notebook, always present           |

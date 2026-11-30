@@ -6,6 +6,7 @@
 
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {
+  getExportColumnNames,
   getSpatialFormatAdapters,
   mapCollectionGeometrySummary,
   mapCollectionPlanTemplateConfigSchema,
@@ -84,6 +85,14 @@ export const MapCollectionPlanConfigForm = ({
     (template.recordFields as MapCollectionRecordField[]) ?? [];
   const spatialFieldId = template.spatialFieldId as string;
   const spatialField = uiSpec.fields[spatialFieldId];
+  const attributeNames = useMemo(
+    () =>
+      getExportColumnNames({
+        uiSpecification: uiSpec,
+        viewID: template.formType as string,
+      }),
+    [uiSpec, template.formType]
+  );
 
   const context = useMemo<SpatialImportContext>(
     () => ({
@@ -94,6 +103,7 @@ export const MapCollectionPlanConfigForm = ({
           uiSpec.fields[f.fieldId]?.['type-returned'],
         ])
       ),
+      attributeNames,
       spatial: {
         componentName: spatialField?.['component-name'],
         featureType:
@@ -105,7 +115,7 @@ export const MapCollectionPlanConfigForm = ({
             : undefined,
       },
     }),
-    [template, uiSpec]
+    [template, uiSpec, attributeNames]
   );
 
   useEffect(() => {
@@ -149,21 +159,26 @@ export const MapCollectionPlanConfigForm = ({
         <span className="font-medium">
           {fieldLabel(uiSpec, spatialFieldId)}
         </span>
-        {recordFields.length > 0 && (
-          <>
-            {' '}
-            and its attributes pre-fill{' '}
-            {recordFields
-              .map(
-                f =>
-                  `${fieldLabel(uiSpec, f.fieldId)}${f.required ? ' (required)' : ''}`
-              )
-              .join(', ')}
-            , matched by field id
-          </>
-        )}
-        .
+        {recordFields.length > 0
+          ? ' and these attributes pre-fill its fields:'
+          : '.'}
       </p>
+      {recordFields.length > 0 && (
+        <ul
+          className="-mt-2 list-disc pl-5 text-sm text-muted-foreground"
+          data-testid="plan-config-spatial-attributes"
+        >
+          {recordFields.map(f => (
+            <li key={f.fieldId}>
+              <code className="font-medium text-foreground">
+                {attributeNames[f.fieldId] ?? f.fieldId}
+              </code>{' '}
+              fills {fieldLabel(uiSpec, f.fieldId)}
+              {f.required ? ' (required)' : ''}
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="flex flex-wrap items-end gap-4">
         <div className="flex flex-col gap-1.5">
