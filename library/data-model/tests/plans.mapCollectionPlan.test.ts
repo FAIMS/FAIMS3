@@ -1,3 +1,4 @@
+import {INPUT_LIMITS} from '../src/inputLimits';
 import {
   MAP_COLLECTION_PLAN_TYPE,
   instantiateMapCollectionPlan,
@@ -142,6 +143,35 @@ describe('map collection plan definition', () => {
         },
       })
     ).toThrow(/Missing required field Name/);
+  });
+
+  test('instantiate rejects geometry that is not longitude/latitude', () => {
+    expect(() =>
+      instantiateMapCollectionPlan({
+        template,
+        config: {
+          recordData: {
+            'planned-1': {fields: {Name: 'A'}, spatial: point(334000, 6250000)},
+          },
+          allowExtraRecords: false,
+        },
+      })
+    ).toThrow(/not longitude\/latitude/);
+  });
+
+  test('instantiate rejects more entries than a plan may hold', () => {
+    const recordData = Object.fromEntries(
+      Array.from(
+        {length: INPUT_LIMITS.MAP_COLLECTION_MAX_ENTRIES + 1},
+        (_, i) => [`planned-${i}`, {fields: {Name: 'A'}, spatial: point(1, 2)}]
+      )
+    );
+    expect(() =>
+      instantiateMapCollectionPlan({
+        template,
+        config: {recordData, allowExtraRecords: false},
+      })
+    ).toThrow(/more than the 5000/);
   });
 
   test('instantiate rejects an entry whose geometry is not simple', () => {

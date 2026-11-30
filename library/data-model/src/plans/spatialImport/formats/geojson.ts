@@ -1,9 +1,11 @@
 /**
  * @file GeoJSON adapter: a FeatureCollection with one Feature per planned
  * entry, given as file text or an already-parsed JSON value. Geometry is
- * passed on unvalidated; the explode stage checks it.
+ * passed on unvalidated; the explode stage checks it. A legacy `crs` member
+ * naming anything but WGS 84 is refused, since nothing here reprojects.
  */
 import z from 'zod';
+import {nonWgs84GeoJsonCrs} from '../coordinates';
 import type {SpatialFormatAdapter} from '../types';
 
 const featureSchema = z.object({
@@ -40,6 +42,13 @@ export const geoJsonAdapter: SpatialFormatAdapter = {
         ok: false,
         message:
           'The file holds a single Feature; a FeatureCollection with one feature per planned record is needed',
+      };
+    }
+    const declaredCrs = nonWgs84GeoJsonCrs(source);
+    if (declaredCrs) {
+      return {
+        ok: false,
+        message: `The file declares its coordinates in ${declaredCrs}; export it as WGS 84 (EPSG:4326) GeoJSON`,
       };
     }
     const result = featureCollectionSchema.safeParse(source);

@@ -101,6 +101,43 @@ source -> format adapter -> explode geometry -> group into entries
   `planned-1`, `planned-2`… in file order. It reports every problem, by
   feature index, rather than stopping at the first.
 
+**Coordinates.** Plan geometry is WGS 84 longitude/latitude (EPSG:4326), as
+RFC 7946 GeoJSON and KML define it, and the import runs in the browser with no
+projection library. So a GeoJSON file whose legacy `crs` member names anything
+but WGS 84 is refused, and any position outside ±180° / ±90° is reported as
+"not longitude/latitude" for its feature (`spatialImport/coordinates.ts`).
+`mapCollectionEntryIssues` applies the same range check, so the API refuses
+such a config at instantiation too.
+
+**Limits.** A plan's entries live inline in the notebook document and sync to
+every device, so `INPUT_LIMITS.MAP_COLLECTION_MAX_ENTRIES` (5,000) and
+`MAP_COLLECTION_MAX_POSITIONS` (200,000 coordinates across all geometry) cap
+it, in the pipeline and again in `instantiateMapCollectionPlan`. The file must
+also fit the Control Centre's design-file size limit.
+
+### Map Collection plans and map layers
+
+[Map layers](MapLayers.md) and Map Collection plans both start from a spatial
+file but serve different ends:
+
+|               | Map layer                                                   | Map Collection plan                                |
+| ------------- | ----------------------------------------------------------- | -------------------------------------------------- |
+| Purpose       | Reference overlay drawn under the data                      | One record to collect per feature                  |
+| Processing    | GDAL on the spatial worker, to PMTiles                      | In the browser, to the notebook's `plans`          |
+| Attributes    | Dropped                                                     | Pre-fill the record's fields, matched by field id  |
+| Formats       | GeoJSON, KML, GeoPackage, zipped shapefile/FileGDB, rasters | GeoJSON, KML                                       |
+| CRS           | Any GDAL can read; reprojected                              | WGS 84 only; others refused                        |
+| On the device | Downloaded on demand, kept per survey                       | Synced with the notebook, always present           |
+| Scope         | Linked to surveys after creation                            | Set when the notebook is created from its template |
+
+Because map layers drop attributes and serve only tiles, a plan cannot be built
+from one; the Record Map instead draws the notebook's linked map layers under
+its planned entries. KML is read by `@tmcw/togeojson` here and by GDAL for map
+layers; both flatten folders in document order and read placemarks as
+features, and neither reads KMZ. GDAL keeps each folder as a source layer and
+merges them, while the plan import keeps `<ExtendedData>` as attributes, which
+the map-layer path drops.
+
 Adding a format means a new adapter implementing `SpatialFormatAdapter`, a
 member of `SPATIAL_IMPORT_FORMATS`, and an entry in the adapter table in
 `pipeline.ts`.
@@ -164,9 +201,10 @@ type it holds:
   each record in the app instead. Rows are given sequential
   reference ids that are never reused after removal, since the id becomes the
   record's `planReference` in the app. Map Collection is also component-based:
-  a format picker (GeoJSON, KML), a file input, and either a preview table of
-  the entries the spatial import pipeline read, or every problem the file has
-  listed by feature. The config is reported only once every feature is valid.
+  a format picker (GeoJSON, KML), a file input with the coordinate and size
+  rules beside it, and either a preview table of the entries the spatial import
+  pipeline read (the first 100 rows), or every problem the file has listed by
+  feature. The config is reported only once every feature is valid.
 
 A plan whose type has no registered config form shows an explanatory notice
 and blocks creation from the web manager. Adding support for a new plan type

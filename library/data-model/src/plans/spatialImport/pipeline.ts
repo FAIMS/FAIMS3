@@ -3,11 +3,19 @@
  * geometry -> group into entries -> extract fields -> build geometry ->
  * validate against the template -> Map Collection config `recordData`.
  */
+import {INPUT_LIMITS} from '../../inputLimits';
 import {
   mapCollectionEntryIssues,
+  tooManyEntriesMessage,
+  tooManyPositionsMessage,
   type MapCollectionPlanEntry,
 } from '../mapCollectionPlan';
 import type {PlanFeatureCollection} from '../planGeoJson';
+import {
+  countPositions,
+  firstNonLonLatPosition,
+  nonLonLatMessage,
+} from './coordinates';
 import {explodeGeometry} from './explodeGeometry';
 import {extractFields} from './extractFields';
 import {geoJsonAdapter} from './formats/geojson';
@@ -72,11 +80,25 @@ export const parseSpatialImport = ({
   const parsed = adapters[format].parse(source);
   if (!parsed.ok) return {ok: false, errors: [{message: parsed.message}]};
 
+  if (parsed.features.length > INPUT_LIMITS.MAP_COLLECTION_MAX_ENTRIES) {
+    return {
+      ok: false,
+      errors: [{message: tooManyEntriesMessage(parsed.features.length)}],
+    };
+  }
+
   const errors: SpatialImportError[] = [];
+  let positions = 0;
 
   // Explode each feature's geometry into the simple geometries a field stores
   const simple: SimpleFeature[] = [];
   for (const feature of parsed.features) {
+    const notLonLat = firstNonLonLatPosition(feature.geometry);
+    if (notLonLat) {
+      errors.push({index: feature.index, message: nonLonLatMessage(notLonLat)});
+      continue;
+    }
+    positions += countPositions(feature.geometry);
     const exploded = explodeGeometry(feature.geometry);
     if (!exploded.ok) {
       errors.push({index: feature.index, message: exploded.message});
@@ -87,6 +109,12 @@ export const parseSpatialImport = ({
       geometries: exploded.geometries,
       properties: feature.properties,
     });
+  }
+  if (positions > INPUT_LIMITS.MAP_COLLECTION_MAX_POSITIONS) {
+    return {
+      ok: false,
+      errors: [{message: tooManyPositionsMessage(positions)}],
+    };
   }
 
   const drafts = groupEntries(simple, grouping);

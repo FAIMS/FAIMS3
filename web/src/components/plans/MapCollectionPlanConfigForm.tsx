@@ -17,6 +17,7 @@ import {
   type SpatialImportContext,
   type SpatialImportError,
   type SpatialImportFormat,
+  INPUT_LIMITS,
 } from '@faims3/data-model';
 import {Checkbox} from '@/components/ui/checkbox';
 import {Input} from '@/components/ui/input';
@@ -32,6 +33,9 @@ import {
 import {config} from '@/constants';
 import {readFileAsText} from '@/lib/utils';
 import {fieldLabel, formLabel, type PlanConfigFormProps} from './types';
+
+/** Rows the preview table shows; a large file is summarised beyond them. */
+const PREVIEW_ROWS = 100;
 
 /** The spatial field's stored feature type, for a MapFormField that names one. */
 const spatialFeatureType = (
@@ -196,6 +200,17 @@ export const MapCollectionPlanConfigForm = ({
           />
         </div>
       </div>
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="plan-config-spatial-help"
+      >
+        Coordinates must be WGS 84 longitude/latitude (EPSG:4326). Up to{' '}
+        {INPUT_LIMITS.MAP_COLLECTION_MAX_ENTRIES.toLocaleString()} features and{' '}
+        {config.maxDesignFileSizeMb} MB. Planned records are stored in the{' '}
+        {config.notebookName} and sync to every device; for reference data such
+        as boundaries or imagery, add a map layer and link it to the{' '}
+        {config.notebookName} instead.
+      </p>
 
       {errors.length > 0 && (
         <div
@@ -240,7 +255,7 @@ export const MapCollectionPlanConfigForm = ({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {entries.map(([reference, entry]) => (
+              {entries.slice(0, PREVIEW_ROWS).map(([reference, entry]) => (
                 <TableRow key={reference}>
                   <TableCell className="whitespace-nowrap">
                     {reference}
@@ -259,6 +274,11 @@ export const MapCollectionPlanConfigForm = ({
               ))}
             </TableBody>
           </Table>
+          {entries.length > PREVIEW_ROWS && (
+            <p className="text-sm text-muted-foreground">
+              Showing the first {PREVIEW_ROWS} of {entries.length}.
+            </p>
+          )}
         </>
       )}
 

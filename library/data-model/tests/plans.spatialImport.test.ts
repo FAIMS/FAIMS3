@@ -1,4 +1,6 @@
 import {DOMParser} from '@xmldom/xmldom';
+import {INPUT_LIMITS} from '../src/inputLimits';
+import {countPositions} from '../src/plans/spatialImport/coordinates';
 import {explodeGeometry} from '../src/plans/spatialImport/explodeGeometry';
 import {coerceFieldValue} from '../src/plans/spatialImport/extractFields';
 import {
@@ -283,6 +285,122 @@ describe('spatial import: pipeline', () => {
       context: {...context, spatial: {componentName: 'TakePoint'}},
     });
     expect(takePointLine.ok).toBe(false);
+  });
+});
+
+describe('spatial import: coordinates and limits', () => {
+  test('refuses projected coordinates, by feature, with the reason', () => {
+    const result = parseSpatialImport({
+      format: 'geojson',
+      source: collection(
+        feature({type: 'Point', coordinates: [151, -33]}, {Name: 'A'}),
+        feature({type: 'Point', coordinates: [334000, 6250000]}, {Name: 'B'}),
+        feature(
+          {
+            type: 'GeometryCollection',
+            geometries: [{type: 'Point', coordinates: [10, 95]}],
+          },
+          {Name: 'C'}
+        )
+      ),
+      context,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.map(e => e.index)).toEqual([1, 2]);
+      expect(result.errors[0].message).toMatch(/not longitude\/latitude/);
+      expect(result.errors[0].message).toMatch(/EPSG:4326/);
+    }
+  });
+
+  test('refuses a legacy crs member that is not WGS 84, and accepts one that is', () => {
+    const points = [
+      feature({type: 'Point', coordinates: [151, -33]}, {Name: 'A'}),
+    ];
+    const projected = parseSpatialImport({
+      format: 'geojson',
+      source: {
+        ...collection(...points),
+        crs: {type: 'name', properties: {name: 'urn:ogc:def:crs:EPSG::28356'}},
+      },
+      context,
+    });
+    expect(projected.ok).toBe(false);
+    if (!projected.ok) {
+      expect(projected.errors[0].message).toMatch(/EPSG::28356/);
+    }
+
+    for (const name of ['urn:ogc:def:crs:OGC:1.3:CRS84', 'EPSG:4326']) {
+      expect(
+        parseSpatialImport({
+          format: 'geojson',
+          source: {
+            ...collection(...points),
+            crs: {type: 'name', properties: {name}},
+          },
+          context,
+        }).ok
+      ).toBe(true);
+    }
+  });
+
+  test('refuses more entries than a plan may hold', () => {
+    const many = Array.from(
+      {length: INPUT_LIMITS.MAP_COLLECTION_MAX_ENTRIES + 1},
+      (_, i) => feature({type: 'Point', coordinates: [0, 0]}, {Name: `${i}`})
+    );
+    const result = parseSpatialImport({
+      format: 'geojson',
+      source: collection(...many),
+      context,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0].message).toMatch(/map layer/);
+    }
+  });
+
+  test('refuses geometry with more coordinates than a plan may hold', () => {
+    const ring = Array.from(
+      {length: INPUT_LIMITS.MAP_COLLECTION_MAX_POSITIONS},
+      (_, i) => [i / INPUT_LIMITS.MAP_COLLECTION_MAX_POSITIONS, 0]
+    );
+    const result = parseSpatialImport({
+      format: 'geojson',
+      source: collection(
+        feature({type: 'LineString', coordinates: ring}, {Name: 'A'}),
+        feature({type: 'Point', coordinates: [0, 0]}, {Name: 'B'})
+      ),
+      context,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors[0].message).toMatch(/coordinates, more than/);
+    }
+  });
+
+  test('counts positions in nested and collection geometry', () => {
+    expect(countPositions({type: 'Point', coordinates: [0, 0]})).toBe(1);
+    expect(
+      countPositions({
+        type: 'GeometryCollection',
+        geometries: [
+          {type: 'Point', coordinates: [0, 0]},
+          {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [0, 0],
+                [1, 0],
+                [1, 1],
+                [0, 0],
+              ],
+            ],
+          },
+        ],
+      })
+    ).toBe(5);
   });
 });
 

@@ -368,6 +368,30 @@ describe('MapCollectionPlanConfigForm', () => {
     expect(lastCall(onChange)).toBeUndefined();
   });
 
+  test('says which coordinates it takes, and refuses projected ones', async () => {
+    const {onChange, input} = renderForm();
+    expect(screen.getByTestId('plan-config-spatial-help').textContent).toMatch(
+      /WGS 84 .*EPSG:4326.*map layer/
+    );
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          geoJsonFile([
+            pointFeature([151, -33], {Name: 'Alpha'}),
+            pointFeature([334000, 6250000], {Name: 'Beta'}),
+          ]),
+        ],
+      },
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(
+      /Feature 2: Coordinates \(334000, 6250000\) are not longitude\/latitude/
+    );
+    expect(lastCall(onChange)).toBeUndefined();
+  });
+
   test('rejects an empty collection and a file that is not JSON', async () => {
     const {onChange, input} = renderForm();
 

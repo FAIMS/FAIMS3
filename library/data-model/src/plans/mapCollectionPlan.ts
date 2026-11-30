@@ -4,6 +4,7 @@
  * of the form, plus values for a chosen set of the form's other fields.
  */
 import z from 'zod';
+import {INPUT_LIMITS} from '../inputLimits';
 import {isSpatialFieldComponent} from '../spatialFields';
 import {isListPlanSupportedFieldType} from './listOfRecordsPlan';
 import {
@@ -12,6 +13,11 @@ import {
   type PlanFeature,
   type PlanFeatureCollection,
 } from './planGeoJson';
+import {
+  countPositions,
+  firstNonLonLatPosition,
+  nonLonLatMessage,
+} from './spatialImport/coordinates';
 import {
   PlanSchema,
   PlanTemplateSchema,
@@ -143,9 +149,27 @@ export const mapCollectionEntryIssues = ({
   }
   if (!entry.spatial || entry.spatial.features.length < 1) {
     issues.push('No geometry');
+  } else {
+    for (const feature of entry.spatial.features) {
+      const position = firstNonLonLatPosition(
+        (feature as {geometry?: unknown} | null)?.geometry
+      );
+      if (position) {
+        issues.push(nonLonLatMessage(position));
+        break;
+      }
+    }
   }
   return issues;
 };
+
+export const tooManyEntriesMessage = (count: number): string =>
+  `${count} planned entries is more than the ${INPUT_LIMITS.MAP_COLLECTION_MAX_ENTRIES} a plan may hold; ` +
+  'split the file, or add large spatial data as a map layer instead';
+
+export const tooManyPositionsMessage = (count: number): string =>
+  `The geometry has ${count} coordinates, more than the ${INPUT_LIMITS.MAP_COLLECTION_MAX_POSITIONS} a plan may hold; ` +
+  'simplify it, or add detailed spatial data as a map layer instead';
 
 /**
  * Create a map collection plan from its template and config. Each entry keeps
@@ -166,8 +190,25 @@ export const instantiateMapCollectionPlan = ({
     throw new Error('Invalid map collection plan template');
   }
 
+  const configEntries = Object.entries(config.recordData);
+  if (configEntries.length > INPUT_LIMITS.MAP_COLLECTION_MAX_ENTRIES) {
+    throw new Error(tooManyEntriesMessage(configEntries.length));
+  }
+  const positions = configEntries.reduce(
+    (sum, [, entry]) =>
+      sum +
+      entry.spatial.features.reduce(
+        (n, feature) => n + countPositions(feature.geometry),
+        0
+      ),
+    0
+  );
+  if (positions > INPUT_LIMITS.MAP_COLLECTION_MAX_POSITIONS) {
+    throw new Error(tooManyPositionsMessage(positions));
+  }
+
   const records: Record<string, MapCollectionPlanEntry> = {};
-  for (const [reference, entry] of Object.entries(config.recordData)) {
+  for (const [reference, entry] of configEntries) {
     // Built into a new object: writing back into config would strip the
     // unselected fields from the caller's own data.
     const fields: Record<string, unknown> = {};
