@@ -276,6 +276,8 @@ export const MapCollectionPlanView = (props: NotebookViewComponentProps) => {
         <TabPanel value={currentTab} tab="record-map">
           {unclaimedMayBeStale && <StaleWarning />}
           <PlanRecordMap
+            projectId={project.projectId}
+            planId={plan.planId}
             features={features}
             entries={plan.records}
             recordLabel={recordLabel}

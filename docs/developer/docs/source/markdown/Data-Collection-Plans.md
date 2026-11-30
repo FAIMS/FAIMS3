@@ -190,12 +190,24 @@ saved record geometry, Details and Settings — beside two of its own:
 
 - **Record Map** (`PlanRecordMap`) plots every planned entry's geometry from
   the plan itself, so it needs no record hydration and works before any record
-  exists. An entry whose record has been created (a record in `planRecords`
-  carrying its `planReference`) is green; one still pending is amber. Tapping a
-  feature offers to open the record, or to create it with the entry's fields
-  and geometry as initial data (`mapCollectionInitialRecordData`). It sits on
+  exists. Entries are split into two overlays, **Created** (a record in
+  `planRecords` carries the entry's `planReference`; green by default) and
+  **Not yet created** (amber by default, stacked above). Tapping a feature
+  offers to open the record, or to create it with the entry's fields and
+  geometry as initial data (`mapCollectionInitialRecordData`). It sits on
   `@faims3/forms`' `MapComponent`, as the Overview Map does, rather than on the
-  `MapWrapper` draw-and-edit dialog the `MapFormField` uses.
+  `MapWrapper` draw-and-edit dialog the `MapFormField` uses, so it also shows
+  the base maps and the notebook's linked map layers (see
+  [Map layers](MapLayers.md)).
+  Both overlays are listed in the map's Layers panel through `recordLayers`
+  (`plans/planEntryLayers.ts`): they are record-form layers keyed by a
+  plan-scoped pseudo form id (`plan:<planId>:created|pending`), so users show,
+  hide, restack, pan to and repaint them with the same controls as the
+  Overview Map's per-form layers. Their paint is stored in the project's
+  record-form prefs beside the Overview Map's, and the panel's reset clears
+  only the plan's own. The view fits the planned geometry once; entries moving
+  from pending to created are replotted without moving the map. Tap detection
+  and the popover guards are shared with the Overview Map (`mapTaps.ts`).
 - **Planned records** lists the same entries as cards with the same actions.
 
 Extra-record add buttons appear only when the plan allows extra records; they
