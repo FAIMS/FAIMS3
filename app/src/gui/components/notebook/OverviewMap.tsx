@@ -53,6 +53,12 @@ import {useNotebookRoute} from '../../../context/notebookRoute';
 import {getMapConfig} from '../../../buildconfig';
 import * as ROUTES from '../../../constants/routes';
 import {
+  isOpeningTapBackdropClick,
+  listenForMapTaps,
+  popoverAnchorForPixel,
+  SHORT_WAIT_CONSTANT,
+} from './mapTaps';
+import {
   groupRecordFeaturesByForm,
   recordFeatureSyncKey,
   useRecordFeatures,
@@ -79,10 +85,6 @@ interface SelectedRecordPopoverContentProps {
   uiSpec: NotebookUiSpec;
   dataEngine: DataEngine;
 }
-
-/** Short time which is used for various checks in the file, including guarding
- * the popover button, and for tap detection. */
-const SHORT_WAIT_CONSTANT = 400;
 
 /**
  * True when two form-id → bbox maps have the same keys and extents.
@@ -503,84 +505,40 @@ export const OverviewMap = (props: OverviewMapProps) => {
       return;
     }
 
-    const selectFeatureAtPixel = (pixel: number[]) => {
-      const feature = map.forEachFeatureAtPixel(
-        pixel,
-        olFeature => {
-          const props = olFeature.getProperties();
-          if (props.record_id) {
-            return props as RecordFeatureProps;
-          }
-          return undefined;
-        },
-        {hitTolerance: 10}
-      );
-      if (feature) {
-        popoverOpenedAtRef.current = Date.now();
-        const mapEl = map.getTargetElement();
-        const rect = mapEl.getBoundingClientRect();
-        setPopoverAnchorPosition({
-          left: rect.left + pixel[0],
-          top: rect.top + pixel[1],
-        });
-        setSelectedFeature(feature);
-      }
-    };
-
-    // Use pointerdown/pointerup on the map element for tap detection so taps
-    // work on touch devices (Android). Relying only on map 'click' fails on many
-    // Android browsers because the map's pan interaction consumes the gesture, so
-    // click often doesn't fire or only fires on long-press. A quick
-    // pointerdown→pointerup with little movement is treated as a tap.
-    const TAP_MAX_MOVEMENT_PX = 15;
-
-    let pointerDown: {pixel: number[]; time: number; id: number} | null = null;
-
-    const handlePointerDown = (evt: PointerEvent) => {
-      const pixel = map.getEventPixel(evt).slice();
-      pointerDown = {
-        pixel,
-        time: Date.now(),
-        id: evt.pointerId,
-      };
-    };
-
-    const handlePointerUp = (evt: PointerEvent) => {
-      const upPixel = map.getEventPixel(evt);
-      if (!pointerDown || pointerDown.id !== evt.pointerId) {
-        return;
-      }
-      const dt = Date.now() - pointerDown.time;
-      const dx = Math.abs(upPixel[0] - pointerDown.pixel[0]);
-      const dy = Math.abs(upPixel[1] - pointerDown.pixel[1]);
-      const withinTime = dt <= SHORT_WAIT_CONSTANT;
-      const withinMove = dx <= TAP_MAX_MOVEMENT_PX && dy <= TAP_MAX_MOVEMENT_PX;
-      const isTap = withinTime && withinMove;
-      pointerDown = null;
-      if (isTap) {
-        selectFeatureAtPixel(upPixel);
-      }
-    };
-
-    const mapEl = map.getTargetElement();
-    mapEl.addEventListener('pointerdown', handlePointerDown);
-    mapEl.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      mapEl.removeEventListener('pointerdown', handlePointerDown);
-      mapEl.removeEventListener('pointerup', handlePointerUp);
-    };
+    return listenForMapTaps({
+      map,
+      onTap: pixel => {
+        const feature = map.forEachFeatureAtPixel(
+          pixel,
+          olFeature => {
+            const props = olFeature.getProperties();
+            if (props.record_id) {
+              return props as RecordFeatureProps;
+            }
+            return undefined;
+          },
+          {hitTolerance: 10}
+        );
+        if (feature) {
+          popoverOpenedAtRef.current = Date.now();
+          setPopoverAnchorPosition(popoverAnchorForPixel({map, pixel}));
+          setSelectedFeature(feature);
+        }
+      },
+    });
   }, [map]);
 
   const handlePopoverClose = (
     _event: object,
     reason: 'backdropClick' | 'escapeKeyDown'
   ) => {
-    // On touch, the same tap that opens the popover is often reported as a
-    // backdropClick, closing it immediately. Ignore backdropClick for a short
-    // window after opening so the popover stays open.
-    if (reason === 'backdropClick') {
-      const elapsed = Date.now() - popoverOpenedAtRef.current;
-      if (elapsed < SHORT_WAIT_CONSTANT) return;
+    if (
+      isOpeningTapBackdropClick({
+        reason,
+        openedAt: popoverOpenedAtRef.current,
+      })
+    ) {
+      return;
     }
     setSelectedFeature(null);
     setPopoverAnchorPosition(null);

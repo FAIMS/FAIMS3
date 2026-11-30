@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {UiSpecModel} from '../src/uiSpecification/types';
-import {getNotebookFieldTypes} from '../src/uiSpecification/utils';
+import {
+  getExportColumnNames,
+  getNotebookFieldTypes,
+} from '../src/uiSpecification/utils';
 
 const photoField = {
   exportName: 'Site-Photos',
@@ -121,5 +124,84 @@ describe('getNotebookFieldTypes', () => {
     });
 
     expect(fields.map(f => f.exportName)).toEqual(['foo_bar', 'foo_bar_1']);
+  });
+});
+
+describe('getExportColumnNames', () => {
+  const annotated = {
+    ...photoField,
+    exportName: 'location',
+    'component-name': 'TextField',
+    'type-returned': 'faims-core::String',
+    meta: {
+      annotation: {include: true, label: 'Notes'},
+      uncertainty: {include: false, label: 'Unsure'},
+    },
+  };
+  const notebook = {
+    fields: {
+      f_gps: {
+        ...photoField,
+        exportName: 'location',
+        'component-name': 'TakePoint',
+        'type-returned': 'faims-core::JSON',
+      },
+      f_text: {...photoField, exportName: 'location latitude'},
+      f_one: {...photoField, exportName: 'foo/bar'},
+      f_two: {...photoField, exportName: 'foo_bar'},
+      f_annotated: annotated,
+      f_blank: {...photoField, exportName: ''},
+    },
+    views: {
+      'section-1': {fields: ['f_gps', 'f_text', 'f_one'], label: 'Section 1'},
+      'section-2': {
+        fields: ['f_two', 'f_annotated', 'f_blank'],
+        label: 'Section 2',
+      },
+    },
+    viewsets: {form: {views: ['section-1', 'section-2'], label: 'Form'}},
+    visible_types: ['form'],
+  } as UiSpecModel;
+
+  it('names every field as the export does, keyed by field id', () => {
+    const names = getExportColumnNames({
+      uiSpecification: notebook,
+      viewID: 'form',
+    });
+    const exported = getNotebookFieldTypes({
+      uiSpecification: notebook,
+      viewID: 'form',
+    });
+
+    expect(names).toEqual(
+      Object.fromEntries(exported.map(f => [f.name, f.exportName]))
+    );
+    expect(names).toEqual({
+      f_gps: 'location',
+      f_text: 'location_latitude_1',
+      f_one: 'foo_bar',
+      f_two: 'foo_bar_1',
+      f_annotated: 'location_1',
+      f_blank: 'f_blank',
+    });
+  });
+
+  it('reads a partial uiSpec and skips what it lacks', () => {
+    expect(
+      getExportColumnNames({
+        uiSpecification: {
+          viewsets: {form: {views: ['section-1', 'missing']}},
+          views: {'section-1': {fields: ['f_a', 'f_gone']}},
+          fields: {f_a: {exportName: 'Site Code'}},
+        },
+        viewID: 'form',
+      })
+    ).toEqual({f_a: 'Site_Code'});
+    expect(
+      getExportColumnNames({
+        uiSpecification: {viewsets: {}, views: {}, fields: {}},
+        viewID: 'nope',
+      })
+    ).toEqual({});
   });
 });

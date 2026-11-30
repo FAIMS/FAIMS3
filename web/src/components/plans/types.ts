@@ -12,7 +12,17 @@ import type {Field} from '@/components/form';
 export type PlanConfig = Record<string, unknown>;
 
 type PlanConfigField = {
-  'component-parameters'?: {label?: unknown};
+  /** The name a field is exported under; plans read uploaded columns by it. */
+  exportName?: string;
+  'component-namespace'?: string;
+  /** Read by plans that write to a field by component, such as spatial ones. */
+  'component-name'?: string;
+  /** Annotation / uncertainty toggles, which reserve extra export columns. */
+  meta?: {
+    annotation?: {include?: boolean; label?: string};
+    uncertainty?: {include?: boolean; label?: string};
+  };
+  'component-parameters'?: {label?: unknown; featureType?: unknown};
   'type-returned'?: string;
 };
 

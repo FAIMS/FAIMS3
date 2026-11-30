@@ -58,6 +58,14 @@ export const INPUT_LIMITS = {
   MAP_ASSET_EXTRACT_MAX_BYTES: 8 * 1024 * 1024 * 1024, // 8 GiB
   /** Maximum files in one map-layer upload (primary plus companions). */
   MAP_ASSET_UPLOAD_MAX_FILES: 8,
+  /**
+   * Planned entries in one Map Collection plan. Unlike a map layer, a plan's
+   * geometry and attributes live inline in the notebook document and sync to
+   * every device, so large or detailed spatial data belongs in a map layer.
+   */
+  MAP_COLLECTION_MAX_ENTRIES: 5000,
+  /** Coordinate positions across all of one Map Collection plan's geometry. */
+  MAP_COLLECTION_MAX_POSITIONS: 200000,
   /** Maximum entries accepted in the record sync-status map. */
   RECORD_MAP_MAX_ENTRIES: 10000,
 } as const;
