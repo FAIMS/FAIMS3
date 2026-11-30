@@ -30,6 +30,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {config} from '@/constants';
+import {readFileAsText} from '@/lib/utils';
 import {fieldLabel, formLabel, type PlanConfigFormProps} from './types';
 
 /** The spatial field's stored feature type, for a MapFormField that names one. */
@@ -54,7 +55,7 @@ const readSpatialFile = async (
     };
   }
   try {
-    return {ok: true, text: await file.text()};
+    return {ok: true, text: await readFileAsText(file)};
   } catch {
     return {ok: false, message: 'The file could not be read.'};
   }
