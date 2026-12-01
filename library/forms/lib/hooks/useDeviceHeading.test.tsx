@@ -615,14 +615,33 @@ describe('useDeviceHeading', () => {
     now += 1000;
     act(() => listener.current?.({value: 90.03}));
     expect(onHeadingChange).toHaveBeenCalledTimes(1);
-    for (let i = 2; i <= 5; i += 1) {
+    for (let i = 2; i <= 40; i += 1) {
       now += 1000;
       act(() => listener.current?.({value: 90 + i * 0.03}));
     }
     expect(onHeadingChange.mock.calls.length).toBeGreaterThan(1);
     expect(onHeadingChange.mock.calls.at(-1)?.[0].headingDeg).toBeGreaterThan(
-      90.05
+      91
     );
+  });
+
+  it('waits 50 ms between heading publishes while continuing to smooth samples', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    const {listener} = mockGrantedNativeListener();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const onHeadingChange = vi.fn();
+    renderHook(() => useDeviceHeading(onHeadingChange));
+    await flushNativeStart();
+
+    act(() => listener.current?.({value: 90}));
+    now += 49;
+    act(() => listener.current?.({value: 110}));
+    expect(onHeadingChange).toHaveBeenCalledTimes(1);
+
+    now += 1;
+    act(() => listener.current?.({value: 110}));
+    expect(onHeadingChange).toHaveBeenCalledTimes(2);
   });
 
   it('stops native sensors even if removing the listener fails', async () => {

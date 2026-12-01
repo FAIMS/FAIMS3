@@ -27,6 +27,7 @@ import {
   type CompassReference,
   createHeadingSmoothingState,
   isFiniteHeading,
+  signedHeadingDelta,
   smoothHeadingSample,
   type HeadingSmoothingState,
 } from '../components/maps/heading';
@@ -41,7 +42,9 @@ import {logWarn} from '../logging';
 /** Clear Android compass data after this long without a valid sensor update. */
 export const ANDROID_HEADING_STALE_AFTER_MS = 1500;
 // Minimum heading change (in degrees) required to publish an update.
-const HEADING_UPDATE_THRESHOLD_DEG = 0.05;
+const HEADING_UPDATE_THRESHOLD_DEG = 1;
+// Limit compass publishes to avoid excessive map renders.
+const HEADING_MIN_PUBLISH_INTERVAL_MS = 50;
 
 /** Live compass reading consumed by the map heading triangle. */
 export interface DeviceHeading {
@@ -275,6 +278,7 @@ export function useDeviceHeading(
     createHeadingSmoothingState()
   );
   const lastPublishedHeadingRef = useRef<number | null>(null);
+  const lastHeadingPublishTimeRef = useRef(0);
 
   // Read the latest callback without restarting the sensor subscription.
   const onHeadingChangeRef = useRef(onHeadingChange);
@@ -298,8 +302,9 @@ export function useDeviceHeading(
 
   /** Send heading updates through the callback or the hook's React state. */
   const publishHeading = useCallback(
-    (nextHeading: number | null) => {
+    (nextHeading: number | null, now = performance.now()) => {
       lastPublishedHeadingRef.current = nextHeading;
+      lastHeadingPublishTimeRef.current = nextHeading == null ? 0 : now;
       const update: DeviceHeadingUpdate = {
         headingDeg: nextHeading,
         source: nextHeading == null ? null : 'compass',
@@ -353,17 +358,32 @@ export function useDeviceHeading(
 
       const before = smoothingStateRef.current;
       // Use elapsed monotonic time so uneven sensor intervals smooth consistently.
-      const after = smoothHeadingSample(before, heading, performance.now());
+      const now = performance.now();
+      const after = smoothHeadingSample(before, heading, now);
       smoothingStateRef.current = after;
-      // Compare with the last published heading so small changes accumulate.
+      const nextHeading = after.headingDeg;
+      if (nextHeading == null) {
+        return;
+      }
+
+      // Always publish the first valid heading immediately.
       const lastPublished = lastPublishedHeadingRef.current;
-      if (
-        after.headingDeg != null &&
-        (lastPublished == null ||
-          Math.abs(((after.headingDeg - lastPublished + 540) % 360) - 180) >=
-            HEADING_UPDATE_THRESHOLD_DEG)
-      ) {
-        publishHeading(after.headingDeg);
+      if (lastPublished == null) {
+        publishHeading(nextHeading, now);
+        return;
+      }
+
+      const hasEnoughTimeElapsed =
+        now - lastHeadingPublishTimeRef.current >=
+        HEADING_MIN_PUBLISH_INTERVAL_MS;
+
+      // Compare with the last published heading so small changes accumulate.
+      const hasHeadingChanged =
+        Math.abs(signedHeadingDelta(lastPublished, nextHeading)) >=
+        HEADING_UPDATE_THRESHOLD_DEG;
+
+      if (hasEnoughTimeElapsed && hasHeadingChanged) {
+        publishHeading(nextHeading, now);
       }
     },
     [armAndroidStaleTimer, platform, publishHeading]
@@ -496,6 +516,10 @@ export function useDeviceHeading(
         clearTimeout(staleTimerRef.current);
         staleTimerRef.current = null;
       }
+      // Reset heading history before a subsequent subscription.
+      smoothingStateRef.current = createHeadingSmoothingState();
+      lastPublishedHeadingRef.current = null;
+      lastHeadingPublishTimeRef.current = 0;
       void releaseNative?.().catch(error => {
         logWarn('Failed to stop native compass:', error);
       });

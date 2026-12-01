@@ -54,6 +54,11 @@ export function normalizeHeading(degrees: number): number {
   return ((degrees % 360) + 360) % 360;
 }
 
+/** Return the shortest signed turn from one bearing to another. */
+export function signedHeadingDelta(from: number, to: number): number {
+  return ((to - from + 540) % 360) - 180;
+}
+
 /**
  * Pick a raw heading for the triangle. Does not apply declination — use
  * {@link displayHeadingDegrees} when drawing on the map.
@@ -98,16 +103,6 @@ export function smoothHeading(
   return lerpHeading(previous, next, alpha);
 }
 
-/** Start with no accepted heading so the first valid sample can initialize it. */
-export function createHeadingSmoothingState(): HeadingSmoothingState {
-  return {headingDeg: null, timestampMs: null};
-}
-
-/** Return the shortest signed turn from one bearing to another. */
-function signedHeadingDelta(from: number, to: number): number {
-  return ((to - from + 540) % 360) - 180;
-}
-
 /** State for time-aware compass smoothing, including a pending large jump. */
 export interface HeadingSmoothingState {
   // Latest accepted, smoothed bearing.
@@ -125,9 +120,12 @@ export interface HeadingSmoothingState {
   };
 }
 
-/**
- * Check whether a heading change is a sudden large jump.
- */
+/** Start with no accepted heading so the first valid sample can initialize it. */
+export function createHeadingSmoothingState(): HeadingSmoothingState {
+  return {headingDeg: null, timestampMs: null};
+}
+
+/** Check whether a heading change is a sudden large jump. */
 function isLargeJump(deltaDeg: number, elapsedMs: number): boolean {
   return (
     Math.abs(deltaDeg) >= LARGE_JUMP_THRESHOLD_DEG &&
@@ -135,9 +133,7 @@ function isLargeJump(deltaDeg: number, elapsedMs: number): boolean {
   );
 }
 
-/**
- * Check whether a new reading confirms a previously held heading jump.
- */
+/** Check whether a new reading confirms a previously held heading jump. */
 function isPendingJumpConfirmed(
   pending: NonNullable<HeadingSmoothingState['pendingJump']>,
   currentHeading: number,
@@ -283,21 +279,26 @@ export function displayHeadingDegrees({
   magneticDeclinationDeg?: number;
   date?: Date;
 }): number | null {
-  if (isFiniteHeading(compass)) {
-    if (compassReference === 'magnetic' && magneticDeclinationDeg != null) {
-      return normalizeHeading(compass + magneticDeclinationDeg);
-    }
-    if (
-      compassReference === 'magnetic' &&
-      latitude != null &&
-      longitude != null
-    ) {
-      return applyMagneticDeclination(compass, latitude, longitude, date);
-    }
-    return normalizeHeading(compass);
+  const heading = resolveMapHeading({compass, gps});
+
+  if (heading == null) {
+    return null;
   }
-  if (isFiniteHeading(gps)) {
-    return normalizeHeading(gps);
+
+  // GPS course and true-north compass readings need no correction.
+  if (!isFiniteHeading(compass) || compassReference !== 'magnetic') {
+    return heading;
   }
-  return null;
+
+  // Prefer the cached magnetic declination when available.
+  if (magneticDeclinationDeg != null) {
+    return normalizeHeading(heading + magneticDeclinationDeg);
+  }
+
+  // Calculate declination when a GPS position is available.
+  if (latitude != null && longitude != null) {
+    return applyMagneticDeclination(heading, latitude, longitude, date);
+  }
+
+  return heading;
 }
