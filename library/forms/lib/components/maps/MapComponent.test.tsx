@@ -15,12 +15,10 @@ import VectorSource from 'ol/source/Vector';
 import {beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MapComponent} from './MapComponent';
 import {GPS_CURSOR_LAYER_Z_INDEX} from './layerStack';
+import * as declination from './magneticDeclination';
 import {MapConfig} from './types';
 
 const headingState = vi.hoisted(() => ({
-  headingDeg: 90 as number | null,
-  source: 'compass' as 'compass' | null,
-  reference: 'true' as 'true' | 'magnetic' | null,
   requestWebPermission: vi.fn(),
   onHeadingChange: undefined as
     | ((update: {
@@ -41,9 +39,6 @@ vi.mock('../../hooks/useDeviceHeading', () => ({
   useDeviceHeading: (onHeadingChange: typeof headingState.onHeadingChange) => {
     headingState.onHeadingChange = onHeadingChange;
     return {
-      headingDeg: headingState.headingDeg,
-      source: headingState.source,
-      reference: headingState.reference,
       requestWebPermission: headingState.requestWebPermission,
     };
   },
@@ -175,9 +170,6 @@ describe('MapComponent heading', () => {
   });
 
   beforeEach(() => {
-    headingState.headingDeg = 90;
-    headingState.source = 'compass';
-    headingState.reference = 'true';
     headingState.requestWebPermission.mockReset();
     headingState.onHeadingChange = undefined;
     watchState.callback = undefined;
@@ -201,14 +193,51 @@ describe('MapComponent heading', () => {
     expect(triangle!.getRotation()).toBeCloseTo((90 * Math.PI) / 180 + Math.PI);
   });
 
+  it('corrects a magnetic compass heading using the live GPS fix', async () => {
+    const map = await renderMap();
+    const date = new Date('2025-01-01T00:00:00Z');
+    const {latitude, longitude} = SYDNEY.coords;
+    const magneticDeclination = declination.magneticDeclination;
+    const trueHeading = 90 + magneticDeclination(latitude, longitude, date);
+    // Fix only the WMM calculation date so OpenLayers keeps its real clock.
+    const declinationSpy = vi
+      .spyOn(declination, 'magneticDeclination')
+      .mockImplementation((lat, lon) => magneticDeclination(lat, lon, date));
+
+    try {
+      act(() => {
+        watchState.callback?.(SYDNEY);
+        headingState.onHeadingChange?.({
+          headingDeg: 90,
+          source: 'compass',
+          reference: 'magnetic',
+        });
+      });
+
+      expect(headingTriangle(map)?.getRotation()).toBeCloseTo(
+        (trueHeading * Math.PI) / 180 + Math.PI
+      );
+    } finally {
+      declinationSpy.mockRestore();
+    }
+  });
+
   it('updates the existing triangle image for each compass sample', async () => {
     const map = await renderMap();
     await act(async () => {
       watchState.callback?.(SYDNEY);
     });
 
+    act(() => {
+      headingState.onHeadingChange?.({
+        headingDeg: 90,
+        source: 'compass',
+        reference: 'true',
+      });
+    });
+
     const initialTriangle = headingTriangle(map);
-    expect(initialTriangle).toBeDefined();
+    expect(initialTriangle?.getRotation()).toBeCloseTo(Math.PI * 1.5);
 
     act(() => {
       headingState.onHeadingChange?.({
@@ -226,10 +255,6 @@ describe('MapComponent heading', () => {
   });
 
   it('falls back to GPS heading when the compass is missing', async () => {
-    headingState.headingDeg = null;
-    headingState.source = null;
-    headingState.reference = null;
-
     const map = await renderMap();
 
     await act(async () => {
@@ -242,10 +267,6 @@ describe('MapComponent heading', () => {
   });
 
   it('gives a newly available compass heading priority over GPS course', async () => {
-    headingState.headingDeg = null;
-    headingState.source = null;
-    headingState.reference = null;
-
     const map = await renderMap();
     await act(async () => {
       watchState.callback?.(gpsSample(180, 1.5));
@@ -269,10 +290,6 @@ describe('MapComponent heading', () => {
   });
 
   it('hides GPS course at low speed', async () => {
-    headingState.headingDeg = null;
-    headingState.source = null;
-    headingState.reference = null;
-
     const map = await renderMap();
     await act(async () => {
       watchState.callback?.(gpsSample(45, 1.5));
@@ -291,10 +308,6 @@ describe('MapComponent heading', () => {
   });
 
   it('accepts GPS course at the 0.5 m/s speed threshold', async () => {
-    headingState.headingDeg = null;
-    headingState.source = null;
-    headingState.reference = null;
-
     const map = await renderMap();
     await act(async () => {
       watchState.callback?.(gpsSample(90, 0.5));
@@ -306,10 +319,6 @@ describe('MapComponent heading', () => {
   });
 
   it('ignores GPS course when speed is unavailable', async () => {
-    headingState.headingDeg = null;
-    headingState.source = null;
-    headingState.reference = null;
-
     const map = await renderMap();
     await act(async () => {
       watchState.callback?.(gpsSample(90, null));
@@ -319,10 +328,6 @@ describe('MapComponent heading', () => {
   });
 
   it('hides GPS course after stopping and restores it when movement resumes', async () => {
-    headingState.headingDeg = null;
-    headingState.source = null;
-    headingState.reference = null;
-
     const map = await renderMap();
     await act(async () => {
       watchState.callback?.(gpsSample(45, 1.5));
@@ -346,10 +351,6 @@ describe('MapComponent heading', () => {
   });
 
   it('keeps the triangle hidden until a valid compass or moving GPS heading arrives', async () => {
-    headingState.headingDeg = null;
-    headingState.source = null;
-    headingState.reference = null;
-
     const map = await renderMap();
     await act(async () => {
       watchState.callback?.(gpsSample(null, 1.5));
@@ -416,7 +417,17 @@ describe('MapComponent heading', () => {
 
   it('hides the triangle until a GPS fix arrives', async () => {
     const map = await renderMap();
+    act(() => {
+      headingState.onHeadingChange?.({
+        headingDeg: 90,
+        source: 'compass',
+        reference: 'true',
+      });
+    });
     expect(headingTriangle(map)).toBeUndefined();
+
+    act(() => watchState.callback?.(SYDNEY));
+    expect(headingTriangle(map)?.getRotation()).toBeCloseTo(Math.PI * 1.5);
   });
 
   it('requests web orientation permission on pointer up', async () => {

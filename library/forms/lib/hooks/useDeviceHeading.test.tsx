@@ -137,6 +137,34 @@ describe('useDeviceHeading', () => {
     expect(mocks.startListening).not.toHaveBeenCalled();
   });
 
+  it('reads absolute orientation and removes both web listeners on unmount', () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const onHeadingChange = vi.fn();
+    const {unmount} = renderHook(() => useDeviceHeading(onHeadingChange));
+
+    act(() => {
+      window.dispatchEvent(
+        Object.assign(new Event('deviceorientationabsolute'), {
+          alpha: 270,
+          absolute: true,
+        })
+      );
+    });
+    expect(onHeadingChange).toHaveBeenCalledExactlyOnceWith({
+      headingDeg: 90,
+      source: 'compass',
+      reference: 'magnetic',
+    });
+
+    unmount();
+    for (const event of ['deviceorientationabsolute', 'deviceorientation']) {
+      const registration = add.mock.calls.find(([name]) => name === event);
+      expect(registration).toBeDefined();
+      expect(remove).toHaveBeenCalledWith(event, registration?.[1], true);
+    }
+  });
+
   it('starts Capgo on native platforms', async () => {
     mocks.getPlatform.mockReturnValue('android');
     mockGrantedNativeListener();
@@ -337,7 +365,7 @@ describe('useDeviceHeading', () => {
     expect(mocks.startListening).not.toHaveBeenCalled();
   });
 
-  it('logs and continues when native start throws', async () => {
+  it('logs and continues when native permission check throws', async () => {
     mocks.getPlatform.mockReturnValue('android');
     mocks.checkPermissions.mockRejectedValue(new Error('no sensor'));
 
@@ -349,6 +377,26 @@ describe('useDeviceHeading', () => {
       expect.any(Error)
     );
     expect(mocks.startListening).not.toHaveBeenCalled();
+  });
+
+  it('removes the native listener if sensor startup rejects', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    const {listener, remove} = mockGrantedNativeListener();
+    const error = new Error('sensor startup failed');
+    mocks.startListening.mockRejectedValueOnce(error);
+    const onHeadingChange = vi.fn();
+
+    renderHook(() => useDeviceHeading(onHeadingChange));
+    await flushNativeStart();
+
+    expect(mocks.startListening).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(mocks.logWarn).toHaveBeenCalledWith(
+      'Failed to start native compass:',
+      error
+    );
+    act(() => listener.current?.({value: 90}));
+    expect(onHeadingChange).not.toHaveBeenCalled();
   });
 
   it('logs when native stop throws on unmount', async () => {
@@ -625,7 +673,7 @@ describe('useDeviceHeading', () => {
     );
   });
 
-  it('waits 50 ms between heading publishes while continuing to smooth samples', async () => {
+  it('enforces a 50 ms minimum interval between heading publishes', async () => {
     mocks.getPlatform.mockReturnValue('ios');
     const {listener} = mockGrantedNativeListener();
     let now = 1000;
@@ -766,20 +814,5 @@ describe('useDeviceHeading', () => {
     });
 
     expect(requestPermission).not.toHaveBeenCalled();
-  });
-
-  it('uses GPS course when compass heading is unavailable', () => {
-    // Missing Android compass hardware leaves compass heading null. The map's
-    // existing heading selector should then use the GPS course (true north).
-    expect(
-      displayHeadingDegrees({
-        compass: null,
-        gps: 90,
-        compassReference: null,
-        latitude: -35,
-        longitude: 149,
-        magneticDeclinationDeg: 12,
-      })
-    ).toBe(90);
   });
 });
