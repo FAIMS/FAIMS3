@@ -176,9 +176,9 @@ export const MapComponent = (props: MapComponentProps) => (
 
 /** OpenLayers map with optional controls, GPS overlay, and layers panel. */
 const MapComponentImpl = (props: MapComponentProps) => {
-  // Defaults
   const {onFullscreenChange, canChangeFullscreen} = props;
 
+  // Defaults
   const showControls = props.showControls ?? true;
   const enableFullscreen = props.enableFullscreen ?? false;
   const autoFlyToCurrentLocation = props.autoFlyToCurrentLocation ?? true;
