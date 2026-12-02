@@ -62,6 +62,9 @@ const validSecrets = {
     resticPassword: 'restic-encryption-password',
   },
   signingKeys: validSigningKeys,
+  spatialCapacity: {
+    doApiToken: 'do-test-token',
+  },
 };
 
 test('parseDoConfig accepts the currently used deployment fields', () => {
@@ -147,6 +150,36 @@ test('parseDoConfig accepts docs deployment settings', () => {
   );
 });
 
+test('parseDoConfig accepts spatial capacity override settings', () => {
+  assert.deepEqual(
+    parseDoConfig({
+      ...validConfig,
+      spatialCapacity: {
+        provider: 'DO_APP_PLATFORM',
+        managerInstanceSize: 'basic-xxs',
+        workerInstanceSize: 'basic-s',
+        doApp: {
+          workerName: 'spatial-worker',
+          apiBaseUrl: 'https://api.digitalocean.com/v2',
+          retryMaxAttempts: 5,
+          retryBaseDelayMs: 200,
+        },
+      },
+    }).spatialCapacity,
+    {
+      provider: 'DO_APP_PLATFORM',
+      managerInstanceSize: 'basic-xxs',
+      workerInstanceSize: 'basic-s',
+      doApp: {
+        workerName: 'spatial-worker',
+        apiBaseUrl: 'https://api.digitalocean.com/v2',
+        retryMaxAttempts: 5,
+        retryBaseDelayMs: 200,
+      },
+    }
+  );
+});
+
 test('parseDoConfig accepts an existing CouchDB certificate name', () => {
   assert.equal(
     parseDoConfig({
@@ -210,6 +243,29 @@ test('DigitalOcean config validates do.json and do-secrets together', () => {
   );
 });
 
+test('DigitalOcean config requires doApiToken when DO app capacity is configured', () => {
+  assert.throws(
+    () =>
+      parseDigitalOceanConfig(
+        {
+          ...validConfig,
+          spatialCapacity: {
+            provider: 'DO_APP_PLATFORM',
+            doApp: {
+              appId: 'app-123',
+              workerName: 'spatial-worker',
+            },
+          },
+        },
+        {
+          ...validSecrets,
+          spatialCapacity: undefined,
+        }
+      ),
+    ZodError
+  );
+});
+
 test('DoSecretsSchema rejects signing keys that are not PEM', () => {
   assert.throws(
     () =>
@@ -261,5 +317,6 @@ test('Terraform output mapping is owned by the DO secret contract', () => {
     restic_password: 'restic-encryption-password',
     signing_private_key: validSigningKeys.privateKey,
     signing_public_key: validSigningKeys.publicKey,
+    do_capacity_api_token: 'do-test-token',
   });
 });

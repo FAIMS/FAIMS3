@@ -29,6 +29,17 @@
     "repository": "FAIMS/FAIMS3",
     "branch": "main"
   },
+  "spatialCapacity": {
+    "provider": "DO_APP_PLATFORM",
+    "managerInstanceSize": "basic-xxs",
+    "workerInstanceSize": "basic-s",
+    "doApp": {
+      "workerName": "spatial-worker",
+      "apiBaseUrl": "https://api.digitalocean.com/v2",
+      "retryMaxAttempts": 3,
+      "retryBaseDelayMs": 250
+    }
+  },
   "storage": {
     "bucket": "fieldmark-map-assets",
     "endpoint": "https://syd1.digitaloceanspaces.com"

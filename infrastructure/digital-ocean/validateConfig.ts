@@ -6,6 +6,12 @@ import {fileURLToPath} from 'node:url';
 import {z, ZodError} from 'zod';
 
 const nonEmptyString = z.string().trim().min(1);
+const capacityProviderType = z.enum([
+  'FIXED',
+  'ECS',
+  'MOCK',
+  'DO_APP_PLATFORM',
+]);
 const regionSlug = z
   .string()
   .regex(/^[a-z]{3}[0-9]$/, 'Expected a region slug such as syd1');
@@ -63,6 +69,24 @@ export const DoConfigSchema = z
       .object({
         repository: nonEmptyString.optional(),
         branch: nonEmptyString.optional(),
+      })
+      .strict()
+      .optional(),
+    spatialCapacity: z
+      .object({
+        provider: capacityProviderType.optional(),
+        managerInstanceSize: nonEmptyString.optional(),
+        workerInstanceSize: nonEmptyString.optional(),
+        doApp: z
+          .object({
+            appId: nonEmptyString.optional(),
+            workerName: nonEmptyString,
+            apiBaseUrl: z.url().optional(),
+            retryMaxAttempts: positiveInt.optional(),
+            retryBaseDelayMs: z.number().int().nonnegative().optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -134,6 +158,12 @@ export const DoSecretsSchema = z
         publicKey: base64Pem('PUBLIC KEY'),
       })
       .strict(),
+    spatialCapacity: z
+      .object({
+        doApiToken: nonEmptyString,
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((secrets, context) => {
@@ -206,10 +236,47 @@ export function parseDigitalOceanConfig(
   doConfigRaw: unknown,
   doSecretsRaw: unknown
 ): DigitalOceanConfig {
-  return DigitalOceanConfigSchema.parse({
+  const parsed = DigitalOceanConfigSchema.parse({
     do: doConfigRaw,
     secrets: doSecretsRaw,
   });
+  if (
+    parsed.do.spatialCapacity?.provider === 'DO_APP_PLATFORM' &&
+    !parsed.do.spatialCapacity.doApp
+  ) {
+    throw new ZodError([
+      {
+        code: 'custom',
+        path: ['do', 'spatialCapacity', 'doApp'],
+        message:
+          'do.spatialCapacity.doApp is required when do.spatialCapacity.provider is DO_APP_PLATFORM',
+      },
+    ]);
+  }
+  if (
+    parsed.do.spatialCapacity?.provider === 'DO_APP_PLATFORM' &&
+    !parsed.do.spatialCapacity.doApp?.workerName
+  ) {
+    throw new ZodError([
+      {
+        code: 'custom',
+        path: ['do', 'spatialCapacity', 'doApp', 'workerName'],
+        message:
+          'do.spatialCapacity.doApp.workerName is required when do.spatialCapacity.provider is DO_APP_PLATFORM',
+      },
+    ]);
+  }
+  if (parsed.do.spatialCapacity?.doApp && !parsed.secrets.spatialCapacity?.doApiToken) {
+    throw new ZodError([
+      {
+        code: 'custom',
+        path: ['secrets', 'spatialCapacity', 'doApiToken'],
+        message:
+          'secrets.spatialCapacity.doApiToken is required when do.spatialCapacity.doApp is configured',
+      },
+    ]);
+  }
+  return parsed;
 }
 
 export function doSecretsToTerraformOutput(secrets: DoSecrets): {
@@ -218,6 +285,7 @@ export function doSecretsToTerraformOutput(secrets: DoSecrets): {
   restic_password: string;
   signing_private_key: string;
   signing_public_key: string;
+  do_capacity_api_token: string;
 } {
   return {
     backup_access_key_id: secrets.backup.accessKeyId,
@@ -225,6 +293,7 @@ export function doSecretsToTerraformOutput(secrets: DoSecrets): {
     restic_password: secrets.backup.resticPassword,
     signing_private_key: secrets.signingKeys.privateKey,
     signing_public_key: secrets.signingKeys.publicKey,
+    do_capacity_api_token: secrets.spatialCapacity?.doApiToken ?? '',
   };
 }
 

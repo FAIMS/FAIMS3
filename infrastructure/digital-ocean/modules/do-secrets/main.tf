@@ -67,3 +67,8 @@ output "signing_public_key" {
   value     = data.external.do_secrets.result.signing_public_key
   sensitive = true
 }
+
+output "do_capacity_api_token" {
+  value     = data.external.do_secrets.result.do_capacity_api_token
+  sensitive = true
+}

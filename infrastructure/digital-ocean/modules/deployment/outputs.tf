@@ -9,8 +9,8 @@ output "generated_apps_public_env" {
 }
 
 output "generated_api_secret_env_keys" {
-  description = "Names of API environment values sourced from secrets.enc.json"
-  value       = module.config_api.secret_env_keys
+  description = "Names of API environment values sourced from secrets overlays"
+  value       = sort(keys(local.api_secret_env_map))
 }
 
 output "generated_apps_secret_env_keys" {
@@ -21,4 +21,14 @@ output "generated_apps_secret_env_keys" {
 output "couchdb_backup_timer_configuration" {
   description = "Effective non-secret CouchDB backup timer and retention configuration"
   value       = module.couchdb.backup_timer_configuration
+}
+
+output "spatial_worker_app_id" {
+  description = "DigitalOcean app ID for the managed spatial worker app (null when not managed by this stack)"
+  value       = local.spatial_capacity_enabled ? module.spatial_worker.app_id : null
+}
+
+output "capacity_manager_app_id" {
+  description = "DigitalOcean app ID for the managed capacity-manager app (null when not managed by this stack)"
+  value       = local.spatial_capacity_enabled ? module.capacity_manager.app_id : null
 }

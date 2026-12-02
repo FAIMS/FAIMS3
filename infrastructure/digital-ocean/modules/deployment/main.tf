@@ -37,26 +37,83 @@ locals {
     local.do_config.backup.schedule.randomizedDelayMinutes * 60,
     900
   )
-  backup_keep_daily   = try(local.do_config.backup.retention.daily, 7)
-  backup_keep_weekly  = try(local.do_config.backup.retention.weekly, 4)
-  backup_keep_monthly = try(local.do_config.backup.retention.monthly, 12)
-  backup_tag          = try(local.do_config.backup.tag, "couchdb-backup")
-  backup_log_dir      = try(local.do_config.backup.logDir, "/var/log/couchdb-backup")
+  backup_keep_daily             = try(local.do_config.backup.retention.daily, 7)
+  backup_keep_weekly            = try(local.do_config.backup.retention.weekly, 4)
+  backup_keep_monthly           = try(local.do_config.backup.retention.monthly, 12)
+  backup_tag                    = try(local.do_config.backup.tag, "couchdb-backup")
+  backup_log_dir                = try(local.do_config.backup.logDir, "/var/log/couchdb-backup")
+  spatial_capacity_enabled      = try(local.do_config.spatialCapacity.provider, "") == "DO_APP_PLATFORM"
+  spatial_capacity_worker_name  = try(local.do_config.spatialCapacity.doApp.workerName, "spatial-worker")
+  spatial_capacity_manager_size = try(local.do_config.spatialCapacity.managerInstanceSize, "basic-xxs")
+  spatial_capacity_worker_size  = try(local.do_config.spatialCapacity.workerInstanceSize, "basic-s")
 
   generated_api_env  = module.config_api.env
   generated_apps_env = module.config_apps.env
 
-  api_env_map = {
-    for line in split("\n", local.generated_api_env) :
+  generated_api_public_env = module.config_api.public_env
+  generated_api_secret_env = module.config_api.secret_env
+
+  api_public_env_map_from_config = {
+    for line in split("\n", local.generated_api_public_env) :
     split("=", line)[0] => join("=", slice(split("=", line), 1, length(split("=", line))))
     if length(split("=", line)) >= 2 && !startswith(line, "#") && trimspace(line) != ""
   }
 
-  api_public_env_map = {
-    for line in split("\n", module.config_api.public_env) :
+  api_secret_env_map_from_config = {
+    for line in split("\n", local.generated_api_secret_env) :
     split("=", line)[0] => join("=", slice(split("=", line), 1, length(split("=", line))))
     if length(split("=", line)) >= 2 && trimspace(line) != ""
   }
+
+  backend_public_env_map = merge(local.api_public_env_map_from_config, {
+    KEY_SOURCE              = "ENV"
+    COUCHDB_INTERNAL_URL    = "https://${local.couch_domain}"
+    COUCHDB_PUBLIC_URL      = "https://${local.couch_domain}"
+    COUCHDB_EXTERNAL_PORT   = "443"
+    CONDUCTOR_EXTERNAL_PORT = "443"
+  })
+
+  backend_secret_env_map = merge(local.api_secret_env_map_from_config, {
+    PRIVATE_SIGNING_KEY = module.do_secrets.signing_private_key
+    PUBLIC_SIGNING_KEY  = module.do_secrets.signing_public_key
+  })
+
+  spatial_worker_app_id = local.spatial_capacity_enabled ? module.spatial_worker.app_id : try(local.do_config.spatialCapacity.doApp.appId, null)
+
+  do_capacity_public_env_map = {
+    for key, value in {
+      CAPACITY_PROVIDER               = local.spatial_capacity_enabled ? "DO_APP_PLATFORM" : try(local.do_config.spatialCapacity.provider, null)
+      CAPACITY_DO_APP_ID              = local.spatial_worker_app_id
+      CAPACITY_DO_WORKER_NAME         = local.spatial_capacity_worker_name
+      CAPACITY_DO_API_BASE_URL        = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
+      CAPACITY_DO_RETRY_MAX_ATTEMPTS  = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
+      CAPACITY_DO_RETRY_BASE_DELAY_MS = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
+    } : key => tostring(value)
+    if value != null && trimspace(tostring(value)) != ""
+  }
+
+  do_capacity_secret_env_map = {
+    for key, value in {
+      CAPACITY_DO_API_TOKEN = module.do_secrets.do_capacity_api_token
+    } : key => tostring(value)
+    if trimspace(tostring(value)) != ""
+  }
+
+  api_public_env_map = merge(local.api_public_env_map_from_config, local.do_capacity_public_env_map)
+  api_secret_env_map = merge(local.api_secret_env_map_from_config, local.do_capacity_secret_env_map)
+  api_env_map        = merge(local.api_public_env_map, local.api_secret_env_map)
+
+  rendered_api_public_env = join("\n", [for k in sort(keys(local.api_public_env_map)) : "${k}=${local.api_public_env_map[k]}"])
+  rendered_api_secret_env = join("\n", [for k in sort(keys(local.api_secret_env_map)) : "${k}=${local.api_secret_env_map[k]}"])
+
+  capacity_manager_public_env_map = merge(local.backend_public_env_map, local.do_capacity_public_env_map)
+  capacity_manager_secret_env_map = merge(local.backend_secret_env_map, local.do_capacity_secret_env_map)
+
+  rendered_capacity_manager_public_env = join("\n", [for k in sort(keys(local.capacity_manager_public_env_map)) : "${k}=${local.capacity_manager_public_env_map[k]}"])
+  rendered_capacity_manager_secret_env = join("\n", [for k in sort(keys(local.capacity_manager_secret_env_map)) : "${k}=${local.capacity_manager_secret_env_map[k]}"])
+
+  rendered_spatial_worker_public_env = join("\n", [for k in sort(keys(local.backend_public_env_map)) : "${k}=${local.backend_public_env_map[k]}"])
+  rendered_spatial_worker_secret_env = join("\n", [for k in sort(keys(local.backend_secret_env_map)) : "${k}=${local.backend_secret_env_map[k]}"])
 
   apps_public_env_map = {
     for line in split("\n", module.config_apps.public_env) :
@@ -183,12 +240,53 @@ module "api" {
   couchdb_readiness_token    = terraform_data.couchdb_ready.id
   contact_email              = local.contact_email
   do_token                   = var.do_token
-  conductor_env_b64          = base64encode(module.config_api.public_env)
-  conductor_secret_env_b64   = base64encode(module.config_api.secret_env)
+  conductor_env_b64          = base64encode(local.rendered_api_public_env)
+  conductor_secret_env_b64   = base64encode(local.rendered_api_secret_env)
   signing_private_key        = module.do_secrets.signing_private_key
   signing_public_key         = module.do_secrets.signing_public_key
   region                     = local.region
   instance_size              = local.conductor_size
+  registry_credentials       = var.registry_credentials
+  conductor_registry_type    = local.conductor_registry_type
+  conductor_registry         = local.conductor_registry
+  conductor_repository       = local.conductor_repository
+  conductor_docker_image_tag = local.conductor_image_tag
+}
+
+module "spatial_worker" {
+  source = "../spatial-worker"
+
+  enabled                    = local.spatial_capacity_enabled
+  deployment_domain          = local.base_domain
+  do_token                   = var.do_token
+  region                     = local.region
+  env_b64                    = base64encode(local.rendered_spatial_worker_public_env)
+  secret_env_b64             = base64encode(local.rendered_spatial_worker_secret_env)
+  worker_name                = local.spatial_capacity_worker_name
+  instance_size              = local.spatial_capacity_worker_size
+  registry_credentials       = var.registry_credentials
+  conductor_registry_type    = local.conductor_registry_type
+  conductor_registry         = local.conductor_registry
+  conductor_repository       = local.conductor_repository
+  conductor_docker_image_tag = local.conductor_image_tag
+}
+
+module "capacity_manager" {
+  source = "../capacity-manager"
+
+  enabled                    = local.spatial_capacity_enabled
+  deployment_domain          = local.base_domain
+  do_token                   = var.do_token
+  region                     = local.region
+  env_b64                    = base64encode(local.rendered_capacity_manager_public_env)
+  secret_env_b64             = base64encode(local.rendered_capacity_manager_secret_env)
+  worker_app_id              = module.spatial_worker.app_id
+  worker_name                = local.spatial_capacity_worker_name
+  do_api_token               = module.do_secrets.do_capacity_api_token
+  do_api_base_url            = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
+  do_retry_max_attempts      = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
+  do_retry_base_delay_ms     = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
+  instance_size              = local.spatial_capacity_manager_size
   registry_credentials       = var.registry_credentials
   conductor_registry_type    = local.conductor_registry_type
   conductor_registry         = local.conductor_registry

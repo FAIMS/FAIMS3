@@ -47,3 +47,11 @@ output "couchdb_backup_timer_configuration" {
   value = module.deployment.couchdb_backup_timer_configuration
 }
 
+output "spatial_worker_app_id" {
+  value = module.deployment.spatial_worker_app_id
+}
+
+output "capacity_manager_app_id" {
+  value = module.deployment.capacity_manager_app_id
+}
+

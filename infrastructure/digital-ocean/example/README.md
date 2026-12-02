@@ -37,6 +37,11 @@ The shared logic for generating application env values lives in the reusable mod
 
 `do.json` remains a deployment/infrastructure input and is read by the root deployment to configure DigitalOcean-specific resources (region, instance sizing, storage, etc.), not to derive application env variables.
 
+An exception is DigitalOcean App Platform capacity-provider overrides under
+`do.json.spatialCapacity`: those fields intentionally configure two additional
+DigitalOcean App Platform resources (`capacity-manager` and `spatial-worker`)
+and extend backend runtime env with `CAPACITY_PROVIDER`/`CAPACITY_DO_*`.
+
 The PWA and Control Centre static builds are configurable under `webapps`.
 The defaults use `main`, disable push-triggered deployment, and publish
 `app/build` and `web/dist`. Build commands are fixed in the Terraform module
@@ -95,6 +100,24 @@ at `signingKeys.privateKey` and `signingKeys.publicKey`. Both signing keys are
 base64-encoded PEM values: PKCS#8 for the private key and SPKI for the public
 key. Generate them once per environment and do not rotate or regenerate them
 during ordinary deploys.
+
+When `do.json.spatialCapacity.doApp` is configured, set
+`spatialCapacity.doApiToken` in `do-secrets.enc.json`; Terraform injects it as
+`CAPACITY_DO_API_TOKEN` (secret env) for the API app.
+
+The worker app ID is managed by Terraform and wired into the capacity-manager
+env as `CAPACITY_DO_APP_ID`. You do not need to hardcode `doApp.appId` in
+`do.json` unless intentionally targeting an external pre-existing worker app.
+
+Example fragment:
+
+```json
+{
+  "spatialCapacity": {
+    "doApiToken": "<DO_APP_PLATFORM_API_TOKEN>"
+  }
+}
+```
 
 Generate a new pair for a new environment with:
 

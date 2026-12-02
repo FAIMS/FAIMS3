@@ -53,7 +53,7 @@ export interface ICapacityProvider {
  * Abstract base for capacity providers.
  */
 export abstract class BaseCapacityProvider implements ICapacityProvider {
-  readonly supportsScaleDown = false;
+  readonly supportsScaleDown: boolean = false;
 
   abstract getCapacity(): Promise<CapacitySnapshot>;
   abstract ensureCapacity(desired: number): Promise<void>;
@@ -149,43 +149,43 @@ const defaultSleep = (ms: number) =>
     setTimeout(resolve, ms);
   });
 
-  /**
-   * Minimal DigitalOcean App Platform API adapter for capacity control.
-   */
+/**
+ * Minimal DigitalOcean App Platform API adapter for capacity control.
+ */
 export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
-    private readonly client: ReturnType<typeof createDigitalOceanClient>;
+  private readonly client: ReturnType<typeof createDigitalOceanClient>;
 
-    constructor({
-      token,
-      baseUrl = 'https://api.digitalocean.com/v2',
-    }: {
-      token: string;
-      baseUrl?: string;
-    }) {
-      const authProvider = new DigitalOceanApiKeyAuthenticationProvider(token);
-      const adapter = new FetchRequestAdapter(authProvider);
-      adapter.baseUrl = baseUrl.replace(/\/+$/, '').replace(/\/v2$/, '');
-      this.client = createDigitalOceanClient(adapter);
-    }
-
-    async getAppSpec(appId: string): Promise<App_spec> {
-      const response = await this.client.v2.apps.byApp_Id(appId).get();
-      const spec = response?.app?.spec;
-      if (!spec) {
-        throw new Error(`DO app '${appId}' has no spec in response`);
-      }
-      return spec;
-    }
-
-    async updateAppSpec(appId: string, spec: App_spec): Promise<void> {
-      await this.client.v2.apps.byApp_Id(appId).put({spec});
-    }
+  constructor({
+    token,
+    baseUrl = 'https://api.digitalocean.com/v2',
+  }: {
+    token: string;
+    baseUrl?: string;
+  }) {
+    const authProvider = new DigitalOceanApiKeyAuthenticationProvider(token);
+    const adapter = new FetchRequestAdapter(authProvider);
+    adapter.baseUrl = baseUrl.replace(/\/+$/, '').replace(/\/v2$/, '');
+    this.client = createDigitalOceanClient(adapter);
   }
 
-  /**
-   * Capacity provider backed by a DigitalOcean App Platform worker component.
-   * Capacity is interpreted as the worker component instance count.
-   */
+  async getAppSpec(appId: string): Promise<App_spec> {
+    const response = await this.client.v2.apps.byApp_Id(appId).get();
+    const spec = response?.app?.spec;
+    if (!spec) {
+      throw new Error(`DO app '${appId}' has no spec in response`);
+    }
+    return spec;
+  }
+
+  async updateAppSpec(appId: string, spec: App_spec): Promise<void> {
+    await this.client.v2.apps.byApp_Id(appId).put({spec});
+  }
+}
+
+/**
+ * Capacity provider backed by a DigitalOcean App Platform worker component.
+ * Capacity is interpreted as the worker component instance count.
+ */
 export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
   readonly supportsScaleDown = true;
   private readonly config: DoAppPlatformCapacityProviderConfig;
@@ -609,9 +609,10 @@ export function createCapacityProvider(
         ...(input.doRetry ? {retry: input.doRetry} : {}),
       });
     }
+    default:
+      const _exhaustive: never = input;
+      throw new Error(
+        `Unsupported capacity provider type: ${String(_exhaustive)}`
+      );
   }
-  const _exhaustive: never = input;
-  throw new Error(
-    `Unsupported capacity provider type: ${String(_exhaustive)}`
-  );
 }

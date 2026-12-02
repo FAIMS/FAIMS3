@@ -114,6 +114,7 @@ describe('buildConductorRuntimeEnv', () => {
       webUrl: 'https://web.example.com',
       appId: 'org.example.app',
       couchDBEndpoint: 'https://couch.example.com:443',
+      couchDBInternalUrl: 'http://couchdb.internal.example.com:5984',
       couchDBPort: 443,
       conductorExternalPort: 443,
       conductorInternalPort: 8000,

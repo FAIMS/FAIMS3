@@ -42,6 +42,14 @@ CouchDB backup behavior is configured from `do.json` under `backup`:
   systemd timer (UTC)
 - optional `retention.daily|weekly|monthly`, `tag`, and `logDir`
 
+DigitalOcean App Platform capacity-provider overrides can be configured from
+`do.json` under `spatialCapacity`. This supports setting
+`CAPACITY_PROVIDER=DO_APP_PLATFORM` and the non-secret `CAPACITY_DO_*`
+settings (`workerName`, optional API base URL and retry tuning) without
+changing shared `core.json`. When this provider is enabled, Terraform now
+manages two backend app resources: a `capacity-manager` app (always-on worker)
+and a `spatial-worker` app (scaled to zero when idle).
+
 Validate an environment directory with:
 
 ```bash
