@@ -11,6 +11,7 @@
 import {
   ExprValue,
   fieldIdsForViewset,
+  getHridFieldMap,
   isMetadataRef,
   isParentRef,
   isRelatedRef,
@@ -140,7 +141,12 @@ export const resolveComputedValues = async ({
  * (record lists, exports), which holds raw values keyed by field.
  */
 export const applyComputedValues = async <
-  R extends {record_id: string; type: string; data?: ValuesObject},
+  R extends {
+    record_id: string;
+    type: string;
+    data?: ValuesObject;
+    hrid?: string | null;
+  },
 >({
   engine,
   record,
@@ -163,7 +169,19 @@ export const applyComputedValues = async <
     metadataValues,
     derivedCache,
   });
-  return Object.keys(updates).length === 0
-    ? record
-    : {...record, data: {...record.data, ...updates}};
+  if (Object.keys(updates).length === 0) {
+    return record;
+  }
+  const data = {...record.data, ...updates};
+  // The HRID follows its field; a blank falls back to the record ID.
+  const hridFieldName = getHridFieldMap(engine.uiSpec)[record.type];
+  if (hridFieldName === undefined || !(hridFieldName in updates)) {
+    return {...record, data};
+  }
+  const hrid = updates[hridFieldName];
+  return {
+    ...record,
+    data,
+    hrid: typeof hrid === 'string' && hrid !== '' ? hrid : record.record_id,
+  };
 };

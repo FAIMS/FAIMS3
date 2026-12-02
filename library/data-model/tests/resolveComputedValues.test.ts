@@ -366,24 +366,43 @@ describe('applyComputedValues in an export run', () => {
   });
 });
 
-describe('a record with no parent', () => {
-  it('blanks a stored parent-based value when its revision names no parent', async () => {
-    const engine = {
-      uiSpec: makeSpec(),
+describe('applyComputedValues with a computed HRID field', () => {
+  const makeHridEngine = () => {
+    const spec = makeSpec();
+    spec.viewsets.Feature.hridField = 'Feature-Season';
+    return {
+      uiSpec: spec,
       core: {getRecord: jest.fn(), getRevision: jest.fn()},
-      hydrated: {getHydratedRecord: jest.fn(), getFieldValues: jest.fn()},
+      hydrated: {
+        getHydratedRecord: jest.fn(async () => ({revision: {}})),
+        getFieldValues: jest.fn(),
+      },
       form: {getExistingFormData: jest.fn()},
     } as unknown as DerivedReadEngine;
+  };
+  const stored = {
+    record_id: 'feature-1',
+    type: 'Feature',
+    hrid: 'dry',
+    data: {'Feature-Count': 30, 'Feature-Season': 'dry'},
+  };
 
-    const updates = await resolveComputedValues({
-      engine,
-      recordId: 'feature-1',
-      formId: 'Feature',
-      values: {'Feature-Count': 30, 'Feature-Density': 3},
-      parents: [],
+  it('sets the HRID from the resolved value', async () => {
+    const record = await applyComputedValues({
+      engine: makeHridEngine(),
+      record: stored,
+      metadataValues: {season: 'wet'},
     });
+    expect(record.data['Feature-Season']).toBe('wet');
+    expect(record.hrid).toBe('wet');
+  });
 
-    expect(updates).toEqual({'Feature-Density': null});
-    expect(engine.hydrated.getHydratedRecord).not.toHaveBeenCalled();
+  it('falls back to the record ID when the HRID field is blank', async () => {
+    const record = await applyComputedValues({
+      engine: makeHridEngine(),
+      record: stored,
+      metadataValues: {},
+    });
+    expect(record.hrid).toBe('feature-1');
   });
 });

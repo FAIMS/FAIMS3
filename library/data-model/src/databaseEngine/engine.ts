@@ -2295,6 +2295,9 @@ class FormOperations {
     }
     return result;
   }
+  /** Form ID to HRID field; built on first use. */
+  private hridFieldMap?: HridFieldMap;
+
   /** Overlay computed field values resolved from the record's current inputs. */
   private async withComputedValues({
     formData,
@@ -2335,7 +2338,21 @@ class FormOperations {
     for (const fieldName of fieldNames) {
       data[fieldName] = {...data[fieldName], data: updates[fieldName]};
     }
-    return {...formData, data};
+    // The HRID follows its field, by the rule getHydratedRecord applies.
+    this.hridFieldMap ??= getHridFieldMap(this.uiSpec);
+    const hridFieldName = this.hridFieldMap[formData.formId];
+    if (hridFieldName === undefined || !(hridFieldName in updates)) {
+      return {...formData, data};
+    }
+    const hrid = updates[hridFieldName];
+    return {
+      ...formData,
+      data,
+      context: {
+        ...formData.context,
+        hrid: typeof hrid === 'string' && hrid !== '' ? hrid : recordId,
+      },
+    };
   }
 
   /**
