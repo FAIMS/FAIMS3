@@ -47,3 +47,23 @@ variable "docs_deploy_on_push" {
   type        = bool
   default     = false
 }
+
+variable "docs_repository" {
+  description = "GitHub repository containing the documentation source"
+  type        = string
+  default     = "FAIMS/FAIMS3"
+  validation {
+    condition     = can(regex("^[^/]+/[^/]+$", var.docs_repository))
+    error_message = "docs_repository must use owner/repository format."
+  }
+}
+
+variable "docs_branch" {
+  description = "Git branch used to build the documentation site"
+  type        = string
+  default     = "main"
+  validation {
+    condition     = trimspace(var.docs_branch) != ""
+    error_message = "docs_branch must be non-empty."
+  }
+}

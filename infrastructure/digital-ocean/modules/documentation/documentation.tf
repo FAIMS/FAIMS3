@@ -40,9 +40,9 @@ resource "digitalocean_app" "fieldmark-docs" {
       environment_slug  = "python"
 
       github {
-        branch         = "main"
+        branch         = var.docs_branch
         deploy_on_push = var.docs_deploy_on_push
-        repo           = "FAIMS/FAIMS3"
+        repo           = var.docs_repository
       }
 
       # Add docs build-time variables consumed by Sphinx templating.

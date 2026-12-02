@@ -22,10 +22,12 @@
     "branch": "main",
     "deployOnPush": false,
     "sourceDir": "/",
-    "appBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-app",
     "appOutputDir": "app/build",
-    "webBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-web",
     "webOutputDir": "web/dist"
+  },
+  "docs": {
+    "repository": "FAIMS/FAIMS3",
+    "branch": "main"
   },
   "storage": {
     "bucket": "fieldmark-map-assets",

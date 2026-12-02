@@ -38,8 +38,9 @@ The shared logic for generating application env values lives in the reusable mod
 `do.json` remains a deployment/infrastructure input and is read by the root deployment to configure DigitalOcean-specific resources (region, instance sizing, storage, etc.), not to derive application env variables.
 
 The PWA and Control Centre static builds are configurable under `webapps`.
-The defaults use `main`, disable push-triggered deployment, build the monorepo
-explicitly with pnpm, and publish `app/build` and `web/dist`:
+The defaults use `main`, disable push-triggered deployment, and publish
+`app/build` and `web/dist`. Build commands are fixed in the Terraform module
+to run a full monorepo build (`pnpm run build`) for both static sites:
 
 ```json
 "webapps": {
@@ -47,10 +48,17 @@ explicitly with pnpm, and publish `app/build` and `web/dist`:
   "branch": "main",
   "deployOnPush": false,
   "sourceDir": "/",
-  "appBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-app",
   "appOutputDir": "app/build",
-  "webBuildCommand": "corepack enable && corepack prepare pnpm@10.7.0 --activate && pnpm install --frozen-lockfile && pnpm run build-web",
   "webOutputDir": "web/dist"
+}
+```
+
+The documentation app source is configurable under `docs`:
+
+```json
+"docs": {
+  "repository": "FAIMS/FAIMS3",
+  "branch": "main"
 }
 ```
 

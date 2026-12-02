@@ -7,6 +7,8 @@ locals {
 
   # Filter VITE_ variables for build-time environment
   vite_vars = { for k, v in local.env_vars : k => v if startswith(k, "VITE_") }
+
+  monorepo_build_command = "corepack enable && corepack prepare pnpm@11.6.0 --activate && pnpm install --frozen-lockfile && pnpm run build"
 }
 
 output "vite_variables_debug" {
@@ -38,7 +40,7 @@ resource "digitalocean_app" "fieldmark-app" {
       name              = "app"
       catchall_document = "index.html"
       environment_slug  = "node-js"
-      build_command     = var.app_build_command
+      build_command     = local.monorepo_build_command
 
       github {
         branch         = var.branch
@@ -87,7 +89,7 @@ resource "digitalocean_app" "fieldmark-dashboard" {
       name              = "dashboard"
       catchall_document = "index.html"
       environment_slug  = "node-js"
-      build_command     = var.web_build_command
+      build_command     = local.monorepo_build_command
 
       github {
         branch         = var.branch

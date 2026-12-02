@@ -61,30 +61,12 @@ variable "source_dir" {
   default     = "/"
 }
 
-variable "app_build_command" {
-  description = "Build command for the PWA"
-  type        = string
-  validation {
-    condition     = trimspace(var.app_build_command) != ""
-    error_message = "app_build_command must be non-empty."
-  }
-}
-
 variable "app_output_dir" {
   description = "PWA build output directory"
   type        = string
   validation {
     condition     = trimspace(var.app_output_dir) != ""
     error_message = "app_output_dir must be non-empty."
-  }
-}
-
-variable "web_build_command" {
-  description = "Build command for the Control Centre"
-  type        = string
-  validation {
-    condition     = trimspace(var.web_build_command) != ""
-    error_message = "web_build_command must be non-empty."
   }
 }
 

@@ -28,17 +28,11 @@ locals {
   webapps_branch           = try(local.do_config.webapps.branch, "main")
   webapps_deploy_on_push   = try(local.do_config.webapps.deployOnPush, false)
   webapps_source_dir       = try(local.do_config.webapps.sourceDir, "/")
-  webapps_app_build_command = try(
-    local.do_config.webapps.appBuildCommand,
-    "pnpm install --frozen-lockfile && pnpm run build-app"
-  )
-  webapps_app_output_dir = try(local.do_config.webapps.appOutputDir, "app/build")
-  webapps_web_build_command = try(
-    local.do_config.webapps.webBuildCommand,
-    "pnpm install --frozen-lockfile && pnpm run build-web"
-  )
-  webapps_web_output_dir = try(local.do_config.webapps.webOutputDir, "web/dist")
-  backup_on_calendar     = try(local.do_config.backup.schedule.onCalendar, "daily")
+  webapps_app_output_dir   = try(local.do_config.webapps.appOutputDir, "app/build")
+  webapps_web_output_dir   = try(local.do_config.webapps.webOutputDir, "web/dist")
+  docs_repository          = try(local.do_config.docs.repository, "FAIMS/FAIMS3")
+  docs_branch              = try(local.do_config.docs.branch, "main")
+  backup_on_calendar       = try(local.do_config.backup.schedule.onCalendar, "daily")
   backup_randomized_delay_seconds = try(
     local.do_config.backup.schedule.randomizedDelayMinutes * 60,
     900
@@ -69,6 +63,12 @@ locals {
     split("=", line)[0] => join("=", slice(split("=", line), 1, length(split("=", line))))
     if length(split("=", line)) >= 2 && trimspace(line) != ""
   }
+
+  docs_env_map = merge(local.apps_public_env_map, {
+    for k, v in local.api_public_env_map :
+    k => v
+    if contains(["ANDROID_APP_PUBLIC_URL", "IOS_APP_PUBLIC_URL"], k)
+  })
 }
 
 module "config_api" {
@@ -171,9 +171,7 @@ module "apps" {
   branch            = local.webapps_branch
   deploy_on_push    = local.webapps_deploy_on_push
   source_dir        = local.webapps_source_dir
-  app_build_command = local.webapps_app_build_command
   app_output_dir    = local.webapps_app_output_dir
-  web_build_command = local.webapps_web_build_command
   web_output_dir    = local.webapps_web_output_dir
 }
 
@@ -202,9 +200,11 @@ module "documentation" {
   source              = "../documentation"
   deployment_domain   = local.base_domain
   docs_domain         = local.docs_domain
-  env_b64             = base64encode(local.generated_apps_env)
+  env_b64             = base64encode(join("\n", [for k in sort(keys(local.docs_env_map)) : "${k}=${local.docs_env_map[k]}"]))
   do_token            = var.do_token
   region              = local.region
+  docs_repository     = local.docs_repository
+  docs_branch         = local.docs_branch
   docs_source_dir     = "docs"
   docs_output_dir     = "user/_build/html"
   docs_build_command  = "cd user && make html"

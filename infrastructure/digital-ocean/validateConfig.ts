@@ -54,10 +54,15 @@ export const DoConfigSchema = z
         branch: nonEmptyString.optional(),
         deployOnPush: z.boolean().optional(),
         sourceDir: nonEmptyString.optional(),
-        appBuildCommand: nonEmptyString.optional(),
         appOutputDir: nonEmptyString.optional(),
-        webBuildCommand: nonEmptyString.optional(),
         webOutputDir: nonEmptyString.optional(),
+      })
+      .strict()
+      .optional(),
+    docs: z
+      .object({
+        repository: nonEmptyString.optional(),
+        branch: nonEmptyString.optional(),
       })
       .strict()
       .optional(),

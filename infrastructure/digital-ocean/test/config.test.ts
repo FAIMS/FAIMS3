@@ -116,9 +116,7 @@ test('parseDoConfig accepts webapps deployment settings', () => {
         branch: 'release/staging',
         deployOnPush: false,
         sourceDir: '/',
-        appBuildCommand: 'pnpm run build-app',
         appOutputDir: 'app/build',
-        webBuildCommand: 'pnpm run build-web',
         webOutputDir: 'web/dist',
       },
     }).webapps,
@@ -127,10 +125,24 @@ test('parseDoConfig accepts webapps deployment settings', () => {
       branch: 'release/staging',
       deployOnPush: false,
       sourceDir: '/',
-      appBuildCommand: 'pnpm run build-app',
       appOutputDir: 'app/build',
-      webBuildCommand: 'pnpm run build-web',
       webOutputDir: 'web/dist',
+    }
+  );
+});
+
+test('parseDoConfig accepts docs deployment settings', () => {
+  assert.deepEqual(
+    parseDoConfig({
+      ...validConfig,
+      docs: {
+        repository: 'example/faims-fork',
+        branch: 'release/staging',
+      },
+    }).docs,
+    {
+      repository: 'example/faims-fork',
+      branch: 'release/staging',
     }
   );
 });
