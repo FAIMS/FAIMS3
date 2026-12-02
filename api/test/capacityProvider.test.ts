@@ -2,10 +2,12 @@
 import {describe, expect, it, vi} from 'vitest';
 import {
   CapacityProviderType,
+  DoAppPlatformCapacityProvider,
   EcsCapacityProvider,
   FixedCapacityProvider,
   MockCapacityProvider,
   createCapacityProvider,
+  type DoAppWorkerControlPlane,
   type EcsControlPlane,
 } from '../src/services/capacityProvider';
 
@@ -75,15 +77,105 @@ describe('capacity providers', () => {
     ).toBe(true);
   });
 
-  it('createCapacityProvider rejects ECS without config', () => {
-    expect(() =>
-      createCapacityProvider({serviceType: CapacityProviderType.ECS})
-    ).toThrow(/ECS capacity configuration/);
+  it('createCapacityProvider constructs providers from typed input', () => {
     expect(
-      createCapacityProvider({serviceType: CapacityProviderType.FIXED})
+      createCapacityProvider({type: CapacityProviderType.FIXED})
     ).toBeInstanceOf(FixedCapacityProvider);
     expect(
-      createCapacityProvider({serviceType: CapacityProviderType.MOCK})
+      createCapacityProvider({type: CapacityProviderType.MOCK})
     ).toBeInstanceOf(MockCapacityProvider);
+    expect(
+      createCapacityProvider({type: CapacityProviderType.ECS, ecs: ecsConfig})
+    ).toBeInstanceOf(EcsCapacityProvider);
+  });
+
+  it('DO App Platform provider reads and writes worker instanceCount', async () => {
+    let spec: Record<string, unknown> = {
+      workers: [{name: 'spatial-worker', instanceCount: 0}],
+      services: [{name: 'api', instanceCount: 1}],
+    };
+    const controlPlane: DoAppWorkerControlPlane = {
+      getAppSpec: vi.fn(async () => spec),
+      updateAppSpec: vi.fn(async (_appId, updatedSpec) => {
+        spec = updatedSpec as Record<string, unknown>;
+      }),
+    };
+
+    const provider = new DoAppPlatformCapacityProvider({
+      config: {appId: 'app-123', workerName: 'spatial-worker'},
+      controlPlane,
+    });
+
+    expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
+    await provider.setDesiredCapacity(2);
+    expect(await provider.getCapacity()).toEqual({running: 2, pending: 0});
+    await provider.ensureCapacity(1);
+    expect(await provider.getCapacity()).toEqual({running: 2, pending: 0});
+  });
+
+  it('DO App Platform provider retries transient update conflicts', async () => {
+    let spec: Record<string, unknown> = {
+      workers: [{name: 'spatial-worker', instanceCount: 0}],
+    };
+    const updateCalls: number[] = [];
+    const controlPlane: DoAppWorkerControlPlane = {
+      getAppSpec: vi.fn(async () => spec),
+      updateAppSpec: vi.fn(async (_appId, updatedSpec) => {
+        updateCalls.push(1);
+        if (updateCalls.length === 1) {
+          const error = new Error('conflict');
+          (error as Error & {statusCode: number}).statusCode = 409;
+          throw error;
+        }
+        spec = updatedSpec as Record<string, unknown>;
+      }),
+    };
+
+    const provider = new DoAppPlatformCapacityProvider({
+      config: {appId: 'app-123', workerName: 'spatial-worker'},
+      controlPlane,
+      retry: {
+        baseDelayMs: 0,
+        sleep: async () => undefined,
+      },
+    });
+
+    await provider.setDesiredCapacity(2);
+    expect(await provider.getCapacity()).toEqual({running: 2, pending: 0});
+    expect(updateCalls.length).toBe(2);
+  });
+
+  it('DO App Platform provider does not retry non-retryable update errors', async () => {
+    const controlPlane: DoAppWorkerControlPlane = {
+      getAppSpec: vi.fn(async () => ({
+        workers: [{name: 'spatial-worker', instanceCount: 0}],
+      })),
+      updateAppSpec: vi.fn(async () => {
+        throw new Error('validation failed');
+      }),
+    };
+
+    const provider = new DoAppPlatformCapacityProvider({
+      config: {appId: 'app-123', workerName: 'spatial-worker'},
+      controlPlane,
+      retry: {
+        baseDelayMs: 0,
+        sleep: async () => undefined,
+      },
+    });
+
+    await expect(provider.setDesiredCapacity(2)).rejects.toThrow(
+      /validation failed/
+    );
+    expect(controlPlane.updateAppSpec).toHaveBeenCalledOnce();
+  });
+
+  it('createCapacityProvider rejects DO_APP_PLATFORM without required config', () => {
+    expect(() =>
+      createCapacityProvider({
+        type: CapacityProviderType.DO_APP_PLATFORM,
+        doAppPlatform: {appId: 'app-123', workerName: 'spatial-worker'},
+      })
+    ).toThrow(/DO API token is required/);
   });
 });

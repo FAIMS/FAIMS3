@@ -83,6 +83,16 @@ export type ApiEcsCapacityConfig = {
   assignPublicIp: 'ENABLED' | 'DISABLED';
 };
 
+/** DigitalOcean App Platform capacity settings. */
+export type ApiDoAppCapacityConfig = {
+  appId: string;
+  workerName: string;
+  token: string;
+  apiBaseUrl?: string;
+  retryMaxAttempts?: number;
+  retryBaseDelayMs?: number;
+};
+
 const DEFAULT_FROM_EMAIL = 'noreply@example.com';
 const DEFAULT_FROM_NAME = 'FAIMS System Notification';
 
@@ -274,6 +284,22 @@ export const ApiEnvSchema = z
     CAPACITY_ECS_SECURITY_GROUPS: optionalEnvString(),
     /** `ENABLED` or `DISABLED`. Default `ENABLED`. */
     CAPACITY_ECS_ASSIGN_PUBLIC_IP: optionalEnvString(),
+    /** DO App Platform app id (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
+    CAPACITY_DO_APP_ID: optionalEnvString(),
+    /** DO worker component name (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
+    CAPACITY_DO_WORKER_NAME: optionalEnvString(),
+    /** DO API token used by capacity manager (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
+    CAPACITY_DO_API_TOKEN: optionalEnvString(),
+    /** Optional DO API base URL override. */
+    CAPACITY_DO_API_BASE_URL: optionalEnvString(),
+    /** Optional max retry attempts for DO scale operations. */
+    CAPACITY_DO_RETRY_MAX_ATTEMPTS: optionalPositiveInt(
+      'CAPACITY_DO_RETRY_MAX_ATTEMPTS'
+    ),
+    /** Optional base retry delay (ms) for DO scale operations. */
+    CAPACITY_DO_RETRY_BASE_DELAY_MS: optionalNonNegativeInt(
+      'CAPACITY_DO_RETRY_BASE_DELAY_MS'
+    ),
     /** Spatial worker exits after this many ms with no job (`0` never exits). */
     SPATIAL_WORKER_IDLE_EXIT_MS: nonNegativeIntWithDefault(
       SHARED_DEFAULTS.spatialWorkerIdleExitMs
@@ -437,6 +463,7 @@ function resolveEcsCapacityConfig(env: ApiEnv): ApiEcsCapacityConfig {
   if (assignRaw !== 'ENABLED' && assignRaw !== 'DISABLED') {
     missing.push('CAPACITY_ECS_ASSIGN_PUBLIC_IP (ENABLED or DISABLED)');
   }
+
   if (missing.length > 0) {
     throw new Error(
       `ECS capacity configuration is incomplete. Missing required values: ${missing.join(', ')}.`
@@ -451,6 +478,30 @@ function resolveEcsCapacityConfig(env: ApiEnv): ApiEcsCapacityConfig {
     subnets,
     securityGroups,
     assignPublicIp: assignRaw as 'ENABLED' | 'DISABLED',
+  };
+}
+
+/** Fail if DO App Platform env is incomplete when CAPACITY_PROVIDER is DO_APP_PLATFORM. */
+function resolveDoAppCapacityConfig(env: ApiEnv): ApiDoAppCapacityConfig {
+  const appId = env.CAPACITY_DO_APP_ID;
+  const workerName = env.CAPACITY_DO_WORKER_NAME;
+  const token = env.CAPACITY_DO_API_TOKEN;
+  const missing: string[] = [];
+  if (!appId) missing.push('CAPACITY_DO_APP_ID');
+  if (!workerName) missing.push('CAPACITY_DO_WORKER_NAME');
+  if (!token) missing.push('CAPACITY_DO_API_TOKEN');
+  if (missing.length > 0) {
+    throw new Error(
+      `DO_APP_PLATFORM capacity configuration is incomplete. Missing required values: ${missing.join(', ')}.`
+    );
+  }
+  return {
+    appId: appId!,
+    workerName: workerName!,
+    token: token!,
+    apiBaseUrl: env.CAPACITY_DO_API_BASE_URL,
+    retryMaxAttempts: env.CAPACITY_DO_RETRY_MAX_ATTEMPTS,
+    retryBaseDelayMs: env.CAPACITY_DO_RETRY_BASE_DELAY_MS,
   };
 }
 
@@ -498,6 +549,10 @@ export function parseApiEnv(
     : env.CAPACITY_PROVIDER;
   const capacityEcs =
     capacityProviderType === 'ECS' ? resolveEcsCapacityConfig(env) : undefined;
+  const capacityDoApp =
+    capacityProviderType === 'DO_APP_PLATFORM'
+      ? resolveDoAppCapacityConfig(env)
+      : undefined;
 
   // API unit tests import the Express app without the production boot path,
   // but still share this singleton. Force-skip Couch + notebook startup
@@ -591,6 +646,8 @@ export function parseApiEnv(
     capacityProviderType,
     /** Present when {@link capacityProviderType} is ECS. */
     capacityEcs,
+    /** Present when {@link capacityProviderType} is DO_APP_PLATFORM. */
+    capacityDoApp,
     capacityMax: env.CAPACITY_MAX,
     capacityScaleThresholds: env.CAPACITY_SCALE_THRESHOLDS,
     capacityReconcileMs: env.CAPACITY_RECONCILE_MS,
