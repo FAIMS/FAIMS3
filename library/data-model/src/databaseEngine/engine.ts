@@ -2283,7 +2283,7 @@ class FormOperations {
     const result = await this.withComputedValues({
       formData,
       recordId,
-      parents: hydrated.revision.relationship?.parent,
+      parents: hydrated.revision.relationship?.parent ?? [],
       derivedDepth,
       derivedCache,
     });
@@ -2422,7 +2422,7 @@ class FormOperations {
       const formData = await this.withComputedValues({
         formData: result.formData,
         recordId: result.stub.recordId,
-        parents: result.formData.context.revision.relationship?.parent,
+        parents: result.formData.context.revision.relationship?.parent ?? [],
         derivedDepth: 0,
         derivedCache,
       });

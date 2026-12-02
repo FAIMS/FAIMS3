@@ -30,7 +30,7 @@ import {linkedRecordId, resolveRelatedValues} from './resolveRelatedValues';
  * value: a parent or linked record that has not synced yet must not blank it.
  *
  * @param values The record's raw stored values
- * @param parents The record's parent links, when the caller already holds them
+ * @param parents The record's parent links, when the caller already holds them; an empty list means the record has no parent
  * @param metadataValues Notebook metadata; omitted leaves _METADATA fields stored
  * @param derivedDepth Hops already resolved to reach this record
  * @param derivedCache Records already resolved in this list or export run
@@ -70,8 +70,11 @@ export const resolveComputedValues = async ({
   }
 
   const allRefs = Array.from(refsByField.values()).flat();
+  // The caller read the record's revision and it names no parent: a real
+  // blank, unlike a parent that could not be read.
+  const hasNoParent = parents !== undefined && parents.length === 0;
   const [parentValues, relatedValues] = await Promise.all([
-    allRefs.some(isParentRef)
+    allRefs.some(isParentRef) && !hasNoParent
       ? resolveParentValues({
           engine,
           recordId,
@@ -106,7 +109,7 @@ export const resolveComputedValues = async ({
   // Whether a reference's source could not be read. A link field with no
   // link is a real blank, not a failed read.
   const unresolved = (ref: string): boolean => {
-    if (isParentRef(ref)) return parentValues === null;
+    if (isParentRef(ref)) return parentValues === null && !hasNoParent;
     if (isMetadataRef(ref)) return metadataValues === undefined;
     if (!isRelatedRef(ref)) return false;
     const relFieldId = splitRelatedReference(ref)?.relFieldId;

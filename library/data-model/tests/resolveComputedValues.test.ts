@@ -150,8 +150,10 @@ describe('resolveComputedValues with a parent', () => {
     expect(await resolve(makeEngine(), {values})).toEqual({});
   });
 
-  it('keeps the stored value when the record has no parent', async () => {
-    expect(await resolve(makeEngine(), {parents: []})).toEqual({});
+  it('blanks a parent-based value when the record has no parent', async () => {
+    expect(await resolve(makeEngine(), {parents: []})).toEqual({
+      'Feature-Density': null,
+    });
   });
 
   it('keeps the stored value when the parent cannot be read', async () => {
@@ -361,5 +363,27 @@ describe('applyComputedValues in an export run', () => {
       expect.objectContaining({recordId: 'site-1', derivedCache})
     );
     expect(getFieldValues).not.toHaveBeenCalled();
+  });
+});
+
+describe('a record with no parent', () => {
+  it('blanks a stored parent-based value when its revision names no parent', async () => {
+    const engine = {
+      uiSpec: makeSpec(),
+      core: {getRecord: jest.fn(), getRevision: jest.fn()},
+      hydrated: {getHydratedRecord: jest.fn(), getFieldValues: jest.fn()},
+      form: {getExistingFormData: jest.fn()},
+    } as unknown as DerivedReadEngine;
+
+    const updates = await resolveComputedValues({
+      engine,
+      recordId: 'feature-1',
+      formId: 'Feature',
+      values: {'Feature-Count': 30, 'Feature-Density': 3},
+      parents: [],
+    });
+
+    expect(updates).toEqual({'Feature-Density': null});
+    expect(engine.hydrated.getHydratedRecord).not.toHaveBeenCalled();
   });
 });
