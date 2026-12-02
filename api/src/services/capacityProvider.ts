@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import {ECSClient, ListTasksCommand, RunTaskCommand} from '@aws-sdk/client-ecs';
+import {
+  createDigitalOceanClient,
+  DigitalOceanApiKeyAuthenticationProvider,
+  type App_spec,
+  type App_worker_spec,
+} from '@digitalocean/dots';
+import {FetchRequestAdapter} from '@microsoft/kiota-http-fetchlibrary';
 
 /**
  * Where the capacity manager asks for spatial workers.
@@ -13,6 +20,7 @@ export enum CapacityProviderType {
   ECS = 'ECS',
   FIXED = 'FIXED',
   MOCK = 'MOCK',
+  DO_APP_PLATFORM = 'DO_APP_PLATFORM',
 }
 
 /** Workers that exist or are still starting. The manager must not stop them. */
@@ -26,7 +34,14 @@ export type CapacitySnapshot = {
  * workers — idle exit is the worker's job.
  */
 export interface ICapacityProvider {
+  /** True when the provider can actively reduce capacity (for example to zero). */
+  readonly supportsScaleDown: boolean;
   getCapacity(): Promise<CapacitySnapshot>;
+  /**
+   * Set target worker capacity. Providers that do not support scale-down may
+   * treat lower values as a no-op.
+   */
+  setDesiredCapacity(desired: number): Promise<void>;
   /**
    * Ensure at least `desired` workers exist. A no-op when that many are
    * already running or pending. Must not scale down.
@@ -38,8 +53,18 @@ export interface ICapacityProvider {
  * Abstract base for capacity providers.
  */
 export abstract class BaseCapacityProvider implements ICapacityProvider {
+  readonly supportsScaleDown = false;
+
   abstract getCapacity(): Promise<CapacitySnapshot>;
   abstract ensureCapacity(desired: number): Promise<void>;
+
+  /**
+   * Default implementation for scale-up-only providers.
+   * Providers that support scale-down should override this.
+   */
+  async setDesiredCapacity(desired: number): Promise<void> {
+    await this.ensureCapacity(desired);
+  }
 }
 
 /** Always-on pool. `ensureCapacity` does not start or stop anything. */
@@ -100,6 +125,228 @@ export class MockCapacityProvider extends BaseCapacityProvider {
     if (desired > have) {
       this.running += desired - have;
     }
+  }
+}
+
+export interface DoAppWorkerControlPlane {
+  getAppSpec(appId: string): Promise<App_spec>;
+  updateAppSpec(appId: string, spec: App_spec): Promise<void>;
+}
+
+export interface DoAppPlatformCapacityProviderConfig {
+  appId: string;
+  workerName: string;
+}
+
+export type DoScaleRetryConfig = {
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+const defaultSleep = (ms: number) =>
+  new Promise<void>(resolve => {
+    setTimeout(resolve, ms);
+  });
+
+  /**
+   * Minimal DigitalOcean App Platform API adapter for capacity control.
+   */
+export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
+    private readonly client: ReturnType<typeof createDigitalOceanClient>;
+
+    constructor({
+      token,
+      baseUrl = 'https://api.digitalocean.com/v2',
+    }: {
+      token: string;
+      baseUrl?: string;
+    }) {
+      const authProvider = new DigitalOceanApiKeyAuthenticationProvider(token);
+      const adapter = new FetchRequestAdapter(authProvider);
+      adapter.baseUrl = baseUrl.replace(/\/+$/, '').replace(/\/v2$/, '');
+      this.client = createDigitalOceanClient(adapter);
+    }
+
+    async getAppSpec(appId: string): Promise<App_spec> {
+      const response = await this.client.v2.apps.byApp_Id(appId).get();
+      const spec = response?.app?.spec;
+      if (!spec) {
+        throw new Error(`DO app '${appId}' has no spec in response`);
+      }
+      return spec;
+    }
+
+    async updateAppSpec(appId: string, spec: App_spec): Promise<void> {
+      await this.client.v2.apps.byApp_Id(appId).put({spec});
+    }
+  }
+
+  /**
+   * Capacity provider backed by a DigitalOcean App Platform worker component.
+   * Capacity is interpreted as the worker component instance count.
+   */
+export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
+  readonly supportsScaleDown = true;
+  private readonly config: DoAppPlatformCapacityProviderConfig;
+  private readonly controlPlane: DoAppWorkerControlPlane;
+  private readonly maxAttempts: number;
+  private readonly baseDelayMs: number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor({
+    config,
+    controlPlane,
+    retry = {},
+  }: {
+    config: DoAppPlatformCapacityProviderConfig;
+    controlPlane: DoAppWorkerControlPlane;
+    retry?: DoScaleRetryConfig;
+  }) {
+    super();
+    this.config = config;
+    this.controlPlane = controlPlane;
+    this.maxAttempts = Math.max(1, retry.maxAttempts ?? 3);
+    this.baseDelayMs = Math.max(0, retry.baseDelayMs ?? 250);
+    this.sleep = retry.sleep ?? defaultSleep;
+  }
+
+  async getCapacity(): Promise<CapacitySnapshot> {
+    const spec = await this.controlPlane.getAppSpec(this.config.appId);
+    const current = this.workerInstanceCount(spec);
+    return {running: current, pending: 0};
+  }
+
+  async ensureCapacity(desired: number): Promise<void> {
+    const spec = await this.controlPlane.getAppSpec(this.config.appId);
+    const current = this.workerInstanceCount(spec);
+    if (desired <= current) return;
+    await this.scaleWithRetry(desired);
+  }
+
+  async setDesiredCapacity(desired: number): Promise<void> {
+    if (desired < 0) {
+      throw new Error(`desired capacity must be >= 0 (got ${desired})`);
+    }
+    await this.scaleWithRetry(desired);
+  }
+
+  private async scaleWithRetry(desired: number): Promise<void> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      const spec = await this.controlPlane.getAppSpec(this.config.appId);
+      const current = this.workerInstanceCount(spec);
+      if (current === desired) return;
+      const updated = this.withWorkerInstanceCount(spec, desired);
+      try {
+        await this.controlPlane.updateAppSpec(this.config.appId, updated);
+        console.log(
+          `[capacity] DO scale update applied appId=${this.config.appId} worker=${this.config.workerName} current=${current} desired=${desired} attempt=${attempt}`
+        );
+        return;
+      } catch (error) {
+        const status = this.readStatusCode(error);
+        const retryable = this.isRetryableDoError(error);
+        if (!retryable || attempt === this.maxAttempts) {
+          console.error(
+            `[capacity] DO scale update failed appId=${this.config.appId} worker=${this.config.workerName} desired=${desired} attempt=${attempt} status=${status ?? 'unknown'} retryable=${retryable}`,
+            error
+          );
+          throw error;
+        }
+        lastError = error;
+        const delayMs = this.backoffMs(attempt);
+        console.warn(
+          `[capacity] DO scale update retry appId=${this.config.appId} worker=${this.config.workerName} desired=${desired} attempt=${attempt}/${this.maxAttempts} status=${status ?? 'unknown'} delayMs=${delayMs}`
+        );
+        await this.sleep(delayMs);
+      }
+    }
+    throw new Error(
+      `DO scaling exhausted retries for app '${this.config.appId}' worker '${this.config.workerName}' to desired=${desired}: ${String(lastError)}`
+    );
+  }
+
+  private backoffMs(attempt: number): number {
+    return this.baseDelayMs * 2 ** (attempt - 1);
+  }
+
+  private isRetryableDoError(error: unknown): boolean {
+    const status = this.readStatusCode(error);
+    if (status !== undefined) {
+      return status === 409 || status === 429 || status >= 500;
+    }
+    const message = this.readErrorMessage(error).toLowerCase();
+    return (
+      message.includes('409') ||
+      message.includes('429') ||
+      message.includes('rate limit') ||
+      message.includes('too many requests') ||
+      message.includes('timeout') ||
+      message.includes('temporar')
+    );
+  }
+
+  private readStatusCode(error: unknown): number | undefined {
+    if (!error || typeof error !== 'object') return undefined;
+    const record = error as Record<string, unknown>;
+    const candidates = [
+      record.responseStatusCode,
+      record.statusCode,
+      record.status,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'number' && Number.isInteger(candidate)) {
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+
+  private readErrorMessage(error: unknown): string {
+    if (error instanceof Error) return error.message;
+    if (!error) return '';
+    return String(error);
+  }
+
+  private workerInstanceCount(spec: App_spec): number {
+    const worker = this.workerComponent(spec);
+    const value = worker.instanceCount ?? 1;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      throw new Error(
+        `DO worker '${this.config.workerName}' has invalid instanceCount`
+      );
+    }
+    return value;
+  }
+
+  private withWorkerInstanceCount(spec: App_spec, desired: number): App_spec {
+    const workers = this.workers(spec);
+    const copiedWorkers = workers.map(worker => ({...worker}));
+    const index = copiedWorkers.findIndex(
+      worker => worker.name === this.config.workerName
+    );
+    if (index < 0) {
+      throw new Error(`DO worker '${this.config.workerName}' not found`);
+    }
+    copiedWorkers[index].instanceCount = desired;
+    return {...spec, workers: copiedWorkers};
+  }
+
+  private workerComponent(spec: App_spec): App_worker_spec {
+    const workers = this.workers(spec);
+    const worker = workers.find(w => w.name === this.config.workerName);
+    if (!worker) {
+      throw new Error(`DO worker '${this.config.workerName}' not found`);
+    }
+    return worker;
+  }
+
+  private workers(spec: App_spec): App_worker_spec[] {
+    if (!spec.workers) {
+      throw new Error(`DO app '${this.config.appId}' has no worker components`);
+    }
+    return spec.workers;
   }
 }
 
@@ -290,42 +537,81 @@ export class EcsCapacityProvider extends BaseCapacityProvider {
   }
 }
 
-export interface CreateCapacityProviderParams {
-  serviceType: CapacityProviderType;
-  /** Used when `serviceType` is FIXED. Defaults to 1. */
-  fixedReplicas?: number;
-  /** Required when `serviceType` is ECS. */
-  ecs?: EcsCapacityProviderConfig;
-  /** Test double for the ECS client. Ignored unless type is ECS. */
+export type FixedCapacityProviderInput = {
+  type: CapacityProviderType.FIXED;
+  replicas?: number;
+};
+
+export type EcsCapacityProviderInput = {
+  type: CapacityProviderType.ECS;
+  ecs: EcsCapacityProviderConfig;
+  /** Optional test double for ECS calls. */
   ecsClient?: EcsControlPlane;
-}
+};
+
+export type MockCapacityProviderInput = {
+  type: CapacityProviderType.MOCK;
+};
+
+export type DoAppPlatformCapacityProviderInput = {
+  type: CapacityProviderType.DO_APP_PLATFORM;
+  doAppPlatform: DoAppPlatformCapacityProviderConfig;
+  /** Optional test double for DO App Platform calls. */
+  doControlPlane?: DoAppWorkerControlPlane;
+  /** DO API token used by the default HTTP control-plane implementation. */
+  doToken?: string;
+  /** Override base URL for DO API tests/mocks. */
+  doApiBaseUrl?: string;
+  /** Optional retry tuning for DO scale operations. */
+  doRetry?: Pick<DoScaleRetryConfig, 'maxAttempts' | 'baseDelayMs'>;
+};
+
+export type CapacityProviderInput =
+  | FixedCapacityProviderInput
+  | EcsCapacityProviderInput
+  | MockCapacityProviderInput
+  | DoAppPlatformCapacityProviderInput;
 
 /**
  * Creates the capacity provider selected by env / the caller.
- * @throws Error if ECS is selected without config, or the type is unknown.
+ * @throws Error if DO is selected without a token and no custom control plane is provided.
  */
-export function createCapacityProvider({
-  serviceType,
-  fixedReplicas = 1,
-  ecs,
-  ecsClient,
-}: CreateCapacityProviderParams): ICapacityProvider {
-  switch (serviceType) {
+export function createCapacityProvider(
+  input: CapacityProviderInput
+): ICapacityProvider {
+  switch (input.type) {
     case CapacityProviderType.ECS:
-      if (!ecs) {
-        throw new Error(
-          'ECS capacity configuration is required when CAPACITY_PROVIDER is ECS'
-        );
-      }
       return new EcsCapacityProvider({
-        config: ecs,
-        ...(ecsClient ? {ecs: ecsClient} : {}),
+        config: input.ecs,
+        ...(input.ecsClient ? {ecs: input.ecsClient} : {}),
       });
     case CapacityProviderType.FIXED:
-      return new FixedCapacityProvider({replicas: fixedReplicas});
+      return new FixedCapacityProvider({replicas: input.replicas ?? 1});
     case CapacityProviderType.MOCK:
       return new MockCapacityProvider();
-    default:
-      throw new Error(`Unsupported capacity provider type: ${serviceType}`);
+    case CapacityProviderType.DO_APP_PLATFORM: {
+      const controlPlane =
+        input.doControlPlane ??
+        (() => {
+          if (!input.doToken) {
+            throw new Error(
+              'DO API token is required when CAPACITY_PROVIDER is DO_APP_PLATFORM'
+            );
+          }
+          return new DoAppWorkerControlPlaneHttp({
+            token: input.doToken,
+            ...(input.doApiBaseUrl ? {baseUrl: input.doApiBaseUrl} : {}),
+          });
+        })();
+      return new DoAppPlatformCapacityProvider({
+        config: input.doAppPlatform,
+        controlPlane,
+        ...(input.doRetry ? {retry: input.doRetry} : {}),
+      });
+    }
   }
+  const _exhaustive: never = input;
+  throw new Error(
+    `Unsupported capacity provider type: ${String(_exhaustive)}`
+  );
 }

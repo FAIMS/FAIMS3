@@ -17,7 +17,11 @@
 import {config} from '../buildconfig';
 import {waitForCouchDBConnection} from '../couchdb';
 import {summarizeSpatialBacklog} from '../couchdb/mapAssets/store';
-import {createCapacityProvider} from '../services/capacityProvider';
+import {
+  CapacityProviderType,
+  createCapacityProvider,
+  type CapacityProviderInput,
+} from '../services/capacityProvider';
 import {reconcileCapacity} from '../spatial/reconcileCapacity';
 
 /** Resolve after `ms` milliseconds. */
@@ -26,11 +30,48 @@ const sleep = (ms: number) =>
     setTimeout(resolve, ms);
   });
 
-const provider = createCapacityProvider({
-  serviceType: config.capacityProviderType,
-  fixedReplicas: config.capacityFixedReplicas,
-  ecs: config.capacityEcs,
-});
+function buildCapacityProviderInput(): CapacityProviderInput {
+  switch (config.capacityProviderType) {
+    case CapacityProviderType.FIXED:
+      return {
+        type: CapacityProviderType.FIXED,
+        replicas: config.capacityFixedReplicas,
+      };
+    case CapacityProviderType.ECS:
+      if (!config.capacityEcs) {
+        throw new Error(
+          'capacityEcs must be configured when CAPACITY_PROVIDER is ECS'
+        );
+      }
+      return {
+        type: CapacityProviderType.ECS,
+        ecs: config.capacityEcs,
+      };
+    case CapacityProviderType.DO_APP_PLATFORM:
+      if (!config.capacityDoApp) {
+        throw new Error(
+          'capacityDoApp must be configured when CAPACITY_PROVIDER is DO_APP_PLATFORM'
+        );
+      }
+      return {
+        type: CapacityProviderType.DO_APP_PLATFORM,
+        doAppPlatform: {
+          appId: config.capacityDoApp.appId,
+          workerName: config.capacityDoApp.workerName,
+        },
+        doToken: config.capacityDoApp.token,
+        doApiBaseUrl: config.capacityDoApp.apiBaseUrl,
+        doRetry: {
+          maxAttempts: config.capacityDoApp.retryMaxAttempts,
+          baseDelayMs: config.capacityDoApp.retryBaseDelayMs,
+        },
+      };
+    case CapacityProviderType.MOCK:
+      return {type: CapacityProviderType.MOCK};
+  }
+}
+
+const provider = createCapacityProvider(buildCapacityProviderInput());
 
 /** One reconcile pass: read the Couch backlog and start workers if needed. */
 async function tick(): Promise<void> {
