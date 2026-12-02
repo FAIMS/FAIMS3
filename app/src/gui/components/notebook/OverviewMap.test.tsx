@@ -5,13 +5,20 @@ import {
   type CompiledNotebookUiSpec,
   type NotebookUiSpec,
 } from '@faims3/data-model';
-import {act, render, screen} from '@testing-library/react';
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import type Map from 'ol/Map';
+import {cloneElement} from 'react';
+import {useMapFullscreen} from '../../../../../library/forms/lib/components/maps/useMapFullscreen';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {RecordFeatureCollection} from './recordFeatures';
 
 const mapProps = vi.hoisted(() => ({
   current: undefined as
     | {
+        parentSetMap: (map: Map) => void;
+        onFullscreenChange?: (isFullscreen: boolean) => void;
+        canChangeFullscreen?: () => boolean;
         recordLayers?: Array<{
           id: string;
           formId: string;
@@ -24,7 +31,40 @@ const mapProps = vi.hoisted(() => ({
       }
     | undefined,
   mounts: 0,
+  navigate: undefined as (() => void) | undefined,
+  recordAtPixel: undefined as
+    | RecordFeatureCollection['features'][number]['properties']
+    | undefined,
 }));
+
+const popoverTest = vi.hoisted(() => ({suppressExit: false}));
+
+vi.mock('@mui/material', async importOriginal => {
+  const actual = await importOriginal<typeof import('@mui/material')>();
+  const {forwardRef} = await import('react');
+
+  /** Run MUI's transition without delivering its exit callback. */
+  const GrowWithoutExit = forwardRef<
+    unknown,
+    React.ComponentProps<typeof actual.Grow>
+  >(({onExited: _onExited, ...props}, ref) => (
+    <actual.Grow {...props} ref={ref} />
+  ));
+
+  /** Use the real popover with an interrupted exit when requested. */
+  const Popover = (props: React.ComponentProps<typeof actual.Popover>) => (
+    <actual.Popover
+      {...props}
+      slots={
+        popoverTest.suppressExit
+          ? {...props.slots, transition: GrowWithoutExit}
+          : props.slots
+      }
+    />
+  );
+
+  return {...actual, Popover};
+});
 
 vi.mock('@faims3/forms', async importOriginal => {
   const React = await import('react');
@@ -36,7 +76,39 @@ vi.mock('@faims3/forms', async importOriginal => {
       React.useEffect(() => {
         mapProps.mounts += 1;
       }, []);
-      return <div data-testid="overview-map" />;
+      const target = React.useRef<HTMLDivElement>(null);
+      const {isFullscreen, toggleFullscreen} = useMapFullscreen(
+        true,
+        props?.canChangeFullscreen
+      );
+      const onFullscreenChange = props?.onFullscreenChange;
+      React.useLayoutEffect(() => {
+        onFullscreenChange?.(isFullscreen);
+      }, [isFullscreen, onFullscreenChange]);
+      const parentSetMap = props?.parentSetMap;
+      React.useEffect(() => {
+        const element = target.current;
+        const record = mapProps.recordAtPixel;
+        if (element && record) {
+          parentSetMap?.({
+            getTargetElement: () => element,
+            getEventPixel: () => [30, 30],
+            forEachFeatureAtPixel: (
+              _pixel: number[],
+              callback: (feature: {
+                getProperties: () => typeof record;
+              }) => unknown
+            ) => callback({getProperties: () => record}),
+          } as unknown as Map);
+        }
+      }, [parentSetMap]);
+      return (
+        <div ref={target} data-testid="overview-map">
+          <button onClick={toggleFullscreen}>
+            {isFullscreen ? 'Close fullscreen' : 'Open fullscreen'}
+          </button>
+        </div>
+      );
     },
   };
 });
@@ -55,9 +127,24 @@ vi.mock('../../../context/notebookRoute', () => ({
   }),
 }));
 
-vi.mock('react-router-dom', () => ({
-  Link: ({children}: {children: unknown}) => children,
-}));
+vi.mock('react-router-dom', async () => {
+  const {forwardRef} = await import('react');
+  return {
+    Link: forwardRef<HTMLButtonElement, React.ComponentProps<'button'>>(
+      ({children, onClick}, ref) => (
+        <button
+          ref={ref}
+          onClick={event => {
+            onClick?.(event);
+            if (!event.defaultPrevented) mapProps.navigate?.();
+          }}
+        >
+          {children}
+        </button>
+      )
+    ),
+  };
+});
 
 const features = vi.hoisted(() => ({
   data: {
@@ -97,7 +184,7 @@ vi.mock('./recordFeatures', () => ({
     isLoading: features.isLoading,
     isError: features.isError,
     error: features.error,
-    dataEngine: {},
+    dataEngine: {hydrated: {getHydratedRecord: () => new Promise(() => {})}},
     gisFields: ['site_location'],
   }),
 }));
@@ -355,4 +442,225 @@ describe('OverviewMap record layers', () => {
       mapProps.current?.recordLayers?.map(layer => layer.formId).sort()
     ).toEqual(['Observation', 'Site']);
   });
+});
+
+/** Mount the overview with a tappable record and the real MUI popover. */
+function renderRecordMap() {
+  mapProps.recordAtPixel = feature('Site', 'site-1').properties;
+  features.data = {type: 'FeatureCollection', features: []};
+  const client = new QueryClient();
+  client.setQueryData(
+    ['overview-map-record', 'project-1', 'site-1', 'site-1-rev'],
+    {
+      hrid: 'Test record',
+      record: {formId: 'Site', created: new Date().toISOString()},
+    }
+  );
+  const tree = (
+    <QueryClientProvider client={client}>
+      <OverviewMap
+        uiSpec={uiSpec}
+        project_id="project-1"
+        records={{allRecords: []}}
+      />
+    </QueryClientProvider>
+  );
+  const rendered = render(tree);
+  mapProps.navigate = rendered.unmount;
+  const target = screen.getByTestId('overview-map');
+
+  /** Open the popover through the map target's pointer handlers. */
+  const tapRecord = () => {
+    fireEvent.pointerDown(target);
+    fireEvent.pointerUp(target);
+  };
+
+  /** Send Escape from the focused popover content. */
+  const dismissRecord = () =>
+    fireEvent.keyDown(screen.getByRole('button', {name: 'View record'}), {
+      key: 'Escape',
+    });
+
+  /** Wait until MUI completes the exit and removes the portal. */
+  const waitForExit = () =>
+    waitFor(() =>
+      expect(document.querySelector('.MuiPopover-root')).toBeNull()
+    );
+
+  return {
+    target,
+    tapRecord,
+    dismissRecord,
+    waitForExit,
+    rerender: () =>
+      rendered.rerender(
+        cloneElement(tree, {}, cloneElement(tree.props.children))
+      ),
+  };
+}
+
+describe('OverviewMap record popover scroll locking', () => {
+  beforeEach(() => {
+    document.body.style.overflow = 'auto';
+  });
+
+  afterEach(() => {
+    mapProps.recordAtPixel = undefined;
+    mapProps.navigate = undefined;
+    popoverTest.suppressExit = false;
+    features.isError = false;
+    document.body.style.removeProperty('overflow');
+  });
+
+  it('restores scrolling when fullscreen entry and a record tap are batched', async () => {
+    const {tapRecord, dismissRecord, waitForExit} = renderRecordMap();
+    const toggle = screen.getByRole('button', {name: 'Open fullscreen'});
+    const writes = vi.spyOn(document.body.style, 'overflow', 'set');
+    try {
+      act(() => {
+        fireEvent.click(toggle);
+        tapRecord();
+      });
+      expect(writes).toHaveBeenCalledTimes(1);
+    } finally {
+      writes.mockRestore();
+    }
+    dismissRecord();
+    await waitForExit();
+    if (toggle.textContent === 'Close fullscreen') fireEvent.click(toggle);
+    expect(document.body.style.overflow).toBe('auto');
+  });
+
+  it('uses the inline lock when fullscreen exit and a record tap are batched', async () => {
+    const {tapRecord, dismissRecord, waitForExit} = renderRecordMap();
+    const toggle = screen.getByRole('button', {name: 'Open fullscreen'});
+    fireEvent.click(toggle);
+    act(() => {
+      fireEvent.click(toggle);
+      tapRecord();
+    });
+    expect(toggle).toHaveTextContent('Open fullscreen');
+    expect(document.body.style.overflow).toBe('hidden');
+
+    dismissRecord();
+    await waitForExit();
+    expect(document.body.style.overflow).toBe('auto');
+  });
+
+  it('allows fullscreen again after an error removes an open popover', () => {
+    const {tapRecord, rerender} = renderRecordMap();
+    tapRecord();
+    features.isError = true;
+    rerender();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('auto');
+
+    features.isError = false;
+    rerender();
+    expect(screen.queryByRole('button', {name: 'View record'})).toBeNull();
+    const toggle = screen.getByRole('button', {name: 'Open fullscreen'});
+    fireEvent.click(toggle);
+    expect(toggle).toHaveTextContent('Close fullscreen');
+  });
+
+  it('allows fullscreen after MUI releases the inline lock without an exit callback', () => {
+    popoverTest.suppressExit = true;
+    const {target, tapRecord, dismissRecord} = renderRecordMap();
+    const enterFullscreen = screen.getByRole('button', {
+      name: 'Open fullscreen',
+    });
+    tapRecord();
+    expect(document.body.style.overflow).toBe('hidden');
+    fireEvent.click(enterFullscreen);
+    expect(enterFullscreen).toHaveTextContent('Open fullscreen');
+
+    const style = document.body.style;
+    const setProperty = style.setProperty.bind(style);
+    const guardAtRestore: (boolean | undefined)[] = [];
+    const restoreSpy = vi
+      .spyOn(style, 'setProperty')
+      .mockImplementation((property, value, priority) => {
+        if (property === 'overflow' && value === 'auto') {
+          guardAtRestore.push(mapProps.current?.canChangeFullscreen?.());
+        }
+        setProperty(property, value, priority);
+      });
+    try {
+      dismissRecord();
+      expect(guardAtRestore).toEqual([false]);
+      expect(mapProps.current?.canChangeFullscreen?.()).toBe(true);
+    } finally {
+      restoreSpy.mockRestore();
+    }
+    expect(document.querySelector('.MuiPopover-root')).not.toBeNull();
+    expect(document.body.style.overflow).toBe('auto');
+    fireEvent.click(enterFullscreen);
+    expect(enterFullscreen).toHaveTextContent('Close fullscreen');
+    expect(screen.getByTestId('overview-map')).toBe(target);
+    fireEvent.click(enterFullscreen);
+    expect(document.body.style.overflow).toBe('auto');
+  });
+
+  it('dismisses the popover before allowing Escape to exit fullscreen', () => {
+    const {tapRecord, dismissRecord} = renderRecordMap();
+    fireEvent.click(screen.getByRole('button', {name: 'Open fullscreen'}));
+    const exitFullscreen = screen.getByRole('button', {
+      name: 'Close fullscreen',
+    });
+    const overflowWrites = vi.spyOn(document.body.style, 'overflow', 'set');
+    try {
+      tapRecord();
+      expect(overflowWrites).not.toHaveBeenCalled();
+    } finally {
+      overflowWrites.mockRestore();
+    }
+    fireEvent.click(exitFullscreen);
+    fireEvent.keyDown(window, {key: 'Escape'});
+    expect(exitFullscreen).toHaveTextContent('Close fullscreen');
+
+    dismissRecord();
+    expect(exitFullscreen).toHaveTextContent('Close fullscreen');
+    expect(document.querySelector('.MuiPopover-root')).not.toBeNull();
+    expect(document.body.style.overflow).toBe('hidden');
+    fireEvent.keyDown(window, {key: 'Escape'});
+    expect(exitFullscreen).toHaveTextContent('Open fullscreen');
+    expect(document.body.style.overflow).toBe('auto');
+  });
+
+  it('keeps fullscreen entry blocked if a record reopens during dismissal', async () => {
+    const {tapRecord, dismissRecord, waitForExit} = renderRecordMap();
+    const enterFullscreen = screen.getByRole('button', {
+      name: 'Open fullscreen',
+    });
+    tapRecord();
+    dismissRecord();
+    tapRecord();
+    fireEvent.click(enterFullscreen);
+    expect(enterFullscreen).toHaveTextContent('Open fullscreen');
+    expect(document.body.style.overflow).toBe('hidden');
+
+    dismissRecord();
+    await waitForExit();
+    fireEvent.click(enterFullscreen);
+    expect(enterFullscreen).toHaveTextContent('Close fullscreen');
+  });
+
+  it.each(['inline', 'fullscreen'] as const)(
+    'restores overflow when View record navigates from %s',
+    async mode => {
+      const {tapRecord} = renderRecordMap();
+      if (mode === 'fullscreen') {
+        fireEvent.click(screen.getByRole('button', {name: 'Open fullscreen'}));
+      }
+      tapRecord();
+      const viewRecord = screen.getByRole('button', {name: 'View record'});
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 410));
+      });
+      fireEvent.click(viewRecord);
+      expect(screen.queryByTestId('overview-map')).not.toBeInTheDocument();
+      expect(viewRecord).not.toBeInTheDocument();
+      expect(document.body.style.overflow).toBe('auto');
+    }
+  );
 });

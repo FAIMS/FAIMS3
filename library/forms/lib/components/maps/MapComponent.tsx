@@ -35,6 +35,7 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -130,10 +131,22 @@ export interface MapComponentProps {
 
   /**
    * When true, shows a top-right control that expands this map into a
-   * lightbox-style full-screen view. Opt-in so hosts that are already
-   * full-screen (the map field dialog) do not nest another overlay.
+   * lightbox-style fullscreen view. Opt-in so hosts that are already
+   * fullscreen (the map field dialog) do not nest another overlay.
    */
   enableFullscreen?: boolean;
+
+  /**
+   * Reports the committed fullscreen state before the next paint,
+   * allowing the host to coordinate overlay behaviour.
+   */
+  onFullscreenChange?: (isFullscreen: boolean) => void;
+
+  /**
+   * Optional guard for fullscreen toggling and Escape dismissal.
+   * Return false to prevent a fullscreen transition.
+   */
+  canChangeFullscreen?: () => boolean;
 
   /** Whether to auto-fly to the first valid current location. Defaults to true. */
   autoFlyToCurrentLocation?: boolean;
@@ -163,12 +176,16 @@ export const MapComponent = (props: MapComponentProps) => (
 
 /** OpenLayers map with optional controls, GPS overlay, and layers panel. */
 const MapComponentImpl = (props: MapComponentProps) => {
+  const {onFullscreenChange, canChangeFullscreen} = props;
+
   // Defaults
   const showControls = props.showControls ?? true;
   const enableFullscreen = props.enableFullscreen ?? false;
   const autoFlyToCurrentLocation = props.autoFlyToCurrentLocation ?? true;
-  const {isFullscreen, toggleFullscreen} = useMapFullscreen(enableFullscreen);
-
+  const {isFullscreen, toggleFullscreen} = useMapFullscreen(
+    enableFullscreen,
+    canChangeFullscreen
+  );
   const [map, setMap] = useState<Map | undefined>(undefined);
   const olMapRef = useRef<Map | undefined>(undefined);
   const mapMountedRef = useRef(true);
@@ -210,6 +227,12 @@ const MapComponentImpl = (props: MapComponentProps) => {
     satelliteVisible,
   } = useBaseMapLayers(tileLayer, satelliteLayer, isOnline);
   useBaseMapTileLoads(map, tileLayer, satelliteLayer);
+
+  // Report fullscreen changes before paint so host overlays can
+  // coordinate their scroll-lock behaviour.
+  useLayoutEffect(() => {
+    onFullscreenChange?.(isFullscreen);
+  }, [isFullscreen, onFullscreenChange]);
 
   useEffect(() => {
     const vectorAttribution = tileStore.getAttribution() as unknown as string;

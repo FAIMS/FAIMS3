@@ -3,13 +3,20 @@
 import {useCallback, useEffect, useState} from 'react';
 
 /**
- * Lightbox-style full-screen for an already-mounted map.
+ * Lightbox-style fullscreen for an already-mounted map.
  *
  * Expands the existing container rather than remounting the OpenLayers map,
  * so layers, view, and GPS state stay put. Escape and a body scroll lock
- * apply only while open.
+ * apply only while fullscreen is active.
+ *
+ * @param enabled Whether fullscreen is available.
+ * @param canChangeFullscreen Optional guard that prevents fullscreen
+ * transitions while a host overlay is active or closing.
  */
-export function useMapFullscreen(enabled: boolean) {
+export function useMapFullscreen(
+  enabled: boolean,
+  canChangeFullscreen?: () => boolean
+) {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
@@ -18,6 +25,7 @@ export function useMapFullscreen(enabled: boolean) {
     }
   }, [enabled]);
 
+  // Keep the body scroll lock independent of changes to the fullscreen guard.
   useEffect(() => {
     if (!enabled || !isFullscreen) {
       return;
@@ -26,8 +34,18 @@ export function useMapFullscreen(enabled: boolean) {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [enabled, isFullscreen]);
+
+  useEffect(() => {
+    if (!enabled || !isFullscreen) {
+      return;
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && canChangeFullscreen?.() !== false) {
         event.preventDefault();
         setIsFullscreen(false);
       }
@@ -35,17 +53,17 @@ export function useMapFullscreen(enabled: boolean) {
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [enabled, isFullscreen]);
+  }, [enabled, isFullscreen, canChangeFullscreen]);
 
+  /** Toggle fullscreen when the host allows the transition. */
   const toggleFullscreen = useCallback(() => {
-    if (!enabled) {
+    if (!enabled || canChangeFullscreen?.() === false) {
       return;
     }
     setIsFullscreen(open => !open);
-  }, [enabled]);
+  }, [enabled, canChangeFullscreen]);
 
   return {isFullscreen, toggleFullscreen};
 }
