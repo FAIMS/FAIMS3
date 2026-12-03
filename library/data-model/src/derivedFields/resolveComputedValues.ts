@@ -18,7 +18,8 @@ import {
   splitRelatedReference,
   ValuesObject,
 } from '../uiSpecification';
-import {isComputedFieldName, recomputeComputedFields} from './computedFields';
+import {isComputedFieldName} from './computedFields';
+import {runDerivedFieldPasses} from './derivedFieldPasses';
 import {DerivedReadCache, DerivedReadEngine} from './recordContext';
 import {resolveParentValues} from './resolveParentValues';
 import {linkedRecordId, resolveRelatedValues} from './resolveRelatedValues';
@@ -96,7 +97,8 @@ export const resolveComputedValues = async ({
       : {},
   ]);
 
-  const {updates} = recomputeComputedFields({
+  // Templated strings stay as stored on read
+  const {updates} = runDerivedFieldPasses({
     values,
     uiSpecification,
     formId,
@@ -105,6 +107,7 @@ export const resolveComputedValues = async ({
       relatedValues,
       metadataValues,
     },
+    templated: false,
   });
 
   // Whether a reference's source could not be read. A link field with no
