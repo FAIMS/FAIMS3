@@ -54,7 +54,7 @@ RUN --mount=type=cache,id=turbo,target=/app/.turbo \
 # Deploy standalone production application (pruned of devDependencies)
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm --filter=${PACKAGE_NAME} deploy --legacy --prod --prefer-offline --config.minimumReleaseAge=0 /app/deploy && \
-    pkg_dir=$(pnpm --filter=${PACKAGE_NAME} exec pwd) && \
+    pkg_dir=$(pnpm --config.verify-deps-before-run=false --filter=${PACKAGE_NAME} exec pwd) && \
     if [ -d "$pkg_dir/dist" ]; then cp -r "$pkg_dir/dist" /app/deploy/; fi && \
     if [ -d "$pkg_dir/build" ]; then cp -r "$pkg_dir/build" /app/deploy/; fi && \
     if [ -d "$pkg_dir/views" ]; then cp -r "$pkg_dir/views" /app/deploy/; fi && \
