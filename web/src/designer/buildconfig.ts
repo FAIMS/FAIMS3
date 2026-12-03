@@ -9,9 +9,17 @@
 
 import {parseDesignerEnv} from '@faims3/build-config';
 
+const getMergedEnv = () => {
+  const runtimeEnv =
+    typeof window !== 'undefined' && (window as any).__ENV__
+      ? (window as any).__ENV__
+      : {};
+  return {...import.meta.env, ...runtimeEnv};
+};
+
 /**
  * The singleton designer configuration object. Prefer reading values from here.
  */
-export const config = parseDesignerEnv(import.meta.env);
+export const config = parseDesignerEnv(getMergedEnv());
 
 export type DesignerConfig = typeof config;
