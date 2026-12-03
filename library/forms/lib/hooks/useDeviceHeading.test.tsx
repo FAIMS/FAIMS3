@@ -661,15 +661,15 @@ describe('useDeviceHeading', () => {
     act(() => listener.current?.({value: 90}));
     expect(onHeadingChange).toHaveBeenCalledTimes(1);
     now += 1000;
-    act(() => listener.current?.({value: 90.03}));
+    act(() => listener.current?.({value: 90.06}));
     expect(onHeadingChange).toHaveBeenCalledTimes(1);
     now += 1000;
-    act(() => listener.current?.({value: 90.06}));
+    act(() => listener.current?.({value: 90.12}));
     expect(onHeadingChange).toHaveBeenCalledTimes(2);
-    expect(onHeadingChange.mock.calls[1][0].headingDeg).toBeGreaterThan(90.05);
+    expect(onHeadingChange.mock.calls[1][0].headingDeg).toBeGreaterThan(90.1);
   });
 
-  it('enforces a 16 ms minimum interval between heading publishes', async () => {
+  it('enforces a 33 ms minimum interval between heading publishes', async () => {
     mocks.getPlatform.mockReturnValue('ios');
     const {listener} = mockGrantedNativeListener();
     let now = 1000;
@@ -679,7 +679,7 @@ describe('useDeviceHeading', () => {
     await flushNativeStart();
 
     act(() => listener.current?.({value: 90}));
-    now += 15;
+    now += 32;
     act(() => listener.current?.({value: 110}));
     expect(onHeadingChange).toHaveBeenCalledTimes(1);
 
