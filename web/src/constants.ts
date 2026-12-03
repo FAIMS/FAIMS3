@@ -40,8 +40,16 @@ export function filterValidTeamRoles(roles: string[]): string[] {
   return roles.filter(r => validTeamRoles.has(r));
 }
 
+const getMergedEnv = () => {
+  const runtimeEnv =
+    typeof window !== 'undefined' && (window as any).__ENV__
+      ? (window as any).__ENV__
+      : {};
+  return {...import.meta.env, ...runtimeEnv};
+};
+
 /** Control Centre singleton. Prefer `import {config}` and `config.<field>`. */
-const parsed = parseWebEnv(import.meta.env, {appVersion: __APP_VERSION__});
+const parsed = parseWebEnv(getMergedEnv(), {appVersion: __APP_VERSION__});
 
 export const config = {
   ...parsed,
