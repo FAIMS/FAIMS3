@@ -14,7 +14,8 @@
 
 import {parseApiEnv, SHARED_DEFAULTS} from '@faims3/build-config';
 import {slugify} from '@faims3/data-model';
-import {existsSync} from 'fs';
+import crypto from 'crypto';
+import {existsSync, mkdirSync, writeFileSync} from 'fs';
 import {
   AttachmentStorageType,
   createAttachmentStorageService,
@@ -75,28 +76,61 @@ export type Config = typeof config;
 //   keys/<host>_{private,public}_key.pem
 // ---------------------------------------------------------------------------
 
+/** Ensures keypair exists on disk, auto-generating an RSA 2048 keypair if missing. */
+function ensureKeysExist(
+  keyHost: string,
+  keyDir: string
+): {privateKeyPath: string; publicKeyPath: string} {
+  const directPriv = `${keyDir}/${keyHost}_private_key.pem`;
+  const directPub = `${keyDir}/${keyHost}_public_key.pem`;
+  const nestedPriv = `${keyDir}/keys/${keyHost}_private_key.pem`;
+  const nestedPub = `${keyDir}/keys/${keyHost}_public_key.pem`;
+
+  if (existsSync(directPriv) && existsSync(directPub)) {
+    return {privateKeyPath: directPriv, publicKeyPath: directPub};
+  }
+  if (existsSync(nestedPriv) && existsSync(nestedPub)) {
+    return {privateKeyPath: nestedPriv, publicKeyPath: nestedPub};
+  }
+
+  console.log(
+    `RSA signing keys for host '${keyHost}' not found in '${keyDir}'. Auto-generating keypair...`
+  );
+  try {
+    mkdirSync(keyDir, {recursive: true});
+    const {privateKey, publicKey} = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: {type: 'spki', format: 'pem'},
+      privateKeyEncoding: {type: 'pkcs8', format: 'pem'},
+    });
+    writeFileSync(directPriv, privateKey, {mode: 0o600});
+    writeFileSync(directPub, publicKey, {mode: 0o644});
+    console.log(
+      `Successfully generated RSA keypair at:\n  Private: ${directPriv}\n  Public: ${directPub}`
+    );
+    return {privateKeyPath: directPriv, publicKeyPath: directPub};
+  } catch (err) {
+    console.error(`Failed to auto-generate RSA keypair in '${keyDir}':`, err);
+  }
+
+  if (existsSync(directPriv))
+    return {privateKeyPath: directPriv, publicKeyPath: directPub};
+  if (existsSync(nestedPriv))
+    return {privateKeyPath: nestedPriv, publicKeyPath: nestedPub};
+
+  throw new Error(
+    `Private/Public key files for host '${keyHost}' do not exist in '${keyDir}'. Please run makeInstanceKeys.sh to generate keys.`
+  );
+}
+
 /** Absolute path to the PEM private key used for JWT signing. */
 export function privateKeyPath(): string {
-  const keyfile = `${config.keyFilePath}/keys/${config.keyFileHost}_private_key.pem`;
-  if (existsSync(keyfile)) {
-    console.log(`Private key file ${keyfile} exists.`);
-    return keyfile;
-  }
-  throw new Error(
-    `Private key file ${keyfile} does not exist. Please run makeInstanceKeys.sh to generate keys.`
-  );
+  return ensureKeysExist(config.keyFileHost, config.keyFilePath).privateKeyPath;
 }
 
 /** Absolute path to the PEM public key paired with `privateKeyPath()`. */
 export function publicKeyPath(): string {
-  const keyfile = `${config.keyFilePath}/keys/${config.keyFileHost}_public_key.pem`;
-  if (existsSync(keyfile)) {
-    console.log(`Public key file ${keyfile} exists.`);
-    return keyfile;
-  }
-  throw new Error(
-    `Public key file ${keyfile} does not exist. Please run makeInstanceKeys.sh to generate keys.`
-  );
+  return ensureKeysExist(config.keyFileHost, config.keyFilePath).publicKeyPath;
 }
 
 /**

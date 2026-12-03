@@ -35,8 +35,16 @@ export enum AutosuggestSource {
   MAPTILER = 'maptiler',
 }
 
+const getMergedEnv = () => {
+  const runtimeEnv =
+    typeof window !== 'undefined' && (window as any).__ENV__
+      ? (window as any).__ENV__
+      : {};
+  return {...import.meta.env, ...runtimeEnv};
+};
+
 /** App singleton. Prefer `import {config}` and `config.<field>`. */
-export const config = parseAppEnv(import.meta.env, {
+export const config = parseAppEnv(getMergedEnv(), {
   appVersion: __APP_VERSION__,
 });
 

@@ -18,7 +18,7 @@ dist/
 .idea
 
 # generated assets
-public
+public/assets/icons/
 .vitest-attachments/
 
 # Vitest browser dumps a PNG next to the spec on failure. These are local

@@ -9,9 +9,11 @@
  * process open.
  */
 
-import {monitorEventLoopDelay, type IntervalHistogram} from 'node:perf_hooks';
+import {monitorEventLoopDelay} from 'node:perf_hooks';
 import v8 from 'node:v8';
 import {config} from './buildconfig';
+
+type EventLoopHistogram = ReturnType<typeof monitorEventLoopDelay>;
 
 export const MEMORY_MONITOR_LOG = '[MemoryMonitor]';
 export const MEMORY_MONITOR_INTERVAL_MS = 1_000;
@@ -159,7 +161,7 @@ function oldSpaceUsedBytes(): number {
 /** One process + V8 heap snapshot, optionally with event-loop delay. */
 export function collectProcessMemorySample(
   atMs: number,
-  eventLoop?: IntervalHistogram
+  eventLoop?: EventLoopHistogram
 ): ProcessMemorySample {
   const mem = process.memoryUsage();
   const heap = v8.getHeapStatistics();
@@ -369,7 +371,7 @@ export class MemoryMonitor {
   private readonly injectedCollect: boolean;
   private readonly samples: ProcessMemorySample[] = [];
   private timer: ReturnType<typeof setInterval> | undefined;
-  private histogram: IntervalHistogram | undefined;
+  private histogram: EventLoopHistogram | undefined;
 
   constructor(deps: MemoryMonitorDeps = {}) {
     this.now = deps.now ?? Date.now;

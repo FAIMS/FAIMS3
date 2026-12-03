@@ -6,8 +6,10 @@ out
 .swc
 .tmp
 app/public/manifest.json
-.env*
-!.env.dist
+.env
+.env.*
+!.env*.dist
+!.env*.example
 .pnpm-store
 __pycache__/
 *.py[cod]
@@ -32,3 +34,6 @@ tmp
 tmp/
 .token
 Procfile
+
+# Deployment & cluster configs
+faims.csiro.au/

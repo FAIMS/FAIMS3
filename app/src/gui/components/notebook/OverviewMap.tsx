@@ -570,11 +570,13 @@ export const OverviewMap = (props: OverviewMapProps) => {
         blockFullscreenRef.current = true;
         popoverOpenedAtRef.current = Date.now();
         const mapEl = map.getTargetElement();
-        const rect = mapEl.getBoundingClientRect();
-        setPopoverAnchorPosition({
-          left: rect.left + pixel[0],
-          top: rect.top + pixel[1],
-        });
+        if (mapEl) {
+          const rect = mapEl.getBoundingClientRect();
+          setPopoverAnchorPosition({
+            left: rect.left + pixel[0],
+            top: rect.top + pixel[1],
+          });
+        }
         setSelectedFeature(feature);
       }
     };
@@ -615,11 +617,15 @@ export const OverviewMap = (props: OverviewMapProps) => {
     };
 
     const mapEl = map.getTargetElement();
-    mapEl.addEventListener('pointerdown', handlePointerDown);
-    mapEl.addEventListener('pointerup', handlePointerUp);
+    if (mapEl) {
+      mapEl.addEventListener('pointerdown', handlePointerDown);
+      mapEl.addEventListener('pointerup', handlePointerUp);
+    }
     return () => {
-      mapEl.removeEventListener('pointerdown', handlePointerDown);
-      mapEl.removeEventListener('pointerup', handlePointerUp);
+      if (mapEl) {
+        mapEl.removeEventListener('pointerdown', handlePointerDown);
+        mapEl.removeEventListener('pointerup', handlePointerUp);
+      }
     };
   }, [map]);
 

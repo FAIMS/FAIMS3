@@ -1,77 +1,80 @@
 # syntax=docker/dockerfile:1
 # BASED ON https://turbo.build/repo/docs/guides/tools/docker
-# AND https://github.com/ThaddeusJiang/turborepo-starter/blob/main/apps/api/Dockerfile
 
-# Use Node 24 base
 FROM node:24-alpine AS alpine
 
-# What is the @faims3/... name of the package to build
+# Package to build (e.g., @faims3/api)
 ARG PACKAGE_NAME
 ENV PACKAGE_NAME=${PACKAGE_NAME}
 
-# What directory relative to the monorepo will the node build folder containing
-# index.js be built to. For example API -> api/build/src
+# Directory containing the index.js entrypoint, relative to the deployed
+# package root (e.g. build/src for the API). Also the runtime WORKDIR, which
+# the CDK worker task commands (entrypoints/*.js) are resolved against.
 ARG NODE_RUN_DIR
 ENV NODE_RUN_DIR=${NODE_RUN_DIR}
 
-# Setup pnpm
+# Memory limit to prevent V8 OOM during monorepo resolution
+ENV NODE_OPTIONS="--max-old-space-size=4096"
+
+# Setup pnpm, bash, turbo and persistent store cache location
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PNPM_HOME/bin:$PATH"
-RUN corepack enable
+RUN apk add --no-cache bash && \
+    npm install -g pnpm@11.6.0 turbo@2.9.14 && \
+    pnpm config set store-dir /pnpm/store
 
-# install some dependencies
-# RUN apk update && apk add --no-cache libc6-compat
-
-# create this layer to use to avoid repeatedly installing
 FROM alpine AS base
 
-# PRUNE TO GET DEPENDENCIES [pruner]
-# ===================================
-# Use turbo to prune package dependencies
+# PRUNE DEPENDENCIES [pruner]
 FROM base AS pruner
-
-# work in /app folder
 WORKDIR /app
-
-# copy everything into pruner
 COPY . .
+RUN turbo prune ${PACKAGE_NAME} --docker
 
-# prune using turbo for only faims3 and it's dependencies. This produces an
-# /app/out folder which has /full (all needed deps) or /json (package*.json
-# only)
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm dlx turbo@^2.0.11 prune ${PACKAGE_NAME} --docker
-
-# INSTALL PACKAGES [builder]
-# ============================
-# add lockfiles dependencies
+# INSTALL PACKAGES & BUILD [builder]
 FROM base AS builder
-
 WORKDIR /app
 
-# Install dependencies
 COPY .gitignore .gitignore
 COPY --from=pruner /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
 COPY --from=pruner /app/out/pnpm-workspace.yaml ./pnpm-workspace.yaml
 COPY --from=pruner /app/out/json/ .
 
+# Install dependencies using persistent cache mount
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --prefer-offline --config.minimumReleaseAge=0
 
-# Build the project 
 COPY --from=pruner /app/out/full/ .
 COPY --from=pruner /app/out/json/ json
 
-# build packages using turbo
-RUN pnpm exec turbo run build --filter=${PACKAGE_NAME}
+# Build packages with Turbo cache mount
+RUN --mount=type=cache,id=turbo,target=/app/.turbo \
+    turbo run build --filter=${PACKAGE_NAME}
 
-# Package all necessary files to run app into pruner out
-COPY bundle.sh .
-RUN sh bundle.sh json . out && cp -R json/* /app/out/
+# Deploy standalone production application (pruned of devDependencies)
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm --filter=${PACKAGE_NAME} deploy --legacy --prod --prefer-offline --config.minimumReleaseAge=0 /app/deploy && \
+    pkg_dir=$(pnpm --config.verify-deps-before-run=false --filter=${PACKAGE_NAME} exec pwd) && \
+    if [ -d "$pkg_dir/dist" ]; then cp -r "$pkg_dir/dist" /app/deploy/; fi && \
+    if [ -d "$pkg_dir/build" ]; then cp -r "$pkg_dir/build" /app/deploy/; fi && \
+    if [ -d "$pkg_dir/views" ]; then cp -r "$pkg_dir/views" /app/deploy/; fi && \
+    if [ -d "$pkg_dir/public" ]; then cp -r "$pkg_dir/public" /app/deploy/; fi
 
-# PRODUCTION RUNNER [runner]
-# ==========================
-FROM alpine AS runner
+# NODE RUNTIME [node-runtime]
+# Node plus the non-root user (ID 33). No map tooling.
+FROM alpine AS node-runtime
+
+RUN deluser www-data 2>/dev/null || true && \
+    delgroup www-data 2>/dev/null || true && \
+    addgroup -g 33 -S faims && \
+    adduser -u 33 -D -S -G faims faims && \
+    mkdir -p /app && \
+    chown -R 33:33 /app
+
+WORKDIR /app
+
+# SPATIAL RUNTIME [spatial-runtime]
+FROM node-runtime AS spatial-runtime
 
 # GeoPackage export and map-layer ingest. Alpine ships optional GDAL
 # drivers as separate community packages — gdal-tools alone has no PDF
@@ -112,16 +115,45 @@ RUN apk add --no-cache \
   && command -v tippecanoe \
   && command -v pmtiles
 
-WORKDIR /app
+# CAPACITY MANAGER [capacity-manager]
+# Build with PACKAGE_NAME=@faims3/api. Only talks to Couch and the capacity
+# provider, so it skips the map tooling.
+FROM node-runtime AS capacity-manager
 
-# Don't run production as root
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 faims
-USER faims
+COPY --chown=33:33 --from=builder /app/deploy /app
 
-# Copy all files which are required to run the app
-COPY --from=builder /app/out .
+USER 33:33
 
-# Run the node app
+WORKDIR /app/build/src
+
+CMD ["node", "entrypoints/capacityManager.js"]
+
+# SPATIAL WORKER [spatial-worker]
+# Build with PACKAGE_NAME=@faims3/api.
+FROM spatial-runtime AS spatial-worker
+
+COPY --chown=33:33 --from=builder /app/deploy /app
+
+USER 33:33
+
+WORKDIR /app/build/src
+
+CMD ["node", "entrypoints/spatialWorker.js", "--poll"]
+
+# PRODUCTION RUNNER [runner]
+# Keep this stage last: builds without --target (CDK, publish-conductor) use it.
+FROM spatial-runtime AS runner
+
+# serve hosts the static App and Web builds
+RUN npm install -g serve
+
+COPY --chown=33:33 --from=builder /app/deploy /app
+COPY --chown=33:33 --chmod=755 scripts/generate-env-config.sh /app/generate-env-config.sh
+
+USER 33:33
+
 WORKDIR /app/${NODE_RUN_DIR}
-CMD ["node", "index.js"]
+
+EXPOSE 8000 3000 3001
+CMD ["sh", "-c", "cd /app; if [ -f ./generate-env-config.sh ]; then ./generate-env-config.sh dist; ./generate-env-config.sh build; fi; if [ -n \"$NODE_RUN_DIR\" ] && [ -d \"$NODE_RUN_DIR\" ]; then cd \"$NODE_RUN_DIR\" && node index.js; elif [ -f \"build/src/index.js\" ]; then node build/src/index.js; elif [ -d \"build\" ]; then serve -s build -l ${PORT:-3000}; elif [ -d \"dist\" ]; then serve -s dist -l ${PORT:-3000}; else node .; fi"]
+
