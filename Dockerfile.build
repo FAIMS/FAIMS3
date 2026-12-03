@@ -61,8 +61,21 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     if [ -d "$pkg_dir/public" ]; then cp -r "$pkg_dir/public" /app/deploy/; fi && \
     if [ -f "scripts/generate-env-config.sh" ]; then cp scripts/generate-env-config.sh /app/deploy/; chmod +x /app/deploy/generate-env-config.sh; fi
 
-# PRODUCTION RUNNER [runner]
-FROM alpine AS runner
+# NODE RUNTIME [node-runtime]
+# Node plus the non-root user (ID 33). No map tooling.
+FROM alpine AS node-runtime
+
+RUN deluser www-data 2>/dev/null || true && \
+    delgroup www-data 2>/dev/null || true && \
+    addgroup -g 33 -S faims && \
+    adduser -u 33 -D -S -G faims faims && \
+    mkdir -p /app && \
+    chown -R 33:33 /app
+
+WORKDIR /app
+
+# SPATIAL RUNTIME [spatial-runtime]
+FROM node-runtime AS spatial-runtime
 
 # GeoPackage export and map-layer ingest. Alpine ships optional GDAL
 # drivers as separate community packages — gdal-tools alone has no PDF
@@ -103,19 +116,37 @@ RUN apk add --no-cache \
   && command -v tippecanoe \
   && command -v pmtiles
 
+# CAPACITY MANAGER [capacity-manager]
+# Build with PACKAGE_NAME=@faims3/api. Only talks to Couch and the capacity
+# provider, so it skips the map tooling.
+FROM node-runtime AS capacity-manager
+
+COPY --chown=33:33 --from=builder /app/deploy /app
+
+USER 33:33
+
+WORKDIR /app/build/src
+
+CMD ["node", "entrypoints/capacityManager.js"]
+
+# SPATIAL WORKER [spatial-worker]
+# Build with PACKAGE_NAME=@faims3/api.
+FROM spatial-runtime AS spatial-worker
+
+COPY --chown=33:33 --from=builder /app/deploy /app
+
+USER 33:33
+
+WORKDIR /app/build/src
+
+CMD ["node", "entrypoints/spatialWorker.js", "--poll"]
+
+# PRODUCTION RUNNER [runner]
+# Keep this stage last: builds without --target (CDK, publish-conductor) use it.
+FROM spatial-runtime AS runner
+
 # serve hosts the static App and Web builds
-ENV NODE_OPTIONS="--max-old-space-size=4096"
 RUN npm install -g serve
-
-WORKDIR /app
-
-# Non-root user (ID 33)
-RUN deluser www-data 2>/dev/null || true && \
-    delgroup www-data 2>/dev/null || true && \
-    addgroup -g 33 -S faims && \
-    adduser -u 33 -D -S -G faims faims && \
-    mkdir -p /app && \
-    chown -R 33:33 /app
 
 COPY --chown=33:33 --from=builder /app/deploy /app
 

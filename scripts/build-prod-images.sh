@@ -19,6 +19,13 @@ docker build -t faims3-web:latest --build-arg PACKAGE_NAME=@faims3/web -f Docker
 echo "==> Building faims3-app:latest..."
 docker build -t faims3-app:latest --build-arg PACKAGE_NAME=@faims3/app -f Dockerfile.build .
 
+# Build map-layer workers (from the API package)
+echo "==> Building faims3-capacity-manager:latest..."
+docker build -t faims3-capacity-manager:latest --build-arg PACKAGE_NAME=@faims3/api --target capacity-manager -f Dockerfile.build .
+
+echo "==> Building faims3-spatial-worker:latest..."
+docker build -t faims3-spatial-worker:latest --build-arg PACKAGE_NAME=@faims3/api --target spatial-worker -f Dockerfile.build .
+
 # Build CouchDB
 echo "==> Building faims3-couchdb:latest..."
 docker build -t faims3-couchdb:latest api/couchdb

@@ -100,6 +100,51 @@ services:
         max-size: '50m'
         max-file: '5'
 
+  # Watches the map-asset queue. Under CAPACITY_PROVIDER=FIXED it only reports
+  # backlog; the spatial-worker service below is the worker pool.
+  capacity-manager:
+    image: ${CAPACITY_MANAGER_IMAGE:-faims3-capacity-manager:latest}
+    container_name: faims3-capacity-manager
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    environment:
+      - NODE_ENV=production
+      - COUCHDB_INTERNAL_URL=http://couchdb:5984
+    volumes:
+      - ./api/keys:/app/keys:ro
+    depends_on:
+      couchdb:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: '50m'
+        max-file: '5'
+
+  # GDAL / tippecanoe worker pool. Scale with `--scale spatial-worker=N`.
+  spatial-worker:
+    image: ${SPATIAL_WORKER_IMAGE:-faims3-spatial-worker:latest}
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    environment:
+      - NODE_ENV=production
+      - COUCHDB_INTERNAL_URL=http://couchdb:5984
+    volumes:
+      - ./api/keys:/app/keys:ro
+      - spatial_scratch:/tmp
+    depends_on:
+      couchdb:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: '50m'
+        max-file: '5'
+
 volumes:
   couchdb_data:
+    driver: local
+  spatial_scratch:
     driver: local

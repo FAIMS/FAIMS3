@@ -9,7 +9,7 @@
  *   pnpm --filter=@faims3/api spatial-worker
  *   node entrypoints/spatialWorker.js --poll
  *
- * Production image (WORKDIR /app/api/build/src):
+ * Production image (WORKDIR /app/build/src):
  *   node entrypoints/spatialWorker.js --poll
  */
 

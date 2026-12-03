@@ -10,7 +10,7 @@
  * Usage:
  *   pnpm --filter=@faims3/api capacity-manager
  *
- * Production image (WORKDIR /app/api/build/src):
+ * Production image (WORKDIR /app/build/src):
  *   node entrypoints/capacityManager.js
  */
 
