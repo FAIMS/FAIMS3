@@ -42,9 +42,9 @@ import {logWarn} from '../logging';
 /** Clear Android compass data after this long without a valid sensor update. */
 export const ANDROID_HEADING_STALE_AFTER_MS = 1500;
 // Minimum heading change (in degrees) required to publish an update.
-const HEADING_UPDATE_THRESHOLD_DEG = 1;
+const HEADING_UPDATE_THRESHOLD_DEG = 0.1;
 // Limit compass publishes to avoid excessive map renders.
-const HEADING_MIN_PUBLISH_INTERVAL_MS = 50;
+const HEADING_MIN_PUBLISH_INTERVAL_MS = 33;
 
 /** Live compass reading consumed by the map heading triangle. */
 export interface DeviceHeading {
