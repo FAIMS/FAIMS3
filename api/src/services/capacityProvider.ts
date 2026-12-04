@@ -53,7 +53,7 @@ export interface ICapacityProvider {
  * Abstract base for capacity providers.
  */
 export abstract class BaseCapacityProvider implements ICapacityProvider {
-  readonly supportsScaleDown = false;
+  readonly supportsScaleDown: boolean = false;
 
   abstract getCapacity(): Promise<CapacitySnapshot>;
   abstract ensureCapacity(desired: number): Promise<void>;
