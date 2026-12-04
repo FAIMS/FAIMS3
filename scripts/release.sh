@@ -23,7 +23,8 @@ set -euo pipefail
 #     1. Checks you are on a clean main branch.
 #     2. Verifies the release PR has been merged.
 #     3. Creates an annotated git tag v<version> on HEAD.
-#     4. Optionally pushes the tag to origin (requires --push).
+#     4. Forces releases/v<version> to the tagged commit.
+#     5. Optionally pushes both tag and branch to origin (requires --push).
 #
 # Prerequisites: git, jq, gh (GitHub CLI, authenticated)
 # =============================================================================
@@ -418,14 +419,22 @@ cmd_finalize() {
   run git tag -a "$NEW_TAG" -m "Release $NEW_TAG"
   [[ "$DRY_RUN" == "false" ]] && info "Created tag $NEW_TAG."
 
-  # ---- Push tag ------------------------------------------------------------
+  # ---- Align release branch with the finalized tag -------------------------
+  info "--- Aligning $RELEASE_BRANCH to $NEW_TAG ---"
+  run git branch -f "$RELEASE_BRANCH" "$NEW_TAG"
+  [[ "$DRY_RUN" == "false" ]] && info "Aligned $RELEASE_BRANCH to $NEW_TAG."
+
+  # ---- Push tag + aligned release branch -----------------------------------
   if [[ "$DO_PUSH" == "true" ]]; then
     run git push origin "$NEW_TAG"
+    run git push --force-with-lease origin "$RELEASE_BRANCH"
     [[ "$DRY_RUN" == "false" ]] && info "Pushed tag $NEW_TAG to origin."
+    [[ "$DRY_RUN" == "false" ]] && info "Updated branch $RELEASE_BRANCH on origin."
   else
-    info "Tag was NOT pushed (no --push flag). When ready, run:"
+    info "Tag/branch were NOT pushed (no --push flag). When ready, run:"
     echo ""
     echo "    git push origin $NEW_TAG"
+    echo "    git push --force-with-lease origin $RELEASE_BRANCH"
     echo ""
   fi
 

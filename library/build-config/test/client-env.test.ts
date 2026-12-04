@@ -366,6 +366,43 @@ test('parseApiEnv requires ECS capacity fields when CAPACITY_PROVIDER is ECS out
   });
 });
 
+test('parseApiEnv requires DO app capacity fields when CAPACITY_PROVIDER is DO_APP_PLATFORM outside test', () => {
+  assert.throws(
+    () =>
+      parseApiEnv(
+        {
+          ...MINIMAL_API,
+          CAPACITY_PROVIDER: 'DO_APP_PLATFORM',
+        },
+        {runningUnderTest: false}
+      ),
+    /CAPACITY_DO_APP_ID/
+  );
+  const parsed = parseApiEnv(
+    {
+      ...MINIMAL_API,
+      CAPACITY_PROVIDER: 'DO_APP_PLATFORM',
+      CAPACITY_DO_APP_ID: 'app-123',
+      CAPACITY_DO_WORKER_NAME: 'spatial-worker',
+      CAPACITY_DO_API_TOKEN: 'do-token',
+      CAPACITY_DO_API_BASE_URL: 'https://api.digitalocean.com/v2',
+      CAPACITY_DO_RETRY_MAX_ATTEMPTS: '5',
+      CAPACITY_DO_RETRY_BASE_DELAY_MS: '1000',
+    },
+    {runningUnderTest: false}
+  );
+  assert.equal(parsed.capacityProviderType, 'DO_APP_PLATFORM');
+  assert.equal(parsed.capacityEcs, undefined);
+  assert.deepEqual(parsed.capacityDoApp, {
+    appId: 'app-123',
+    workerName: 'spatial-worker',
+    token: 'do-token',
+    apiBaseUrl: 'https://api.digitalocean.com/v2',
+    retryMaxAttempts: 5,
+    retryBaseDelayMs: 1000,
+  });
+});
+
 test('parseApiEnv parses spatial worker, GDAL, and observability flags', () => {
   const parsed = parseApiEnv(
     {
@@ -541,8 +578,10 @@ test('parseApiEnv maps a generated api env into ApiRuntimeConfig', () => {
   assert.equal(parsed.rateLimiterEnabled, false);
   assert.equal(parsed.jsonBodyLimit, '50mb');
   assert.deepEqual(parsed.redirectWhitelist, [
-    'https://web.example.org',
+    'https://api.example.org',
     'https://app.example.org',
+    'https://web.example.org',
+    'org.fedarch.faims3://',
   ]);
   assert.equal(parsed.localCouchdbAuth.password, 'pw');
 });
