@@ -148,8 +148,7 @@ The API uses the public, load-balanced CouchDB URL for both
 `COUCHDB_INTERNAL_URL` and `COUCHDB_PUBLIC_URL`. DigitalOcean App Platform
 does not have private-network access to the CouchDB Droplet; its HTTPS request
 terminates at the load balancer, which forwards HTTP to CouchDB on port 5984.
-The API module therefore also sets the CouchDB and Conductor external ports to
-443. The CouchDB A record belongs to the deployment's base DNS zone alongside
+The API module therefore also sets the CouchDB and Conductor external ports to 443. The CouchDB A record belongs to the deployment's base DNS zone alongside
 the other service records.
 
 Deployment/runtime secrets should come from `secrets.enc.json` and be decrypted at deploy time via SOPS. The generated API env is loaded into DigitalOcean App Platform as `type = "SECRET"` entries. Terraform inputs should be limited to deployment credentials such as `do_token` (and registry auth if required), not a second source of app secrets.

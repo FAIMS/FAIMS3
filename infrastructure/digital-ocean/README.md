@@ -37,6 +37,7 @@ rejects unknown fields so new settings must be added deliberately as modules
 adopt them.
 
 CouchDB backup behavior is configured from `do.json` under `backup`:
+
 - `bucket` and `endpoint` (required) for the Spaces repository
 - optional `schedule.onCalendar` and `schedule.randomizedDelayMinutes` for the
   systemd timer (UTC)

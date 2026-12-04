@@ -266,7 +266,10 @@ export function parseDigitalOceanConfig(
       },
     ]);
   }
-  if (parsed.do.spatialCapacity?.doApp && !parsed.secrets.spatialCapacity?.doApiToken) {
+  if (
+    parsed.do.spatialCapacity?.doApp &&
+    !parsed.secrets.spatialCapacity?.doApiToken
+  ) {
     throw new ZodError([
       {
         code: 'custom',

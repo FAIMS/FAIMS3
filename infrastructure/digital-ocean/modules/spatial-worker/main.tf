@@ -13,7 +13,7 @@ resource "digitalocean_app" "spatial_worker" {
   count = var.enabled ? 1 : 0
 
   spec {
-    name   = "spatial-worker-${replace(var.deployment_domain, ".", "-")}"
+    name   = "sworker-${replace(var.deployment_domain, ".", "-")}"
     region = var.region
 
     alert {
