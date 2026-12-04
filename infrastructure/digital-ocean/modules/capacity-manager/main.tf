@@ -29,7 +29,7 @@ resource "digitalocean_app" "capacity_manager" {
   count = var.enabled ? 1 : 0
 
   spec {
-    name   = "capacity-manager-${replace(var.deployment_domain, ".", "-")}"
+    name   = "cap-mgr-${replace(var.deployment_domain, ".", "-")}"
     region = var.region
 
     alert {
