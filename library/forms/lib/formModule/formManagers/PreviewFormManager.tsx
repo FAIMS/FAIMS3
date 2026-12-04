@@ -12,8 +12,7 @@ import {ComponentProps, useEffect, useMemo, useState} from 'react';
 import {formDataExtractor} from '../../utils';
 import {ConditionValuesContext, FaimsFormData} from '../types';
 import {FieldVisibilityMap} from './types';
-import {onChangeTemplatedFields} from './templatedFields';
-import {onChangeComputedFields} from './computedFields';
+import {onChangeDerivedFields} from './derivedFields';
 import {PreviewFormConfig} from './types';
 import {MapConfig} from '../../components/maps/types';
 import {FormManager} from './FormManager';
@@ -93,16 +92,7 @@ export const PreviewFormManager = (props: PreviewFormManagerProps) => {
     listeners: {
       onChange: () => {
         logInfo('Form values changed:', form.state.values);
-        // Recompute computed fields first so templated strings read fresh values
-        onChangeComputedFields({
-          form,
-          uiSpec: props.uiSpec,
-          formId: props.formName,
-          runListeners: false,
-          context: previewContext,
-        });
-        // Then fire any updates to the templated fields
-        onChangeTemplatedFields({
+        onChangeDerivedFields({
           form,
           uiSpec: props.uiSpec,
           formId: props.formName,
