@@ -178,4 +178,35 @@ describe('capacity providers', () => {
       })
     ).toThrow(/DO API token is required/);
   });
+
+  it('DO App Platform provider resolves app name and scales by app ID', async () => {
+    let spec: Record<string, unknown> = {
+      name: 'capacity-manager-example',
+      workers: [{name: 'spatial-worker', instanceCount: 1}],
+    };
+    const controlPlane: DoAppWorkerControlPlane = {
+      resolveAppId: vi.fn(async () => 'app-from-name'),
+      getAppSpec: vi.fn(async () => spec as never),
+      updateAppSpec: vi.fn(async (_appId, updatedSpec) => {
+        spec = updatedSpec as Record<string, unknown>;
+      }),
+    };
+    const provider = new DoAppPlatformCapacityProvider({
+      config: {
+        appName: 'capacity-manager-example',
+        workerName: 'spatial-worker',
+      },
+      controlPlane,
+    });
+
+    await provider.setDesiredCapacity(0);
+    expect(controlPlane.resolveAppId).toHaveBeenCalledWith(
+      'capacity-manager-example'
+    );
+    expect(controlPlane.getAppSpec).toHaveBeenCalledWith('app-from-name');
+    expect(controlPlane.updateAppSpec).toHaveBeenCalledWith(
+      'app-from-name',
+      expect.anything()
+    );
+  });
 });

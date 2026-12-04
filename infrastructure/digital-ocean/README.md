@@ -48,8 +48,21 @@ DigitalOcean App Platform capacity-provider overrides can be configured from
 `CAPACITY_PROVIDER=DO_APP_PLATFORM` and the non-secret `CAPACITY_DO_*`
 settings (`workerName`, optional API base URL and retry tuning) without
 changing shared `core.json`. When this provider is enabled, Terraform now
-manages two backend app resources: a `capacity-manager` app (always-on worker)
-and a `spatial-worker` app (scaled to zero when idle).
+creates one backend app containing two worker components: an always-on
+`capacity-manager` worker and a queue-draining `spatial-worker` component.
+Terraform creates both components with one initial worker instance and
+`SPATIAL_WORKER_IDLE_EXIT_MS=0`; the capacity manager resolves the combined app
+by name and changes only the spatial-worker component to zero when idle.
+
+### Migrating from a standalone spatial-worker app
+
+Deployments that previously created `modules/spatial-worker` keep that resource
+address in Terraform state until it is destroyed. The deployment root now
+contains a temporary migration shim that reattaches the old provider and marks
+the standalone app for destruction. Run the normal apply with SOPS credentials
+available; review and approve the plan to remove the standalone app. After that
+apply succeeds, remove the `module "spatial_worker"` migration block and the
+`modules/spatial-worker` directory, then run plan once more.
 
 Validate an environment directory with:
 

@@ -19,7 +19,7 @@ output "vite_variables_debug" {
 
 resource "digitalocean_app" "fieldmark-app" {
   spec {
-    name   = "app-${replace(var.deployment_domain, ".", "-")}"
+    name   = var.app_name
     region = var.region
 
     domain {
@@ -68,7 +68,7 @@ resource "digitalocean_app" "fieldmark-app" {
 # Dashboard (web management interface)
 resource "digitalocean_app" "fieldmark-dashboard" {
   spec {
-    name   = "dashboard-${replace(var.deployment_domain, ".", "-")}"
+    name   = var.web_name
     region = var.region
 
     domain {

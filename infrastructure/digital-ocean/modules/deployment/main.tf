@@ -78,12 +78,29 @@ locals {
     PUBLIC_SIGNING_KEY  = module.do_secrets.signing_public_key
   })
 
-  spatial_worker_app_id = local.spatial_capacity_enabled ? module.spatial_worker.app_id : try(local.do_config.spatialCapacity.doApp.appId, null)
+  # Keep App Platform names within its 32-character limit. Preserve a readable
+  # prefix and append a short hash so long or differing domains remain distinct.
+  spatial_capacity_app_name_default = "cm-${substr(replace(lower(local.base_domain), ".", "-"), 0, 21)}-${substr(sha1(lower(local.base_domain)), 0, 7)}"
+  spatial_capacity_app_name = try(
+    local.do_config.appNames.capacityManager,
+    try(
+      local.do_config.spatialCapacity.appName,
+      substr(local.spatial_capacity_app_name_default, 0, 32)
+    )
+  )
+  spatial_worker_app_id = local.spatial_capacity_enabled ? null : try(local.do_config.spatialCapacity.doApp.appId, null)
+
+  app_platform_domain_seed = substr(replace(lower(local.base_domain), ".", "-"), 0, 15)
+  app_platform_name_api    = try(local.do_config.appNames.api, substr("api-${local.app_platform_domain_seed}-${substr(sha1("api-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  app_platform_name_app    = try(local.do_config.appNames.app, substr("app-${local.app_platform_domain_seed}-${substr(sha1("app-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  app_platform_name_web    = try(local.do_config.appNames.web, substr("web-${local.app_platform_domain_seed}-${substr(sha1("web-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  app_platform_name_docs   = try(local.do_config.appNames.docs, substr("docs-${local.app_platform_domain_seed}-${substr(sha1("docs-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
 
   do_capacity_public_env_map = {
     for key, value in {
       CAPACITY_PROVIDER               = local.spatial_capacity_enabled ? "DO_APP_PLATFORM" : try(local.do_config.spatialCapacity.provider, null)
       CAPACITY_DO_APP_ID              = local.spatial_worker_app_id
+      CAPACITY_DO_APP_NAME            = local.spatial_capacity_enabled ? local.spatial_capacity_app_name : null
       CAPACITY_DO_WORKER_NAME         = local.spatial_capacity_worker_name
       CAPACITY_DO_API_BASE_URL        = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
       CAPACITY_DO_RETRY_MAX_ATTEMPTS  = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
@@ -219,6 +236,8 @@ module "apps" {
   source = "../webapps"
 
   deployment_domain = local.base_domain
+  app_name          = local.app_platform_name_app
+  web_name          = local.app_platform_name_web
   app_domain        = local.app_domain
   web_domain        = local.web_domain
   env_b64           = base64encode(local.generated_apps_env)
@@ -235,6 +254,7 @@ module "apps" {
 module "api" {
   source                     = "../api"
   deployment_domain          = local.base_domain
+  app_name                   = local.app_platform_name_api
   api_domain                 = local.api_domain
   couchdb_public_url         = "https://${local.couch_domain}"
   couchdb_readiness_token    = terraform_data.couchdb_ready.id
@@ -253,24 +273,6 @@ module "api" {
   conductor_docker_image_tag = local.conductor_image_tag
 }
 
-module "spatial_worker" {
-  source = "../spatial-worker"
-
-  enabled                    = local.spatial_capacity_enabled
-  deployment_domain          = local.base_domain
-  do_token                   = var.do_token
-  region                     = local.region
-  env_b64                    = base64encode(local.rendered_spatial_worker_public_env)
-  secret_env_b64             = base64encode(local.rendered_spatial_worker_secret_env)
-  worker_name                = local.spatial_capacity_worker_name
-  instance_size              = local.spatial_capacity_worker_size
-  registry_credentials       = var.registry_credentials
-  conductor_registry_type    = local.conductor_registry_type
-  conductor_registry         = local.conductor_registry
-  conductor_repository       = local.conductor_repository
-  conductor_docker_image_tag = local.conductor_image_tag
-}
-
 module "capacity_manager" {
   source = "../capacity-manager"
 
@@ -280,13 +282,32 @@ module "capacity_manager" {
   region                     = local.region
   env_b64                    = base64encode(local.rendered_capacity_manager_public_env)
   secret_env_b64             = base64encode(local.rendered_capacity_manager_secret_env)
-  worker_app_id              = module.spatial_worker.app_id
+  app_name                   = local.spatial_capacity_app_name
   worker_name                = local.spatial_capacity_worker_name
   do_api_token               = module.do_secrets.do_capacity_api_token
   do_api_base_url            = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
   do_retry_max_attempts      = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
   do_retry_base_delay_ms     = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
   instance_size              = local.spatial_capacity_manager_size
+  worker_instance_size       = local.spatial_capacity_worker_size
+  registry_credentials       = var.registry_credentials
+  conductor_registry_type    = local.conductor_registry_type
+  conductor_registry         = local.conductor_registry
+  conductor_repository       = local.conductor_repository
+  conductor_docker_image_tag = local.conductor_image_tag
+}
+
+# Migration shim: binds the old standalone-worker state address back to a
+# provider, then destroys the resource. Remove this module after apply succeeds.
+module "spatial_worker" {
+  source = "../spatial-worker"
+
+  enabled                    = false
+  do_token                   = var.do_token
+  deployment_domain          = local.base_domain
+  region                     = local.region
+  worker_name                = local.spatial_capacity_worker_name
+  instance_size              = local.spatial_capacity_worker_size
   registry_credentials       = var.registry_credentials
   conductor_registry_type    = local.conductor_registry_type
   conductor_registry         = local.conductor_registry
@@ -297,6 +318,7 @@ module "capacity_manager" {
 module "documentation" {
   source              = "../documentation"
   deployment_domain   = local.base_domain
+  app_name            = local.app_platform_name_docs
   docs_domain         = local.docs_domain
   env_b64             = base64encode(join("\n", [for k in sort(keys(local.docs_env_map)) : "${k}=${local.docs_env_map[k]}"]))
   do_token            = var.do_token

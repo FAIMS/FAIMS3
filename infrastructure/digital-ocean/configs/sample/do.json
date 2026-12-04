@@ -29,8 +29,16 @@
     "repository": "FAIMS/FAIMS3",
     "branch": "main"
   },
+  "appNames": {
+    "api": "api-example",
+    "app": "app-example",
+    "web": "web-example",
+    "docs": "docs-example",
+    "capacityManager": "cm-example"
+  },
   "spatialCapacity": {
     "provider": "DO_APP_PLATFORM",
+    "appName": "cm-example",
     "managerInstanceSize": "basic-xxs",
     "workerInstanceSize": "basic-s",
     "doApp": {

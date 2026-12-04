@@ -14,6 +14,15 @@ variable "deployment_domain" {
   type        = string
 }
 
+variable "app_name" {
+  description = "DigitalOcean App Platform documentation application name"
+  type        = string
+  validation {
+    condition     = length(var.app_name) >= 2 && length(var.app_name) <= 32 && can(regex("^[a-z0-9-]+$", var.app_name))
+    error_message = "app_name must be 2-32 characters and contain only lowercase letters, numbers, and hyphens."
+  }
+}
+
 variable "docs_domain" {
   description = "Full public domain for the documentation site"
   type        = string

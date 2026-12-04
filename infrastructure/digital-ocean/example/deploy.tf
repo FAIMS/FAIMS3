@@ -36,12 +36,12 @@ output "generated_apps_public_env" {
 }
 
 output "generated_api_secret_env_keys" {
-  value = module.deployment.generated_api_secret_env_keys
+  value     = module.deployment.generated_api_secret_env_keys
   sensitive = true
 }
 
 output "generated_apps_secret_env_keys" {
-  value = module.deployment.generated_apps_secret_env_keys
+  value     = module.deployment.generated_apps_secret_env_keys
   sensitive = true
 }
 

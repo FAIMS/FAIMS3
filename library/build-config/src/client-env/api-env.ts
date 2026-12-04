@@ -85,7 +85,8 @@ export type ApiEcsCapacityConfig = {
 
 /** DigitalOcean App Platform capacity settings. */
 export type ApiDoAppCapacityConfig = {
-  appId: string;
+  appId?: string;
+  appName?: string;
   workerName: string;
   token: string;
   apiBaseUrl?: string;
@@ -286,6 +287,8 @@ export const ApiEnvSchema = z
     CAPACITY_ECS_ASSIGN_PUBLIC_IP: optionalEnvString(),
     /** DO App Platform app id (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
     CAPACITY_DO_APP_ID: optionalEnvString(),
+    /** DO App Platform app name, used when app ID is not known in Terraform. */
+    CAPACITY_DO_APP_NAME: optionalEnvString(),
     /** DO worker component name (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
     CAPACITY_DO_WORKER_NAME: optionalEnvString(),
     /** DO API token used by capacity manager (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
@@ -481,22 +484,29 @@ function resolveEcsCapacityConfig(env: ApiEnv): ApiEcsCapacityConfig {
   };
 }
 
-/** Fail if DO App Platform env is incomplete when CAPACITY_PROVIDER is DO_APP_PLATFORM. */
-function resolveDoAppCapacityConfig(env: ApiEnv): ApiDoAppCapacityConfig {
+/**
+ * Resolve optional DO capacity settings for API startup.
+ *
+ * The normal API process does not run the capacity manager, so missing
+ * capacity-manager-only credentials must not prevent the API from booting.
+ * The capacity-manager entrypoint validates that a complete object is present.
+ */
+function resolveDoAppCapacityConfig(
+  env: ApiEnv
+): ApiDoAppCapacityConfig | undefined {
   const appId = env.CAPACITY_DO_APP_ID;
+  const appName = env.CAPACITY_DO_APP_NAME;
   const workerName = env.CAPACITY_DO_WORKER_NAME;
   const token = env.CAPACITY_DO_API_TOKEN;
-  const missing: string[] = [];
-  if (!appId) missing.push('CAPACITY_DO_APP_ID');
-  if (!workerName) missing.push('CAPACITY_DO_WORKER_NAME');
-  if (!token) missing.push('CAPACITY_DO_API_TOKEN');
-  if (missing.length > 0) {
-    throw new Error(
-      `DO_APP_PLATFORM capacity configuration is incomplete. Missing required values: ${missing.join(', ')}.`
-    );
+  if (!appId && !appName) {
+    return undefined;
+  }
+  if (!workerName || !token) {
+    return undefined;
   }
   return {
-    appId: appId!,
+    ...(appId ? {appId} : {}),
+    ...(appName ? {appName} : {}),
     workerName: workerName!,
     token: token!,
     apiBaseUrl: env.CAPACITY_DO_API_BASE_URL,

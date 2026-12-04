@@ -14,7 +14,7 @@ locals {
 
 resource "digitalocean_app" "fieldmark-docs" {
   spec {
-    name   = "docs-${replace(var.deployment_domain, ".", "-")}"
+    name   = var.app_name
     region = var.region
 
     domain {

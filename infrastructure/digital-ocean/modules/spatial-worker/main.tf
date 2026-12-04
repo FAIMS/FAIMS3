@@ -1,12 +1,18 @@
+# Temporary migration shim for the standalone worker resource.
+# The deployment root passes enabled=false so Terraform can destroy the old
+# module resource and its provider configuration can then be retired.
 locals {
-  env = { for line in split("\n", base64decode(var.env_b64)) :
+  env = var.enabled ? {
+    for line in split("\n", base64decode(var.env_b64)) :
     split("=", line)[0] => join("=", slice(split("=", line), 1, length(split("=", line))))
     if length(split("=", line)) >= 2 && !startswith(line, "#") && line != ""
-  }
-  secret_env = { for line in split("\n", base64decode(var.secret_env_b64)) :
+  } : {}
+
+  secret_env = var.enabled ? {
+    for line in split("\n", base64decode(var.secret_env_b64)) :
     split("=", line)[0] => join("=", slice(split("=", line), 1, length(split("=", line))))
     if length(split("=", line)) >= 2 && !startswith(line, "#") && line != ""
-  }
+  } : {}
 }
 
 resource "digitalocean_app" "spatial_worker" {
@@ -16,13 +22,9 @@ resource "digitalocean_app" "spatial_worker" {
     name   = "sworker-${replace(var.deployment_domain, ".", "-")}"
     region = var.region
 
-    alert {
-      rule = "DEPLOYMENT_FAILED"
-    }
-
     worker {
       name               = var.worker_name
-      instance_count     = 0
+      instance_count     = 1
       instance_size_slug = var.instance_size
       run_command        = "node entrypoints/spatialWorker.js --poll"
 

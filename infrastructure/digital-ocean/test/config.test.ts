@@ -78,6 +78,38 @@ test('parseDoConfig rejects unknown fields', () => {
   );
 });
 
+test('parseDoConfig accepts and validates App Platform app names', () => {
+  assert.deepEqual(
+    parseDoConfig({
+      ...validConfig,
+      appNames: {
+        api: 'api-example',
+        app: 'app-example',
+        web: 'web-example',
+        docs: 'docs-example',
+        capacityManager: 'cm-example',
+      },
+    }).appNames,
+    {
+      api: 'api-example',
+      app: 'app-example',
+      web: 'web-example',
+      docs: 'docs-example',
+      capacityManager: 'cm-example',
+    }
+  );
+  assert.throws(
+    () =>
+      parseDoConfig({
+        ...validConfig,
+        appNames: {
+          api: 'API name that is too long for DigitalOcean',
+        },
+      }),
+    ZodError
+  );
+});
+
 test('parseDoConfig rejects an unpinned conductor image tag', () => {
   assert.throws(
     () =>
@@ -156,6 +188,7 @@ test('parseDoConfig accepts spatial capacity override settings', () => {
       ...validConfig,
       spatialCapacity: {
         provider: 'DO_APP_PLATFORM',
+        appName: 'cm-fieldmark-test',
         managerInstanceSize: 'basic-xxs',
         workerInstanceSize: 'basic-s',
         doApp: {
@@ -168,6 +201,7 @@ test('parseDoConfig accepts spatial capacity override settings', () => {
     }).spatialCapacity,
     {
       provider: 'DO_APP_PLATFORM',
+      appName: 'cm-fieldmark-test',
       managerInstanceSize: 'basic-xxs',
       workerInstanceSize: 'basic-s',
       doApp: {
@@ -177,6 +211,23 @@ test('parseDoConfig accepts spatial capacity override settings', () => {
         retryBaseDelayMs: 200,
       },
     }
+  );
+});
+
+test('parseDoConfig rejects oversized spatial capacity app names', () => {
+  assert.throws(
+    () =>
+      parseDoConfig({
+        ...validConfig,
+        spatialCapacity: {
+          provider: 'DO_APP_PLATFORM',
+          appName: 'capacity-manager-name-that-is-over-thirty-two-characters',
+          doApp: {
+            workerName: 'spatial-worker',
+          },
+        },
+      }),
+    ZodError
   );
 });
 

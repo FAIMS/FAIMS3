@@ -16,6 +16,13 @@ const regionSlug = z
   .string()
   .regex(/^[a-z]{3}[0-9]$/, 'Expected a region slug such as syd1');
 const positiveInt = z.number().int().positive();
+const appPlatformName = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z0-9-]{2,32}$/,
+    'App Platform names must be 2-32 characters and contain only lowercase letters, numbers, and hyphens'
+  );
 const base64Pem = (header: 'PRIVATE KEY' | 'PUBLIC KEY') =>
   z.string().refine(value => {
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return false;
@@ -72,9 +79,25 @@ export const DoConfigSchema = z
       })
       .strict()
       .optional(),
+    appNames: z
+      .object({
+        api: appPlatformName.optional(),
+        app: appPlatformName.optional(),
+        web: appPlatformName.optional(),
+        docs: appPlatformName.optional(),
+        capacityManager: appPlatformName.optional(),
+      })
+      .strict()
+      .optional(),
     spatialCapacity: z
       .object({
         provider: capacityProviderType.optional(),
+        appName: nonEmptyString
+          .regex(
+            /^[a-z0-9-]{2,32}$/,
+            'appName must contain only lowercase letters, numbers, and hyphens (2-32 characters)'
+          )
+          .optional(),
         managerInstanceSize: nonEmptyString.optional(),
         workerInstanceSize: nonEmptyString.optional(),
         doApp: z

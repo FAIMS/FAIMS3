@@ -1,34 +1,38 @@
+variable "enabled" {
+  description = "Whether the legacy standalone spatial-worker app should exist"
+  type        = bool
+  default     = true
+}
+
 variable "do_token" {
   description = "DigitalOcean access token"
   type        = string
   sensitive   = true
 }
 
-variable "enabled" {
-  description = "Whether to create the spatial-worker app"
-  type        = bool
-  default     = true
-}
-
 variable "deployment_domain" {
   description = "Base domain used to identify this deployment"
   type        = string
+  default     = ""
 }
 
 variable "region" {
   description = "Region to deploy to"
   type        = string
+  default     = "syd1"
 }
 
 variable "env_b64" {
   description = "Base64 encoded non-secret environment payload"
   type        = string
+  default     = ""
 }
 
 variable "secret_env_b64" {
   description = "Base64 encoded secret environment payload"
   type        = string
   sensitive   = true
+  default     = ""
 }
 
 variable "worker_name" {
@@ -38,34 +42,38 @@ variable "worker_name" {
 }
 
 variable "instance_size" {
-  description = "DigitalOcean App Platform instance size slug for spatial worker"
+  description = "DigitalOcean App Platform instance size slug"
   type        = string
   default     = "basic-s"
 }
 
 variable "registry_credentials" {
-  description = "Container registry credentials for pulling private images"
+  description = "Container registry credentials"
   type        = any
   sensitive   = true
   default     = null
 }
 
 variable "conductor_registry_type" {
-  description = "DigitalOcean App Platform registry type"
+  description = "Container registry type"
   type        = string
+  default     = "GHCR"
 }
 
 variable "conductor_registry" {
-  description = "Container registry or GitHub organization"
+  description = "Container registry or organization"
   type        = string
+  default     = "faims"
 }
 
 variable "conductor_repository" {
   description = "Container image repository"
   type        = string
+  default     = "faims3-api"
 }
 
 variable "conductor_docker_image_tag" {
-  description = "Tag of the Conductor API Docker image to deploy"
+  description = "Conductor image tag"
   type        = string
+  default     = "replace-with-pinned-tag"
 }

@@ -129,12 +129,14 @@ export class MockCapacityProvider extends BaseCapacityProvider {
 }
 
 export interface DoAppWorkerControlPlane {
+  resolveAppId?(appName: string): Promise<string>;
   getAppSpec(appId: string): Promise<App_spec>;
   updateAppSpec(appId: string, spec: App_spec): Promise<void>;
 }
 
 export interface DoAppPlatformCapacityProviderConfig {
-  appId: string;
+  appId?: string;
+  appName?: string;
   workerName: string;
 }
 
@@ -154,6 +156,8 @@ const defaultSleep = (ms: number) =>
  */
 export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
   private readonly client: ReturnType<typeof createDigitalOceanClient>;
+  private readonly token: string;
+  private readonly baseUrl: string;
 
   constructor({
     token,
@@ -162,10 +166,54 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
     token: string;
     baseUrl?: string;
   }) {
+    this.token = token;
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
     const authProvider = new DigitalOceanApiKeyAuthenticationProvider(token);
     const adapter = new FetchRequestAdapter(authProvider);
-    adapter.baseUrl = baseUrl.replace(/\/+$/, '').replace(/\/v2$/, '');
+    adapter.baseUrl = this.baseUrl.replace(/\/v2$/, '');
     this.client = createDigitalOceanClient(adapter);
+  }
+
+  async resolveAppId(appName: string): Promise<string> {
+    try {
+      const response = await this.client.v2.apps.get({
+        queryParameters: {perPage: 200},
+      });
+      const app = response?.apps?.find(
+        candidate => candidate.spec?.name === appName
+      );
+      if (app?.id) return app.id;
+    } catch (error) {
+      console.warn(
+        `[capacity] DOTS app-name lookup failed for appName=${appName}; trying REST fallback`,
+        error
+      );
+    }
+
+    const restBaseUrl = this.baseUrl.endsWith('/v2')
+      ? this.baseUrl
+      : `${this.baseUrl}/v2`;
+    const response = await fetch(`${restBaseUrl}/apps?per_page=200`, {
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        'Content-Type': 'application/json',
+      },
+    });
+    if (!response.ok) {
+      throw new Error(
+        `DO app-name lookup failed for '${appName}' (HTTP ${response.status})`
+      );
+    }
+    const payload = (await response.json()) as {
+      apps?: Array<{id?: string; spec?: {name?: string}}>;
+    };
+    const app = payload.apps?.find(
+      candidate => candidate.spec?.name === appName
+    );
+    if (!app?.id) {
+      throw new Error(`DO app '${appName}' was not found`);
+    }
+    return app.id;
   }
 
   async getAppSpec(appId: string): Promise<App_spec> {
@@ -193,6 +241,7 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
   private readonly maxAttempts: number;
   private readonly baseDelayMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  private resolvedAppId?: string;
 
   constructor({
     config,
@@ -212,13 +261,15 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
   }
 
   async getCapacity(): Promise<CapacitySnapshot> {
-    const spec = await this.controlPlane.getAppSpec(this.config.appId);
+    const appId = await this.resolveAppId();
+    const spec = await this.controlPlane.getAppSpec(appId);
     const current = this.workerInstanceCount(spec);
     return {running: current, pending: 0};
   }
 
   async ensureCapacity(desired: number): Promise<void> {
-    const spec = await this.controlPlane.getAppSpec(this.config.appId);
+    const appId = await this.resolveAppId();
+    const spec = await this.controlPlane.getAppSpec(appId);
     const current = this.workerInstanceCount(spec);
     if (desired <= current) return;
     await this.scaleWithRetry(desired);
@@ -232,16 +283,17 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
   }
 
   private async scaleWithRetry(desired: number): Promise<void> {
+    const appId = await this.resolveAppId();
     let lastError: unknown;
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
-      const spec = await this.controlPlane.getAppSpec(this.config.appId);
+      const spec = await this.controlPlane.getAppSpec(appId);
       const current = this.workerInstanceCount(spec);
       if (current === desired) return;
       const updated = this.withWorkerInstanceCount(spec, desired);
       try {
-        await this.controlPlane.updateAppSpec(this.config.appId, updated);
+        await this.controlPlane.updateAppSpec(appId, updated);
         console.log(
-          `[capacity] DO scale update applied appId=${this.config.appId} worker=${this.config.workerName} current=${current} desired=${desired} attempt=${attempt}`
+          `[capacity] DO scale update applied appId=${appId} worker=${this.config.workerName} current=${current} desired=${desired} attempt=${attempt}`
         );
         return;
       } catch (error) {
@@ -249,7 +301,7 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
         const retryable = this.isRetryableDoError(error);
         if (!retryable || attempt === this.maxAttempts) {
           console.error(
-            `[capacity] DO scale update failed appId=${this.config.appId} worker=${this.config.workerName} desired=${desired} attempt=${attempt} status=${status ?? 'unknown'} retryable=${retryable}`,
+            `[capacity] DO scale update failed appId=${appId} worker=${this.config.workerName} desired=${desired} attempt=${attempt} status=${status ?? 'unknown'} retryable=${retryable}`,
             error
           );
           throw error;
@@ -257,14 +309,37 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
         lastError = error;
         const delayMs = this.backoffMs(attempt);
         console.warn(
-          `[capacity] DO scale update retry appId=${this.config.appId} worker=${this.config.workerName} desired=${desired} attempt=${attempt}/${this.maxAttempts} status=${status ?? 'unknown'} delayMs=${delayMs}`
+          `[capacity] DO scale update retry appId=${appId} worker=${this.config.workerName} desired=${desired} attempt=${attempt}/${this.maxAttempts} status=${status ?? 'unknown'} delayMs=${delayMs}`
         );
         await this.sleep(delayMs);
       }
     }
     throw new Error(
-      `DO scaling exhausted retries for app '${this.config.appId}' worker '${this.config.workerName}' to desired=${desired}: ${String(lastError)}`
+      `DO scaling exhausted retries for app '${appId}' worker '${this.config.workerName}' to desired=${desired}: ${String(lastError)}`
     );
+  }
+
+  private async resolveAppId(): Promise<string> {
+    if (this.resolvedAppId) return this.resolvedAppId;
+    if (this.config.appId) {
+      this.resolvedAppId = this.config.appId;
+      return this.resolvedAppId;
+    }
+    if (!this.config.appName) {
+      throw new Error('DO capacity config requires appId or appName');
+    }
+    if (!this.controlPlane.resolveAppId) {
+      throw new Error(
+        'DO control plane cannot resolve appName without resolveAppId'
+      );
+    }
+    this.resolvedAppId = await this.controlPlane.resolveAppId(
+      this.config.appName
+    );
+    console.log(
+      `[capacity] DO resolved appName=${this.config.appName} appId=${this.resolvedAppId}`
+    );
+    return this.resolvedAppId;
   }
 
   private backoffMs(attempt: number): number {

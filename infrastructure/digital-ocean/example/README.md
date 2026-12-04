@@ -38,9 +38,26 @@ The shared logic for generating application env values lives in the reusable mod
 `do.json` remains a deployment/infrastructure input and is read by the root deployment to configure DigitalOcean-specific resources (region, instance sizing, storage, etc.), not to derive application env variables.
 
 An exception is DigitalOcean App Platform capacity-provider overrides under
-`do.json.spatialCapacity`: those fields intentionally configure two additional
-DigitalOcean App Platform resources (`capacity-manager` and `spatial-worker`)
-and extend backend runtime env with `CAPACITY_PROVIDER`/`CAPACITY_DO_*`.
+`do.json.spatialCapacity`: those fields intentionally configure one
+DigitalOcean App Platform app containing an always-on `capacity-manager`
+worker and a queue-draining `spatial-worker` worker component.
+
+The spatial worker starts with one instance for App Platform's initial
+deployment and uses `SPATIAL_WORKER_IDLE_EXIT_MS=0` to keep both components
+alive. Terraform ignores only the spatial-worker component's instance count;
+the capacity-manager worker owns scale-to-zero and queue-driven scale-up inside
+the same app. The manager resolves the app ID by the stable app name because
+Terraform cannot reference its own resource ID from that resource's spec.
+
+Set `spatialCapacity.appName` to an optional explicit DigitalOcean app name.
+It must be 2-32 characters and contain only lowercase letters, numbers, and
+hyphens. If omitted, Terraform derives a stable, unique name with a readable
+domain prefix and a short hash.
+
+For all App Platform apps, optional explicit names can be set under
+`do.json.appNames`: `api`, `app`, `web`, `docs`, and `capacityManager`.
+Every name follows the same 2-32 character validation. If an entry is omitted,
+Terraform derives that app's name using the shared domain-plus-hash routine.
 
 The PWA and Control Centre static builds are configurable under `webapps`.
 The defaults use `main`, disable push-triggered deployment, and publish

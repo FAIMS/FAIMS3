@@ -15,6 +15,24 @@ variable "deployment_domain" {
   type        = string
 }
 
+variable "app_name" {
+  description = "DigitalOcean App Platform PWA application name"
+  type        = string
+  validation {
+    condition     = length(var.app_name) >= 2 && length(var.app_name) <= 32 && can(regex("^[a-z0-9-]+$", var.app_name))
+    error_message = "app_name must be 2-32 characters and contain only lowercase letters, numbers, and hyphens."
+  }
+}
+
+variable "web_name" {
+  description = "DigitalOcean App Platform Control Centre application name"
+  type        = string
+  validation {
+    condition     = length(var.web_name) >= 2 && length(var.web_name) <= 32 && can(regex("^[a-z0-9-]+$", var.web_name))
+    error_message = "web_name must be 2-32 characters and contain only lowercase letters, numbers, and hyphens."
+  }
+}
+
 variable "app_domain" {
   description = "Full public domain for the mobile/PWA application"
   type        = string

@@ -24,8 +24,8 @@ output "couchdb_backup_timer_configuration" {
 }
 
 output "spatial_worker_app_id" {
-  description = "DigitalOcean app ID for the managed spatial worker app (null when not managed by this stack)"
-  value       = local.spatial_capacity_enabled ? module.spatial_worker.app_id : null
+  description = "DigitalOcean app ID for the combined app hosting the spatial worker (null when not managed by this stack)"
+  value       = local.spatial_capacity_enabled ? module.capacity_manager.app_id : null
 }
 
 output "capacity_manager_app_id" {

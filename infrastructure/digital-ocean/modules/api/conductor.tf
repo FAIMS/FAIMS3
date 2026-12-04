@@ -25,7 +25,7 @@ locals {
 
 resource "digitalocean_app" "conductor_app_service" {
   spec {
-    name   = "api-${replace(var.deployment_domain, ".", "-")}"
+    name   = var.app_name
     region = var.region
 
     domain {

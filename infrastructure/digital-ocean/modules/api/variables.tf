@@ -7,6 +7,14 @@ variable "do_token" {
     error_message = "do_token must be set to a non-placeholder value."
   }
 }
+variable "app_name" {
+  description = "DigitalOcean App Platform application name"
+  type        = string
+  validation {
+    condition     = length(var.app_name) >= 2 && length(var.app_name) <= 32 && can(regex("^[a-z0-9-]+$", var.app_name))
+    error_message = "app_name must be 2-32 characters and contain only lowercase letters, numbers, and hyphens."
+  }
+}
 variable "deployment_domain" {
   description = "Base domain used to identify this deployment"
   type        = string

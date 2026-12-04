@@ -9,9 +9,10 @@ locals {
   }
 
   env = merge(local.generated_env, {
-    CAPACITY_PROVIDER       = "DO_APP_PLATFORM"
-    CAPACITY_DO_APP_ID      = var.worker_app_id
-    CAPACITY_DO_WORKER_NAME = var.worker_name
+    CAPACITY_PROVIDER           = "DO_APP_PLATFORM"
+    CAPACITY_DO_APP_NAME        = var.app_name
+    CAPACITY_DO_WORKER_NAME     = var.worker_name
+    SPATIAL_WORKER_IDLE_EXIT_MS = "0"
     }, var.do_api_base_url != null ? {
     CAPACITY_DO_API_BASE_URL = var.do_api_base_url
     } : {}, var.do_retry_max_attempts != null ? {
@@ -29,7 +30,7 @@ resource "digitalocean_app" "capacity_manager" {
   count = var.enabled ? 1 : 0
 
   spec {
-    name   = "cap-mgr-${replace(var.deployment_domain, ".", "-")}"
+    name   = var.app_name
     region = var.region
 
     alert {
@@ -67,5 +68,45 @@ resource "digitalocean_app" "capacity_manager" {
         }
       }
     }
+
+    worker {
+      name               = var.worker_name
+      instance_count     = 1
+      instance_size_slug = var.worker_instance_size
+      run_command        = "node entrypoints/spatialWorker.js --poll"
+
+      image {
+        registry_type        = var.conductor_registry_type
+        registry             = var.conductor_registry
+        repository           = var.conductor_repository
+        tag                  = var.conductor_docker_image_tag
+        registry_credentials = var.registry_credentials
+      }
+
+      dynamic "env" {
+        for_each = local.env
+        content {
+          key   = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.secret_env
+        content {
+          key   = env.key
+          value = env.value
+          type  = "SECRET"
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.enabled || (length(var.app_name) >= 2 && length(var.app_name) <= 32)
+      error_message = "The DigitalOcean capacity-manager app name must be 2-32 characters."
+    }
+    ignore_changes = [spec[0].worker[1].instance_count]
   }
 }

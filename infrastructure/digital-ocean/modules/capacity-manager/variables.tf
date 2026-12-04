@@ -37,6 +37,16 @@ variable "worker_app_id" {
   default     = ""
 }
 
+variable "app_name" {
+  description = "DigitalOcean app name used to resolve the app ID at runtime"
+  type        = string
+  default     = ""
+  validation {
+    condition     = trimspace(var.app_name) == "" || (length(var.app_name) >= 2 && length(var.app_name) <= 32 && can(regex("^[a-z0-9-]+$", var.app_name)))
+    error_message = "app_name must be 2-32 characters and contain only lowercase letters, numbers, and hyphens."
+  }
+}
+
 variable "worker_name" {
   description = "DigitalOcean worker component name to scale"
   type        = string
@@ -72,6 +82,12 @@ variable "instance_size" {
   description = "DigitalOcean App Platform instance size slug for capacity manager"
   type        = string
   default     = "basic-xxs"
+}
+
+variable "worker_instance_size" {
+  description = "DigitalOcean App Platform instance size slug for spatial worker"
+  type        = string
+  default     = "basic-s"
 }
 
 variable "registry_credentials" {

@@ -366,18 +366,16 @@ test('parseApiEnv requires ECS capacity fields when CAPACITY_PROVIDER is ECS out
   });
 });
 
-test('parseApiEnv requires DO app capacity fields when CAPACITY_PROVIDER is DO_APP_PLATFORM outside test', () => {
-  assert.throws(
-    () =>
-      parseApiEnv(
-        {
-          ...MINIMAL_API,
-          CAPACITY_PROVIDER: 'DO_APP_PLATFORM',
-        },
-        {runningUnderTest: false}
-      ),
-    /CAPACITY_DO_APP_ID/
+test('parseApiEnv allows API startup when DO capacity-manager fields are omitted', () => {
+  const incomplete = parseApiEnv(
+    {
+      ...MINIMAL_API,
+      CAPACITY_PROVIDER: 'DO_APP_PLATFORM',
+    },
+    {runningUnderTest: false}
   );
+  assert.equal(incomplete.capacityProviderType, 'DO_APP_PLATFORM');
+  assert.equal(incomplete.capacityDoApp, undefined);
   const parsed = parseApiEnv(
     {
       ...MINIMAL_API,
@@ -400,6 +398,25 @@ test('parseApiEnv requires DO app capacity fields when CAPACITY_PROVIDER is DO_A
     apiBaseUrl: 'https://api.digitalocean.com/v2',
     retryMaxAttempts: 5,
     retryBaseDelayMs: 1000,
+  });
+
+  const parsedByName = parseApiEnv(
+    {
+      ...MINIMAL_API,
+      CAPACITY_PROVIDER: 'DO_APP_PLATFORM',
+      CAPACITY_DO_APP_NAME: 'capacity-manager-example',
+      CAPACITY_DO_WORKER_NAME: 'spatial-worker',
+      CAPACITY_DO_API_TOKEN: 'do-token',
+    },
+    {runningUnderTest: false}
+  );
+  assert.deepEqual(parsedByName.capacityDoApp, {
+    appName: 'capacity-manager-example',
+    workerName: 'spatial-worker',
+    token: 'do-token',
+    apiBaseUrl: undefined,
+    retryMaxAttempts: undefined,
+    retryBaseDelayMs: undefined,
   });
 });
 
