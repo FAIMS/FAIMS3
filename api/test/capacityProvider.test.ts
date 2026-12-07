@@ -7,6 +7,7 @@ import {
   FixedCapacityProvider,
   MockCapacityProvider,
   createCapacityProvider,
+  prepareNewWorkerSpec,
   type DoAppWorkerControlPlane,
   type EcsControlPlane,
 } from '../src/services/capacityProvider';
@@ -128,6 +129,27 @@ describe('capacity providers', () => {
     await provider.setDesiredCapacity(0);
     expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
     expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
+  });
+
+  it('prepares a new worker spec without encrypted secret env values', () => {
+    const spec = prepareNewWorkerSpec({
+      template: {
+        name: 'capacity-manager',
+        envs: [
+          {key: 'PUBLIC_SETTING', type: 'GENERAL', value: 'public'},
+          {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'encrypted'},
+        ],
+      },
+      workerName: 'spatial-worker',
+      workerAppName: 'worker-app-123',
+      region: 'syd',
+    });
+
+    expect(spec.name).toBe('worker-app-123');
+    expect(spec.workers?.[0].envs).toEqual([
+      {key: 'PUBLIC_SETTING', type: 'GENERAL', value: 'public'},
+      {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: undefined},
+    ]);
   });
 
   it('createCapacityProvider rejects DO_APP_PLATFORM without required config', () => {

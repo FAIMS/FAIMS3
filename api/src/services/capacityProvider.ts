@@ -4,6 +4,7 @@ import {
   createDigitalOceanClient,
   DigitalOceanApiKeyAuthenticationProvider,
   type App_spec,
+  type App_spec_region,
   type App_worker_spec,
 } from '@digitalocean/dots';
 import {FetchRequestAdapter} from '@microsoft/kiota-http-fetchlibrary';
@@ -159,6 +160,35 @@ const defaultSleep = (ms: number) =>
     setTimeout(resolve, ms);
   });
 
+export function prepareNewWorkerSpec({
+  template,
+  workerName,
+  workerAppName,
+  region,
+}: {
+  template: App_worker_spec;
+  workerName: string;
+  workerAppName: string;
+  region?: App_spec_region;
+}): App_spec {
+  const envs = template.envs?.map(env =>
+    env.type === 'SECRET' ? {...env, value: undefined} : {...env}
+  );
+  return {
+    name: workerAppName,
+    region,
+    workers: [
+      {
+        ...template,
+        name: workerName,
+        instanceCount: 1,
+        runCommand: 'node entrypoints/spatialWorker.js --poll',
+        ...(envs ? {envs} : {}),
+      },
+    ],
+  };
+}
+
 /**
  * Minimal DigitalOcean App Platform API adapter for capacity control.
  */
@@ -254,17 +284,12 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
         `DO owner app '${ownerAppName}' has no capacity-manager worker`
       );
     }
-    const worker: App_worker_spec = {
-      ...template,
-      name: workerName,
-      instanceCount: 1,
-      runCommand: 'node entrypoints/spatialWorker.js --poll',
-    };
-    const spec: App_spec = {
-      name: workerAppName,
-      region: owner.spec.region,
-      workers: [worker],
-    };
+    const spec = prepareNewWorkerSpec({
+      template,
+      workerName,
+      workerAppName,
+      region: owner.spec.region ?? undefined,
+    });
     const response = await this.client.v2.apps.post({spec});
     if (!response?.app?.id) {
       throw new Error(`DO worker app '${workerAppName}' was not created`);
