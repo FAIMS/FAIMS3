@@ -60,6 +60,7 @@ function buildCapacityProviderInput(): CapacityProviderInput {
           appName: config.capacityDoApp.appName,
           workerAppName: config.capacityDoApp.workerAppName,
           workerName: config.capacityDoApp.workerName,
+          workerInstanceSize: config.capacityDoApp.workerInstanceSize,
         },
         doToken: config.capacityDoApp.token,
         doApiBaseUrl: config.capacityDoApp.apiBaseUrl,

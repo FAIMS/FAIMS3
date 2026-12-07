@@ -89,6 +89,7 @@ export type ApiDoAppCapacityConfig = {
   appName?: string;
   workerAppName: string;
   workerName: string;
+  workerInstanceSize?: string;
   token: string;
   apiBaseUrl?: string;
   retryMaxAttempts?: number;
@@ -294,6 +295,8 @@ export const ApiEnvSchema = z
     CAPACITY_DO_WORKER_APP_NAME: optionalEnvString(),
     /** DO worker component name (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
     CAPACITY_DO_WORKER_NAME: optionalEnvString(),
+    /** DO worker App Platform instance size slug. */
+    CAPACITY_DO_WORKER_INSTANCE_SIZE: optionalEnvString(),
     /** DO API token used by capacity manager (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
     CAPACITY_DO_API_TOKEN: optionalEnvString(),
     /** Optional DO API base URL override. */
@@ -500,6 +503,7 @@ function resolveDoAppCapacityConfig(
   const appId = env.CAPACITY_DO_APP_ID;
   const appName = env.CAPACITY_DO_APP_NAME;
   const workerAppName = env.CAPACITY_DO_WORKER_APP_NAME;
+  const workerInstanceSize = env.CAPACITY_DO_WORKER_INSTANCE_SIZE;
   const workerName = env.CAPACITY_DO_WORKER_NAME;
   const token = env.CAPACITY_DO_API_TOKEN;
   if (!appId && !appName) {
@@ -515,6 +519,7 @@ function resolveDoAppCapacityConfig(
     ...(appId ? {appId} : {}),
     ...(appName ? {appName} : {}),
     workerAppName,
+    workerInstanceSize,
     workerName: workerName!,
     token: token!,
     apiBaseUrl: env.CAPACITY_DO_API_BASE_URL,

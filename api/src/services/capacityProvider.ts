@@ -135,9 +135,11 @@ export interface DoAppWorkerControlPlane {
   createApp?(
     ownerAppName: string,
     workerAppName: string,
-    workerName: string
+    workerName: string,
+    workerInstanceSize?: string
   ): Promise<string>;
   deleteApp?(appId: string): Promise<void>;
+  isWorkerStopped?(appId: string, workerName: string): Promise<boolean>;
   getAppSpec(appId: string): Promise<App_spec>;
   updateAppSpec(appId: string, spec: App_spec): Promise<void>;
 }
@@ -147,6 +149,7 @@ export interface DoAppPlatformCapacityProviderConfig {
   appName?: string;
   workerAppName: string;
   workerName: string;
+  workerInstanceSize?: string;
 }
 
 export type DoScaleRetryConfig = {
@@ -165,12 +168,14 @@ export function prepareNewWorkerSpec({
   workerName,
   workerAppName,
   region,
+  workerInstanceSize,
   envSource = process.env,
 }: {
   template: App_worker_spec;
   workerName: string;
   workerAppName: string;
   region?: App_spec_region;
+  workerInstanceSize?: string;
   envSource?: NodeJS.ProcessEnv;
 }): App_spec {
   const missingSecrets: string[] = [];
@@ -198,6 +203,9 @@ export function prepareNewWorkerSpec({
         ...template,
         name: workerName,
         instanceCount: 1,
+        ...(workerInstanceSize
+          ? {instanceSizeSlug: workerInstanceSize}
+          : {}),
         runCommand: 'node entrypoints/spatialWorker.js --poll',
         ...(envs ? {envs} : {}),
       },
@@ -286,7 +294,8 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
   async createApp(
     ownerAppName: string,
     workerAppName: string,
-    workerName: string
+    workerName: string,
+    workerInstanceSize?: string
   ): Promise<string> {
     const owner = await this.findApp(ownerAppName);
     if (!owner) {
@@ -305,6 +314,7 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
       workerName,
       workerAppName,
       region: owner.spec.region ?? undefined,
+      workerInstanceSize,
       envSource: process.env,
     });
     const response = await this.client.v2.apps.post({spec});
@@ -316,6 +326,19 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
 
   async deleteApp(appId: string): Promise<void> {
     await this.client.v2.apps.byApp_Id(appId).delete();
+  }
+
+  async isWorkerStopped(
+    appId: string,
+    workerName: string
+  ): Promise<boolean> {
+    const response =
+      await this.client.v2.apps.byApp_Id(appId).instances.get();
+    const workerInstances =
+      response?.instances?.filter(
+        instance => instance.componentName === workerName
+      ) ?? [];
+    return workerInstances.length === 0;
   }
 
   async getAppSpec(appId: string): Promise<App_spec> {
@@ -383,13 +406,27 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
       throw new Error(`desired capacity must be >= 0 (got ${desired})`);
     }
     if (desired === 0) {
-      if (!this.controlPlane.findApp || !this.controlPlane.deleteApp) {
+      if (
+        !this.controlPlane.findApp ||
+        !this.controlPlane.deleteApp ||
+        !this.controlPlane.isWorkerStopped
+      ) {
         throw new Error(
-          'DO control plane does not support worker app deletion'
+          'DO control plane does not support safe worker app deletion'
         );
       }
       const workerApp = await this.controlPlane.findApp(this.config.workerAppName);
       if (workerApp) {
+        const stopped = await this.controlPlane.isWorkerStopped(
+          workerApp.id,
+          this.config.workerName
+        );
+        if (!stopped) {
+          console.log(
+            `[capacity] DO worker app still running appId=${workerApp.id} worker=${this.config.workerName}; deferring deletion`
+          );
+          return;
+        }
         await this.controlPlane.deleteApp(workerApp.id);
         console.log(
           `[capacity] DO worker app deleted appId=${workerApp.id} workerAppName=${this.config.workerAppName}`
@@ -417,7 +454,8 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
     const appId = await this.controlPlane.createApp(
       ownerAppName,
       this.config.workerAppName,
-      this.config.workerName
+      this.config.workerName,
+      this.config.workerInstanceSize
     );
     console.log(
       `[capacity] DO worker app created appId=${appId} workerAppName=${this.config.workerAppName} worker=${this.config.workerName}`

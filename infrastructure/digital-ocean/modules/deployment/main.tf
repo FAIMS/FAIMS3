@@ -99,14 +99,15 @@ locals {
 
   do_capacity_public_env_map = {
     for key, value in {
-      CAPACITY_PROVIDER               = local.spatial_capacity_enabled ? "DO_APP_PLATFORM" : try(local.do_config.spatialCapacity.provider, null)
-      CAPACITY_DO_APP_ID              = local.spatial_worker_app_id
-      CAPACITY_DO_APP_NAME            = local.spatial_capacity_enabled ? local.spatial_capacity_app_name : null
-      CAPACITY_DO_WORKER_APP_NAME     = local.spatial_capacity_enabled ? local.spatial_worker_app_name : null
-      CAPACITY_DO_WORKER_NAME         = local.spatial_capacity_worker_name
-      CAPACITY_DO_API_BASE_URL        = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
-      CAPACITY_DO_RETRY_MAX_ATTEMPTS  = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
-      CAPACITY_DO_RETRY_BASE_DELAY_MS = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
+      CAPACITY_PROVIDER                = local.spatial_capacity_enabled ? "DO_APP_PLATFORM" : try(local.do_config.spatialCapacity.provider, null)
+      CAPACITY_DO_APP_ID               = local.spatial_worker_app_id
+      CAPACITY_DO_APP_NAME             = local.spatial_capacity_enabled ? local.spatial_capacity_app_name : null
+      CAPACITY_DO_WORKER_APP_NAME      = local.spatial_capacity_enabled ? local.spatial_worker_app_name : null
+      CAPACITY_DO_WORKER_NAME          = local.spatial_capacity_worker_name
+      CAPACITY_DO_WORKER_INSTANCE_SIZE = local.spatial_capacity_worker_size
+      CAPACITY_DO_API_BASE_URL         = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
+      CAPACITY_DO_RETRY_MAX_ATTEMPTS   = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
+      CAPACITY_DO_RETRY_BASE_DELAY_MS  = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
     } : key => tostring(value)
     if value != null && trimspace(tostring(value)) != ""
   }

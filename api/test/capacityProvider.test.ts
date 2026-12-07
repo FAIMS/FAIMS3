@@ -92,6 +92,7 @@ describe('capacity providers', () => {
 
   it('DO App Platform provider creates and deletes a worker app', async () => {
     let workerExists = false;
+    let workerStopped = false;
     const controlPlane: DoAppWorkerControlPlane = {
       findApp: vi.fn(async appName =>
         workerExists
@@ -108,6 +109,7 @@ describe('capacity providers', () => {
       deleteApp: vi.fn(async () => {
         workerExists = false;
       }),
+      isWorkerStopped: vi.fn(async () => workerStopped),
       getAppSpec: vi.fn(async () => ({workers: []})),
       updateAppSpec: vi.fn(async () => undefined),
     };
@@ -127,6 +129,9 @@ describe('capacity providers', () => {
     await provider.ensureCapacity(1);
     expect(controlPlane.createApp).toHaveBeenCalledOnce();
     await provider.setDesiredCapacity(0);
+    expect(controlPlane.deleteApp).not.toHaveBeenCalled();
+    workerStopped = true;
+    await provider.setDesiredCapacity(0);
     expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
     expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
   });
@@ -143,12 +148,14 @@ describe('capacity providers', () => {
       workerName: 'spatial-worker',
       workerAppName: 'worker-app-123',
       region: 'syd',
+      workerInstanceSize: 'basic-m',
       envSource: {
         COUCHDB_PASSWORD: 'plain-couch-secret',
       },
     });
 
     expect(spec.name).toBe('worker-app-123');
+    expect(spec.workers?.[0].instanceSizeSlug).toBe('basic-m');
     expect(spec.workers?.[0].envs).toEqual([
       {key: 'PUBLIC_SETTING', type: 'GENERAL', value: 'public'},
       {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'plain-couch-secret'},
@@ -207,6 +214,7 @@ describe('capacity providers', () => {
       deleteApp: vi.fn(async () => {
         workerExists = false;
       }),
+      isWorkerStopped: vi.fn(async () => true),
       getAppSpec: vi.fn(async () => ({
         name: 'capacity-manager-example',
         workers: [{name: 'spatial-worker', instanceCount: 1}],
@@ -226,7 +234,8 @@ describe('capacity providers', () => {
     expect(controlPlane.createApp).toHaveBeenCalledWith(
       'capacity-manager-example',
       'worker-app-example',
-      'spatial-worker'
+      'spatial-worker',
+      undefined
     );
     await provider.setDesiredCapacity(0);
     expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
