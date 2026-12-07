@@ -4,18 +4,12 @@
  * Native builds keep the historical persist config unchanged.
  */
 
-import {
-  createMigrate,
-  createTransform,
-  type PersistedState,
-} from 'redux-persist';
+import {createTransform} from 'redux-persist';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
 import storage from 'redux-persist-indexeddb-storage';
 import {IS_WEB_PLATFORM} from '../buildconfig';
 import type {AuthState, ServerMap, TokenInfo} from './slices/authSlice';
-
-export const AUTH_PERSIST_VERSION = 1;
 
 /** Remove credentials from an auth slice. Non-secret metadata is kept. */
 export function stripAuthCredentials(state: AuthState): AuthState {
@@ -38,18 +32,6 @@ export function stripAuthCredentials(state: AuthState): AuthState {
   };
 }
 
-/** redux-persist migration from a legacy blob that still holds tokens. */
-export function migrateAuthStripCredentials(
-  state: PersistedState
-): PersistedState {
-  if (!state) {
-    return state;
-  }
-  const {_persist, ...rest} = state as PersistedState & AuthState;
-  const stripped = stripAuthCredentials(rest as AuthState);
-  return {...stripped, _persist} as PersistedState;
-}
-
 const stripOnWrite = createTransform(
   (inbound: AuthState) => stripAuthCredentials(inbound),
   (outbound: AuthState) => outbound
@@ -61,17 +43,7 @@ export function buildAuthPersistConfig(isWeb: boolean) {
   if (!isWeb) {
     return base;
   }
-  return {
-    ...base,
-    version: AUTH_PERSIST_VERSION,
-    transforms: [stripOnWrite],
-    migrate: createMigrate(
-      {
-        [AUTH_PERSIST_VERSION]: migrateAuthStripCredentials,
-      },
-      {debug: false}
-    ),
-  };
+  return {...base, transforms: [stripOnWrite]};
 }
 
 export const authPersistConfig = buildAuthPersistConfig(IS_WEB_PLATFORM);

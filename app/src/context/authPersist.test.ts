@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {describe, expect, it} from 'vitest';
-import type {PersistedState} from 'redux-persist';
-import {
-  AUTH_PERSIST_VERSION,
-  buildAuthPersistConfig,
-  migrateAuthStripCredentials,
-  stripAuthCredentials,
-} from './authPersist';
+import {buildAuthPersistConfig, stripAuthCredentials} from './authPersist';
 import type {AuthState} from './slices/authSlice';
 
 const SECRET_ACCESS = 'access-secret-do-not-persist';
@@ -67,31 +61,15 @@ describe('browser auth persistence', () => {
     expect(stripped.activeUser?.token).toBe('');
   });
 
-  it('migrates a legacy persisted blob', () => {
-    const legacy = {
-      ...legacyState(),
-      _persist: {version: -1, rehydrated: true},
-    } as PersistedState;
-    const migrated = migrateAuthStripCredentials(legacy) as AuthState & {
-      _persist: {version: number};
-    };
-    const serialised = JSON.stringify(migrated);
-    expect(serialised).not.toContain(SECRET_ACCESS);
-    expect(serialised).not.toContain(SECRET_REFRESH);
-    expect(migrated.servers.srv.users.ada.refreshToken).toBeUndefined();
-    expect(migrated._persist.version).toBe(-1);
-  });
-
   it('keeps the native persist config to key and storage only', () => {
     const native = buildAuthPersistConfig(false);
     expect(Object.keys(native).sort()).toEqual(['key', 'storage']);
     expect(native.key).toBe('auth');
   });
 
-  it('versions the web persist config and installs the strip', () => {
+  it('adds only the credential strip to the web persist config', () => {
     const web = buildAuthPersistConfig(true);
-    expect(web).toMatchObject({key: 'auth', version: AUTH_PERSIST_VERSION});
-    expect('transforms' in web).toBe(true);
-    expect('migrate' in web).toBe(true);
+    expect(Object.keys(web).sort()).toEqual(['key', 'storage', 'transforms']);
+    expect(web.key).toBe('auth');
   });
 });

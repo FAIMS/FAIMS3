@@ -38,9 +38,11 @@ vi.mock('../../users', () => ({
   }),
 }));
 
+import alertsReducer from './alertSlice';
 import authReducer, {
   assignServerConnection,
   bootstrapWebSessions,
+  refreshAllUsers,
   refreshToken,
   setActiveUser,
 } from './authSlice';
@@ -56,9 +58,29 @@ const parsed = {
 
 function makeStore() {
   return configureStore({
-    reducer: {auth: authReducer, projects: (state = {servers: {}}) => state},
+    reducer: {
+      auth: authReducer,
+      alerts: alertsReducer,
+      projects: (state = {servers: {}}) => state,
+    },
   });
 }
+
+function storeWithStaleConnection() {
+  const store = makeStore();
+  store.dispatch(
+    assignServerConnection({
+      serverId: 'srv',
+      username: 'ada',
+      token: '',
+      parsedToken: parsed,
+    })
+  );
+  return store;
+}
+
+const rejected = (status: number) =>
+  Object.assign(new Error(`Status: ${status}`), {response: {status}});
 
 describe('web auth session restore', () => {
   beforeEach(() => {
@@ -114,5 +136,75 @@ describe('web auth session restore', () => {
     expect(connection.refreshToken).toBeUndefined();
     expect(updateDatabaseCredentials).not.toHaveBeenCalled();
     expect(store.getState().projects).toEqual({servers: {}});
+  });
+});
+
+describe('web sign-in-required warnings', () => {
+  beforeEach(() => {
+    requestTokenRefresh.mockReset();
+  });
+
+  it('warns once when the cookie is rejected, then stops refreshing', async () => {
+    requestTokenRefresh.mockRejectedValue(rejected(400));
+    const store = storeWithStaleConnection();
+
+    await store.dispatch(bootstrapWebSessions());
+    await store.dispatch(refreshAllUsers());
+    await store.dispatch(refreshAllUsers());
+    await store.dispatch(bootstrapWebSessions());
+
+    expect(requestTokenRefresh).toHaveBeenCalledTimes(1);
+    expect(store.getState().auth.servers.srv.users.ada.signInRequired).toBe(
+      true
+    );
+    expect(store.getState().alerts.alerts).toHaveLength(1);
+  });
+
+  it('stays silent and keeps retrying while offline', async () => {
+    requestTokenRefresh.mockRejectedValue(new TypeError('Failed to fetch'));
+    const store = storeWithStaleConnection();
+
+    await store.dispatch(refreshToken({serverId: 'srv', username: 'ada'}));
+    await store.dispatch(refreshToken({serverId: 'srv', username: 'ada'}));
+
+    expect(requestTokenRefresh).toHaveBeenCalledTimes(2);
+    expect(
+      store.getState().auth.servers.srv.users.ada.signInRequired
+    ).toBeUndefined();
+    expect(store.getState().alerts.alerts).toHaveLength(0);
+  });
+
+  it('stays silent on a server error', async () => {
+    requestTokenRefresh.mockRejectedValue(rejected(503));
+    const store = storeWithStaleConnection();
+
+    await store.dispatch(refreshToken({serverId: 'srv', username: 'ada'}));
+
+    expect(
+      store.getState().auth.servers.srv.users.ada.signInRequired
+    ).toBeUndefined();
+    expect(store.getState().alerts.alerts).toHaveLength(0);
+  });
+
+  it('clears the flag when the user signs in again', async () => {
+    requestTokenRefresh.mockRejectedValue(rejected(400));
+    const store = storeWithStaleConnection();
+    await store.dispatch(refreshToken({serverId: 'srv', username: 'ada'}));
+    expect(store.getState().auth.servers.srv.users.ada.signInRequired).toBe(
+      true
+    );
+
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'ada',
+        token: 'fresh-access',
+        parsedToken: parsed,
+      })
+    );
+
+    expect(
+      store.getState().auth.servers.srv.users.ada.signInRequired
+    ).toBeUndefined();
   });
 });

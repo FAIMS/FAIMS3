@@ -28,6 +28,9 @@ export interface TokenInfo {
   // state so it survives token refreshes (the JWT audit claim is dropped on
   // refresh).
   impersonatingUser?: string;
+  // Browser builds only: Conductor rejected the refresh cookie. Background
+  // refreshes skip the connection until the user signs in again.
+  signInRequired?: boolean;
 }
 
 export interface ServerUserMap {
@@ -267,6 +270,14 @@ const authSlice = createSlice({
       state.activeUser = undefined;
       state.isAuthenticated = false;
     },
+
+    markSignInRequired: (state, action: PayloadAction<ServerUserIdentity>) => {
+      const {serverId, username} = action.payload;
+      const connection = state.servers[serverId]?.users[username];
+      if (connection) {
+        connection.signInRequired = true;
+      }
+    },
   },
 });
 
@@ -495,7 +506,13 @@ export const refreshToken = createAsyncThunk<
     );
   } catch (error) {
     console.warn('Token refresh failed:', error);
-    if (IS_WEB_PLATFORM) {
+    // Offline and server errors stay silent and are retried on the next tick.
+    if (
+      IS_WEB_PLATFORM &&
+      isRefreshRejected(error) &&
+      !connection.signInRequired
+    ) {
+      appDispatch(markSignInRequired({serverId, username}));
       appDispatch(
         addAlert({
           message: `Sign-in required for ${username}. Records already on this device stay here.`,
@@ -505,6 +522,13 @@ export const refreshToken = createAsyncThunk<
     }
   }
 });
+
+/** True when Conductor answered and refused the refresh (HTTP 4xx). */
+const isRefreshRejected = (error: unknown): boolean => {
+  const status = (error as {response?: {status?: unknown}} | null)?.response
+    ?.status;
+  return typeof status === 'number' && status >= 400 && status < 500;
+};
 
 /**
  * After rehydration, restore browser sessions from HttpOnly cookies.
@@ -521,7 +545,7 @@ export const bootstrapWebSessions = createAsyncThunk<void, void>(
     const connections = listAllConnections({state: state.auth});
     for (const conn of connections) {
       const username = conn.parsedToken?.username;
-      if (!username) {
+      if (!username || conn.signInRequired) {
         continue;
       }
       await appDispatch(refreshToken({serverId: conn.serverId, username}));
@@ -577,6 +601,9 @@ export const refreshAllUsers = createAsyncThunk<void, void>(
 
     // refresh all of them
     for (const conn of connections) {
+      if (IS_WEB_PLATFORM && conn.signInRequired) {
+        continue;
+      }
       // Only dispatch a refresh operation if the token is going to expire soon
       if (shouldTokenRefresh(conn, config.tokenRefreshWindowMs)) {
         appDispatch(
@@ -756,6 +783,7 @@ export const {
   clearActiveConnection,
   refreshIsAuthenticated,
   assignServerConnection,
+  markSignInRequired,
 } = authSlice.actions;
 
 export default authSlice.reducer;
