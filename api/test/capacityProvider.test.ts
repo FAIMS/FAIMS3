@@ -143,13 +143,33 @@ describe('capacity providers', () => {
       workerName: 'spatial-worker',
       workerAppName: 'worker-app-123',
       region: 'syd',
+      envSource: {
+        COUCHDB_PASSWORD: 'plain-couch-secret',
+      },
     });
 
     expect(spec.name).toBe('worker-app-123');
     expect(spec.workers?.[0].envs).toEqual([
       {key: 'PUBLIC_SETTING', type: 'GENERAL', value: 'public'},
-      {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: undefined},
+      {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'plain-couch-secret'},
     ]);
+  });
+
+  it('rejects worker app creation when a secret runtime value is missing', () => {
+    expect(() =>
+      prepareNewWorkerSpec({
+        template: {
+          name: 'capacity-manager',
+          envs: [
+            {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'encrypted'},
+          ],
+        },
+        workerName: 'spatial-worker',
+        workerAppName: 'worker-app-123',
+        region: 'syd',
+        envSource: {},
+      })
+    ).toThrow(/Missing runtime secret env values: COUCHDB_PASSWORD/);
   });
 
   it('createCapacityProvider rejects DO_APP_PLATFORM without required config', () => {

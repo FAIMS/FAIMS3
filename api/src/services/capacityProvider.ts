@@ -165,15 +165,31 @@ export function prepareNewWorkerSpec({
   workerName,
   workerAppName,
   region,
+  envSource = process.env,
 }: {
   template: App_worker_spec;
   workerName: string;
   workerAppName: string;
   region?: App_spec_region;
+  envSource?: NodeJS.ProcessEnv;
 }): App_spec {
-  const envs = template.envs?.map(env =>
-    env.type === 'SECRET' ? {...env, value: undefined} : {...env}
-  );
+  const missingSecrets: string[] = [];
+  const envs = template.envs?.map(env => {
+    if (env.type === 'SECRET') {
+      const key = env.key?.trim();
+      const value = key ? envSource[key]?.trim() : undefined;
+      if (!key || !value) {
+        if (key) missingSecrets.push(key);
+      }
+      return {...env, value};
+    }
+    return {...env};
+  });
+  if (missingSecrets.length > 0) {
+    throw new Error(
+      `Cannot create worker app '${workerAppName}'. Missing runtime secret env values: ${missingSecrets.join(', ')}`
+    );
+  }
   return {
     name: workerAppName,
     region,
@@ -289,6 +305,7 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
       workerName,
       workerAppName,
       region: owner.spec.region ?? undefined,
+      envSource: process.env,
     });
     const response = await this.client.v2.apps.post({spec});
     if (!response?.app?.id) {

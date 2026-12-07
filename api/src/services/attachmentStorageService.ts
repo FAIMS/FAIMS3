@@ -288,7 +288,6 @@ function s3ClientConfig(
       secretAccessKey: config.secretAccessKey,
     };
   }
-  console.log('S3 client configuration:', clientConfig);
   return clientConfig;
 }
 
@@ -326,11 +325,6 @@ export class S3AttachmentStorageService extends BaseAttachmentStorageService {
       this.config.publicEndpoint !== this.config.endpoint
         ? new S3Client(s3ClientConfig(this.config, this.config.publicEndpoint))
         : this.client;
-    console.log(
-      'S3 client configured with endpoint:',
-      this.config.endpoint,
-      this.config.publicEndpoint
-    );
   }
 
   /** Create the bucket once; later calls share the same in-flight promise. */
