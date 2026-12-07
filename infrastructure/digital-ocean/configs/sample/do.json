@@ -41,6 +41,7 @@
     "appName": "cm-example",
     "managerInstanceSize": "basic-xxs",
     "workerInstanceSize": "basic-s",
+    "workerDeleteIdleMs": 300000,
     "doApp": {
       "workerName": "spatial-worker",
       "apiBaseUrl": "https://api.digitalocean.com/v2",

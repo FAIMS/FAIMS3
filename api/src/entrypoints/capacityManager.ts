@@ -61,6 +61,7 @@ function buildCapacityProviderInput(): CapacityProviderInput {
           workerAppName: config.capacityDoApp.workerAppName,
           workerName: config.capacityDoApp.workerName,
           workerInstanceSize: config.capacityDoApp.workerInstanceSize,
+          deleteIdleBufferMs: config.capacityDoApp.workerDeleteIdleBufferMs,
         },
         doToken: config.capacityDoApp.token,
         doApiBaseUrl: config.capacityDoApp.apiBaseUrl,

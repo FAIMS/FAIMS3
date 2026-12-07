@@ -99,6 +99,16 @@ variable "worker_instance_size" {
   default     = "basic-s"
 }
 
+variable "worker_delete_idle_ms" {
+  description = "Queue-idle buffer before deleting the dynamically created spatial-worker app"
+  type        = number
+  default     = 300000
+  validation {
+    condition     = var.worker_delete_idle_ms >= 0
+    error_message = "worker_delete_idle_ms must be non-negative."
+  }
+}
+
 variable "registry_credentials" {
   description = "Container registry credentials for pulling private images"
   type        = any

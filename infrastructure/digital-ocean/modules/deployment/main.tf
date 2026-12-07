@@ -37,15 +37,16 @@ locals {
     local.do_config.backup.schedule.randomizedDelayMinutes * 60,
     900
   )
-  backup_keep_daily             = try(local.do_config.backup.retention.daily, 7)
-  backup_keep_weekly            = try(local.do_config.backup.retention.weekly, 4)
-  backup_keep_monthly           = try(local.do_config.backup.retention.monthly, 12)
-  backup_tag                    = try(local.do_config.backup.tag, "couchdb-backup")
-  backup_log_dir                = try(local.do_config.backup.logDir, "/var/log/couchdb-backup")
-  spatial_capacity_enabled      = try(local.do_config.spatialCapacity.provider, "") == "DO_APP_PLATFORM"
-  spatial_capacity_worker_name  = try(local.do_config.spatialCapacity.doApp.workerName, "spatial-worker")
-  spatial_capacity_manager_size = try(local.do_config.spatialCapacity.managerInstanceSize, "basic-xxs")
-  spatial_capacity_worker_size  = try(local.do_config.spatialCapacity.workerInstanceSize, "basic-s")
+  backup_keep_daily                      = try(local.do_config.backup.retention.daily, 7)
+  backup_keep_weekly                     = try(local.do_config.backup.retention.weekly, 4)
+  backup_keep_monthly                    = try(local.do_config.backup.retention.monthly, 12)
+  backup_tag                             = try(local.do_config.backup.tag, "couchdb-backup")
+  backup_log_dir                         = try(local.do_config.backup.logDir, "/var/log/couchdb-backup")
+  spatial_capacity_enabled               = try(local.do_config.spatialCapacity.provider, "") == "DO_APP_PLATFORM"
+  spatial_capacity_worker_name           = try(local.do_config.spatialCapacity.doApp.workerName, "spatial-worker")
+  spatial_capacity_manager_size          = try(local.do_config.spatialCapacity.managerInstanceSize, "basic-xxs")
+  spatial_capacity_worker_size           = try(local.do_config.spatialCapacity.workerInstanceSize, "basic-s")
+  spatial_capacity_worker_delete_idle_ms = try(local.do_config.spatialCapacity.workerDeleteIdleMs, 300000)
 
   generated_api_env  = module.config_api.env
   generated_apps_env = module.config_apps.env
@@ -99,15 +100,16 @@ locals {
 
   do_capacity_public_env_map = {
     for key, value in {
-      CAPACITY_PROVIDER                = local.spatial_capacity_enabled ? "DO_APP_PLATFORM" : try(local.do_config.spatialCapacity.provider, null)
-      CAPACITY_DO_APP_ID               = local.spatial_worker_app_id
-      CAPACITY_DO_APP_NAME             = local.spatial_capacity_enabled ? local.spatial_capacity_app_name : null
-      CAPACITY_DO_WORKER_APP_NAME      = local.spatial_capacity_enabled ? local.spatial_worker_app_name : null
-      CAPACITY_DO_WORKER_NAME          = local.spatial_capacity_worker_name
-      CAPACITY_DO_WORKER_INSTANCE_SIZE = local.spatial_capacity_worker_size
-      CAPACITY_DO_API_BASE_URL         = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
-      CAPACITY_DO_RETRY_MAX_ATTEMPTS   = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
-      CAPACITY_DO_RETRY_BASE_DELAY_MS  = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
+      CAPACITY_PROVIDER                 = local.spatial_capacity_enabled ? "DO_APP_PLATFORM" : try(local.do_config.spatialCapacity.provider, null)
+      CAPACITY_DO_APP_ID                = local.spatial_worker_app_id
+      CAPACITY_DO_APP_NAME              = local.spatial_capacity_enabled ? local.spatial_capacity_app_name : null
+      CAPACITY_DO_WORKER_APP_NAME       = local.spatial_capacity_enabled ? local.spatial_worker_app_name : null
+      CAPACITY_DO_WORKER_NAME           = local.spatial_capacity_worker_name
+      CAPACITY_DO_WORKER_INSTANCE_SIZE  = local.spatial_capacity_worker_size
+      CAPACITY_DO_WORKER_DELETE_IDLE_MS = local.spatial_capacity_worker_delete_idle_ms
+      CAPACITY_DO_API_BASE_URL          = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
+      CAPACITY_DO_RETRY_MAX_ATTEMPTS    = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
+      CAPACITY_DO_RETRY_BASE_DELAY_MS   = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
     } : key => tostring(value)
     if value != null && trimspace(tostring(value)) != ""
   }
@@ -294,6 +296,7 @@ module "capacity_manager" {
   do_retry_base_delay_ms     = try(local.do_config.spatialCapacity.doApp.retryBaseDelayMs, null)
   instance_size              = local.spatial_capacity_manager_size
   worker_instance_size       = local.spatial_capacity_worker_size
+  worker_delete_idle_ms      = local.spatial_capacity_worker_delete_idle_ms
   registry_credentials       = var.registry_credentials
   conductor_registry_type    = local.conductor_registry_type
   conductor_registry         = local.conductor_registry

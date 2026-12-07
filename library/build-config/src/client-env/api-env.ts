@@ -90,6 +90,7 @@ export type ApiDoAppCapacityConfig = {
   workerAppName: string;
   workerName: string;
   workerInstanceSize?: string;
+  workerDeleteIdleBufferMs?: number;
   token: string;
   apiBaseUrl?: string;
   retryMaxAttempts?: number;
@@ -297,6 +298,10 @@ export const ApiEnvSchema = z
     CAPACITY_DO_WORKER_NAME: optionalEnvString(),
     /** DO worker App Platform instance size slug. */
     CAPACITY_DO_WORKER_INSTANCE_SIZE: optionalEnvString(),
+    /** Idle queue buffer before dynamically deleting the worker app. */
+    CAPACITY_DO_WORKER_DELETE_IDLE_MS: optionalNonNegativeInt(
+      'CAPACITY_DO_WORKER_DELETE_IDLE_MS'
+    ),
     /** DO API token used by capacity manager (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
     CAPACITY_DO_API_TOKEN: optionalEnvString(),
     /** Optional DO API base URL override. */
@@ -504,6 +509,8 @@ function resolveDoAppCapacityConfig(
   const appName = env.CAPACITY_DO_APP_NAME;
   const workerAppName = env.CAPACITY_DO_WORKER_APP_NAME;
   const workerInstanceSize = env.CAPACITY_DO_WORKER_INSTANCE_SIZE;
+  const workerDeleteIdleBufferMs =
+    env.CAPACITY_DO_WORKER_DELETE_IDLE_MS;
   const workerName = env.CAPACITY_DO_WORKER_NAME;
   const token = env.CAPACITY_DO_API_TOKEN;
   if (!appId && !appName) {
@@ -520,6 +527,7 @@ function resolveDoAppCapacityConfig(
     ...(appName ? {appName} : {}),
     workerAppName,
     workerInstanceSize,
+    workerDeleteIdleBufferMs,
     workerName: workerName!,
     token: token!,
     apiBaseUrl: env.CAPACITY_DO_API_BASE_URL,

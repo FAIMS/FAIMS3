@@ -100,6 +100,7 @@ export const DoConfigSchema = z
           .optional(),
         managerInstanceSize: nonEmptyString.optional(),
         workerInstanceSize: nonEmptyString.optional(),
+        workerDeleteIdleMs: z.number().int().nonnegative().optional(),
         doApp: z
           .object({
             appId: nonEmptyString.optional(),

@@ -92,7 +92,7 @@ describe('capacity providers', () => {
 
   it('DO App Platform provider creates and deletes a worker app', async () => {
     let workerExists = false;
-    let workerStopped = false;
+    let now = 0;
     const controlPlane: DoAppWorkerControlPlane = {
       findApp: vi.fn(async appName =>
         workerExists
@@ -109,7 +109,6 @@ describe('capacity providers', () => {
       deleteApp: vi.fn(async () => {
         workerExists = false;
       }),
-      isWorkerStopped: vi.fn(async () => workerStopped),
       getAppSpec: vi.fn(async () => ({workers: []})),
       updateAppSpec: vi.fn(async () => undefined),
     };
@@ -121,6 +120,8 @@ describe('capacity providers', () => {
         workerName: 'spatial-worker',
       },
       controlPlane,
+      deleteIdleBufferMs: 300000,
+      now: () => now,
     });
 
     expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
@@ -130,7 +131,7 @@ describe('capacity providers', () => {
     expect(controlPlane.createApp).toHaveBeenCalledOnce();
     await provider.setDesiredCapacity(0);
     expect(controlPlane.deleteApp).not.toHaveBeenCalled();
-    workerStopped = true;
+    now = 300000;
     await provider.setDesiredCapacity(0);
     expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
     expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
@@ -214,7 +215,6 @@ describe('capacity providers', () => {
       deleteApp: vi.fn(async () => {
         workerExists = false;
       }),
-      isWorkerStopped: vi.fn(async () => true),
       getAppSpec: vi.fn(async () => ({
         name: 'capacity-manager-example',
         workers: [{name: 'spatial-worker', instanceCount: 1}],
@@ -228,6 +228,7 @@ describe('capacity providers', () => {
         workerName: 'spatial-worker',
       },
       controlPlane,
+      deleteIdleBufferMs: 0,
     });
 
     await provider.setDesiredCapacity(1);

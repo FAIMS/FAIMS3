@@ -9,11 +9,12 @@ locals {
   }
 
   env = merge(local.generated_env, {
-    CAPACITY_PROVIDER                = "DO_APP_PLATFORM"
-    CAPACITY_DO_APP_NAME             = var.app_name
-    CAPACITY_DO_WORKER_APP_NAME      = var.worker_app_name
-    CAPACITY_DO_WORKER_NAME          = var.worker_name
-    CAPACITY_DO_WORKER_INSTANCE_SIZE = var.worker_instance_size
+    CAPACITY_PROVIDER                 = "DO_APP_PLATFORM"
+    CAPACITY_DO_APP_NAME              = var.app_name
+    CAPACITY_DO_WORKER_APP_NAME       = var.worker_app_name
+    CAPACITY_DO_WORKER_NAME           = var.worker_name
+    CAPACITY_DO_WORKER_INSTANCE_SIZE  = var.worker_instance_size
+    CAPACITY_DO_WORKER_DELETE_IDLE_MS = var.worker_delete_idle_ms
     }, var.do_api_base_url != null ? {
     CAPACITY_DO_API_BASE_URL = var.do_api_base_url
     } : {}, var.do_retry_max_attempts != null ? {
