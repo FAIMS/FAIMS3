@@ -50,9 +50,10 @@ settings (`workerName`, optional API base URL and retry tuning) without
 changing shared `core.json`. When this provider is enabled, Terraform now
 creates one backend app containing two worker components: an always-on
 `capacity-manager` worker and a queue-draining `spatial-worker` component.
-Terraform creates both components with one initial worker instance and
-`SPATIAL_WORKER_IDLE_EXIT_MS=0`; the capacity manager resolves the combined app
-by name and changes only the spatial-worker component to zero when idle.
+The capacity manager creates a separate worker app from the capacity-manager
+worker template and sets `workerInstanceSize`. The spatial worker receives the
+configured `SPATIAL_WORKER_IDLE_EXIT_MS` value and exits when idle. The capacity
+manager waits until no worker instance remains before deleting the worker app.
 
 ### Migrating from a standalone spatial-worker app
 

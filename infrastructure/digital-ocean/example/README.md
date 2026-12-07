@@ -42,12 +42,12 @@ An exception is DigitalOcean App Platform capacity-provider overrides under
 DigitalOcean App Platform app containing an always-on `capacity-manager`
 worker and a queue-draining `spatial-worker` worker component.
 
-The spatial worker starts with one instance for App Platform's initial
-deployment and uses `SPATIAL_WORKER_IDLE_EXIT_MS=0` to keep both components
-alive. Terraform ignores only the spatial-worker component's instance count;
-the capacity-manager worker owns scale-to-zero and queue-driven scale-up inside
-the same app. The manager resolves the app ID by the stable app name because
-Terraform cannot reference its own resource ID from that resource's spec.
+The capacity manager dynamically creates a separate spatial-worker app from
+the capacity-manager worker template. It sets `workerInstanceSize` on the
+worker app and preserves `SPATIAL_WORKER_IDLE_EXIT_MS` from the shared config,
+so the worker exits after the configured idle period. The capacity manager
+waits until App Platform reports no remaining worker instance before deleting
+the worker app.
 
 Set `spatialCapacity.appName` to an optional explicit DigitalOcean app name.
 It must be 2-32 characters and contain only lowercase letters, numbers, and

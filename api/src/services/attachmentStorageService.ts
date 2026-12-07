@@ -330,7 +330,6 @@ export class S3AttachmentStorageService extends BaseAttachmentStorageService {
   /** Create the bucket once; later calls share the same in-flight promise. */
   private async ensureReady(): Promise<void> {
     if (!this.ready) {
-      console.log('Ensuring S3 bucket is ready...');
       this.ready = this.ensureBucket().catch(error => {
         this.ready = undefined;
         throw error;
@@ -344,13 +343,11 @@ export class S3AttachmentStorageService extends BaseAttachmentStorageService {
    * locked-down policy can still upload into an existing bucket.
    */
   private async ensureBucket(): Promise<void> {
-    console.log('Checking if S3 bucket exists:', this.config.bucket);
     let missing = false;
     try {
       await this.client.send(
         new HeadBucketCommand({Bucket: this.config.bucket})
       );
-      console.log('S3 bucket exists:', this.config.bucket);
     } catch (error) {
       const status = (error as {$metadata?: {httpStatusCode?: number}})
         .$metadata?.httpStatusCode;
@@ -384,7 +381,6 @@ export class S3AttachmentStorageService extends BaseAttachmentStorageService {
    * AWS CORS is set in CDK; PutBucketCORS is not on the task-role grant.
    */
   private async ensureBrowserCors(): Promise<void> {
-    console.log('Ensuring browser CORS for S3 bucket:', this.config.bucket);
     if (!this.config.endpoint) {
       console.log('No S3 endpoint configured; skipping CORS setup.');
       return;
@@ -409,7 +405,6 @@ export class S3AttachmentStorageService extends BaseAttachmentStorageService {
         },
       })
     );
-    console.log('Browser CORS ensured for S3 bucket:', this.config.bucket);
   }
 
   /** Multipart-upload `body` to S3/RustFS and return the stored location. */

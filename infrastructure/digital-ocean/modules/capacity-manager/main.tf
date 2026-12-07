@@ -14,7 +14,6 @@ locals {
     CAPACITY_DO_WORKER_APP_NAME      = var.worker_app_name
     CAPACITY_DO_WORKER_NAME          = var.worker_name
     CAPACITY_DO_WORKER_INSTANCE_SIZE = var.worker_instance_size
-    SPATIAL_WORKER_IDLE_EXIT_MS      = "0"
     }, var.do_api_base_url != null ? {
     CAPACITY_DO_API_BASE_URL = var.do_api_base_url
     } : {}, var.do_retry_max_attempts != null ? {
