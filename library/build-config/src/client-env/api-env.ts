@@ -509,8 +509,7 @@ function resolveDoAppCapacityConfig(
   const appName = env.CAPACITY_DO_APP_NAME;
   const workerAppName = env.CAPACITY_DO_WORKER_APP_NAME;
   const workerInstanceSize = env.CAPACITY_DO_WORKER_INSTANCE_SIZE;
-  const workerDeleteIdleBufferMs =
-    env.CAPACITY_DO_WORKER_DELETE_IDLE_MS;
+  const workerDeleteIdleBufferMs = env.CAPACITY_DO_WORKER_DELETE_IDLE_MS;
   const workerName = env.CAPACITY_DO_WORKER_NAME;
   const token = env.CAPACITY_DO_API_TOKEN;
   if (!appId && !appName) {

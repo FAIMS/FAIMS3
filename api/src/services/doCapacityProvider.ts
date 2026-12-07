@@ -246,7 +246,9 @@ export class DoAppPlatformCapacityProvider {
     if (!this.controlPlane.findApp) {
       throw new Error('DO control plane does not support worker app lookup');
     }
-    const workerApp = await this.controlPlane.findApp(this.config.workerAppName);
+    const workerApp = await this.controlPlane.findApp(
+      this.config.workerAppName
+    );
     return workerApp ? {running: 1, pending: 0} : {running: 0, pending: 0};
   }
 
@@ -298,13 +300,9 @@ export class DoAppPlatformCapacityProvider {
 
   private async ensureWorkerApp(): Promise<void> {
     if (!this.controlPlane.findApp || !this.controlPlane.createApp) {
-      throw new Error(
-        'DO control plane does not support worker app creation'
-      );
+      throw new Error('DO control plane does not support worker app creation');
     }
-    const existing = await this.controlPlane.findApp(
-      this.config.workerAppName
-    );
+    const existing = await this.controlPlane.findApp(this.config.workerAppName);
     if (existing) return;
     if (!this.config.appName) {
       throw new Error(

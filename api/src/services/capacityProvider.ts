@@ -295,8 +295,7 @@ export function createCapacityProvider(
         config: input.doAppPlatform,
         controlPlane,
         deleteIdleBufferMs:
-          input.doAppPlatform.deleteIdleBufferMs ??
-          5 * 60 * 1000,
+          input.doAppPlatform.deleteIdleBufferMs ?? 5 * 60 * 1000,
       });
     }
     default: {

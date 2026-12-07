@@ -168,9 +168,7 @@ describe('capacity providers', () => {
       prepareNewWorkerSpec({
         template: {
           name: 'capacity-manager',
-          envs: [
-            {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'encrypted'},
-          ],
+          envs: [{key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'encrypted'}],
         },
         workerName: 'spatial-worker',
         workerAppName: 'worker-app-123',
