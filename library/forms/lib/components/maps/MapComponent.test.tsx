@@ -8,7 +8,10 @@
 
 import {Position} from '@capacitor/geolocation';
 import {act, fireEvent, render, waitFor} from '@testing-library/react';
+import Polygon from 'ol/geom/Polygon';
 import Map from 'ol/Map';
+import {toLonLat} from 'ol/proj';
+import {getDistance} from 'ol/sphere';
 import {RegularShape, Style} from 'ol/style';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
@@ -173,6 +176,122 @@ describe('MapComponent heading', () => {
     headingState.requestWebPermission.mockReset();
     headingState.onHeadingChange = undefined;
     watchState.callback = undefined;
+  });
+
+  it('renders accuracy in metres and only changes geometry for a changed fix', async () => {
+    const map = await renderMap();
+    const layer = map
+      .getLayers()
+      .getArray()
+      .find(
+        layer => layer.getZIndex() === GPS_CURSOR_LAYER_Z_INDEX
+      ) as VectorLayer;
+    const source = layer.getSource() as VectorSource;
+    const accuracy = source.getFeatures().find(feature => {
+      const style = feature.getStyle();
+      return style instanceof Style && style.getZIndex() === 1;
+    })!;
+    const style = accuracy.getStyle() as Style;
+    expect(accuracy.getGeometry()).toBeUndefined();
+    expect(style.getImage()).toBeNull();
+
+    await act(async () => {
+      watchState.callback?.(SYDNEY);
+    });
+    const polygon = accuracy.getGeometry() as Polygon;
+    expect(polygon).toBeInstanceOf(Polygon);
+    for (const vertex of polygon.getCoordinates()[0]) {
+      expect(
+        getDistance(
+          [SYDNEY.coords.longitude, SYDNEY.coords.latitude],
+          toLonLat(vertex)
+        )
+      ).toBeCloseTo(SYDNEY.coords.accuracy);
+    }
+
+    await act(async () => {
+      map.getView().setZoom(20);
+      map.getView().setRotation(Math.PI / 3);
+      headingState.onHeadingChange?.({
+        headingDeg: 90,
+        source: 'compass',
+        reference: 'true',
+      });
+      watchState.callback?.(gpsSample(180, 2));
+    });
+    expect(accuracy.getGeometry()).toBe(polygon);
+
+    await act(async () => {
+      watchState.callback?.({
+        ...SYDNEY,
+        coords: {...SYDNEY.coords, accuracy: 200},
+      });
+    });
+    expect(accuracy.getGeometry()).not.toBe(polygon);
+    expect(accuracy.getStyle()).toBe(style);
+
+    const resizedPolygon = accuracy.getGeometry();
+    await act(async () => {
+      watchState.callback?.({
+        ...SYDNEY,
+        coords: {...SYDNEY.coords, longitude: 151.22, accuracy: 200},
+      });
+    });
+    expect(accuracy.getGeometry()).not.toBe(resizedPolygon);
+
+    const missingAccuracy = {...SYDNEY.coords};
+    Reflect.deleteProperty(missingAccuracy, 'accuracy');
+    for (const coords of [
+      missingAccuracy,
+      {...SYDNEY.coords, accuracy: 0},
+      {...SYDNEY.coords, accuracy: -1},
+      {...SYDNEY.coords, accuracy: NaN},
+      {...SYDNEY.coords, accuracy: Infinity},
+      {...SYDNEY.coords, latitude: NaN},
+      {...SYDNEY.coords, longitude: 181},
+    ]) {
+      await act(async () => {
+        watchState.callback?.(SYDNEY);
+      });
+      expect(accuracy.getGeometry()).toBeInstanceOf(Polygon);
+      await act(async () => {
+        watchState.callback?.({...SYDNEY, coords});
+      });
+      expect(accuracy.getGeometry()).toBeUndefined();
+    }
+
+    for (const [longitude, latitude] of [
+      [179.9999, 0],
+      [-179.9999, 0],
+      [0, 85.05112878],
+    ]) {
+      await act(async () => {
+        watchState.callback?.({
+          ...SYDNEY,
+          coords: {...SYDNEY.coords, longitude, latitude, accuracy: 200},
+        });
+      });
+      const extent = accuracy.getGeometry()!.getExtent();
+      expect(extent.every(Number.isFinite)).toBe(true);
+      expect(extent[2] - extent[0]).toBeLessThan(5000);
+    }
+
+    const getExtent = vi
+      .spyOn(Polygon.prototype, 'getExtent')
+      .mockReturnValueOnce([NaN, 0, 1, 1]);
+    try {
+      await act(async () => {
+        watchState.callback?.(SYDNEY);
+      });
+      expect(accuracy.getGeometry()).toBeUndefined();
+    } finally {
+      getExtent.mockRestore();
+    }
+
+    await act(async () => {
+      watchState.callback?.(SYDNEY);
+    });
+    expect(accuracy.getGeometry()).toBeInstanceOf(Polygon);
   });
 
   it('draws the live-cursor triangle from the mocked compass heading', async () => {

@@ -16,6 +16,7 @@ import {View} from 'ol';
 import {Extent} from 'ol/extent';
 import Feature from 'ol/Feature';
 import {Point} from 'ol/geom';
+import Polygon, {circular} from 'ol/geom/Polygon';
 import {
   DoubleClickZoom,
   DragPan,
@@ -201,7 +202,6 @@ const MapComponentImpl = (props: MapComponentProps) => {
   const olMapRef = useRef<Map | undefined>(undefined);
   const mapMountedRef = useRef(true);
   const {layerErrors} = useContextualMapLayers(map);
-  const [zoomLevel, setZoomLevel] = useState(props.zoom || MIN_ZOOM); // Default zoom level
   const [attribution, setAttribution] = useState<string | null>(null);
   const isOnline = useIsOnline();
   // Whether we have a live GPS fix (drives control button enablement)
@@ -284,8 +284,6 @@ const MapComponentImpl = (props: MapComponentProps) => {
   const liveCursorRef = useRef<{
     // Update the live marker from a GPS fix.
     updateCursorLocation: (position: Position) => void;
-    // Resize the accuracy circle after a fix or zoom change.
-    updateCursorAccuracy: (accuracy: number) => void;
     // Redraw the bearing triangle from the latest compass/GPS values.
     updateHeadingTriangle: () => void;
   } | null>(null);
@@ -329,7 +327,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
 
     const view = new View({
       projection: defaultMapProjection,
-      zoom: zoomLevel,
+      zoom: props.zoom || MIN_ZOOM,
       minZoom: 0,
       maxZoom: MAX_ZOOM,
     });
@@ -346,20 +344,6 @@ const MapComponentImpl = (props: MapComponentProps) => {
     // create the live cursor layer
     const liveCursor = createLiveCursorFeatures(theMap);
     liveCursorRef.current = liveCursor;
-
-    // Handle zoom events, keep track of the zoom level and
-    // redraw the live cursor accuracy circle
-    theMap.getView().on('change:resolution', () => {
-      const z = theMap.getView().getZoom();
-      if (z) {
-        setZoomLevel(z);
-        // need to trigger redrawing of the live cursor because the zoom level has changed
-        // so any accuracy circle needs to be redrawn
-        liveCursor.updateCursorAccuracy(
-          liveLocationRef.current?.coords.accuracy ?? 30
-        );
-      }
-    });
 
     // ~1 Hz live cursor. Capacitor reads these options differently per platform:
     // - Android (plugin >= 7.1): `timeout` is the fused-location interval, and
@@ -557,7 +541,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
    * Create the live GPS overlay and its independent GPS/compass update handlers.
    *
    * @param theMap - Map that owns the overlay layer.
-   * @returns Updaters for GPS position, accuracy, and heading changes.
+   * @returns Updaters for GPS position and heading changes.
    */
   const createLiveCursorFeatures = (theMap: Map) => {
     // Clean up before re-adding
@@ -593,7 +577,18 @@ const MapComponentImpl = (props: MapComponentProps) => {
     const triangleFeature = new Feature(new Point([0, 0]));
     // An empty style array hides the feature without using the layer's default style.
     triangleFeature.setStyle([]);
-    const accuracyFeature = new Feature(new Point([0, 0]));
+
+    // Use a polygon instead of CircleStyle to avoid oversized
+    // canvas allocations at high zoom levels.
+    const accuracyFeature = new Feature<Polygon>();
+    accuracyFeature.setStyle(
+      new Style({
+        fill: new Fill({color: 'rgba(100, 149, 237, 0.1)'}),
+        stroke: new Stroke({color: 'rgba(100, 149, 237, 0.4)', width: 1}),
+        // Keep the accuracy overlay above the dot and triangle, as before.
+        zIndex: 1,
+      })
+    );
     positionSource.addFeatures([dotFeature, triangleFeature, accuracyFeature]);
 
     // Last projected GPS position. Compass ticks reuse this so the triangle
@@ -665,12 +660,66 @@ const MapComponentImpl = (props: MapComponentProps) => {
       displayedHeadingDeg = headingDeg;
     };
 
+    // Last rendered accuracy fix: [longitude, latitude, accuracy in metres].
+    let lastAccuracyFix: [number, number, number] | undefined;
+
+    /** Hide the polygon and allow the next valid fix to restore it. */
+    const clearCursorAccuracy = () => {
+      if (lastAccuracyFix) {
+        accuracyFeature.setGeometry(undefined);
+        lastAccuracyFix = undefined;
+      }
+    };
+
+    /**
+     * Update the accuracy polygon only when the GPS position or accuracy changes.
+     * OpenLayers handles scaling during zooming.
+     */
+    const updateCursorAccuracy = (
+      longitude: number,
+      latitude: number,
+      accuracy: number
+    ) => {
+      if (!Number.isFinite(accuracy) || accuracy <= 0) {
+        clearCursorAccuracy();
+        return;
+      }
+      if (
+        lastAccuracyFix?.[0] === longitude &&
+        lastAccuracyFix[1] === latitude &&
+        lastAccuracyFix[2] === accuracy
+      ) {
+        return;
+      }
+
+      // Create the accuracy polygon using real-world distances before projection.
+      const polygon = circular([longitude, latitude], accuracy, 64);
+      polygon.transform('EPSG:4326', theMap.getView().getProjection());
+      if (!polygon.getExtent().every(Number.isFinite)) {
+        clearCursorAccuracy();
+        return;
+      }
+      accuracyFeature.setGeometry(polygon);
+      lastAccuracyFix = [longitude, latitude, accuracy];
+    };
+
     /**
      * Update the GPS position, declination, heading marker, and accuracy circle.
      */
     const updateCursorLocation = (position: Position) => {
+      const {longitude, latitude, accuracy} = position.coords;
+      if (
+        !Number.isFinite(longitude) ||
+        !Number.isFinite(latitude) ||
+        Math.abs(longitude) > 180 ||
+        Math.abs(latitude) > 90
+      ) {
+        clearCursorAccuracy();
+        return;
+      }
+
       const coords = transform(
-        [position.coords.longitude, position.coords.latitude],
+        [longitude, latitude],
         'EPSG:4326',
         theMap.getView().getProjection()
       ) as [number, number];
@@ -705,27 +754,10 @@ const MapComponentImpl = (props: MapComponentProps) => {
       // triangle rotation, without recreating the blue-dot style.
       updateHeadingTriangle();
 
-      // Update the accuracy circle position and size.
-      accuracyFeature.setGeometry(new Point(coords));
-      updateCursorAccuracy(position.coords.accuracy);
+      updateCursorAccuracy(longitude, latitude, accuracy);
     };
 
-    // function to update the size of the accuracy circle if we zoom or it changes
-    const updateCursorAccuracy = (accuracy: number) => {
-      const resolution = theMap.getView().getResolution() ?? 1;
-      const accuracyRadius = accuracy / resolution;
-      accuracyFeature.setStyle(
-        new Style({
-          image: new CircleStyle({
-            radius: accuracyRadius,
-            fill: new Fill({color: 'rgba(100, 149, 237, 0.1)'}),
-            stroke: new Stroke({color: 'rgba(100, 149, 237, 0.4)', width: 1}),
-          }),
-        })
-      );
-    };
-
-    return {updateCursorLocation, updateCursorAccuracy, updateHeadingTriangle};
+    return {updateCursorLocation, updateHeadingTriangle};
   };
 
   // Center the map on the current location
