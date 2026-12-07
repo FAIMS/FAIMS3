@@ -9,10 +9,7 @@ vi.mock('@/constants', () => ({
 
 import {
   AUTH_MODE_HEADER,
-  LEGACY_IMPERSONATOR_KEY,
-  LEGACY_USER_KEY,
   logoutCookieSession,
-  purgeLegacyAuthStorage,
   refreshAccessToken,
   resetAuthSingleFlight,
 } from './cookie-auth';
@@ -22,20 +19,6 @@ describe('browser refresh cookie client', () => {
     resetAuthSingleFlight();
     localStorage.clear();
     vi.unstubAllGlobals();
-  });
-
-  it('purges legacy session keys and does not write them back', () => {
-    localStorage.setItem(
-      LEGACY_USER_KEY,
-      JSON.stringify({refreshToken: 'secret'})
-    );
-    localStorage.setItem(
-      LEGACY_IMPERSONATOR_KEY,
-      JSON.stringify({token: 'secret'})
-    );
-    purgeLegacyAuthStorage();
-    expect(localStorage.getItem(LEGACY_USER_KEY)).toBeNull();
-    expect(localStorage.getItem(LEGACY_IMPERSONATOR_KEY)).toBeNull();
   });
 
   it('coalesces parallel refreshes into one request', async () => {
@@ -74,7 +57,7 @@ describe('browser refresh cookie client', () => {
       )
     );
     await expect(refreshAccessToken('ada')).rejects.toThrow(/refresh token/i);
-    expect(localStorage.getItem(LEGACY_USER_KEY)).toBeNull();
+    expect(localStorage.length).toBe(0);
   });
 
   it('logs out with the username hint and does not send a refresh token', async () => {

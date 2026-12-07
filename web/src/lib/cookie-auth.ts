@@ -6,8 +6,6 @@
 
 import {config} from '@/constants';
 
-export const LEGACY_USER_KEY = 'user';
-export const LEGACY_IMPERSONATOR_KEY = 'impersonator';
 export const AUTH_MODE_HEADER = 'X-FAIMS-Auth-Mode';
 
 const inflight = new Map<string, Promise<unknown>>();
@@ -33,12 +31,6 @@ export function singleFlight<T>(
 /** Test hook. Production code does not need to reset the map. */
 export function resetAuthSingleFlight(): void {
   inflight.clear();
-}
-
-/** Drop pre-cookie sessions. They cannot be converted into a cookie. */
-export function purgeLegacyAuthStorage(): void {
-  localStorage.removeItem(LEGACY_USER_KEY);
-  localStorage.removeItem(LEGACY_IMPERSONATOR_KEY);
 }
 
 const cookieHeaders = (): HeadersInit => ({

@@ -15,7 +15,6 @@ import {
 import {
   exchangeAccessToken,
   logoutCookieSession,
-  purgeLegacyAuthStorage,
   refreshAccessToken,
 } from '@/lib/cookie-auth';
 import {nowMs} from '@/lib/time';
@@ -155,7 +154,6 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     if (bootstrapRef.current) {
       return bootstrapRef.current;
     }
-    purgeLegacyAuthStorage();
     const promise = (async () => {
       try {
         const token = await refreshAccessToken();
@@ -316,10 +314,6 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     return () => clearInterval(intervalId);
   }, [isAuthenticated, refreshToken]);
 
-  useEffect(() => {
-    purgeLegacyAuthStorage();
-  }, []);
-
   return (
     <AuthContext.Provider
       value={{
@@ -360,7 +354,6 @@ export async function enterProtectedRoute({
   bootstrap: () => Promise<boolean>;
   getUserDetails: AuthContext['getUserDetails'];
 }): Promise<'allow' | 'signin'> {
-  purgeLegacyAuthStorage();
   if (exchangeToken) {
     try {
       const access = await exchangeAccessToken(exchangeToken);

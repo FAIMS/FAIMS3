@@ -33,7 +33,6 @@ vi.mock('jwt-decode', () => ({
 }));
 
 import {enterProtectedRoute} from './auth-provider';
-import {LEGACY_IMPERSONATOR_KEY, LEGACY_USER_KEY} from '@/lib/cookie-auth';
 
 describe('protected route bootstrap', () => {
   afterEach(() => {
@@ -42,11 +41,6 @@ describe('protected route bootstrap', () => {
   });
 
   it('allows the protected route when the cookie refresh succeeds', async () => {
-    localStorage.setItem(LEGACY_USER_KEY, '{"refreshToken":"legacy"}');
-    localStorage.setItem(
-      LEGACY_IMPERSONATOR_KEY,
-      '{"refreshToken":"legacy-admin"}'
-    );
     const bootstrap = vi.fn(async () => true);
     const getUserDetails = vi.fn(async () => ({
       status: 'success' as const,
@@ -56,8 +50,7 @@ describe('protected route bootstrap', () => {
     const decision = await enterProtectedRoute({bootstrap, getUserDetails});
     expect(decision).toBe('allow');
     expect(bootstrap).toHaveBeenCalledOnce();
-    expect(localStorage.getItem(LEGACY_USER_KEY)).toBeNull();
-    expect(localStorage.getItem(LEGACY_IMPERSONATOR_KEY)).toBeNull();
+    expect(localStorage.length).toBe(0);
   });
 
   it('sends the user to sign-in when the cookie refresh fails', async () => {
@@ -87,7 +80,7 @@ describe('protected route bootstrap', () => {
     });
     expect(decision).toBe('allow');
     expect(getUserDetails).toHaveBeenCalledWith('access-1');
-    expect(localStorage.getItem(LEGACY_USER_KEY)).toBeNull();
+    expect(localStorage.length).toBe(0);
     expect(
       JSON.stringify((fetch as ReturnType<typeof vi.fn>).mock.calls)
     ).not.toContain('refreshToken');
