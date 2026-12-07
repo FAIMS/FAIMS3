@@ -58,6 +58,7 @@ function buildCapacityProviderInput(): CapacityProviderInput {
         doAppPlatform: {
           appId: config.capacityDoApp.appId,
           appName: config.capacityDoApp.appName,
+          workerAppName: config.capacityDoApp.workerAppName,
           workerName: config.capacityDoApp.workerName,
         },
         doToken: config.capacityDoApp.token,

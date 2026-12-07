@@ -53,6 +53,15 @@ variable "worker_name" {
   default     = "spatial-worker"
 }
 
+variable "worker_app_name" {
+  description = "DigitalOcean app name dynamically created for the spatial worker"
+  type        = string
+  validation {
+    condition     = length(var.worker_app_name) >= 2 && length(var.worker_app_name) <= 32 && can(regex("^[a-z0-9-]+$", var.worker_app_name))
+    error_message = "worker_app_name must be 2-32 characters and contain only lowercase letters, numbers, and hyphens."
+  }
+}
+
 variable "do_api_token" {
   description = "DigitalOcean API token used by capacity-manager to scale worker app"
   type        = string

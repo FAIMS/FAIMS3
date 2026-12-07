@@ -89,124 +89,104 @@ describe('capacity providers', () => {
     ).toBeInstanceOf(EcsCapacityProvider);
   });
 
-  it('DO App Platform provider reads and writes worker instanceCount', async () => {
-    let spec: Record<string, unknown> = {
-      workers: [{name: 'spatial-worker', instanceCount: 0}],
-      services: [{name: 'api', instanceCount: 1}],
-    };
+  it('DO App Platform provider creates and deletes a worker app', async () => {
+    let workerExists = false;
     const controlPlane: DoAppWorkerControlPlane = {
-      getAppSpec: vi.fn(async () => spec),
-      updateAppSpec: vi.fn(async (_appId, updatedSpec) => {
-        spec = updatedSpec as Record<string, unknown>;
+      findApp: vi.fn(async appName =>
+        workerExists
+          ? {
+              id: 'worker-app-id',
+              spec: {name: appName, workers: []},
+            }
+          : undefined
+      ),
+      createApp: vi.fn(async () => {
+        workerExists = true;
+        return 'worker-app-id';
       }),
+      deleteApp: vi.fn(async () => {
+        workerExists = false;
+      }),
+      getAppSpec: vi.fn(async () => ({workers: []})),
+      updateAppSpec: vi.fn(async () => undefined),
     };
 
     const provider = new DoAppPlatformCapacityProvider({
-      config: {appId: 'app-123', workerName: 'spatial-worker'},
+      config: {
+        appName: 'capacity-manager-example',
+        workerAppName: 'worker-app-123',
+        workerName: 'spatial-worker',
+      },
       controlPlane,
     });
 
     expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
-    await provider.setDesiredCapacity(2);
-    expect(await provider.getCapacity()).toEqual({running: 2, pending: 0});
+    await provider.setDesiredCapacity(1);
+    expect(await provider.getCapacity()).toEqual({running: 1, pending: 0});
     await provider.ensureCapacity(1);
-    expect(await provider.getCapacity()).toEqual({running: 2, pending: 0});
-  });
-
-  it('DO App Platform provider retries transient update conflicts', async () => {
-    let spec: Record<string, unknown> = {
-      workers: [{name: 'spatial-worker', instanceCount: 0}],
-    };
-    const updateCalls: number[] = [];
-    const controlPlane: DoAppWorkerControlPlane = {
-      getAppSpec: vi.fn(async () => spec),
-      updateAppSpec: vi.fn(async (_appId, updatedSpec) => {
-        updateCalls.push(1);
-        if (updateCalls.length === 1) {
-          const error = new Error('conflict');
-          (error as Error & {statusCode: number}).statusCode = 409;
-          throw error;
-        }
-        spec = updatedSpec as Record<string, unknown>;
-      }),
-    };
-
-    const provider = new DoAppPlatformCapacityProvider({
-      config: {appId: 'app-123', workerName: 'spatial-worker'},
-      controlPlane,
-      retry: {
-        baseDelayMs: 0,
-        sleep: async () => undefined,
-      },
-    });
-
-    await provider.setDesiredCapacity(2);
-    expect(await provider.getCapacity()).toEqual({running: 2, pending: 0});
-    expect(updateCalls.length).toBe(2);
-  });
-
-  it('DO App Platform provider does not retry non-retryable update errors', async () => {
-    const controlPlane: DoAppWorkerControlPlane = {
-      getAppSpec: vi.fn(async () => ({
-        workers: [{name: 'spatial-worker', instanceCount: 0}],
-      })),
-      updateAppSpec: vi.fn(async () => {
-        throw new Error('validation failed');
-      }),
-    };
-
-    const provider = new DoAppPlatformCapacityProvider({
-      config: {appId: 'app-123', workerName: 'spatial-worker'},
-      controlPlane,
-      retry: {
-        baseDelayMs: 0,
-        sleep: async () => undefined,
-      },
-    });
-
-    await expect(provider.setDesiredCapacity(2)).rejects.toThrow(
-      /validation failed/
-    );
-    expect(controlPlane.updateAppSpec).toHaveBeenCalledOnce();
+    expect(controlPlane.createApp).toHaveBeenCalledOnce();
+    await provider.setDesiredCapacity(0);
+    expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
+    expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
   });
 
   it('createCapacityProvider rejects DO_APP_PLATFORM without required config', () => {
     expect(() =>
       createCapacityProvider({
         type: CapacityProviderType.DO_APP_PLATFORM,
-        doAppPlatform: {appId: 'app-123', workerName: 'spatial-worker'},
+        doAppPlatform: {
+          appId: 'app-123',
+          workerAppName: 'worker-app-123',
+          workerName: 'spatial-worker',
+        },
       })
     ).toThrow(/DO API token is required/);
   });
 
   it('DO App Platform provider resolves app name and scales by app ID', async () => {
-    let spec: Record<string, unknown> = {
-      name: 'capacity-manager-example',
-      workers: [{name: 'spatial-worker', instanceCount: 1}],
-    };
+    let workerExists = false;
     const controlPlane: DoAppWorkerControlPlane = {
       resolveAppId: vi.fn(async () => 'app-from-name'),
-      getAppSpec: vi.fn(async () => spec as never),
-      updateAppSpec: vi.fn(async (_appId, updatedSpec) => {
-        spec = updatedSpec as Record<string, unknown>;
+      findApp: vi.fn(async appName =>
+        workerExists
+          ? {
+              id: 'worker-app-id',
+              spec: {
+                name: appName,
+                workers: [{name: 'spatial-worker', instanceCount: 1}],
+              },
+            }
+          : undefined
+      ),
+      createApp: vi.fn(async () => {
+        workerExists = true;
+        return 'worker-app-id';
       }),
+      deleteApp: vi.fn(async () => {
+        workerExists = false;
+      }),
+      getAppSpec: vi.fn(async () => ({
+        name: 'capacity-manager-example',
+        workers: [{name: 'spatial-worker', instanceCount: 1}],
+      })),
+      updateAppSpec: vi.fn(async () => undefined),
     };
     const provider = new DoAppPlatformCapacityProvider({
       config: {
         appName: 'capacity-manager-example',
+        workerAppName: 'worker-app-example',
         workerName: 'spatial-worker',
       },
       controlPlane,
     });
 
+    await provider.setDesiredCapacity(1);
+    expect(controlPlane.createApp).toHaveBeenCalledWith(
+      'capacity-manager-example',
+      'worker-app-example',
+      'spatial-worker'
+    );
     await provider.setDesiredCapacity(0);
-    expect(controlPlane.resolveAppId).toHaveBeenCalledWith(
-      'capacity-manager-example'
-    );
-    expect(controlPlane.getAppSpec).toHaveBeenCalledWith('app-from-name');
-    expect(controlPlane.updateAppSpec).toHaveBeenCalledWith(
-      'app-from-name',
-      expect.anything()
-    );
+    expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
   });
 });

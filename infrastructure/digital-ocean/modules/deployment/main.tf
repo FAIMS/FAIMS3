@@ -95,12 +95,14 @@ locals {
   app_platform_name_app    = try(local.do_config.appNames.app, substr("app-${local.app_platform_domain_seed}-${substr(sha1("app-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
   app_platform_name_web    = try(local.do_config.appNames.web, substr("web-${local.app_platform_domain_seed}-${substr(sha1("web-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
   app_platform_name_docs   = try(local.do_config.appNames.docs, substr("docs-${local.app_platform_domain_seed}-${substr(sha1("docs-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  spatial_worker_app_name  = substr("sw-${local.app_platform_domain_seed}-${substr(sha1("worker-${lower(local.base_domain)}"), 0, 7)}", 0, 32)
 
   do_capacity_public_env_map = {
     for key, value in {
       CAPACITY_PROVIDER               = local.spatial_capacity_enabled ? "DO_APP_PLATFORM" : try(local.do_config.spatialCapacity.provider, null)
       CAPACITY_DO_APP_ID              = local.spatial_worker_app_id
       CAPACITY_DO_APP_NAME            = local.spatial_capacity_enabled ? local.spatial_capacity_app_name : null
+      CAPACITY_DO_WORKER_APP_NAME     = local.spatial_capacity_enabled ? local.spatial_worker_app_name : null
       CAPACITY_DO_WORKER_NAME         = local.spatial_capacity_worker_name
       CAPACITY_DO_API_BASE_URL        = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)
       CAPACITY_DO_RETRY_MAX_ATTEMPTS  = try(local.do_config.spatialCapacity.doApp.retryMaxAttempts, null)
@@ -283,6 +285,7 @@ module "capacity_manager" {
   env_b64                    = base64encode(local.rendered_capacity_manager_public_env)
   secret_env_b64             = base64encode(local.rendered_capacity_manager_secret_env)
   app_name                   = local.spatial_capacity_app_name
+  worker_app_name            = local.spatial_worker_app_name
   worker_name                = local.spatial_capacity_worker_name
   do_api_token               = module.do_secrets.do_capacity_api_token
   do_api_base_url            = try(local.do_config.spatialCapacity.doApp.apiBaseUrl, null)

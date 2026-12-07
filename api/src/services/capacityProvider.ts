@@ -130,6 +130,13 @@ export class MockCapacityProvider extends BaseCapacityProvider {
 
 export interface DoAppWorkerControlPlane {
   resolveAppId?(appName: string): Promise<string>;
+  findApp?(appName: string): Promise<{id: string; spec: App_spec} | undefined>;
+  createApp?(
+    ownerAppName: string,
+    workerAppName: string,
+    workerName: string
+  ): Promise<string>;
+  deleteApp?(appId: string): Promise<void>;
   getAppSpec(appId: string): Promise<App_spec>;
   updateAppSpec(appId: string, spec: App_spec): Promise<void>;
 }
@@ -137,6 +144,7 @@ export interface DoAppWorkerControlPlane {
 export interface DoAppPlatformCapacityProviderConfig {
   appId?: string;
   appName?: string;
+  workerAppName: string;
   workerName: string;
 }
 
@@ -216,6 +224,58 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
     return app.id;
   }
 
+  async findApp(
+    appName: string
+  ): Promise<{id: string; spec: App_spec} | undefined> {
+    const response = await this.client.v2.apps.get({
+      queryParameters: {perPage: 200},
+    });
+    const app = response?.apps?.find(
+      candidate => candidate.spec?.name === appName
+    );
+    if (!app?.id || !app.spec) return undefined;
+    return {id: app.id, spec: app.spec};
+  }
+
+  async createApp(
+    ownerAppName: string,
+    workerAppName: string,
+    workerName: string
+  ): Promise<string> {
+    const owner = await this.findApp(ownerAppName);
+    if (!owner) {
+      throw new Error(`DO owner app '${ownerAppName}' was not found`);
+    }
+    const template = owner.spec.workers?.find(
+      worker => worker.name === 'capacity-manager'
+    );
+    if (!template) {
+      throw new Error(
+        `DO owner app '${ownerAppName}' has no capacity-manager worker`
+      );
+    }
+    const worker: App_worker_spec = {
+      ...template,
+      name: workerName,
+      instanceCount: 1,
+      runCommand: 'node entrypoints/spatialWorker.js --poll',
+    };
+    const spec: App_spec = {
+      name: workerAppName,
+      region: owner.spec.region,
+      workers: [worker],
+    };
+    const response = await this.client.v2.apps.post({spec});
+    if (!response?.app?.id) {
+      throw new Error(`DO worker app '${workerAppName}' was not created`);
+    }
+    return response.app.id;
+  }
+
+  async deleteApp(appId: string): Promise<void> {
+    await this.client.v2.apps.byApp_Id(appId).delete();
+  }
+
   async getAppSpec(appId: string): Promise<App_spec> {
     const response = await this.client.v2.apps.byApp_Id(appId).get();
     const spec = response?.app?.spec;
@@ -261,25 +321,65 @@ export class DoAppPlatformCapacityProvider extends BaseCapacityProvider {
   }
 
   async getCapacity(): Promise<CapacitySnapshot> {
-    const appId = await this.resolveAppId();
-    const spec = await this.controlPlane.getAppSpec(appId);
-    const current = this.workerInstanceCount(spec);
-    return {running: current, pending: 0};
+    if (!this.controlPlane.findApp) {
+      throw new Error('DO control plane does not support worker app lookup');
+    }
+    const workerApp = await this.controlPlane.findApp(this.config.workerAppName);
+    return workerApp ? {running: 1, pending: 0} : {running: 0, pending: 0};
   }
 
   async ensureCapacity(desired: number): Promise<void> {
-    const appId = await this.resolveAppId();
-    const spec = await this.controlPlane.getAppSpec(appId);
-    const current = this.workerInstanceCount(spec);
-    if (desired <= current) return;
-    await this.scaleWithRetry(desired);
+    if (desired <= 0) {
+      await this.setDesiredCapacity(0);
+      return;
+    }
+    await this.ensureWorkerApp();
   }
 
   async setDesiredCapacity(desired: number): Promise<void> {
     if (desired < 0) {
       throw new Error(`desired capacity must be >= 0 (got ${desired})`);
     }
-    await this.scaleWithRetry(desired);
+    if (desired === 0) {
+      if (!this.controlPlane.findApp || !this.controlPlane.deleteApp) {
+        throw new Error(
+          'DO control plane does not support worker app deletion'
+        );
+      }
+      const workerApp = await this.controlPlane.findApp(this.config.workerAppName);
+      if (workerApp) {
+        await this.controlPlane.deleteApp(workerApp.id);
+        console.log(
+          `[capacity] DO worker app deleted appId=${workerApp.id} workerAppName=${this.config.workerAppName}`
+        );
+      }
+      return;
+    }
+    await this.ensureWorkerApp();
+  }
+
+  private async ensureWorkerApp(): Promise<void> {
+    if (!this.controlPlane.findApp || !this.controlPlane.createApp) {
+      throw new Error(
+        'DO control plane does not support worker app creation'
+      );
+    }
+    const existing = await this.controlPlane.findApp(this.config.workerAppName);
+    if (existing) return;
+    const ownerAppName = this.config.appName;
+    if (!ownerAppName) {
+      throw new Error(
+        'DO capacity config requires appName to create the worker app'
+      );
+    }
+    const appId = await this.controlPlane.createApp(
+      ownerAppName,
+      this.config.workerAppName,
+      this.config.workerName
+    );
+    console.log(
+      `[capacity] DO worker app created appId=${appId} workerAppName=${this.config.workerAppName} worker=${this.config.workerName}`
+    );
   }
 
   private async scaleWithRetry(desired: number): Promise<void> {

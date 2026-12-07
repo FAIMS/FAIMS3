@@ -381,6 +381,7 @@ test('parseApiEnv allows API startup when DO capacity-manager fields are omitted
       ...MINIMAL_API,
       CAPACITY_PROVIDER: 'DO_APP_PLATFORM',
       CAPACITY_DO_APP_ID: 'app-123',
+      CAPACITY_DO_WORKER_APP_NAME: 'worker-app-123',
       CAPACITY_DO_WORKER_NAME: 'spatial-worker',
       CAPACITY_DO_API_TOKEN: 'do-token',
       CAPACITY_DO_API_BASE_URL: 'https://api.digitalocean.com/v2',
@@ -393,6 +394,7 @@ test('parseApiEnv allows API startup when DO capacity-manager fields are omitted
   assert.equal(parsed.capacityEcs, undefined);
   assert.deepEqual(parsed.capacityDoApp, {
     appId: 'app-123',
+    workerAppName: 'worker-app-123',
     workerName: 'spatial-worker',
     token: 'do-token',
     apiBaseUrl: 'https://api.digitalocean.com/v2',
@@ -405,6 +407,7 @@ test('parseApiEnv allows API startup when DO capacity-manager fields are omitted
       ...MINIMAL_API,
       CAPACITY_PROVIDER: 'DO_APP_PLATFORM',
       CAPACITY_DO_APP_NAME: 'capacity-manager-example',
+      CAPACITY_DO_WORKER_APP_NAME: 'worker-app-example',
       CAPACITY_DO_WORKER_NAME: 'spatial-worker',
       CAPACITY_DO_API_TOKEN: 'do-token',
     },
@@ -412,6 +415,7 @@ test('parseApiEnv allows API startup when DO capacity-manager fields are omitted
   );
   assert.deepEqual(parsedByName.capacityDoApp, {
     appName: 'capacity-manager-example',
+    workerAppName: 'worker-app-example',
     workerName: 'spatial-worker',
     token: 'do-token',
     apiBaseUrl: undefined,

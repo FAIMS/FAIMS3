@@ -87,6 +87,7 @@ export type ApiEcsCapacityConfig = {
 export type ApiDoAppCapacityConfig = {
   appId?: string;
   appName?: string;
+  workerAppName: string;
   workerName: string;
   token: string;
   apiBaseUrl?: string;
@@ -289,6 +290,8 @@ export const ApiEnvSchema = z
     CAPACITY_DO_APP_ID: optionalEnvString(),
     /** DO App Platform app name, used when app ID is not known in Terraform. */
     CAPACITY_DO_APP_NAME: optionalEnvString(),
+    /** Dynamically created/deleted DO worker app name. */
+    CAPACITY_DO_WORKER_APP_NAME: optionalEnvString(),
     /** DO worker component name (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
     CAPACITY_DO_WORKER_NAME: optionalEnvString(),
     /** DO API token used by capacity manager (required when CAPACITY_PROVIDER is DO_APP_PLATFORM). */
@@ -496,6 +499,7 @@ function resolveDoAppCapacityConfig(
 ): ApiDoAppCapacityConfig | undefined {
   const appId = env.CAPACITY_DO_APP_ID;
   const appName = env.CAPACITY_DO_APP_NAME;
+  const workerAppName = env.CAPACITY_DO_WORKER_APP_NAME;
   const workerName = env.CAPACITY_DO_WORKER_NAME;
   const token = env.CAPACITY_DO_API_TOKEN;
   if (!appId && !appName) {
@@ -504,9 +508,13 @@ function resolveDoAppCapacityConfig(
   if (!workerName || !token) {
     return undefined;
   }
+  if (!workerAppName) {
+    return undefined;
+  }
   return {
     ...(appId ? {appId} : {}),
     ...(appName ? {appName} : {}),
+    workerAppName,
     workerName: workerName!,
     token: token!,
     apiBaseUrl: env.CAPACITY_DO_API_BASE_URL,
