@@ -577,6 +577,9 @@ const MapComponentImpl = (props: MapComponentProps) => {
     const triangleFeature = new Feature(new Point([0, 0]));
     // An empty style array hides the feature without using the layer's default style.
     triangleFeature.setStyle([]);
+
+    // Use a polygon instead of CircleStyle to avoid oversized
+    // canvas allocations at high zoom levels.
     const accuracyFeature = new Feature<Polygon>();
     accuracyFeature.setStyle(
       new Style({
@@ -657,6 +660,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
       displayedHeadingDeg = headingDeg;
     };
 
+    // Last rendered accuracy fix: [longitude, latitude, accuracy in metres].
     let lastAccuracyFix: [number, number, number] | undefined;
 
     /** Hide the polygon and allow the next valid fix to restore it. */
@@ -667,7 +671,10 @@ const MapComponentImpl = (props: MapComponentProps) => {
       }
     };
 
-    /** Update the accuracy polygon only when its centre or radius changes. */
+    /**
+     * Update the accuracy polygon only when the GPS position or accuracy changes.
+     * OpenLayers handles scaling during zooming.
+     */
     const updateCursorAccuracy = (
       longitude: number,
       latitude: number,
@@ -685,7 +692,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
         return;
       }
 
-      // Construct the boundary in metres on the sphere before projecting it.
+      // Create the accuracy polygon using real-world distances before projection.
       const polygon = circular([longitude, latitude], accuracy, 64);
       polygon.transform('EPSG:4326', theMap.getView().getProjection());
       if (!polygon.getExtent().every(Number.isFinite)) {
