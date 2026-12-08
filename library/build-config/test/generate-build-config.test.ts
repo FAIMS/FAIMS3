@@ -244,6 +244,7 @@ test('core.sample.json matches current build config schema', () => {
   assert.equal(parsed.authProviders.google?.type, 'google');
   assert.equal(parsed.dev.webContentsDebuggingEnabled, true);
   assert.equal(parsed.dev.screenCaptureBlocked, false);
+  assert.equal(parsed.dev.showOnDeviceBackup, true);
 });
 
 test('mobile sample + secrets deep merge matches current build config schema', () => {
@@ -527,6 +528,7 @@ test('generator emits boolean and integer values as strings', () => {
         debugApp: true,
         webContentsDebuggingEnabled: true,
         screenCaptureBlocked: true,
+        showOnDeviceBackup: false,
       },
       pouchdb: {pouchBatchSize: 25},
     },
@@ -535,6 +537,7 @@ test('generator emits boolean and integer values as strings', () => {
   assert.match(env, /VITE_DEBUG_APP=true/);
   assert.match(env, /VITE_WEB_CONTENTS_DEBUGGING_ENABLED=true/);
   assert.match(env, /VITE_SCREEN_CAPTURE_BLOCKED=true/);
+  assert.match(env, /VITE_SHOW_ON_DEVICE_BACKUP=false/);
   assert.match(env, /VITE_POUCH_BATCH_SIZE=25/);
 });
 

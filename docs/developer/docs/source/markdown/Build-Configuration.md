@@ -464,6 +464,7 @@ of what core says.
 | `debugPouchDb`                | boolean | `false` | PouchDB debug build.                                                   |
 | `showWipe`                    | boolean | `true`  | Show the "wipe data" option.                                           |
 | `showPouchDbBrowser`          | boolean | `true`  | Show the PouchDB browser.                                              |
+| `showOnDeviceBackup`          | boolean | `true`  | Show the About Build JSONL dump of on-device databases.                |
 | `webContentsDebuggingEnabled` | boolean | `false` | iOS and Android WebView inspection. Production stays off.              |
 | `screenCaptureBlocked`        | boolean | `false` | Android only: block screenshots, recording, and the recents thumbnail. |
 | `pouchBatchSize`              | number  | `10`    | PouchDB batch size.                                                    |
@@ -485,6 +486,12 @@ emits it as `VITE_SCREEN_CAPTURE_BLOCKED`, and prebuild writes the Android
 boolean resource `screen_capture_blocked`. When enabled, Android sets
 `FLAG_SECURE` to protect screenshots, recording, the recents thumbnail, and
 non-secure displays. iOS does not change its capture or app-switcher behavior.
+
+`showOnDeviceBackup` defaults to `true`. The apps env emits it as
+`VITE_SHOW_ON_DEVICE_BACKUP`. When true, About Build offers a JSONL dump of
+on-device databases via the share sheet. Set it `false` to hide that action.
+An omitted key stays `true`, so an existing production `core.json` keeps the
+dump.
 
 ## Secret slots
 

@@ -634,6 +634,12 @@ const DevBuildConfigSchema = z
     showWipe: z.boolean().default(true),
     showPouchDbBrowser: z.boolean().default(true),
     /**
+     * Show the About Build "Backup from this device" action that dumps
+     * local databases to a JSONL file and offers it via the share sheet.
+     * Defaults to true so existing deployments keep the safety dump.
+     */
+    showOnDeviceBackup: z.boolean().default(true),
+    /**
      * Allow Safari Web Inspector and Chrome DevTools to attach to the iOS
      * and Android WebViews. Written to `ios.webContentsDebuggingEnabled` and
      * `android.webContentsDebuggingEnabled` in the generated Capacitor config.

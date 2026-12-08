@@ -208,6 +208,7 @@
     "debugPouchDb": false,
     "showWipe": true,
     "showPouchDbBrowser": true,
+    "showOnDeviceBackup": true,
     "webContentsDebuggingEnabled": true,
     "screenCaptureBlocked": false
   },

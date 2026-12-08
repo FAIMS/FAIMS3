@@ -22,6 +22,7 @@ describe('buildFaimsAppBundlingEnv', () => {
     expect(env.VITE_SHOW_RECORD_SUMMARY_COUNTS).toBe('true');
     expect(env.VITE_SHOW_WIPE).toBe('true');
     expect(env.VITE_SHOW_POUCHDB_BROWSER).toBe('true');
+    expect(env.VITE_SHOW_ON_DEVICE_BACKUP).toBe('true');
   });
 
   it('overlays CDK-resolved URLs, platform flags, and debug mode', () => {

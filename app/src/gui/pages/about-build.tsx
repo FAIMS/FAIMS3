@@ -348,36 +348,41 @@ export default function AboutBuild() {
             </Button>
           </Grid>
 
-          <Grid size={{xs: 12}}>
-            <Divider />
-          </Grid>
-          <Grid size={{md: 4, sm: 6, xs: 12}}>
-            <Typography variant={'h5'} gutterBottom>
-              Backup from this device
-            </Typography>
-
-            <Typography variant={'body2'}>
-              Share or save a file containing all {config.notebookNamePlural}{' '}
-              and records stored on this device. Data download functionality is
-              not well-supported by all device+browser combinations.
-            </Typography>
-          </Grid>
-          <Grid size={{md: 8, sm: 6, xs: 12}}>
-            <Grid container spacing={2} sx={{alignItems: 'center'}}>
-              <Grid>
-                <Button
-                  disableElevation
-                  size={'small'}
-                  color={'info'}
-                  variant={'contained'}
-                  onClick={handleShareDump}
-                  startIcon={<ShareIcon />}
-                >
-                  Share local database contents
-                </Button>
+          {config.showOnDeviceBackup && (
+            <>
+              <Grid size={{xs: 12}}>
+                <Divider />
               </Grid>
-            </Grid>
-          </Grid>
+              <Grid size={{md: 4, sm: 6, xs: 12}}>
+                <Typography variant={'h5'} gutterBottom>
+                  Backup from this device
+                </Typography>
+
+                <Typography variant={'body2'}>
+                  Share or save a file containing all{' '}
+                  {config.notebookNamePlural} and records stored on this device.
+                  Data download functionality is not well-supported by all
+                  device+browser combinations.
+                </Typography>
+              </Grid>
+              <Grid size={{md: 8, sm: 6, xs: 12}}>
+                <Grid container spacing={2} sx={{alignItems: 'center'}}>
+                  <Grid>
+                    <Button
+                      disableElevation
+                      size={'small'}
+                      color={'info'}
+                      variant={'contained'}
+                      onClick={handleShareDump}
+                      startIcon={<ShareIcon />}
+                    >
+                      Share local database contents
+                    </Button>
+                  </Grid>
+                </Grid>
+              </Grid>
+            </>
+          )}
           {/* For debugging only - testing database damage handling this will close all databases */}
           {false && (
             <>

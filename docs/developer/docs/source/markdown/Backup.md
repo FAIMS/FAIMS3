@@ -11,6 +11,10 @@ backup button initiates a database dump. The dump file is then available to
 the device 'share' service which allows the user to save it as a local file or
 send it to a service (GDrive, email etc).
 
+The action is on by default (`dev.showOnDeviceBackup`, env
+`VITE_SHOW_ON_DEVICE_BACKUP`). Set that flag to `false` to hide the dump in a
+deployment.
+
 ## Dump Format
 
 The dump format is JSONL with one JSON line per record, interspersed with header

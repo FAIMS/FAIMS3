@@ -623,6 +623,44 @@ test('screen capture blocking defaults off and round-trips', () => {
   );
 });
 
+test('on-device backup defaults on and round-trips', () => {
+  assert.equal(parseAppEnv(MINIMAL_APP).showOnDeviceBackup, true);
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_SHOW_ON_DEVICE_BACKUP: 'false',
+    }).showOnDeviceBackup,
+    false
+  );
+  assert.throws(
+    () =>
+      parseAppEnv({
+        ...MINIMAL_APP,
+        VITE_SHOW_ON_DEVICE_BACKUP: 'banana',
+      }),
+    /Invalid boolean/i
+  );
+
+  const enabledRaw = envMap(generateEnv({config: {}, platform: 'apps'}));
+  assert.equal(enabledRaw.VITE_SHOW_ON_DEVICE_BACKUP, 'true');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...enabledRaw}).showOnDeviceBackup,
+    true
+  );
+
+  const disabledRaw = envMap(
+    generateEnv({
+      config: {dev: {showOnDeviceBackup: false}},
+      platform: 'apps',
+    })
+  );
+  assert.equal(disabledRaw.VITE_SHOW_ON_DEVICE_BACKUP, 'false');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...disabledRaw}).showOnDeviceBackup,
+    false
+  );
+});
+
 test('app env boolean vocabulary is strict', () => {
   for (const truthy of ['true', '1', 'on', 'yes']) {
     const parsed = parseAppEnv({...MINIMAL_APP, VITE_DEBUG_APP: truthy});
