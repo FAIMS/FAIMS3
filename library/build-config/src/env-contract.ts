@@ -97,7 +97,7 @@ const baseContract: Record<string, EnvResolver> = {
   /** iOS and Android WebView inspection. Production default is off. */
   VITE_WEB_CONTENTS_DEBUGGING_ENABLED: runtime =>
     runtime.dev.webContentsDebuggingEnabled ?? false,
-  /** When true, block screenshots, recording, and the app-switcher preview. Default false. */
+  /** Android only: block screenshots, recording, and the recents thumbnail. Default false. */
   VITE_SCREEN_CAPTURE_BLOCKED: runtime =>
     runtime.dev.screenCaptureBlocked ?? false,
   VITE_POUCH_BATCH_SIZE: runtime =>

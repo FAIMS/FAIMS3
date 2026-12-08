@@ -17,9 +17,8 @@ false, because an attached inspector can read tokens and records.
 `screenCaptureBlocked` comes from `VITE_SCREEN_CAPTURE_BLOCKED`
 (`dev.screenCaptureBlocked`). It defaults to false, so screenshots stay
 allowed until a deployment sets it true. Android then blocks screenshots,
-recording, and the recents thumbnail. iOS hides the app-switcher snapshot and
-blanks the UI during screen recording. The template defaults these flags to
-false. ADB
+recording, and the recents thumbnail. The setting has no effect on iOS.
+The template defaults these flags to false. ADB
 live-reload uses `CAP_ANDROID_ADB_FORWARD` /
 `CAP_SERVER_URL` (see `adb-guide.md`).
 

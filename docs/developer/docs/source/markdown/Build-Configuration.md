@@ -465,7 +465,7 @@ of what core says.
 | `showWipe`                    | boolean | `true`  | Show the "wipe data" option.                             |
 | `showPouchDbBrowser`          | boolean | `true`  | Show the PouchDB browser.                                |
 | `webContentsDebuggingEnabled` | boolean | `false` | iOS and Android WebView inspection. Production stays off. |
-| `screenCaptureBlocked`        | boolean | `false` | Block screenshots, recording, and the app-switcher preview. |
+| `screenCaptureBlocked`        | boolean | `false` | Android only: block screenshots, recording, and the recents thumbnail. |
 | `pouchBatchSize`              | number  | `10`    | PouchDB batch size.                                      |
 | `pouchBatchesLimit`           | number  | `10`    | PouchDB batches limit.                                   |
 
@@ -480,15 +480,11 @@ native bridge. Development configs set it `true` (local `app/.env.dist` and
 An omitted key stays `false`, so an existing production `core.json` does not turn
 inspection on.
 
-`screenCaptureBlocked` blocks screenshots, screen recording, and the app-switcher
-preview when it is `true`. The default is `false`, so capture stays allowed
-until a deployment opts in. The apps env emits it as `VITE_SCREEN_CAPTURE_BLOCKED`,
-and the Capacitor prebuild writes `screenCaptureBlocked` into `capacitor.config.json`.
-When it is `true`, Android sets `FLAG_SECURE` (screenshots, recording, the
-recents thumbnail, and non-secure displays). iOS covers the window when the app
-leaves the foreground and while the screen is being recorded. iOS has no public
-API that blocks a screenshot of the app while it is on screen. An omitted key
-stays `false`.
+`screenCaptureBlocked` is Android-only and defaults to `false`. The apps env
+emits it as `VITE_SCREEN_CAPTURE_BLOCKED`, and the Capacitor prebuild writes
+`screenCaptureBlocked` into `capacitor.config.json`. When enabled, Android sets
+`FLAG_SECURE` to protect screenshots, recording, the recents thumbnail, and
+non-secure displays. iOS does not change its capture or app-switcher behavior.
 
 ## Secret slots
 

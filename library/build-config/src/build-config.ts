@@ -643,15 +643,8 @@ const DevBuildConfigSchema = z
      */
     webContentsDebuggingEnabled: z.boolean().default(false),
     /**
-     * Block screenshots, screen recording, and the app-switcher preview on
-     * iOS and Android. Written to `screenCaptureBlocked` in the generated
-     * Capacitor config. Default false: capture is allowed until a deployment
-     * sets this true.
-     *
-     * When true, Android sets FLAG_SECURE (screenshots, recording, the
-     * recents thumbnail, and non-secure displays). iOS hides the
-     * app-switcher snapshot and blanks the UI while the screen is being
-     * recorded. iOS has no public API that blocks a foreground screenshot.
+     * Android only: set FLAG_SECURE to protect screenshots, recording, the
+     * recents thumbnail, and non-secure displays. Defaults to false.
      */
     screenCaptureBlocked: z.boolean().default(false),
   })

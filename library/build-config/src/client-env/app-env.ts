@@ -107,7 +107,7 @@ export const AppEnvSchema = z
      */
     VITE_WEB_CONTENTS_DEBUGGING_ENABLED: boolWithDefault(false),
     /**
-     * When true, block screenshots, screen recording, and the app-switcher
+     * On Android, block screenshots, screen recording, and the app-switcher
      * preview. Default false: capture is allowed.
      */
     VITE_SCREEN_CAPTURE_BLOCKED: boolWithDefault(false),
