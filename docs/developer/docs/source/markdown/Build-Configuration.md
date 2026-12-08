@@ -457,15 +457,38 @@ of what core says.
 
 ### `dev` and `pouchdb` — development / PouchDB tuning
 
-| Field                | Type    | Default | Notes                        |
-| -------------------- | ------- | ------- | ---------------------------- |
-| `developerMode`      | boolean | `false` | Developer mode.              |
-| `debugApp`           | boolean | `false` | App debug build.             |
-| `debugPouchDb`       | boolean | `false` | PouchDB debug build.         |
-| `showWipe`           | boolean | `true`  | Show the "wipe data" option. |
-| `showPouchDbBrowser` | boolean | `true`  | Show the PouchDB browser.    |
-| `pouchBatchSize`     | number  | `10`    | PouchDB batch size.          |
-| `pouchBatchesLimit`  | number  | `10`    | PouchDB batches limit.       |
+| Field                         | Type    | Default | Notes                                                    |
+| ----------------------------- | ------- | ------- | -------------------------------------------------------- |
+| `developerMode`               | boolean | `false` | Developer mode.                                          |
+| `debugApp`                    | boolean | `false` | App debug build.                                         |
+| `debugPouchDb`                | boolean | `false` | PouchDB debug build.                                     |
+| `showWipe`                    | boolean | `true`  | Show the "wipe data" option.                             |
+| `showPouchDbBrowser`          | boolean | `true`  | Show the PouchDB browser.                                |
+| `webContentsDebuggingEnabled` | boolean | `false` | iOS and Android WebView inspection. Production stays off. |
+| `screenCaptureBlocked`        | boolean | `false` | Block screenshots, recording, and the app-switcher preview. |
+| `pouchBatchSize`              | number  | `10`    | PouchDB batch size.                                      |
+| `pouchBatchesLimit`           | number  | `10`    | PouchDB batches limit.                                   |
+
+`webContentsDebuggingEnabled` is the single switch for native WebView inspection.
+The apps env emits it as `VITE_WEB_CONTENTS_DEBUGGING_ENABLED`, and the Capacitor
+prebuild writes that value to both `ios.webContentsDebuggingEnabled` and
+`android.webContentsDebuggingEnabled`. When it is `true`, Safari Web Inspector and
+Chrome DevTools can attach to the WebView, read tokens and records, and call the
+native bridge. Development configs set it `true` (local `app/.env.dist` and
+`library/build-config/config/core.sample.json`). Production configs leave it
+`false` (the schema default, and `infrastructure/aws-cdk/configs/sample/core.json`).
+An omitted key stays `false`, so an existing production `core.json` does not turn
+inspection on.
+
+`screenCaptureBlocked` blocks screenshots, screen recording, and the app-switcher
+preview when it is `true`. The default is `false`, so capture stays allowed
+until a deployment opts in. The apps env emits it as `VITE_SCREEN_CAPTURE_BLOCKED`,
+and the Capacitor prebuild writes `screenCaptureBlocked` into `capacitor.config.json`.
+When it is `true`, Android sets `FLAG_SECURE` (screenshots, recording, the
+recents thumbnail, and non-secure displays). iOS covers the window when the app
+leaves the foreground and while the screen is being recorded. iOS has no public
+API that blocks a screenshot of the app while it is on screen. An omitted key
+stays `false`.
 
 ## Secret slots
 

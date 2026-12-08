@@ -633,6 +633,27 @@ const DevBuildConfigSchema = z
     /** Show the "wipe data" developer action. */
     showWipe: z.boolean().default(true),
     showPouchDbBrowser: z.boolean().default(true),
+    /**
+     * Allow Safari Web Inspector and Chrome DevTools to attach to the iOS
+     * and Android WebViews. Written to `ios.webContentsDebuggingEnabled` and
+     * `android.webContentsDebuggingEnabled` in the generated Capacitor config.
+     *
+     * Development builds set this true. Production must leave it false: an
+     * inspector can read tokens and records and call the native bridge.
+     */
+    webContentsDebuggingEnabled: z.boolean().default(false),
+    /**
+     * Block screenshots, screen recording, and the app-switcher preview on
+     * iOS and Android. Written to `screenCaptureBlocked` in the generated
+     * Capacitor config. Default false: capture is allowed until a deployment
+     * sets this true.
+     *
+     * When true, Android sets FLAG_SECURE (screenshots, recording, the
+     * recents thumbnail, and non-secure displays). iOS hides the
+     * app-switcher snapshot and blanks the UI while the screen is being
+     * recorded. iOS has no public API that blocks a foreground screenshot.
+     */
+    screenCaptureBlocked: z.boolean().default(false),
   })
   .strict();
 

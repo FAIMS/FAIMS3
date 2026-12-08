@@ -547,6 +547,82 @@ test('parseApiEnv maps a generated api env into ApiRuntimeConfig', () => {
   assert.equal(parsed.localCouchdbAuth.password, 'pw');
 });
 
+test('web contents debugging defaults off and round-trips', () => {
+  assert.equal(parseAppEnv(MINIMAL_APP).webContentsDebuggingEnabled, false);
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_WEB_CONTENTS_DEBUGGING_ENABLED: 'true',
+    }).webContentsDebuggingEnabled,
+    true
+  );
+  assert.throws(
+    () =>
+      parseAppEnv({
+        ...MINIMAL_APP,
+        VITE_WEB_CONTENTS_DEBUGGING_ENABLED: 'banana',
+      }),
+    /Invalid boolean/i
+  );
+
+  const enabledRaw = envMap(
+    generateEnv({
+      config: {dev: {webContentsDebuggingEnabled: true}},
+      platform: 'apps',
+    })
+  );
+  assert.equal(enabledRaw.VITE_WEB_CONTENTS_DEBUGGING_ENABLED, 'true');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...enabledRaw}).webContentsDebuggingEnabled,
+    true
+  );
+
+  const disabledRaw = envMap(generateEnv({config: {}, platform: 'apps'}));
+  assert.equal(disabledRaw.VITE_WEB_CONTENTS_DEBUGGING_ENABLED, 'false');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...disabledRaw}).webContentsDebuggingEnabled,
+    false
+  );
+});
+
+test('screen capture blocking defaults off and round-trips', () => {
+  assert.equal(parseAppEnv(MINIMAL_APP).screenCaptureBlocked, false);
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_SCREEN_CAPTURE_BLOCKED: 'true',
+    }).screenCaptureBlocked,
+    true
+  );
+  assert.throws(
+    () =>
+      parseAppEnv({
+        ...MINIMAL_APP,
+        VITE_SCREEN_CAPTURE_BLOCKED: 'banana',
+      }),
+    /Invalid boolean/i
+  );
+
+  const blockedRaw = envMap(
+    generateEnv({
+      config: {dev: {screenCaptureBlocked: true}},
+      platform: 'apps',
+    })
+  );
+  assert.equal(blockedRaw.VITE_SCREEN_CAPTURE_BLOCKED, 'true');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...blockedRaw}).screenCaptureBlocked,
+    true
+  );
+
+  const allowedRaw = envMap(generateEnv({config: {}, platform: 'apps'}));
+  assert.equal(allowedRaw.VITE_SCREEN_CAPTURE_BLOCKED, 'false');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...allowedRaw}).screenCaptureBlocked,
+    false
+  );
+});
+
 test('app env boolean vocabulary is strict', () => {
   for (const truthy of ['true', '1', 'on', 'yes']) {
     const parsed = parseAppEnv({...MINIMAL_APP, VITE_DEBUG_APP: truthy});

@@ -94,6 +94,12 @@ const baseContract: Record<string, EnvResolver> = {
     runtime.notebookAndRecordUX.showRecordSummaryCounts ?? true,
   VITE_DEBUG_APP: runtime => runtime.dev.debugApp ?? false,
   VITE_DEBUG_POUCHDB: runtime => runtime.dev.debugPouchDb ?? false,
+  /** iOS and Android WebView inspection. Production default is off. */
+  VITE_WEB_CONTENTS_DEBUGGING_ENABLED: runtime =>
+    runtime.dev.webContentsDebuggingEnabled ?? false,
+  /** When true, block screenshots, recording, and the app-switcher preview. Default false. */
+  VITE_SCREEN_CAPTURE_BLOCKED: runtime =>
+    runtime.dev.screenCaptureBlocked ?? false,
   VITE_POUCH_BATCH_SIZE: runtime =>
     runtime.pouchdb.pouchBatchSize ?? SHARED_DEFAULTS.pouchBatchSize,
   VITE_POUCH_BATCHES_LIMIT: runtime =>

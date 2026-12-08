@@ -96,6 +96,8 @@ test('generator emits shared app and web env values', () => {
   assert.match(output, /VITE_CLUSTER_ADMIN_GROUP_NAME=cluster-admin/);
   assert.match(output, /VITE_SHOW_NEW_NOTEBOOK=true/);
   assert.match(output, /VITE_SHOW_RECORD_SUMMARY_COUNTS=true/);
+  assert.match(output, /VITE_WEB_CONTENTS_DEBUGGING_ENABLED=false/);
+  assert.match(output, /VITE_SCREEN_CAPTURE_BLOCKED=false/);
 });
 
 test('generator resolves git commit version automatically', () => {
@@ -240,6 +242,8 @@ test('core.sample.json matches current build config schema', () => {
   const parsed = parseBuildConfig(base);
   assert.equal(parsed.auth.keySource, 'FILE');
   assert.equal(parsed.authProviders.google?.type, 'google');
+  assert.equal(parsed.dev.webContentsDebuggingEnabled, true);
+  assert.equal(parsed.dev.screenCaptureBlocked, false);
 });
 
 test('mobile sample + secrets deep merge matches current build config schema', () => {
@@ -519,12 +523,18 @@ test('generator emits boolean and integer values as strings', () => {
   const env = generateEnv({
     config: {
       ...sampleConfig,
-      dev: {debugApp: true},
+      dev: {
+        debugApp: true,
+        webContentsDebuggingEnabled: true,
+        screenCaptureBlocked: true,
+      },
       pouchdb: {pouchBatchSize: 25},
     },
     platform: 'apps',
   });
   assert.match(env, /VITE_DEBUG_APP=true/);
+  assert.match(env, /VITE_WEB_CONTENTS_DEBUGGING_ENABLED=true/);
+  assert.match(env, /VITE_SCREEN_CAPTURE_BLOCKED=true/);
   assert.match(env, /VITE_POUCH_BATCH_SIZE=25/);
 });
 

@@ -101,6 +101,16 @@ export const AppEnvSchema = z
     VITE_SHOW_STATUS_TAB: boolWithDefault(true),
     VITE_DEBUG_APP: boolWithDefault(false),
     VITE_DEBUG_POUCHDB: boolWithDefault(false),
+    /**
+     * iOS and Android WebView inspection (Safari / Chrome DevTools).
+     * Production must stay false.
+     */
+    VITE_WEB_CONTENTS_DEBUGGING_ENABLED: boolWithDefault(false),
+    /**
+     * When true, block screenshots, screen recording, and the app-switcher
+     * preview. Default false: capture is allowed.
+     */
+    VITE_SCREEN_CAPTURE_BLOCKED: boolWithDefault(false),
     VITE_COMMIT_VERSION: optionalEnvString(),
     VITE_BUGSNAG_KEY: optionalEnvString(),
     /** Used only to detect `runningUnderTest` (`test`). */
@@ -163,6 +173,8 @@ export function parseAppEnv(
   return {
     debugPouchdb: env.VITE_DEBUG_POUCHDB,
     debugApp: env.VITE_DEBUG_APP,
+    webContentsDebuggingEnabled: env.VITE_WEB_CONTENTS_DEBUGGING_ENABLED,
+    screenCaptureBlocked: env.VITE_SCREEN_CAPTURE_BLOCKED,
     showPouchdbBrowser: env.VITE_SHOW_POUCHDB_BROWSER,
     showWipe: env.VITE_SHOW_WIPE,
     showNewNotebook: env.VITE_SHOW_NEW_NOTEBOOK,

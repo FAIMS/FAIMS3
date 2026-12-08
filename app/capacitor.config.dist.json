@@ -21,7 +21,11 @@
     "iosScheme": "org.fedarch.faims3"
   },
   "android": {
-    "webContentsDebuggingEnabled": true
+    "webContentsDebuggingEnabled": false
   },
+  "ios": {
+    "webContentsDebuggingEnabled": false
+  },
+  "screenCaptureBlocked": false,
   "cordova": {}
 }

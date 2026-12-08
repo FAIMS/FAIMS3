@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {parseBuildConfig} from '@faims3/build-config';
 import {
   buildFaimsAppBundlingEnv,
@@ -32,6 +34,21 @@ describe('buildFaimsAppBundlingEnv', () => {
     expect(env.serverprefix).toBe('fieldmark');
     expect(env.VITE_DEBUG_APP).toBe('false');
     expect(env.VITE_DEBUG_POUCHDB).toBe('false');
+    expect(env.VITE_WEB_CONTENTS_DEBUGGING_ENABLED).toBe('false');
+    expect(env.VITE_SCREEN_CAPTURE_BLOCKED).toBe('false');
+  });
+});
+
+describe('deployment sample core', () => {
+  it('keeps WebView debugging and screen-capture blocking off', () => {
+    const raw = JSON.parse(
+      fs.readFileSync(
+        path.join(__dirname, '../configs/sample/core.json'),
+        'utf8'
+      )
+    );
+    expect(parseBuildConfig(raw).dev.webContentsDebuggingEnabled).toBe(false);
+    expect(parseBuildConfig(raw).dev.screenCaptureBlocked).toBe(false);
   });
 });
 

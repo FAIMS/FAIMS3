@@ -124,5 +124,9 @@
     "auth": {
       "authProviders": {}
     }
+  },
+  "dev": {
+    "webContentsDebuggingEnabled": false,
+    "screenCaptureBlocked": false
   }
 }

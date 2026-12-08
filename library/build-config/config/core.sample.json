@@ -207,7 +207,9 @@
     "debugApp": true,
     "debugPouchDb": false,
     "showWipe": true,
-    "showPouchDbBrowser": true
+    "showPouchDbBrowser": true,
+    "webContentsDebuggingEnabled": true,
+    "screenCaptureBlocked": false
   },
   "pouchdb": {
     "pouchBatchSize": 10,
