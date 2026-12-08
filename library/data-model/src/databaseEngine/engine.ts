@@ -10,6 +10,13 @@ import {
   RELATED_RECORD_SELECTOR,
 } from '../uiSpecification';
 import {differenceSets, randomUuid} from '../utils';
+import {
+  DerivedCoreReads,
+  DerivedFormReads,
+  DerivedHydratedReads,
+  DerivedReadCache,
+  DerivedReadEngine,
+} from './derivedRead';
 import * as Exceptions from './exceptions';
 import {
   AvpDBDocument,
@@ -75,6 +82,7 @@ import {
   hasUpdatedTimeFilter,
   queryRecordIdsByUpdated,
 } from '../data_storage/updatedTimeFilter';
+import {resolveComputedValues} from '../derivedFields/resolveComputedValues';
 
 // =======
 // HELPERS
@@ -252,6 +260,10 @@ function revisionHistoryEntriesFromDocs(
 const DEFAULT_CONFLICT_BEHAVIOUR = 'pickFirst';
 /** Field `type` when the UI spec has no `type-returned` for that field. */
 export const UNKNOWN_TYPE_FALLBACK = '??:??';
+
+/** Parent or link hops a read resolves computed values across; records
+ * further out contribute their stored values. */
+const MAX_DERIVED_DEPTH = 10;
 /** CouchDB `allDocs({keys})` batch size — keeps the keys body modest. */
 const ALL_DOCS_KEY_CHUNK = 200;
 /** In-flight `allDocs` chunks. Node's per-host socket pool is small (~15). */
@@ -297,7 +309,7 @@ export interface HydratedRecordConfig {
  * Unified data engine providing typed API for all database operations. Includes
  * embedded Core, Hydrated, and Form submodules for different access patterns.
  */
-export class DataEngine {
+export class DataEngine implements DerivedReadEngine {
   // The PouchDB interface
   public readonly db: DatabaseInterface;
 
@@ -377,7 +389,7 @@ export class DataEngine {
  * Core database operations providing type-safe CRUD for all document types.
  * This is the lowest-level API for direct database access.
  */
-export class CoreOperations {
+export class CoreOperations implements DerivedCoreReads {
   public readonly db: DatabaseInterface;
 
   constructor(db: DatabaseInterface) {
@@ -977,7 +989,7 @@ export class CoreOperations {
  * {@link HydratedRecord}. Single-record path: {@link getHydratedRecord}.
  * Listing-page path: {@link hydrateListedRecords} (two bulk waves).
  */
-class HydratedOperations {
+class HydratedOperations implements DerivedHydratedReads {
   private readonly hridFieldMap: HridFieldMap;
 
   /** Build the formId → HRID field map from `uiSpec`. */
@@ -1636,7 +1648,7 @@ class HydratedOperations {
  * Form record operations providing high-level create/update interface. Handles
  * complex logic like change detection, AVP reuse, and attachment processing.
  */
-class FormOperations {
+class FormOperations implements DerivedFormReads {
   constructor(
     private readonly core: CoreOperations,
     private readonly hydrated: HydratedOperations,
@@ -2225,24 +2237,120 @@ class FormOperations {
    * @param recordId - The record to load
    * @param revisionId - Specific revision; omitted → resolve head via `config`
    * @param config - Conflict behaviour for head resolution
+   * @param derivedDepth - Hops already resolved to reach this record; set by
+   * derived-value resolution when it reads a parent or linked record
+   * @param derivedCache - Records already resolved in this list or export
+   * run; set by derived-value resolution
    * @returns Form payload plus revision/form ids
    */
   async getExistingFormData({
     recordId,
     revisionId,
     config = {},
+    derivedDepth = 0,
+    derivedCache,
   }: {
     recordId: string;
     revisionId?: string;
     config?: Partial<HydratedRecordConfig>;
+    derivedDepth?: number;
+    derivedCache?: DerivedReadCache;
   }): Promise<InitialFormData> {
+    // Only head reads are shared. A result resolved at this depth or
+    // shallower had at least as much depth left to spend as this read.
+    const shared = revisionId === undefined ? derivedCache : undefined;
+    const cached = shared?.get(recordId);
+    if (cached && cached.depth <= derivedDepth) {
+      return cached.result;
+    }
     // Grab the hydrated version
     const hydrated = await this.hydrated.getHydratedRecord({
       recordId,
       revisionId,
       config,
     });
-    return initialFormDataFromHydrated(hydrated);
+    const formData = initialFormDataFromHydrated(hydrated);
+    // A past revision shows what was saved, and stored values stand in past
+    // the depth cap.
+    if (
+      derivedDepth > MAX_DERIVED_DEPTH ||
+      !hydrated.record.heads.includes(hydrated.revision._id)
+    ) {
+      return formData;
+    }
+    const result = await this.withComputedValues({
+      formData,
+      recordId,
+      parents: hydrated.revision.relationship?.parent ?? [],
+      derivedDepth,
+      derivedCache,
+    });
+    if (
+      shared &&
+      (shared.get(recordId)?.depth ?? Number.MAX_SAFE_INTEGER) > derivedDepth
+    ) {
+      shared.set(recordId, {depth: derivedDepth, result});
+    }
+    return result;
+  }
+  /** Form ID to HRID field; built on first use. */
+  private hridFieldMap?: HridFieldMap;
+
+  /** Overlay computed field values resolved from the record's current inputs. */
+  private async withComputedValues({
+    formData,
+    recordId,
+    parents,
+    derivedDepth,
+    derivedCache,
+  }: {
+    formData: InitialFormData;
+    recordId: string;
+    parents?: ReadonlyArray<{recordId: string}>;
+    derivedDepth: number;
+    derivedCache?: DerivedReadCache;
+  }): Promise<InitialFormData> {
+    const values: Record<string, unknown> = {};
+    for (const [fieldName, entry] of Object.entries(formData.data)) {
+      values[fieldName] = entry.data;
+    }
+    const updates = await resolveComputedValues({
+      engine: {
+        uiSpec: this.uiSpec,
+        core: this.core,
+        hydrated: this.hydrated,
+        form: this,
+      },
+      recordId,
+      formId: formData.formId,
+      values,
+      parents,
+      derivedDepth,
+      derivedCache,
+    });
+    const fieldNames = Object.keys(updates);
+    if (fieldNames.length === 0) {
+      return formData;
+    }
+    const data = {...formData.data};
+    for (const fieldName of fieldNames) {
+      data[fieldName] = {...data[fieldName], data: updates[fieldName]};
+    }
+    // The HRID follows its field, by the rule getHydratedRecord applies.
+    this.hridFieldMap ??= getHridFieldMap(this.uiSpec);
+    const hridFieldName = this.hridFieldMap[formData.formId];
+    if (hridFieldName === undefined || !(hridFieldName in updates)) {
+      return {...formData, data};
+    }
+    const hrid = updates[hridFieldName];
+    return {
+      ...formData,
+      data,
+      context: {
+        ...formData.context,
+        hrid: typeof hrid === 'string' && hrid !== '' ? hrid : recordId,
+      },
+    };
   }
 
   /**
@@ -2314,6 +2422,9 @@ class FormOperations {
 
     const records: HydratedListRecord[] = [];
     const errors: HydratedListHydrationError[] = [];
+    // One cache for the page: a parent or linked record shared by many rows
+    // is resolved once.
+    const derivedCache: DerivedReadCache = new Map();
     for (const result of hydrations) {
       if (!result.ok) {
         errors.push({
@@ -2322,11 +2433,19 @@ class FormOperations {
         });
         continue;
       }
+      // One row at a time: parallel parent reads would saturate Couch.
+      const formData = await this.withComputedValues({
+        formData: result.formData,
+        recordId: result.stub.recordId,
+        parents: result.formData.context.revision.relationship?.parent ?? [],
+        derivedDepth: 0,
+        derivedCache,
+      });
       records.push({
         ...result.stub,
-        formId: result.formData.formId,
-        data: result.formData.data,
-        context: result.formData.context,
+        formId: formData.formId,
+        data: formData.data,
+        context: formData.context,
         revisionId: result.stub.revisionId,
       });
     }
