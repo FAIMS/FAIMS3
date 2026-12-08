@@ -148,6 +148,26 @@ describe('ExpressionEditor', () => {
     expect(handle.current?.getValue()).toBe('{Width}');
   });
 
+  it('shows the default of a {ref, default} on the chip', () => {
+    renderEditor({value: '{f_xyz, 0} + 1'});
+    const chip = document.querySelector(`.${EXPR_CHIP_CLASS}`);
+    expect(chip?.textContent).toBe('Width, 0');
+    expect(chip?.getAttribute('data-ref')).toBe('f_xyz');
+    expect(chip?.getAttribute('aria-label')).toContain('default 0');
+  });
+
+  it('keeps the default when a typed {Title, default} is rewritten', () => {
+    renderEditor({value: ''});
+    const view = viewFromEditor();
+    act(() => {
+      view.dispatch({
+        changes: {from: 0, insert: '{Width, 0}'},
+        userEvent: 'input.type',
+      });
+    });
+    expect(view.state.doc.toString()).toBe('{f_xyz, 0}');
+  });
+
   it('deletes an entire chip on backspace', () => {
     const {handle} = renderEditor({value: '{f_abc} * 2'});
     const view = viewFromEditor();

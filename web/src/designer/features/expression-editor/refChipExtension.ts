@@ -108,13 +108,21 @@ const chipClassName = (model: ChipModel): string => {
  * Hover is delegated on the React host; this only sets `data-ref` and aria.
  */
 class RefChipWidget extends WidgetType {
-  constructor(readonly model: ChipModel) {
+  /**
+   * @param model - Label and kind of the referenced field.
+   * @param defaultSource - Default from `{ref, default}`, shown after the label.
+   */
+  constructor(
+    readonly model: ChipModel,
+    readonly defaultSource?: string
+  ) {
     super();
   }
 
   /** Reuse the DOM node when display-relevant fields are unchanged. */
   override eq(other: RefChipWidget) {
     return (
+      other.defaultSource === this.defaultSource &&
       other.model.ref === this.model.ref &&
       other.model.label === this.model.label &&
       other.model.kind === this.model.kind &&
@@ -126,15 +134,18 @@ class RefChipWidget extends WidgetType {
   override toDOM() {
     const el = document.createElement('span');
     el.className = chipClassName(this.model);
-    el.textContent = truncateChipLabel(this.model.label);
+    const hasDefault = this.defaultSource !== undefined;
+    const label = truncateChipLabel(this.model.label);
+    el.textContent = hasDefault ? `${label}, ${this.defaultSource}` : label;
     el.dataset.ref = this.model.ref;
     el.setAttribute('role', 'img');
     const kindLabel = CHIP_KIND_LABELS[this.model.kind];
+    const name = hasDefault
+      ? `${kindLabel}: ${this.model.label}, default ${this.defaultSource}`
+      : `${kindLabel}: ${this.model.label}`;
     el.setAttribute(
       'aria-label',
-      this.model.error
-        ? `${kindLabel}: ${this.model.label} (invalid)`
-        : `${kindLabel}: ${this.model.label}`
+      this.model.error ? `${name} (invalid)` : name
     );
     return el;
   }
@@ -160,7 +171,7 @@ const buildDecorations = (view: EditorView): DecorationSet => {
       span.from,
       span.to,
       Decoration.replace({
-        widget: new RefChipWidget(model),
+        widget: new RefChipWidget(model, span.defaultSource),
         inclusive: false,
       })
     );
@@ -215,13 +226,19 @@ const refAutoResolveFilter = EditorState.transactionFilter.of(tr => {
   });
 
   const changes: ChangeSpec[] = [];
-  for (const span of scanExpressionReferences(tr.newDoc.toString())) {
+  const source = tr.newDoc.toString();
+  for (const span of scanExpressionReferences(source)) {
     if (!touched.some(([from, to]) => span.from <= to && span.to >= from)) {
       continue;
     }
     const id = catalog.resolve(span.ref);
     if (id && id !== span.ref) {
-      changes.push({from: span.from + 1, to: span.to - 1, insert: id});
+      // Replace the reference only, keeping any ", default" after it
+      const refEnd =
+        span.defaultSource === undefined
+          ? span.to - 1
+          : source.indexOf(',', span.from);
+      changes.push({from: span.from + 1, to: refEnd, insert: id});
     }
   }
   return changes.length > 0 ? [tr, {changes, sequential: true}] : tr;

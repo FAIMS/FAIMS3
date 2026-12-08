@@ -322,8 +322,22 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
                   Constants: {'{_CONSTANT.PI}'} - also E, SQRT2, SQRT1_2, LN2,
                   LN10, LOG2E, LOG10E
                 </li>
+                <li>
+                  Default for a blank field: {'{Depth, 0}'} - type the field and
+                  its default inside the braces
+                </li>
+                <li>
+                  Blank check: isBlank({'{Depth}'}) - true when the field has no
+                  value
+                </li>
+                <li>
+                  Functions: avg, sum, min, max, count - e.g. avg({'{A}'},{' '}
+                  {'{B}'}, {'{C}'}) uses only the fields that have a value
+                </li>
               </ul>
-              The result must be {isText ? 'text' : 'a number'}.
+              A blank field makes the result blank, unless it has a default or
+              is used in isBlank or one of the functions. The result must be{' '}
+              {isText ? 'text' : 'a number'}.
             </Typography>
           </AccordionDetails>
         </Accordion>
