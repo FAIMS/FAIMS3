@@ -457,17 +457,17 @@ of what core says.
 
 ### `dev` and `pouchdb` — development / PouchDB tuning
 
-| Field                         | Type    | Default | Notes                                                    |
-| ----------------------------- | ------- | ------- | -------------------------------------------------------- |
-| `developerMode`               | boolean | `false` | Developer mode.                                          |
-| `debugApp`                    | boolean | `false` | App debug build.                                         |
-| `debugPouchDb`                | boolean | `false` | PouchDB debug build.                                     |
-| `showWipe`                    | boolean | `true`  | Show the "wipe data" option.                             |
-| `showPouchDbBrowser`          | boolean | `true`  | Show the PouchDB browser.                                |
-| `webContentsDebuggingEnabled` | boolean | `false` | iOS and Android WebView inspection. Production stays off. |
+| Field                         | Type    | Default | Notes                                                                  |
+| ----------------------------- | ------- | ------- | ---------------------------------------------------------------------- |
+| `developerMode`               | boolean | `false` | Developer mode.                                                        |
+| `debugApp`                    | boolean | `false` | App debug build.                                                       |
+| `debugPouchDb`                | boolean | `false` | PouchDB debug build.                                                   |
+| `showWipe`                    | boolean | `true`  | Show the "wipe data" option.                                           |
+| `showPouchDbBrowser`          | boolean | `true`  | Show the PouchDB browser.                                              |
+| `webContentsDebuggingEnabled` | boolean | `false` | iOS and Android WebView inspection. Production stays off.              |
 | `screenCaptureBlocked`        | boolean | `false` | Android only: block screenshots, recording, and the recents thumbnail. |
-| `pouchBatchSize`              | number  | `10`    | PouchDB batch size.                                      |
-| `pouchBatchesLimit`           | number  | `10`    | PouchDB batches limit.                                   |
+| `pouchBatchSize`              | number  | `10`    | PouchDB batch size.                                                    |
+| `pouchBatchesLimit`           | number  | `10`    | PouchDB batches limit.                                                 |
 
 `webContentsDebuggingEnabled` is the single switch for native WebView inspection.
 The apps env emits it as `VITE_WEB_CONTENTS_DEBUGGING_ENABLED`, and the Capacitor
