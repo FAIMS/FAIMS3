@@ -137,12 +137,23 @@ type CompiledArg = {
   ev: (scope: Map<string, ExprValue>) => ExprValue | undefined;
 };
 
-// A function callable from an expression. Each one checks its own arguments
-// at compile time and returns the compiled call.
+// A function callable from an expression. Each one is self-contained: it
+// checks its own arguments (how many, and their types) and returns the
+// compiled call. A function that takes no arguments checks for none.
+//
+// Errors are handled in two places:
+// - Compile time: throw ExpressionError for bad arguments. The Designer shows
+//   the message under the expression. At notebook load it is logged and the
+//   field is left blank.
+// - Evaluation: a throw from ev is caught by the expression's evaluate, which
+//   returns null, so the field shows blank. Nothing is shown to the user.
 type ExpressionFunction = (args: CompiledArg[]) => CompiledNode;
 
 // Builds a function over the non-blank values of one or more number
-// arguments. The call is blank when no argument has a value.
+// arguments. When every argument is blank there is nothing to reduce, so the
+// call throws and the result is blank (see ExpressionFunction). reduce is
+// therefore never given an empty list: avg cannot divide by zero, and min and
+// max cannot return Infinity.
 const numberReducer =
   (name: string, reduce: (values: number[]) => number): ExpressionFunction =>
   args => {
