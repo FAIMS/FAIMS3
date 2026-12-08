@@ -129,23 +129,83 @@ type RefCollector = {
   optional: Set<string>;
 };
 
-/** Functions callable from an expression. No other call is allowed. */
-export const EXPRESSION_FUNCTION_NAMES = [
-  'isBlank',
-  'avg',
-  'sum',
-  'min',
-  'max',
-  'count',
-];
+// A function argument. A bare field reference may be blank, which evaluates
+// to undefined; any other argument compiles as usual.
+type CompiledArg = {
+  type: ExprType;
+  bareRef: boolean;
+  ev: (scope: Map<string, ExprValue>) => ExprValue | undefined;
+};
 
-// Reducers over the non-blank arguments of a blank-skipping function.
-const reduceFns = new Map<string, (values: number[]) => number>([
-  ['avg', v => v.reduce((a, b) => a + b, 0) / v.length],
-  ['sum', v => v.reduce((a, b) => a + b, 0)],
-  ['min', v => Math.min(...v)],
-  ['max', v => Math.max(...v)],
+// A function callable from an expression. Each one checks its own arguments
+// at compile time and returns the compiled call.
+type ExpressionFunction = (args: CompiledArg[]) => CompiledNode;
+
+// Builds a function over the non-blank values of one or more number
+// arguments. The call is blank when no argument has a value.
+const numberReducer =
+  (name: string, reduce: (values: number[]) => number): ExpressionFunction =>
+  args => {
+    if (args.length === 0) {
+      throw new ExpressionError(`${name} needs at least one value`);
+    }
+    const mistyped = args.find(arg => arg.type !== 'number');
+    if (mistyped) {
+      throw new ExpressionError(
+        `${name} requires numbers, got ${mistyped.type}`
+      );
+    }
+    return {
+      type: 'number',
+      ev: s => {
+        const present = args
+          .map(arg => arg.ev(s))
+          .filter((v): v is number => v !== undefined);
+        if (present.length === 0) {
+          throw new ExpressionError(`${name}: every value is blank`);
+        }
+        return reduce(present);
+      },
+    };
+  };
+
+const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+// The functions an expression can call, by name. No other call is allowed.
+// To add a function, add an entry here.
+const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
+  [
+    'isBlank',
+    args => {
+      if (args.length !== 1 || !args[0].bareRef) {
+        throw new ExpressionError(
+          'isBlank takes one field reference with no default, e.g. isBlank({Field-ID})'
+        );
+      }
+      const arg = args[0];
+      return {type: 'boolean', ev: s => arg.ev(s) === undefined};
+    },
+  ],
+  ['avg', numberReducer('avg', v => total(v) / v.length)],
+  ['sum', numberReducer('sum', total)],
+  ['min', numberReducer('min', v => Math.min(...v))],
+  ['max', numberReducer('max', v => Math.max(...v))],
+  [
+    'count',
+    args => {
+      if (args.length === 0) {
+        throw new ExpressionError('count needs at least one value');
+      }
+      return {
+        type: 'number',
+        ev: s => args.filter(arg => arg.ev(s) !== undefined).length,
+      };
+    },
+  ],
 ]);
+
+/** Names of the functions callable from an expression. */
+export const EXPRESSION_FUNCTION_NAMES = [...EXPRESSION_FUNCTIONS.keys()];
 
 // Operator implementations, grouped by the types they accept. Selection and
 // type checking happen at compile time.
@@ -313,14 +373,7 @@ function compileDefault(
   return value;
 }
 
-// A function argument. A bare field reference may be blank, which evaluates
-// to undefined; any other argument compiles as usual.
-type CompiledArg = {
-  type: ExprType;
-  bareRef: boolean;
-  ev: (scope: Map<string, ExprValue>) => ExprValue | undefined;
-};
-
+// Compiles a function argument (see CompiledArg).
 function compileArg(
   node: jsep.Expression,
   refs: RefCollector,
@@ -573,56 +626,18 @@ function compileNode(
         n.callee.type === 'Identifier'
           ? (n.callee as unknown as {name: string}).name
           : undefined;
-      if (name === undefined || !EXPRESSION_FUNCTION_NAMES.includes(name)) {
+      const fn =
+        name === undefined ? undefined : EXPRESSION_FUNCTIONS.get(name);
+      if (!fn) {
         throw new ExpressionError(
           `Unknown function${name === undefined ? '' : `: ${name}`} - ` +
             `available functions are ${EXPRESSION_FUNCTION_NAMES.join(', ')}`
         );
       }
-      const args = n.arguments.map(arg =>
-        compileArg(arg, refs, placeholders, fieldTypes)
+      // The function checks its own arguments.
+      return fn(
+        n.arguments.map(arg => compileArg(arg, refs, placeholders, fieldTypes))
       );
-      if (name === 'isBlank') {
-        if (args.length !== 1 || !args[0].bareRef) {
-          throw new ExpressionError(
-            'isBlank takes one field reference with no default, e.g. isBlank({Field-ID})'
-          );
-        }
-        const arg = args[0];
-        return {type: 'boolean', ev: s => arg.ev(s) === undefined};
-      }
-      if (args.length === 0) {
-        throw new ExpressionError(`${name} needs at least one value`);
-      }
-      if (name === 'count') {
-        return {
-          type: 'number',
-          ev: s => args.filter(arg => arg.ev(s) !== undefined).length,
-        };
-      }
-      const mistyped = args.find(arg => arg.type !== 'number');
-      if (mistyped) {
-        throw new ExpressionError(
-          `${name} requires numbers, got ${mistyped.type}`
-        );
-      }
-      const reduce = reduceFns.get(name);
-      if (!reduce) {
-        throw new ExpressionError(`Unknown function: ${name}`);
-      }
-      return {
-        type: 'number',
-        ev: s => {
-          const present = args
-            .map(arg => arg.ev(s))
-            .filter((v): v is number => v !== undefined);
-          // Nothing to reduce: the result is blank
-          if (present.length === 0) {
-            throw new ExpressionError(`${name}: every value is blank`);
-          }
-          return reduce(present);
-        },
-      };
     }
     default:
       throw new ExpressionError(`Unsupported expression element: ${node.type}`);
