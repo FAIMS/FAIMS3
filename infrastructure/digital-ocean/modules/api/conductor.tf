@@ -21,6 +21,7 @@ locals {
     PRIVATE_SIGNING_KEY = var.signing_private_key
     PUBLIC_SIGNING_KEY  = var.signing_public_key
   })
+  ttl_cleanup_run_command = join(" ", concat(["node scripts/ttlCleanup.js"], var.ttl_cleanup_args))
 }
 
 resource "digitalocean_app" "conductor_app_service" {
@@ -77,6 +78,42 @@ resource "digitalocean_app" "conductor_app_service" {
         period_seconds        = 120
       }
 
+    }
+
+    dynamic "job" {
+      for_each = var.ttl_cleanup_enabled ? [1] : []
+      content {
+        name               = "ttl-cleanup"
+        kind               = "POST_DEPLOY"
+        instance_count     = 1
+        instance_size_slug = var.ttl_cleanup_instance_size
+        run_command        = local.ttl_cleanup_run_command
+
+        image {
+          registry_type        = var.conductor_registry_type
+          registry             = var.conductor_registry
+          repository           = var.conductor_repository
+          tag                  = var.conductor_docker_image_tag
+          registry_credentials = var.registry_credentials
+        }
+
+        dynamic "env" {
+          for_each = local.env
+          content {
+            key   = env.key
+            value = env.value
+          }
+        }
+
+        dynamic "env" {
+          for_each = local.secret_env
+          content {
+            key   = env.key
+            value = env.value
+            type  = "SECRET"
+          }
+        }
+      }
     }
   }
 

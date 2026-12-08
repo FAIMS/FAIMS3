@@ -36,6 +36,15 @@
     "docs": "docs-example",
     "capacityManager": "cm-example"
   },
+  "ttlCleanup": {
+    "enabled": true,
+    "instanceSize": "basic-xxs",
+    "dryRun": true,
+    "compact": false,
+    "includeLongLived": false,
+    "deleteExhaustedInvites": false,
+    "batchSize": 100
+  },
   "spatialCapacity": {
     "provider": "DO_APP_PLATFORM",
     "appName": "cm-example",

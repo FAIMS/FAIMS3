@@ -89,6 +89,19 @@ export const DoConfigSchema = z
       })
       .strict()
       .optional(),
+    ttlCleanup: z
+      .object({
+        enabled: z.boolean().optional(),
+        instanceSize: nonEmptyString.optional(),
+        dryRun: z.boolean().optional(),
+        compact: z.boolean().optional(),
+        includeLongLived: z.boolean().optional(),
+        deleteExhaustedInvites: z.boolean().optional(),
+        graceMs: z.number().int().nonnegative().optional(),
+        batchSize: positiveInt.optional(),
+      })
+      .strict()
+      .optional(),
     spatialCapacity: z
       .object({
         provider: capacityProviderType.optional(),

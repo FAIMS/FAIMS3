@@ -35,9 +35,8 @@ deployment to configure DigitalOcean-specific resources (region, instance
 sizing, storage, etc.), not to derive application env variables.
 
 An exception is DigitalOcean App Platform capacity-provider overrides under
-`do.json.spatialCapacity`: those fields intentionally configure one
-DigitalOcean App Platform app containing an always-on `capacity-manager`
-worker and a queue-draining `spatial-worker` worker component.
+`do.json.spatialCapacity`: those fields intentionally configure a dedicated
+capacity-manager app.
 
 The capacity manager dynamically creates a separate spatial-worker app from
 the capacity-manager worker template. It sets `workerInstanceSize` on the
@@ -45,6 +44,10 @@ worker app and preserves `SPATIAL_WORKER_IDLE_EXIT_MS` from the shared config,
 so the worker exits after the configured idle period. The capacity manager
 waits until App Platform reports no remaining worker instance before deleting
 the worker app.
+
+Scheduled TTL cleanup can be configured under `do.json.ttlCleanup`. When
+enabled, Terraform adds a `ttl-cleanup` App Platform job component to the API
+app. The job runs `node scripts/ttlCleanup.js` as a `POST_DEPLOY` cleanup pass.
 
 Set `spatialCapacity.appName` to an optional explicit DigitalOcean app name.
 It must be 2-32 characters and contain only lowercase letters, numbers, and

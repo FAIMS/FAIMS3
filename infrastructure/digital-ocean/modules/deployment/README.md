@@ -13,6 +13,7 @@ Top-level composition module for the full DigitalOcean stack.
   - [`api`](../api/)
   - [`webapps`](../webapps/)
   - [`documentation`](../documentation/)
+  - optional API `ttl-cleanup` POST_DEPLOY job when `do.json.ttlCleanup.enabled=true`
 - Spatial capacity:
   - [`capacity-manager`](../capacity-manager/) when `spatialCapacity.provider=DO_APP_PLATFORM`
   - [`spatial-worker`](../spatial-worker/) migration shim (disabled by default)

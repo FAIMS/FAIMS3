@@ -97,3 +97,18 @@ Config flags map to CLI argv via `buildTtlCleanupCommand`:
 Suggested ops order: ship an API image that includes the script → enable the
 schedule with `dryRun: true` in staging → enable deletes → keep `compact: false`
 on the daily schedule (compact manually or on a rarer cadence).
+
+## DigitalOcean job
+
+On DigitalOcean App Platform, TTL cleanup is currently run by an **optional
+`POST_DEPLOY` job** component in the API app (`ttl-cleanup`) using:
+
+- command: `node scripts/ttlCleanup.js ...`
+- same image/env/secrets as the API service
+- configuration from `do.json.ttlCleanup` mapped to CLI flags
+
+This gives one cleanup pass after each successful deployment.
+
+> Note: App Platform supports scheduled cron jobs, but the currently used
+> Terraform provider schema does not yet expose cron schedule fields for app
+> jobs, so cron scheduling is not Terraform-managed in this stack yet.

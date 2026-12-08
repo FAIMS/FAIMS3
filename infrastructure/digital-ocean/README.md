@@ -42,13 +42,14 @@ DigitalOcean App Platform capacity-provider overrides can be configured from
 `do.json` under `spatialCapacity`. This supports setting
 `CAPACITY_PROVIDER=DO_APP_PLATFORM` and the non-secret `CAPACITY_DO_*`
 settings (`workerName`, optional API base URL and retry tuning) without
-changing shared `core.json`. When this provider is enabled, Terraform now
-creates one backend app containing two worker components: an always-on
-`capacity-manager` worker and a queue-draining `spatial-worker` component.
-The capacity manager creates a separate worker app from the capacity-manager
-worker template and sets `workerInstanceSize`. The spatial worker receives the
-configured `SPATIAL_WORKER_IDLE_EXIT_MS` value and exits when idle. The capacity
-manager waits until no worker instance remains before deleting the worker app.
+changing shared `core.json`. When this provider is enabled, Terraform creates
+the dedicated `capacity-manager` app, and the manager creates/deletes the
+separate spatial-worker app on demand.
+
+Scheduled TTL cleanup can be configured under `do.json.ttlCleanup`. When
+enabled, Terraform adds an optional `ttl-cleanup` App Platform **job**
+component to the API app. The job runs `node scripts/ttlCleanup.js` as a
+`POST_DEPLOY` cleanup pass after successful deployments.
 
 Validate an environment directory with:
 

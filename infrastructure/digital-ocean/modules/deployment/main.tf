@@ -47,6 +47,22 @@ locals {
   spatial_capacity_manager_size          = try(local.do_config.spatialCapacity.managerInstanceSize, "basic-xxs")
   spatial_capacity_worker_size           = try(local.do_config.spatialCapacity.workerInstanceSize, "basic-s")
   spatial_capacity_worker_delete_idle_ms = try(local.do_config.spatialCapacity.workerDeleteIdleMs, 300000)
+  ttl_cleanup_enabled                    = try(local.do_config.ttlCleanup.enabled, false)
+  ttl_cleanup_instance_size              = try(local.do_config.ttlCleanup.instanceSize, "basic-xxs")
+  ttl_cleanup_dry_run                    = try(local.do_config.ttlCleanup.dryRun, true)
+  ttl_cleanup_compact                    = try(local.do_config.ttlCleanup.compact, false)
+  ttl_cleanup_include_long_lived         = try(local.do_config.ttlCleanup.includeLongLived, false)
+  ttl_cleanup_delete_exhausted_invites   = try(local.do_config.ttlCleanup.deleteExhaustedInvites, false)
+  ttl_cleanup_grace_ms                   = try(local.do_config.ttlCleanup.graceMs, null)
+  ttl_cleanup_batch_size                 = try(local.do_config.ttlCleanup.batchSize, 100)
+  ttl_cleanup_args = concat(
+    local.ttl_cleanup_dry_run ? ["--dry-run"] : [],
+    local.ttl_cleanup_compact ? ["--compact"] : [],
+    local.ttl_cleanup_include_long_lived ? ["--include-longlived"] : [],
+    local.ttl_cleanup_delete_exhausted_invites ? ["--delete-exhausted-invites"] : [],
+    local.ttl_cleanup_grace_ms != null ? ["--grace-ms ${local.ttl_cleanup_grace_ms}"] : [],
+    ["--batch-size ${local.ttl_cleanup_batch_size}"]
+  )
 
   generated_api_env  = module.config_api.env
   generated_apps_env = module.config_apps.env
@@ -271,6 +287,9 @@ module "api" {
   signing_public_key         = module.do_secrets.signing_public_key
   region                     = local.region
   instance_size              = local.conductor_size
+  ttl_cleanup_enabled        = local.ttl_cleanup_enabled
+  ttl_cleanup_instance_size  = local.ttl_cleanup_instance_size
+  ttl_cleanup_args           = local.ttl_cleanup_args
   registry_credentials       = var.registry_credentials
   conductor_registry_type    = local.conductor_registry_type
   conductor_registry         = local.conductor_registry

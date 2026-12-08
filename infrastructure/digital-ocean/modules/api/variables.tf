@@ -133,6 +133,28 @@ variable "instance_size" {
   }
 }
 
+variable "ttl_cleanup_enabled" {
+  description = "Whether to run a POST_DEPLOY TTL cleanup job in the API app"
+  type        = bool
+  default     = false
+}
+
+variable "ttl_cleanup_instance_size" {
+  description = "DigitalOcean App Platform instance size slug for the TTL cleanup job"
+  type        = string
+  default     = "basic-xxs"
+  validation {
+    condition     = trimspace(var.ttl_cleanup_instance_size) != ""
+    error_message = "ttl_cleanup_instance_size must be non-empty."
+  }
+}
+
+variable "ttl_cleanup_args" {
+  description = "Additional CLI args appended to the fixed ttl cleanup run command"
+  type        = list(string)
+  default     = []
+}
+
 variable "registry_credentials" {
   description = "Github registry credentials for pulling private images"
   type        = any

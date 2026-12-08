@@ -214,6 +214,49 @@ test('parseDoConfig accepts spatial capacity override settings', () => {
   );
 });
 
+test('parseDoConfig accepts ttlCleanup deployment settings', () => {
+  assert.deepEqual(
+    parseDoConfig({
+      ...validConfig,
+      ttlCleanup: {
+        enabled: true,
+        instanceSize: 'basic-xxs',
+        dryRun: true,
+        compact: false,
+        includeLongLived: true,
+        deleteExhaustedInvites: false,
+        graceMs: 300000,
+        batchSize: 200,
+      },
+    }).ttlCleanup,
+    {
+      enabled: true,
+      instanceSize: 'basic-xxs',
+      dryRun: true,
+      compact: false,
+      includeLongLived: true,
+      deleteExhaustedInvites: false,
+      graceMs: 300000,
+      batchSize: 200,
+    }
+  );
+});
+
+test('parseDoConfig rejects unknown ttlCleanup fields', () => {
+  assert.throws(
+    () =>
+      parseDoConfig({
+        ...validConfig,
+        ttlCleanup: {
+          schedule: {
+            localTime: '02:30',
+          },
+        },
+      }),
+    ZodError
+  );
+});
+
 test('parseDoConfig rejects oversized spatial capacity app names', () => {
   assert.throws(
     () =>
