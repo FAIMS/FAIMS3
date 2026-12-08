@@ -14,11 +14,11 @@ id come from `VITE_APP_NAME` / `VITE_APP_ID`. WebView inspection
 comes from `VITE_WEB_CONTENTS_DEBUGGING_ENABLED` (`dev.webContentsDebuggingEnabled`
 in the build config). Local development sets that true; production must leave it
 false, because an attached inspector can read tokens and records.
-`screenCaptureBlocked` comes from `VITE_SCREEN_CAPTURE_BLOCKED`
-(`dev.screenCaptureBlocked`). It defaults to false, so screenshots stay
+The generator also writes the Android `screen_capture_blocked` boolean resource
+from `VITE_SCREEN_CAPTURE_BLOCKED` (`dev.screenCaptureBlocked`). It defaults to false, so screenshots stay
 allowed until a deployment sets it true. Android then blocks screenshots,
 recording, and the recents thumbnail. The setting has no effect on iOS.
-The template defaults these flags to false. ADB
+ADB
 live-reload uses `CAP_ANDROID_ADB_FORWARD` /
 `CAP_SERVER_URL` (see `adb-guide.md`).
 

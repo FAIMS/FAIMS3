@@ -2,7 +2,7 @@
 # Generate capacitor.config.json from capacitor.config.dist.json.
 # Substitutes VITE_APP_NAME / VITE_APP_ID, sets iOS and Android WebView
 # inspection from VITE_WEB_CONTENTS_DEBUGGING_ENABLED (default false), sets
-# screenCaptureBlocked from VITE_SCREEN_CAPTURE_BLOCKED (default false, so
+# the Android bool resource from VITE_SCREEN_CAPTURE_BLOCKED (default false, so
 # capture is allowed), and optionally enables live-reload ADB settings when
 # CAP_ANDROID_ADB_FORWARD=true or CAP_SERVER_URL is set.
 
@@ -48,14 +48,12 @@ jq \
   --arg appName "${APP_NAME}" \
   --arg appId "${APP_ID}" \
   --argjson webContentsDebuggingEnabled "${WEB_CONTENTS_DEBUGGING}" \
-  --argjson screenCaptureBlocked "${SCREEN_CAPTURE_BLOCKED}" \
   '
     .appId = $appId
     | .appName = $appName
     | .server.iosScheme = $appId
     | .android.webContentsDebuggingEnabled = $webContentsDebuggingEnabled
     | .ios.webContentsDebuggingEnabled = $webContentsDebuggingEnabled
-    | .screenCaptureBlocked = $screenCaptureBlocked
   ' \
   ./capacitor.config.dist.json >./capacitor.config.json
 
@@ -70,3 +68,10 @@ if [ "${CAP_ANDROID_ADB_FORWARD:-}" = "true" ] || [ -n "${CAP_SERVER_URL:-}" ]; 
   ' ./capacitor.config.json >./capacitor.config.json.tmp
   mv ./capacitor.config.json.tmp ./capacitor.config.json
 fi
+
+# Read natively before the WebView starts; no Capacitor bridge is needed.
+cat >./android/app/src/main/res/values/screen_capture.xml <<EOF
+<resources>
+    <bool name="screen_capture_blocked">${SCREEN_CAPTURE_BLOCKED}</bool>
+</resources>
+EOF

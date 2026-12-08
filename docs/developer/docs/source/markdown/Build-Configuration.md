@@ -481,8 +481,8 @@ An omitted key stays `false`, so an existing production `core.json` does not tur
 inspection on.
 
 `screenCaptureBlocked` is Android-only and defaults to `false`. The apps env
-emits it as `VITE_SCREEN_CAPTURE_BLOCKED`, and the Capacitor prebuild writes
-`screenCaptureBlocked` into `capacitor.config.json`. When enabled, Android sets
+emits it as `VITE_SCREEN_CAPTURE_BLOCKED`, and prebuild writes the Android
+boolean resource `screen_capture_blocked`. When enabled, Android sets
 `FLAG_SECURE` to protect screenshots, recording, the recents thumbnail, and
 non-secure displays. iOS does not change its capture or app-switcher behavior.
 

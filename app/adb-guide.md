@@ -195,8 +195,9 @@ It regenerates `capacitor.config.json` with ADB live-reload settings, then runs
 (also invoked by prebuild `runconfig`) writes `capacitor.config.json` with
 `VITE_APP_NAME` / `VITE_APP_ID` substituted from the environment, and sets
 `android.webContentsDebuggingEnabled` and `ios.webContentsDebuggingEnabled` from
-`VITE_WEB_CONTENTS_DEBUGGING_ENABLED` (default false), and `screenCaptureBlocked`
-from `VITE_SCREEN_CAPTURE_BLOCKED` (default false, so capture is allowed).
+`VITE_WEB_CONTENTS_DEBUGGING_ENABLED` (default false). It also writes the Android
+boolean resource `screen_capture_blocked` from `VITE_SCREEN_CAPTURE_BLOCKED`
+(default false, so capture is allowed).
 `CAP_ANDROID_ADB_FORWARD=true` enables local device server settings (including
 `cleartext` and `http://localhost:3000` by default). When combined with the port
 forwarding above, this allows the on-device app to use the local running servers

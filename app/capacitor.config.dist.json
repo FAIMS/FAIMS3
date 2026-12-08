@@ -26,6 +26,5 @@
   "ios": {
     "webContentsDebuggingEnabled": false
   },
-  "screenCaptureBlocked": false,
   "cordova": {}
 }
