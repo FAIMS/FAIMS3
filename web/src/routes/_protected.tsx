@@ -20,6 +20,7 @@ import {enterProtectedRoute, useAuth} from '@/context/auth-provider';
 import {signinPathForExpiredSession} from '@/lib/signin';
 import {useRequestVerify} from '@/hooks/queries';
 import {createFileRoute, Outlet} from '@tanstack/react-router';
+import {FeedbackButton} from '@/components/feedback/feedback-dialog';
 import {ExternalLinkIcon} from 'lucide-react';
 import {toast} from 'sonner';
 
@@ -120,6 +121,13 @@ function RouteComponent() {
                   </Tooltip>
                 </TooltipProvider>
 
+                {user && (
+                  <FeedbackButton
+                    source="web"
+                    token={user.token}
+                    testId="web-feedback-button"
+                  />
+                )}
                 <ModeToggle />
               </div>
             </div>

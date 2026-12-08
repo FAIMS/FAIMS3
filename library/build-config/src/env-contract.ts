@@ -219,8 +219,23 @@ const apiContract: Record<string, EnvResolver> = {
   EXPORT_RATE_LIMITER_PER_WINDOW: runtime =>
     runtime.limits.exportRateLimiterPerWindow ??
     SHARED_DEFAULTS.exportRateLimiterPerWindow,
+  FEEDBACK_EMAIL: runtime =>
+    runtime.support.feedbackEmail ||
+    runtime.support.supportEmail ||
+    SHARED_DEFAULTS.feedbackEmail,
+  FEEDBACK_SUBJECT: runtime =>
+    runtime.support.feedbackSubject || SHARED_DEFAULTS.feedbackSubject,
+  FEEDBACK_RATE_LIMITER_ENABLED: runtime =>
+    runtime.limits.feedbackRateLimiterEnabled ?? true,
+  FEEDBACK_RATE_LIMITER_WINDOW_MS: runtime =>
+    runtime.limits.feedbackRateLimiterWindowMs ??
+    SHARED_DEFAULTS.feedbackRateLimiterWindowMs,
+  FEEDBACK_RATE_LIMITER_PER_WINDOW: runtime =>
+    runtime.limits.feedbackRateLimiterPerWindow ??
+    SHARED_DEFAULTS.feedbackRateLimiterPerWindow,
   ATTEMPT_LIMITER_ENABLED: runtime =>
     runtime.limits.attemptLimiterEnabled ?? true,
+  LOGIN_LOCKOUT_ENABLED: runtime => runtime.limits.loginLockoutEnabled ?? true,
   REDIRECT_WHITELIST: runtime => runtime.endpoints.redirectWhitelist ?? [],
   EMAIL_SERVICE_TYPE: runtime => runtime.email.emailServiceType ?? 'MOCK',
   EMAIL_FROM_ADDRESS: runtime =>
@@ -256,6 +271,9 @@ const apiContract: Record<string, EnvResolver> = {
   RECORDS_HYDRATED_PAGE_LIMIT: runtime =>
     runtime.limits.recordsHydratedPageLimit ??
     SHARED_DEFAULTS.recordsHydratedPageLimit,
+  // Admin stats snapshot cache TTL in milliseconds (default 2 minutes).
+  ADMIN_STATS_CACHE_TTL_MS: runtime =>
+    runtime.limits.adminStatsCacheTtlMs ?? SHARED_DEFAULTS.adminStatsCacheTtlMs,
   MEMORY_MONITOR_ENABLED: runtime =>
     runtime.observability.memoryMonitorEnabled ?? false,
   REQUEST_LOGGING_ENABLED: runtime =>

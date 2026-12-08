@@ -59,10 +59,12 @@ import {api as teamsApi} from './api/teams';
 import {api as templatesApi} from './api/templates';
 import {api as tombstonesApi} from './api/tombstones';
 import {api as usersApi} from './api/users';
+import {api as adminStatsApi} from './api/adminStats';
 import {api as utilityApi} from './api/utilities';
 import {api as emailVerifyApi} from './api/verificationChallenges';
+import {api as feedbackApi} from './api/feedback';
 import {createHealthApp, READY_PATH} from './healthApp';
-import {shouldReportErrorToBugsnag} from './logging';
+import {startBugsnag} from './bugsnag';
 import patch from './utils/patchExpressAsync';
 
 // This must occur before express app is used
@@ -70,25 +72,12 @@ patch();
 
 const IS_TEST = process.env.NODE_ENV === 'test';
 
-// Bugsnag setup
+// Bugsnag setup. Production boot starts the client in index.ts before
+// migrate; tests import this module without going through index, so start
+// here too (idempotent).
 import Bugsnag from '@bugsnag/js';
-import BugsnagPluginExpress from '@bugsnag/plugin-express';
 
-const bugsnagEnabled = !!config.bugsnagApiKey;
-
-if (bugsnagEnabled) {
-  Bugsnag.start({
-    apiKey: config.bugsnagApiKey!,
-    plugins: [BugsnagPluginExpress],
-    appVersion: config.apiVersion,
-    // Express reports every error passed to next(err). Drop expected 401s and
-    // intentional tombstone 404s; keep 429s and other failures.
-    onError: event => shouldReportErrorToBugsnag(event.originalError),
-  });
-  console.log('Bugsnag enabled');
-} else {
-  console.log('Bugsnag not enabled (no API key set)');
-}
+const bugsnagEnabled = startBugsnag();
 
 // Bugsnag comes first - passes through
 let bugsnagMiddleware: ReturnType<typeof Bugsnag.getPlugin> | undefined;
@@ -182,6 +171,14 @@ export function attachFullApi(app: express.Express): void {
     console.log('Not enabling export rate limiter (explicitly disabled).');
   }
 
+  if (!IS_TEST && config.feedbackRateLimiterEnabled) {
+    console.log(
+      `Activating feedback rate limiter (${config.feedbackRateLimiterPerWindow} req / ${config.feedbackRateLimiterWindowMs} ms)`
+    );
+  } else if (!IS_TEST) {
+    console.log('Not enabling feedback rate limiter (explicitly disabled).');
+  }
+
   if (config.requestLoggingEnabled) {
     app.use(morgan('combined'));
   } else if (!IS_TEST) {
@@ -246,10 +243,13 @@ export function attachFullApi(app: express.Express): void {
   app.use('/api/teams', teamsApi);
   app.use('/api/tombstones', tombstonesApi);
   app.use('/api/users', usersApi);
+  // Instance-usage snapshot (overall / teams / people); VIEW_SYSTEM_STATS.
+  app.use('/api/admin/stats', adminStatsApi);
   app.use('/api/verify', emailVerifyApi);
   app.use('/api/reset', resetPasswordApi);
   app.use('/api/long-lived-tokens', longLivedApi);
   app.use('/api/invites', invitesApi);
+  app.use('/api/feedback', feedbackApi);
   app.use('/api', utilityApi);
 
   // Swagger-UI Routes
@@ -282,8 +282,10 @@ export function attachFullApi(app: express.Express): void {
       res.redirect('/login');
     } else {
       res.render('fallback', {
-        report: databaseValidityReport,
-        couchdb_url: config.couchdbInternalUrl,
+        canReachServer: databaseValidityReport.canReachServer,
+        missingDatabases: databaseValidityReport.missingDatabases,
+        unreachableDatabases: databaseValidityReport.unreachableDatabases,
+        couchdb_url: config.couchdbPublicUrl,
         layout: 'fallback',
       });
     }

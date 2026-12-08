@@ -25,18 +25,23 @@ The `EC2CouchDB` construct deploys CouchDB:
 - **Secrets Manager**: Stores CouchDB admin credentials.
 - **Custom Configuration**: Sets up CouchDB with specific settings, including CORS and authentication handlers.
 - **Load Balancer Integration**: Uses the shared ALB with a dedicated target group. Will support clustering in the future and performs TLS termination.
-- **DNS**: Creates a custom domain for CouchDB access.
+- **Public DNS**: Alias record for the public Couch hostname (`db.<baseDomain>`) targeting the internet-facing ALB. Devices keep using this HTTPS URL (`COUCHDB_PUBLIC_URL`, stamped as listing `dataDb.base_url`).
+- **VPC-private DNS**: A Route 53 private hosted zone `internal.<baseDomain>` associated with the stack VPC, plus an A record `couchdb.internal.<baseDomain>` → the instance private IP. Backend tasks use `COUCHDB_INTERNAL_URL=http://couchdb.internal.<baseDomain>:5984` (plain HTTP on 5984; TLS already terminates at the ALB for the public hop).
+- **Instance ingress**: TCP 5984 from the shared ALB security group and from the Conductor task security group (shared by Conductor, spatial worker, capacity manager, and TTL cleanup). No `0.0.0.0/0` on 443 or 5984. `AmazonSSMManagedInstanceCore` stays on the instance role for `scripts/ssmCouchTunnel.sh`.
+
+Laptop processes cannot resolve `couchdb.internal.<baseDomain>`. After `env-from-cdk-stack.sh` copies ECS task env, set `COUCHDB_INTERNAL_URL` to the same value as `COUCHDB_PUBLIC_URL` for laptop scripts (Couch is still on the public ALB, which is how laptop migrate worked before). When couch-auth-proxy is deployed, the public URL is a proxy — laptop scripts must then reach the internal Couch via `scripts/ssmCouchTunnel.sh` (`http://127.0.0.1:5984`) so they talk to the same service Conductor uses. Leave `COUCHDB_PUBLIC_URL` as the public HTTPS hostname.
 
 ### Conductor (API Service)
 
 The `FaimsConductor` construct sets up the API service:
 
 - **ECS Fargate**: Runs the Conductor API as a containerized service. Can either be built using CDK with a debug flag in the code, or preferably use a docker hub image (name and tag).
-- **Task Definition**: Configures the container with environment variables and secrets.
+- **Task Definition**: Configures the container with environment variables and secrets. `COUCHDB_PUBLIC_URL` is the public ALB HTTPS URL; `COUCHDB_INTERNAL_URL` is the VPC HTTP URL above. Spatial worker, capacity manager, and TTL cleanup reuse `conductor.environment` and do not overlay a second Couch URL.
 - **Load Balancer Integration**: Uses the shared ALB with a dedicated target group.
 - **Auto Scaling**: Configures service auto-scaling based on memory usage and CPU usage.
 - **Secrets**: Utilizes AWS Secrets Manager for sensitive data like cookie secrets and database credentials.
 - **DNS**: Creates a custom domain for the Conductor API.
+- **Couch access**: Admin-credentialed Nano/Pouch/migrate/worker calls stay inside the VPC on :5984. They must not hairpin through the public ALB. The unauthenticated Conductor `/` fallback page renders `COUCHDB_PUBLIC_URL` and public-safe status (reachable / missing databases), not operator diagnostics that include the VPC hostname.
 
 ### Frontend
 
@@ -351,6 +356,8 @@ The **`aws`** fields are documented below.
 
 - `support` (**in `core.support`**): Links shown in the app (support, privacy, contact, docs).
   - `supportEmail`: Support email address (default: support@fieldmark.au)
+  - `feedbackEmail`: Destination for in-app feedback mail (`FEEDBACK_EMAIL`). When omitted, env generation falls back to `supportEmail`.
+  - `feedbackSubject`: Subject line for in-app feedback mail (`FEEDBACK_SUBJECT`). Defaults to `In-app feedback`.
   - `privacyPolicyUrl`: Privacy policy URL (default: https://fieldnote.au/privacy)
   - `appContactUrl`: Contact page URL; empty string hides the contact link
   - `docsUrl`: (Optional) Documentation site URL
@@ -383,8 +390,8 @@ The **`aws`** fields are documented below.
   - `ephemeralStorageGiB`: (default `21`, range 21–200) Fargate ephemeral disk for the API task. Map-layer GDAL scratch is on the spatial worker (`spatialCapacity.ephemeralStorageGiB`, default 80), not here.
   - `localhostWhitelist`: (default false) Allow localhost-style redirects; not recommended for production
   - `autoScaling`: Auto scaling configuration for the Conductor service
-    - `desiredCapacity`: The desired number of tasks to run
-    - `minCapacity`: The minimum number of tasks to run
+    - `desiredCapacity`: (Optional) Fixed ECS `DesiredCount`, applied only when set. Setting it resets the live task count on every service update, fighting the autoscaler. Omit it so CloudFormation keeps the current count; `minCapacity` is the floor.
+    - `minCapacity`: The minimum number of tasks to run (the autoscaler floor)
     - `maxCapacity`: The maximum number of tasks that can be run
     - `targetCpuUtilization`: The target CPU utilization percentage for scaling
     - `targetMemoryUtilization`: The target memory utilization percentage for scaling
@@ -408,9 +415,13 @@ The **`aws`** fields are documented below.
   - `maximumLongLivedDurationDays` (`core.authTokens`): (Optional) Max lifetime in days for long-lived tokens (default 90), or `"unlimited"` for no cap.
   - `rateLimiterEnabled` (`core.limits`): (default `true`) Express HTTP IP rate limiter (`RATE_LIMITER_ENABLED`). Set `false` when per-IP limiting is handled upstream (e.g. ALB/WAF). Does **not** control CouchDB-backed auth attempt limits or the export limiter.
   - `attemptLimiterEnabled` (`core.limits`): (default `true`) Per-user email-code / verification-challenge attempt limits (`ATTEMPT_LIMITER_ENABLED`). Keep `true` in production even when HTTP rate limiting is disabled upstream.
+  - `loginLockoutEnabled` (`core.limits`): (default `true`) Couch-backed progressive local-password lockout (`LOGIN_LOCKOUT_ENABLED`). Independent of `attemptLimiterEnabled`. Keep `true` in production so lockout counters are shared across Fargate tasks.
   - `exportRateLimiterEnabled` (`core.limits`): (default `true`) Dedicated limiter for notebook export mint/redeem (`EXPORT_RATE_LIMITER_ENABLED`). Independent of `rateLimiterEnabled` so ZIP/GDAL work stays capped when the global IP limiter is off.
   - `exportRateLimiterWindowMs` (`core.limits`): (default `600000`) Export-limiter window in milliseconds (`EXPORT_RATE_LIMITER_WINDOW_MS`).
   - `exportRateLimiterPerWindow` (`core.limits`): (default `20`) Export mint/redeem requests allowed per window (`EXPORT_RATE_LIMITER_PER_WINDOW`). Raise for bulk scripted dumps.
+  - `feedbackRateLimiterEnabled` (`core.limits`): (default `true`) Dedicated limiter for `POST /api/feedback` (`FEEDBACK_RATE_LIMITER_ENABLED`). Independent of `rateLimiterEnabled` so authenticated users cannot use Conductor as an open mail relay when the global IP limiter is off.
+  - `feedbackRateLimiterWindowMs` (`core.limits`): (default `600000`) Feedback-limiter window in milliseconds (`FEEDBACK_RATE_LIMITER_WINDOW_MS`).
+  - `feedbackRateLimiterPerWindow` (`core.limits`): (default `5`) Feedback submissions allowed per authenticated user per window (`FEEDBACK_RATE_LIMITER_PER_WINDOW`).
 
 To use a specific configuration when deploying or synthesizing your CDK stack:
 

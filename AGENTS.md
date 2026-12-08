@@ -64,7 +64,9 @@ session:
    together). Run it in a long-lived tmux session; it stays in the foreground.
 
 `./localdev.sh` / `./dev.sh` automate steps 1-6 but assume `nvm`; running the
-steps directly (as above) is more reliable in this VM. `./localdev.sh --all`
+steps directly (as above) is more reliable in this VM. `./dev.sh --no-spatial`
+skips RustFS and the spatial worker pool (steps 3's rustfs and step 5) and
+only starts CouchDB plus native api/app/web. `./localdev.sh --all`
 runs every service inside Docker instead of natively — slower and not needed
 for code work.
 
@@ -96,6 +98,8 @@ for code work.
   `RATE_LIMITER_ENABLED=false` and `ATTEMPT_LIMITER_ENABLED=false` in
   `api/.env` and restart the API. The former is the Express HTTP IP limiter;
   the latter gates CouchDB-backed email-code / verification-challenge limits.
+  Local-password lockout is a separate Couch-backed control
+  (`LOGIN_LOCKOUT_ENABLED`, default true; forced off in API unit tests).
 - Startup migration lock (`STARTUP_MIGRATION_LOCK_ENABLED`) defaults **off**.
   That avoids a 30-minute wait after a killed `pnpm run dev` reload left a
   `running` lock. Clustered / multi-replica production MUST set it `true`
@@ -118,9 +122,12 @@ for code work.
   `pnpm --filter=@faims3/data-model test` (jest),
   `pnpm --filter=@faims3/build-config test` (`node:test` via tsx),
   `pnpm --filter=@faims3/api test` (vitest; uses in-memory PouchDB, no CouchDB
-  needed), `pnpm --filter=@faims3/app test` (vitest).
-  Note `web` and `forms` use bare `vitest`, which watches in a TTY — pass
-  `--run` (e.g. `pnpm --filter=@faims3/web exec vitest --run`) for one-shot runs.
+  needed), `pnpm --filter=@faims3/app test` (vitest),
+  `pnpm --filter=@faims3/web test` (vitest run in jsdom; does not start
+  Chrome). Watch with `pnpm --filter=@faims3/web run test:watch`. Opt into
+  Chrome with `pnpm --filter=@faims3/web exec vitest --browser.enabled`.
+  `@faims3/forms` uses bare `vitest`, which watches in a TTY — pass `--run`
+  (e.g. `pnpm --filter=@faims3/forms exec vitest --run`) for one-shot runs.
 - Browser e2e (stack must be up + seeded):
   `pnpm --filter=@faims3/e2e test:e2e:headless:ci` (smoke → web → app).
   See `e2e/README.md` and `e2e/SUITE.md`. CI:
