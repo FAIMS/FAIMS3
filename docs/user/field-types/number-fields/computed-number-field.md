@@ -16,7 +16,8 @@ automatically as the fields it references change.
 
 The field stays blank until every field its expression references has a
 usable value, so a partially filled form shows no result rather than a
-misleading one.
+misleading one. An expression can allow for a field that may be left
+blank; see [Handling Blank Fields](#handling-blank-fields).
 
 ## Adding the Field
 
@@ -198,6 +199,44 @@ constants mirror JavaScript's `Math` constants:
 Constants are numbers and names are case-sensitive; an unknown name is
 reported as an error in the Editor.
 
+### Handling Blank Fields
+
+A blank field normally leaves the whole result blank. The expression can
+allow for a field that may be left blank, such as an optional field or
+one hidden by a condition, in three ways:
+
+| Syntax                             | What It Does                                                          |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| `{Depth, 0}`                       | A default: the value after the comma is used when the field is blank. |
+| `isBlank({Depth})`                 | True when the field is blank.                                         |
+| `avg({A}, {B}, {C})`               | The average of the fields that have a value.                          |
+| `sum(...)`, `min(...)`, `max(...)` | The total, smallest or largest of the fields that have a value.       |
+| `count({A}, {B}, {C})`             | How many of the fields have a value.                                  |
+
+**Defaults.** The default must be a number, text in quotes, or
+`true`/`false`, matching the field's type: `{Depth, 0}` or
+`{Site-Code, 'unknown'}`. To add one in the Editor, type the reference
+with its default using the Field Heading, e.g. `{Depth, 0}`. The chip
+then shows the heading and the default. To change a default, delete the
+chip and type it again. Parent, linked record and metadata references
+take a default the same way, e.g. `{_PARENT.Calibration-Factor, 1}`.
+
+**Functions.** `avg`, `sum`, `min`, `max` and `count` skip blank fields,
+so `avg({A}, {B}, {C}, {D})` with `B` blank is the average of the other
+three. To count a blank field as zero instead, give it a default:
+`avg({A, 0}, {B, 0}, {C, 0}, {D, 0})`. If every field is blank, `avg`,
+`sum`, `min` and `max` are blank and `count` is 0. Only a field
+reference written directly inside the function is skipped:
+`avg({A} * 2, {B})` is blank when `A` is blank.
+
+**Blank checks.** `isBlank` is used in a conditional, e.g.
+`isBlank({Depth}) ? 0 : {Depth} * 12`, or to guard a comparison, e.g.
+`!isBlank({Depth}) && {Depth} > 10`.
+
+A field still needs a value wherever it is used without one of these.
+In `{A} + avg({A}, {B})` the first `{A}` has no default, so the result
+is blank when `A` is blank.
+
 ### Shared Field Options
 
 Configure any of the shared field options as needed.
@@ -212,6 +251,9 @@ records — see
 - **Use the field picker to build expressions** rather than typing
   references by hand. Selecting a field by its Field Heading inserts the exact
   braced reference, so you avoid typos.
+- **Use `avg` for optional measurements.** `avg({A}, {B}, {C})` averages
+  only the fields that were answered, where `({A} + {B} + {C}) / 3` stays
+  blank until all three are.
 - **The result stays blank until all referenced fields have values.**
   This is intentional — a partially complete record shows no value rather
   than a misleading partial calculation.
