@@ -17,7 +17,8 @@ change.
 
 The field stays blank until every field its expression references has a
 usable value, so a partially filled form shows no result rather than a
-misleading one.
+misleading one. An expression can allow for a field that may be left
+blank; see [Handling Blank Fields](#handling-blank-fields).
 
 ## Adding the Field
 
@@ -176,8 +177,17 @@ panel until the expression is changed.
 
 Mathematical constants such as `{_CONSTANT.PI}` can be used in any
 arithmetic inside the expression (for example within a conditional). See
-[Using Constants](../number-fields/computed-number-field.md#using-constants)
-in the Computed Number documentation for the full list.
+
+### Handling Blank Fields
+
+A blank field normally leaves the result blank. Give a reference a
+default to use instead, e.g. `{Site-Code, 'unknown'} & '-' & {Plot}`, or
+test for a blank with `isBlank`, e.g.
+`isBlank({Depth}) ? 'Not measured' : 'Measured'`. The functions `avg`,
+`sum`, `min`, `max` and `count` skip blank fields and can be used in any
+arithmetic inside the expression. See
+[Handling Blank Fields](../number-fields/computed-number-field.md#handling-blank-fields)
+in the Computed Number documentation.
 
 ### Shared Field Options
 
