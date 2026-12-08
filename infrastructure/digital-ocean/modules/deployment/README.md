@@ -1,0 +1,32 @@
+# deployment module
+
+Top-level composition module for the full DigitalOcean stack.
+
+## What it orchestrates
+
+- Config and secret loading:
+  - [`config`](../config/)
+  - [`do-secrets`](../do-secrets/)
+- Core infrastructure:
+  - [`couchdb`](../couchdb/) (Droplet + volume + LB + firewall + backups)
+- Application layer:
+  - [`api`](../api/)
+  - [`webapps`](../webapps/)
+  - [`documentation`](../documentation/)
+- Spatial capacity:
+  - [`capacity-manager`](../capacity-manager/) when `spatialCapacity.provider=DO_APP_PLATFORM`
+  - [`spatial-worker`](../spatial-worker/) migration shim (disabled by default)
+
+## Key responsibilities
+
+- Reads `core.json` + `do.json` to derive domains, image settings, sizing, and feature toggles
+- Builds deterministic App Platform names within DO limits
+- Merges generated env with DigitalOcean capacity settings
+- Gates API deployment on CouchDB load-balancer readiness
+
+## Outputs
+
+- Generated non-secret env maps for API/apps
+- Secret key-name inventory for generated env
+- CouchDB backup timer configuration
+- Capacity manager / spatial worker app IDs when managed
