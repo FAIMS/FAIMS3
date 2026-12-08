@@ -44,8 +44,7 @@ import {
   useNavigationLogic,
 } from './navigation';
 import {FormBreadcrumbs} from './navigation/NavigationBreadcrumbs';
-import {onChangeTemplatedFields} from './templatedFields';
-import {onChangeComputedFields} from './computedFields';
+import {onChangeDerivedFields} from './derivedFields';
 import {
   buildConditionValues,
   resolveParentValues,
@@ -339,14 +338,7 @@ export const EditableFormManager: React.FC<
     try {
       const revisionToUpdate = await ensureWorkingRevision();
 
-      onChangeComputedFields({
-        form: form as FaimsForm,
-        formId: props.formId,
-        uiSpec: dataEngine.uiSpec,
-        runListeners: false,
-        context: buildContext(),
-      });
-      onChangeTemplatedFields({
+      onChangeDerivedFields({
         form: form as FaimsForm,
         formId: props.formId,
         uiSpec: dataEngine.uiSpec,
@@ -635,7 +627,6 @@ export const EditableFormManager: React.FC<
 
   // Resolve parent values once at mount, then recompute derived fields so a
   // template or expression referencing only parent fields fills immediately.
-  // Computed first, so templates embedding computed values read fresh results.
   useEffect(() => {
     let cancelled = false;
     resolveParentValues({
@@ -645,14 +636,7 @@ export const EditableFormManager: React.FC<
     }).then(values => {
       if (cancelled || values === null) return;
       parentValuesRef.current = values;
-      const computedChanged = onChangeComputedFields({
-        form: form as FaimsForm,
-        formId: props.formId,
-        uiSpec: dataEngine.uiSpec,
-        runListeners: false,
-        context: buildContext(),
-      });
-      const templatedChanged = onChangeTemplatedFields({
+      const derivedChanged = onChangeDerivedFields({
         form: form as FaimsForm,
         formId: props.formId,
         uiSpec: dataEngine.uiSpec,
@@ -661,7 +645,7 @@ export const EditableFormManager: React.FC<
       });
       // The writes above bypass listeners, so the pending-save machinery
       // never sees them - schedule the save explicitly when anything changed.
-      if (computedChanged || templatedChanged) {
+      if (derivedChanged) {
         pendingValuesRef.current = true;
         setHasPendingSave(true);
         debouncedSave();
@@ -727,21 +711,14 @@ export const EditableFormManager: React.FC<
         // Drop stale responses if the link changed again mid-flight.
         if (cancelled || token !== latest) return;
         relatedValuesRef.current = resolved;
-        const computedChanged = onChangeComputedFields({
+        const derivedChanged = onChangeDerivedFields({
           form: form as FaimsForm,
           formId: props.formId,
           uiSpec: dataEngine.uiSpec,
           runListeners: false,
           context: buildContext(),
         });
-        const templatedChanged = onChangeTemplatedFields({
-          form: form as FaimsForm,
-          formId: props.formId,
-          uiSpec: dataEngine.uiSpec,
-          runListeners: false,
-          context: buildContext(),
-        });
-        if (computedChanged || templatedChanged) {
+        if (derivedChanged) {
           pendingValuesRef.current = true;
           setHasPendingSave(true);
           debouncedSave();

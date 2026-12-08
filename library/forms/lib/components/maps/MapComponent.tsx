@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/*
 /**
  * MapComponent.tsx
  * This component renders an interactive OpenLayers map with support for:
- * - Real-time GPS tracking (blue dot, accuracy circle, direction triangle)
+ * - Real-time GPS tracking (blue dot, accuracy circle)
+ * - Device-compass bearing triangle (GPS course-over-ground as fallback)
  * - Offline map support using cached tiles
  * - Dynamic center control and zooming
  * - Integration with parent component through callback
@@ -16,6 +16,7 @@ import {View} from 'ol';
 import {Extent} from 'ol/extent';
 import Feature from 'ol/Feature';
 import {Point} from 'ol/geom';
+import Polygon, {circular} from 'ol/geom/Polygon';
 import {
   DoubleClickZoom,
   DragPan,
@@ -40,10 +41,20 @@ import {
   useRef,
   useState,
 } from 'react';
+import {
+  type DeviceHeadingUpdate,
+  useDeviceHeading,
+} from '../../hooks/useDeviceHeading';
 import {getCoordinates, useCurrentLocation} from '../../hooks/useLocation';
 import {logWarn} from '../../logging';
+import {
+  CompassReference,
+  displayHeadingDegrees,
+  isFiniteHeading,
+} from './heading';
 import {headingIndicatorCoordinate} from './headingIndicator';
 import {loadLastLocation, saveLastLocation} from './lastKnownLocation';
+import {magneticDeclination} from './magneticDeclination';
 import {mapAttributionSx} from './mapAttributionSx';
 import {topVisibleAttribution} from './mapHelpers';
 import {useIsOnline} from './useIsOnline';
@@ -80,8 +91,9 @@ import {createTileStore} from './tileDB/TileStore';
 export const defaultMapProjection = 'EPSG:3857';
 const MAX_ZOOM = 20;
 const MIN_ZOOM = 12;
-
 const MAP_VIEW_FIT_PADDING_PX = [24, 24, 24, 24];
+// Minimum speed (m/s) required to use GPS course as a heading fallback.
+const GPS_HEADING_MIN_SPEED_MPS = 0.5;
 // fallback to Sydney
 const FALLBACK_MAP_CENTER: [number, number] = [151.2093, -33.8688];
 
@@ -190,7 +202,6 @@ const MapComponentImpl = (props: MapComponentProps) => {
   const olMapRef = useRef<Map | undefined>(undefined);
   const mapMountedRef = useRef(true);
   const {layerErrors} = useContextualMapLayers(map);
-  const [zoomLevel, setZoomLevel] = useState(props.zoom || MIN_ZOOM); // Default zoom level
   const [attribution, setAttribution] = useState<string | null>(null);
   const isOnline = useIsOnline();
   // Whether we have a live GPS fix (drives control button enablement)
@@ -266,6 +277,29 @@ const MapComponentImpl = (props: MapComponentProps) => {
   const positionLayerRef = useRef<VectorLayer>();
   const watchIdRef = useRef<string | null>(null);
   const liveLocationRef = useRef<Position | null>(null);
+  // Keep sensor updates out of React state so each reading does not rerender the map.
+  // Refs let createLiveCursorFeatures (captured once) read the latest sample.
+  const compassHeadingRef = useRef<number | null>(null);
+  const compassReferenceRef = useRef<CompassReference | null>(null);
+  const liveCursorRef = useRef<{
+    // Update the live marker from a GPS fix.
+    updateCursorLocation: (position: Position) => void;
+    // Redraw the bearing triangle from the latest compass/GPS values.
+    updateHeadingTriangle: () => void;
+  } | null>(null);
+
+  /** Update map refs and redraw the triangle for each compass sample. */
+  const handleHeadingChange = useCallback(
+    ({headingDeg, reference}: DeviceHeadingUpdate) => {
+      compassHeadingRef.current = headingDeg;
+      compassReferenceRef.current = reference;
+      liveCursorRef.current?.updateHeadingTriangle();
+    },
+    []
+  );
+
+  // Starts the compass handling logic, and retrieves the requestWebPermission function
+  const {requestWebPermission} = useDeviceHeading(handleHeadingChange);
 
   const hasInitialisedViewRef = useRef(false);
   const hasHandledFirstCurrentLocationRef = useRef(false);
@@ -293,7 +327,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
 
     const view = new View({
       projection: defaultMapProjection,
-      zoom: zoomLevel,
+      zoom: props.zoom || MIN_ZOOM,
       minZoom: 0,
       maxZoom: MAX_ZOOM,
     });
@@ -309,20 +343,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
 
     // create the live cursor layer
     const liveCursor = createLiveCursorFeatures(theMap);
-
-    // Handle zoom events, keep track of the zoom level and
-    // redraw the live cursor accuracy circle
-    theMap.getView().on('change:resolution', () => {
-      const z = theMap.getView().getZoom();
-      if (z) {
-        setZoomLevel(z);
-        // need to trigger redrawing of the live cursor because the zoom level has changed
-        // so any accuracy circle needs to be redrawn
-        liveCursor.updateCursorAccuracy(
-          liveLocationRef.current?.coords.accuracy ?? 30
-        );
-      }
-    });
+    liveCursorRef.current = liveCursor;
 
     // ~1 Hz live cursor. Capacitor reads these options differently per platform:
     // - Android (plugin >= 7.1): `timeout` is the fused-location interval, and
@@ -334,6 +355,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
     // - Web: `minimumUpdateInterval` is ignored. `timeout` is the browser's
     //   max wait for a fix, not an interval; the browser chooses the rate.
     // `coords.heading` is GPS course-over-ground and only changes with a fix.
+    // The bearing triangle prefers the device compass and uses GPS as fallback.
     Geolocation.watchPosition(
       {
         enableHighAccuracy: true,
@@ -342,6 +364,10 @@ const MapComponentImpl = (props: MapComponentProps) => {
         minimumUpdateInterval: 1000,
       },
       (position, err) => {
+        if (!mapMountedRef.current) {
+          return;
+        }
+
         if (err) {
           logWarn('Geolocation error:', err.message || err);
           setLocationAvailable(false);
@@ -358,9 +384,21 @@ const MapComponentImpl = (props: MapComponentProps) => {
           setLocationAvailable(true);
         }
       }
-    ).then(id => {
-      watchIdRef.current = id;
-    });
+    )
+      .then(id => {
+        if (!mapMountedRef.current) {
+          void Geolocation.clearWatch({id}).catch(error =>
+            logWarn('Failed to clear GPS watch on unmount:', error)
+          );
+          return;
+        }
+
+        watchIdRef.current = id;
+      })
+      .catch(error => {
+        logWarn('Failed to start GPS watch:', error);
+      });
+
     return theMap;
   }, []);
 
@@ -499,8 +537,12 @@ const MapComponentImpl = (props: MapComponentProps) => {
     );
   }, [map, currentPosition, autoFlyToCurrentLocation]);
 
-  // Create a layer to show the live cursor, return functions
-  // that can be used to update the cursor location and accuracy
+  /**
+   * Create the live GPS overlay and its independent GPS/compass update handlers.
+   *
+   * @param theMap - Map that owns the overlay layer.
+   * @returns Updaters for GPS position and heading changes.
+   */
   const createLiveCursorFeatures = (theMap: Map) => {
     // Clean up before re-adding
     if (positionLayerRef.current) {
@@ -533,85 +575,189 @@ const MapComponentImpl = (props: MapComponentProps) => {
       })
     );
     const triangleFeature = new Feature(new Point([0, 0]));
-    const accuracyFeature = new Feature(new Point([0, 0]));
+    // An empty style array hides the feature without using the layer's default style.
+    triangleFeature.setStyle([]);
+
+    // Use a polygon instead of CircleStyle to avoid oversized
+    // canvas allocations at high zoom levels.
+    const accuracyFeature = new Feature<Polygon>();
+    accuracyFeature.setStyle(
+      new Style({
+        fill: new Fill({color: 'rgba(100, 149, 237, 0.1)'}),
+        stroke: new Stroke({color: 'rgba(100, 149, 237, 0.4)', width: 1}),
+        // Keep the accuracy overlay above the dot and triangle, as before.
+        zIndex: 1,
+      })
+    );
     positionSource.addFeatures([dotFeature, triangleFeature, accuracyFeature]);
 
-    // function to update the cursor location when we move
-    const updateCursorLocation = (position: Position) => {
-      const coords = transform(
-        [position.coords.longitude, position.coords.latitude],
-        'EPSG:4326',
-        theMap.getView().getProjection()
-      );
+    // Last projected GPS position. Compass ticks reuse this so the triangle
+    // can move without waiting for the next watchPosition callback.
+    let lastMapCoords: [number, number] | null = null;
+    let magneticDeclinationDeg: number | undefined;
+    let headingRadians = 0;
+    let reliableGpsHeading: number | null = null;
+    let displayedHeadingDeg: number | null = null;
 
-      // set the location of the blue dot marking our position
-      dotFeature.setGeometry(new Point(coords));
-      dotFeature.setStyle(
-        new Style({
-          image: new CircleStyle({
-            radius: 14,
-            fill: new Fill({color: '#1a73e8'}),
-            stroke: new Stroke({color: '#A19F9FFF', width: 3}),
-          }),
-        })
-      );
+    const triangleImage = new RegularShape({
+      points: 3,
+      radius: 12,
+      // angle PI draws one point facing down; add PI so heading 0 points north.
+      rotation: Math.PI,
+      // Default is screen-fixed, which leaves the marker pointing the
+      // same way after the user rotates the map.
+      rotateWithView: true,
+      angle: Math.PI,
+      fill: new Fill({color: '#1a73e8'}),
+      stroke: new Stroke({color: 'white', width: 2}),
+    });
 
-      // Heading triangle. 0 is north and is a real bearing, so don't treat it
-      // as missing. A null heading means the device is not reporting direction.
-      if (typeof position.coords.heading === 'number') {
-        const headingRadians = (position.coords.heading * Math.PI) / 180;
-        triangleFeature.setGeometry(new Point(coords));
-        triangleFeature.setStyle(
-          new Style({
-            image: new RegularShape({
-              points: 3,
-              radius: 12,
-              // angle PI draws one point facing down; add PI so heading 0 points north.
-              rotation: headingRadians + Math.PI,
-              // Default is screen-fixed, which leaves the marker pointing the
-              // same way after the user rotates the map.
-              rotateWithView: true,
-              angle: Math.PI,
-              fill: new Fill({color: '#1a73e8'}),
-              stroke: new Stroke({color: 'white', width: 2}),
-            }),
-            geometry: () => {
-              const resolution = theMap.getView().getResolution() ?? 1;
-              return new Point(
-                headingIndicatorCoordinate(
-                  coords as [number, number],
-                  headingRadians,
-                  resolution
-                )
-              );
-            },
-          })
+    const triangleStyle = new Style({
+      image: triangleImage,
+      geometry: () => {
+        const coords = lastMapCoords;
+        if (!coords) {
+          return new Point([0, 0]);
+        }
+        const resolution = theMap.getView().getResolution() ?? 1;
+        return new Point(
+          headingIndicatorCoordinate(coords, headingRadians, resolution)
         );
-      } else {
-        triangleFeature.setStyle([]);
+      },
+    });
+
+    /** Resolve the current bearing and update the map marker. */
+    const updateHeadingTriangle = () => {
+      const coords = lastMapCoords;
+      const headingDeg = displayHeadingDegrees({
+        compass: compassHeadingRef.current,
+        gps: reliableGpsHeading,
+        compassReference: compassReferenceRef.current,
+        latitude: liveLocationRef.current?.coords.latitude,
+        longitude: liveLocationRef.current?.coords.longitude,
+        magneticDeclinationDeg,
+      });
+
+      // Hide the triangle when neither compass nor GPS provides a usable bearing.
+      if (!coords || headingDeg == null) {
+        if (displayedHeadingDeg !== null) {
+          triangleFeature.setStyle([]);
+          // Resetting to null also ensures the triangle reappears when a valid heading
+          // becomes available, even if it is the same bearing as before.
+          displayedHeadingDeg = null;
+        }
+        return;
       }
 
-      // set the location of the accuracy circle
-      accuracyFeature.setGeometry(new Point(coords));
-      updateCursorAccuracy(position.coords.accuracy);
+      // Avoid unnecessary updates when the bearing is unchanged.
+      if (headingDeg === displayedHeadingDeg) {
+        return;
+      }
+
+      headingRadians = (headingDeg * Math.PI) / 180;
+      triangleImage.setRotation(headingRadians + Math.PI);
+      triangleFeature.setStyle(triangleStyle);
+      displayedHeadingDeg = headingDeg;
     };
 
-    // function to update the size of the accuracy circle if we zoom or it changes
-    const updateCursorAccuracy = (accuracy: number) => {
-      const resolution = theMap.getView().getResolution() ?? 1;
-      const accuracyRadius = accuracy / resolution;
-      accuracyFeature.setStyle(
-        new Style({
-          image: new CircleStyle({
-            radius: accuracyRadius,
-            fill: new Fill({color: 'rgba(100, 149, 237, 0.1)'}),
-            stroke: new Stroke({color: 'rgba(100, 149, 237, 0.4)', width: 1}),
-          }),
-        })
+    // Last rendered accuracy fix: [longitude, latitude, accuracy in metres].
+    let lastAccuracyFix: [number, number, number] | undefined;
+
+    /** Hide the polygon and allow the next valid fix to restore it. */
+    const clearCursorAccuracy = () => {
+      if (lastAccuracyFix) {
+        accuracyFeature.setGeometry(undefined);
+        lastAccuracyFix = undefined;
+      }
+    };
+
+    /**
+     * Update the accuracy polygon only when the GPS position or accuracy changes.
+     * OpenLayers handles scaling during zooming.
+     */
+    const updateCursorAccuracy = (
+      longitude: number,
+      latitude: number,
+      accuracy: number
+    ) => {
+      if (!Number.isFinite(accuracy) || accuracy <= 0) {
+        clearCursorAccuracy();
+        return;
+      }
+      if (
+        lastAccuracyFix?.[0] === longitude &&
+        lastAccuracyFix[1] === latitude &&
+        lastAccuracyFix[2] === accuracy
+      ) {
+        return;
+      }
+
+      // Create the accuracy polygon using real-world distances before projection.
+      const polygon = circular([longitude, latitude], accuracy, 64);
+      polygon.transform('EPSG:4326', theMap.getView().getProjection());
+      if (!polygon.getExtent().every(Number.isFinite)) {
+        clearCursorAccuracy();
+        return;
+      }
+      accuracyFeature.setGeometry(polygon);
+      lastAccuracyFix = [longitude, latitude, accuracy];
+    };
+
+    /**
+     * Update the GPS position, declination, heading marker, and accuracy circle.
+     */
+    const updateCursorLocation = (position: Position) => {
+      const {longitude, latitude, accuracy} = position.coords;
+      if (
+        !Number.isFinite(longitude) ||
+        !Number.isFinite(latitude) ||
+        Math.abs(longitude) > 180 ||
+        Math.abs(latitude) > 90
+      ) {
+        clearCursorAccuracy();
+        return;
+      }
+
+      const coords = transform(
+        [longitude, latitude],
+        'EPSG:4326',
+        theMap.getView().getProjection()
+      ) as [number, number];
+      lastMapCoords = coords;
+
+      // Keep both features anchored to the live GPS position. OpenLayers uses
+      // the feature geometry for spatial indexing and visibility checks; the
+      // triangle style applies its screen-sized heading offset separately.
+      dotFeature.setGeometry(new Point(coords));
+      triangleFeature.setGeometry(new Point(coords));
+
+      // Declination changes with location, so compute it on GPS updates only.
+      magneticDeclinationDeg = magneticDeclination(
+        position.coords.latitude,
+        position.coords.longitude
       );
+
+      const {heading, speed} = position.coords;
+      if (
+        speed != null &&
+        Number.isFinite(speed) &&
+        speed >= GPS_HEADING_MIN_SPEED_MPS &&
+        isFiniteHeading(heading)
+      ) {
+        reliableGpsHeading = heading;
+      } else {
+        // Do not present an old course as the current direction while stationary.
+        reliableGpsHeading = null;
+      }
+
+      // Reuse the existing marker styles; compass updates only change the
+      // triangle rotation, without recreating the blue-dot style.
+      updateHeadingTriangle();
+
+      updateCursorAccuracy(longitude, latitude, accuracy);
     };
 
-    return {updateCursorLocation, updateCursorAccuracy};
+    return {updateCursorLocation, updateHeadingTriangle};
   };
 
   // Center the map on the current location
@@ -724,6 +870,9 @@ const MapComponentImpl = (props: MapComponentProps) => {
       <Box sx={{position: 'relative', flex: 1, minHeight: 0, width: '100%'}}>
         <Box
           ref={refCallback} // will create the map
+          // iOS Safari DeviceOrientationEvent.requestPermission needs a gesture
+          // (pointerup/touchend/click; touch pointerdown does not grant activation).
+          onPointerUp={requestWebPermission}
           sx={{
             height: '100%',
             width: '100%',

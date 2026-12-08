@@ -54,3 +54,6 @@ trustPolicyExclude:
   - '@wdio/repl@9.16.2'
   - 'semver'
   - 'undici-types@6.21.0'
+
+patchedDependencies:
+  '@capgo/capacitor-compass@7.1.1': patches/@capgo__capacitor-compass@7.1.1.patch
