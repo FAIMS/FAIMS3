@@ -16,9 +16,11 @@ import {
 } from '../src/uiSpecification/expressions';
 
 const INPUTS = ['a', 'b', 'c', 'd'];
-const fieldTypes = new Map<string, ExprType>(
-  INPUTS.map(id => [id, 'number'] as [string, ExprType])
-);
+const fieldTypes = new Map<string, ExprType>([
+  ...INPUTS.map(id => [id, 'number'] as [string, ExprType]),
+  // The parent's field "a", as compileComputedExpressionForForm types it
+  ['_PARENT.a', 'number'],
+]);
 
 // A one-form spec with four number inputs and one computed field, compiled
 // the way compileUiSpecConditionals attaches it.
@@ -67,6 +69,10 @@ describe('computed fields with blank inputs', () => {
 
   it('uses a default for a blank field', () => {
     expect(result('{a, 0} + {b}', {b: 3})).toBe(3);
+  });
+
+  it('uses a default for a parent reference with no parent value', () => {
+    expect(result('{_PARENT.a, 1} * {b}', {b: 3})).toBe(3);
   });
 
   it('evaluates an isBlank check on a blank field', () => {
