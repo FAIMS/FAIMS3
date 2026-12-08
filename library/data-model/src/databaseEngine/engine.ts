@@ -4,6 +4,7 @@ import {isEqualFAIMS} from '../datamodel';
 import {DatabaseInterface} from '../types';
 import {
   CompiledNotebookUiSpec,
+  fieldIdsForViewset,
   getHridFieldMap,
   HridFieldMap,
   relatedRecordSelectorComponentParamsSchema,
@@ -2175,6 +2176,59 @@ class FormOperations implements DerivedFormReads {
       await this.core.stampRecordUpdatedAt(recordId, timestamp);
     }
     return latestRevision;
+  }
+
+  /**
+   * Writes one field of a record with no form open. Adds a revision on top of
+   * the current head and changes that field only; its annotation and
+   * attachments are kept, and derived values resolve on the next read.
+   *
+   * @param recordId The record to update
+   * @param fieldId A field in the record's form
+   * @param value The field's new value
+   * @param updatedBy Who is making the change
+   * @returns The new head revision
+   * @throws RecordDeletedError if the record is deleted
+   */
+  async updateRecordField({
+    recordId,
+    fieldId,
+    value,
+    updatedBy,
+  }: {
+    recordId: string;
+    fieldId: string;
+    value: unknown;
+    updatedBy: string;
+  }): Promise<ExistingRevisionDBDocument> {
+    const headRevisionId = await this.getCurrentRevisionId({recordId});
+    const head = await this.core.getRevision(headRevisionId);
+    if (
+      !Array.from(fieldIdsForViewset(this.uiSpec, head.type)).includes(fieldId)
+    ) {
+      throw new Error(`Field "${fieldId}" is not in form "${head.type}"`);
+    }
+
+    const revision = await this.createRevision({
+      recordId,
+      revisionId: headRevisionId,
+      createdBy: updatedBy,
+    });
+    // Stored values, so a computed result resolved on read is not written back
+    const stored = this.extractComparableData(
+      await this.hydrated.getHydratedRecord({
+        recordId,
+        revisionId: headRevisionId,
+      })
+    );
+    return this.updateRevision({
+      revisionId: revision._id,
+      recordId,
+      update: {...stored, [fieldId]: {...stored[fieldId], data: value}},
+      mode: 'parent',
+      updatedBy,
+      bumpRevisionUpdatedAt: true,
+    });
   }
 
   /**
