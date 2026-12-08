@@ -58,7 +58,7 @@ import {
 import type {
   DerivedReadCache,
   DerivedReadEngine,
-} from '../derivedFields/recordContext';
+} from '../databaseEngine/derivedRead';
 import {applyComputedValues} from '../derivedFields/resolveComputedValues';
 
 export function generateFAIMSDataID(): RecordID {

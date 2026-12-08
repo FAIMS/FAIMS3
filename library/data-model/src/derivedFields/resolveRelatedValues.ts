@@ -10,7 +10,10 @@
 
 import {getRelatedRecordFields, ValuesObject} from '../uiSpecification';
 import {logWarn} from '../logging';
-import {DerivedReadCache, DerivedReadEngine} from './recordContext';
+import {
+  DerivedReadCache,
+  DerivedReadEngine,
+} from '../databaseEngine/derivedRead';
 
 /** A single stored link, as written by the Related Records field. */
 type LinkEntry = {record_id?: string};
