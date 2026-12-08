@@ -41,6 +41,7 @@ import {config, IS_WEB_PLATFORM} from '../../../buildconfig';
 import {useNotification} from '../../../context/popup';
 import {addAlert} from '../../../context/slices/alertSlice';
 import {
+  isTokenRefreshable,
   isTokenValid,
   refreshToken,
   setActiveUser,
@@ -135,9 +136,7 @@ function useInviteHandoff(onRedeemed?: () => void) {
     );
     const handoff = chooseInviteHandoff({
       tokenValid: isTokenValid(connection?.info),
-      tokenRefreshable: IS_WEB_PLATFORM
-        ? !!connection
-        : !!connection?.info.refreshToken,
+      tokenRefreshable: isTokenRefreshable(connection?.info),
       signedIn: !!auth.activeUser,
     });
 

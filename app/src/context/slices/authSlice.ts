@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {PutLogoutInput, TokenContents} from '@faims3/data-model';
+import {TokenContents} from '@faims3/data-model';
 import {
   createAsyncThunk,
   createSelector,
@@ -19,7 +19,8 @@ import {addAlert} from './alertSlice';
 
 // Types
 export interface TokenInfo {
-  token: string;
+  // Absent on browser builds until a cookie refresh puts one in memory.
+  token?: string;
   refreshToken?: string;
   parsedToken: TokenContents;
   expiresAt: number;
@@ -46,7 +47,7 @@ export interface ServerMap {
 export interface ActiveUser {
   serverId: string;
   username: string;
-  token: string;
+  token?: string;
   parsedToken: TokenContents;
   expiresAt: number;
   // Present only for impersonation sessions - the admin username to return to.
@@ -81,7 +82,9 @@ export interface ServerUserIdentity {
 // UTILITY FUNCTIONS
 // =================
 
-export const isTokenValid = (tokenInfo: TokenInfo | undefined): boolean => {
+export const isTokenValid = (
+  tokenInfo: TokenInfo | undefined
+): tokenInfo is TokenInfo & {token: string} => {
   // Present
   if (!tokenInfo) return false;
   // Present (token property)
@@ -93,7 +96,9 @@ export const isTokenValid = (tokenInfo: TokenInfo | undefined): boolean => {
   return true;
 };
 
-const isTokenRefreshable = (tokenInfo: TokenInfo | undefined): boolean => {
+export const isTokenRefreshable = (
+  tokenInfo: TokenInfo | undefined
+): boolean => {
   if (!tokenInfo) return false;
   // Browser sessions refresh with the HttpOnly cookie and a username hint.
   if (IS_WEB_PLATFORM) return true;
@@ -112,6 +117,7 @@ const shouldTokenRefresh = (
   tokenInfo: TokenInfo,
   windowMs: number
 ): boolean => {
+  if (!tokenInfo.token) return true;
   // Multiply the expiresAt by 1000 to bring to ms
   return Date.now() + windowMs >= tokenInfo.expiresAt * 1000;
 };
@@ -501,7 +507,7 @@ export const refreshToken = createAsyncThunk<
         serverId,
         token,
         username,
-        refreshToken: IS_WEB_PLATFORM ? undefined : connection.refreshToken,
+        refreshToken: connection.refreshToken,
       })
     );
   } catch (error) {
@@ -542,14 +548,19 @@ export const bootstrapWebSessions = createAsyncThunk<void, void>(
     }
     const state = getState() as RootState;
     const appDispatch = dispatch as AppDispatch;
-    const connections = listAllConnections({state: state.auth});
-    for (const conn of connections) {
-      const username = conn.parsedToken?.username;
-      if (!username || conn.signInRequired) {
-        continue;
-      }
-      await appDispatch(refreshToken({serverId: conn.serverId, username}));
-    }
+    const connections = listAllConnections({state: state.auth}).filter(
+      conn => conn.parsedToken?.username && !conn.signInRequired
+    );
+    await Promise.all(
+      connections.map(conn =>
+        appDispatch(
+          refreshToken({
+            serverId: conn.serverId,
+            username: conn.parsedToken.username,
+          })
+        )
+      )
+    );
   }
 );
 
@@ -663,7 +674,7 @@ export const startImpersonation = createAsyncThunk<
           serverId,
           username: parsedToken.username,
           token: accessToken,
-          refreshToken: IS_WEB_PLATFORM ? undefined : refreshToken,
+          refreshToken,
           parsedToken,
           impersonatingUser: adminUsername,
         })
@@ -755,15 +766,11 @@ export const stopImpersonation = createAsyncThunk<void, void>(
       ?.serverUrl;
     if (serverUrl && impersonatedConnection?.refreshToken) {
       try {
-        await fetch(`${serverUrl}/auth/logout`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${impersonatedConnection.token}`,
-          },
-          body: JSON.stringify({
-            refreshToken: impersonatedConnection.refreshToken,
-          } satisfies PutLogoutInput),
+        await logoutServerSession({
+          serverUrl,
+          username: impersonatedUsername,
+          accessToken: impersonatedConnection.token,
+          refreshToken: impersonatedConnection.refreshToken,
         });
       } catch (error) {
         console.warn('Failed to invalidate impersonation token:', error);

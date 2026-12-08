@@ -91,13 +91,14 @@ export default function ClusterCard(props: ClusterCardProps) {
   const handleLogout = async (username: string) => {
     // close menu if open
     handleActionMenuClose();
-    if (IS_WEB_PLATFORM && props.conductor_url) {
+    if (props.conductor_url) {
       const info = authServers[props.serverId]?.users[username];
       try {
         await logoutServerSession({
           serverUrl: props.conductor_url,
           username,
           accessToken: info?.token,
+          refreshToken: info?.refreshToken,
         });
       } catch {
         // The local connection is still removed below.

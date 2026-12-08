@@ -124,7 +124,9 @@ export interface DatabaseAuth {
   jwtToken: string;
 }
 
-export interface DatabaseConnectionConfig extends DatabaseAuth {
+// jwtToken is absent on browser builds after a reload, until
+// updateDatabaseCredentials re-arms the connection.
+export interface DatabaseConnectionConfig extends Partial<DatabaseAuth> {
   // The complete couch DB URL minus the database name (includes port)
   couchUrl: string;
   // The name of the database

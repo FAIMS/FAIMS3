@@ -3,7 +3,7 @@ import {
   GetListAllUsersResponse,
   PostImpersonateUserResponse,
 } from '@faims3/data-model';
-import {IS_WEB_PLATFORM} from '../../buildconfig';
+import {cookieAuthOptions} from './auth';
 import FetchManager from './client';
 
 /**
@@ -40,11 +40,6 @@ export const impersonateUser = async (
     username,
     `/api/users/${encodeURIComponent(targetUserId)}/impersonate`,
     {},
-    IS_WEB_PLATFORM
-      ? {
-          credentials: 'include',
-          headers: {'X-FAIMS-Auth-Mode': 'cookie'},
-        }
-      : undefined
+    cookieAuthOptions()
   );
 };

@@ -139,6 +139,46 @@ describe('web auth session restore', () => {
   });
 });
 
+describe('web refresh scheduling', () => {
+  beforeEach(() => {
+    requestTokenRefresh.mockReset();
+  });
+
+  it('refreshes a connection with no token in memory even before expiry', async () => {
+    requestTokenRefresh.mockResolvedValue({token: 'new-access'});
+    const store = makeStore();
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'ada',
+        token: 'still-valid',
+        parsedToken: {...parsed, exp: 4_000_000_000},
+      })
+    );
+    await store.dispatch(refreshAllUsers());
+    expect(requestTokenRefresh).not.toHaveBeenCalled();
+
+    // What a browser reload rehydrates: the connection without its token.
+    const {token: _token, ...withoutToken} =
+      store.getState().auth.servers.srv.users.ada;
+    const reloaded = configureStore({
+      reducer: {
+        auth: authReducer,
+        alerts: alertsReducer,
+        projects: (state = {servers: {}}) => state,
+      },
+      preloadedState: {
+        auth: {
+          ...store.getState().auth,
+          servers: {srv: {users: {ada: withoutToken}}},
+        },
+      },
+    });
+    await reloaded.dispatch(refreshAllUsers());
+    expect(requestTokenRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('web sign-in-required warnings', () => {
   beforeEach(() => {
     requestTokenRefresh.mockReset();

@@ -4,46 +4,72 @@
  * Native builds keep the historical persist config unchanged.
  */
 
-import {createTransform} from 'redux-persist';
+import {createTransform, type Storage} from 'redux-persist';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
 import storage from 'redux-persist-indexeddb-storage';
 import {IS_WEB_PLATFORM} from '../buildconfig';
-import type {AuthState, ServerMap, TokenInfo} from './slices/authSlice';
+import type {ActiveUser, ServerMap, TokenInfo} from './slices/authSlice';
 
-/** Remove credentials from an auth slice. Non-secret metadata is kept. */
-export function stripAuthCredentials(state: AuthState): AuthState {
-  const servers: ServerMap = {};
-  for (const [serverId, server] of Object.entries(state.servers ?? {})) {
-    const users: {[username: string]: TokenInfo} = {};
+/** A connection without its credentials. Non-secret metadata is kept. */
+const withoutCredentials = ({
+  token: _token,
+  refreshToken: _refreshToken,
+  ...rest
+}: TokenInfo): TokenInfo => rest;
+
+export function stripServerCredentials(servers: ServerMap): ServerMap {
+  const stripped: ServerMap = {};
+  for (const [serverId, server] of Object.entries(servers ?? {})) {
+    const users: ServerMap[string]['users'] = {};
     for (const [username, info] of Object.entries(server?.users ?? {})) {
-      users[username] = {
-        ...info,
-        token: '',
-        refreshToken: undefined,
-      };
+      users[username] = withoutCredentials(info);
     }
-    servers[serverId] = {users};
+    stripped[serverId] = {users};
   }
-  return {
-    ...state,
-    servers,
-    activeUser: state.activeUser ? {...state.activeUser, token: ''} : undefined,
-  };
+  return stripped;
 }
 
-const stripOnWrite = createTransform(
-  (inbound: AuthState) => stripAuthCredentials(inbound),
-  (outbound: AuthState) => outbound
+export function stripActiveUserCredentials(
+  activeUser: ActiveUser | undefined
+): ActiveUser | undefined {
+  if (!activeUser) {
+    return activeUser;
+  }
+  const {token: _token, ...rest} = activeUser;
+  return rest;
+}
+
+// redux-persist applies transforms per top-level key of the slice.
+const stripServersOnWrite = createTransform(
+  stripServerCredentials,
+  (servers: ServerMap) => servers,
+  {whitelist: ['servers']}
 );
 
-/** Native config is only `{key, storage}`. Web adds the credential strip. */
-export function buildAuthPersistConfig(isWeb: boolean) {
-  const base = {key: 'auth', storage: storage('faims-auth-db')};
+const stripActiveUserOnWrite = createTransform(
+  stripActiveUserCredentials,
+  (activeUser: ActiveUser | undefined) => activeUser,
+  {whitelist: ['activeUser']}
+);
+
+/**
+ * Native config is only `{key, storage}`. Web strips credentials and does not
+ * persist `isAuthenticated`, which is recomputed once a token is in memory.
+ */
+export function buildAuthPersistConfig(
+  isWeb: boolean,
+  persistStorage: Storage = storage('faims-auth-db')
+) {
+  const base = {key: 'auth', storage: persistStorage};
   if (!isWeb) {
     return base;
   }
-  return {...base, transforms: [stripOnWrite]};
+  return {
+    ...base,
+    blacklist: ['isAuthenticated'],
+    transforms: [stripServersOnWrite, stripActiveUserOnWrite],
+  };
 }
 
 export const authPersistConfig = buildAuthPersistConfig(IS_WEB_PLATFORM);

@@ -31,14 +31,16 @@ import contextualLayersReducer, {
 } from './slices/contextualLayersSlice';
 import {authPersistConfig} from './authPersist';
 import authReducer, {
-  bootstrapWebSessions,
   refreshAllUsers,
   refreshIsAuthenticated,
   selectIsAuthenticated,
 } from './slices/authSlice';
 import {databaseService} from './slices/helpers/databaseService';
 import projectsReducer from './slices/projectSlice';
-import {PROJECTS_PERSIST_BLACKLIST} from './projectsPersistConfig';
+import {
+  PROJECTS_PERSIST_BLACKLIST,
+  stripProjectCredentialsOnWrite,
+} from './projectsPersistConfig';
 import {
   migrateProjectsActivationSplitV3,
   migrateProjectsPersistedState,
@@ -63,6 +65,7 @@ const projectsPersistConfig = {
   version: 4,
   storage: storage('faims-projects-db'),
   blacklist: [...PROJECTS_PERSIST_BLACKLIST],
+  ...(IS_WEB_PLATFORM ? {transforms: [stripProjectCredentialsOnWrite]} : {}),
   migrate: createMigrate(
     {
       0: (state: PersistedState) => state,
@@ -342,11 +345,6 @@ export const InitialiseGate: React.FC<{children: React.ReactNode}> = ({
     mounted.current = true;
 
     const init = async () => {
-      if (IS_WEB_PLATFORM) {
-        // Do not await: a failed cookie refresh must not block startup or
-        // offline work. Success re-arms CouchDB credentials in the background.
-        void dispatch(bootstrapWebSessions());
-      }
       await initialise()
         .then(({offlineMapsDBReset}) => {
           if (offlineMapsDBReset) {

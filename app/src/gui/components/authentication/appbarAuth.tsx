@@ -30,7 +30,6 @@ import {
 } from '@mui/material';
 import React from 'react';
 import {NavigateFunction, NavLink, useNavigate} from 'react-router-dom';
-import {IS_WEB_PLATFORM} from '../../../buildconfig';
 import * as ROUTES from '../../../constants/routes';
 import {logoutServerSession} from '../../../utils/apiOperations/auth';
 import {
@@ -171,20 +170,12 @@ const AuthenticatedDisplayComponent = () => {
 
     // invalidate the refresh session - client nicety, so ignore failures
     try {
-      if (IS_WEB_PLATFORM) {
-        await logoutServerSession({
-          serverUrl: conductorUrl,
-          username,
-          accessToken: targetUser?.token,
-        });
-      } else if (targetUser?.refreshToken) {
-        await logoutServerSession({
-          serverUrl: conductorUrl,
-          username,
-          accessToken: targetUser.token,
-          refreshToken: targetUser.refreshToken,
-        });
-      }
+      await logoutServerSession({
+        serverUrl: conductorUrl,
+        username,
+        accessToken: targetUser?.token,
+        refreshToken: targetUser?.refreshToken,
+      });
     } catch {
       // The local connection is still removed below.
     }
