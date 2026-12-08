@@ -1,0 +1,85 @@
+diff --git a/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift b/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift
+index df2adf2f01e959660f98fcca370f484e245fccce..316047d1efa84a60a89cc231561c3218c5d1c924 100644
+--- a/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift
++++ b/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift
+@@ -24,14 +24,13 @@ public class CapgoCompassPlugin: CAPPlugin, CAPBridgedPlugin {
+     private var permissionCallId: String?
+ 
+     override public func load() {
+-        implementation.startListeners()
+-
+         NotificationCenter.default.addObserver(
+             forName: UIApplication.didBecomeActiveNotification,
+             object: nil,
+             queue: OperationQueue.main
+         ) { [weak self] _ in
+-            self?.implementation.startListeners()
++            guard let self = self, self.isListening else { return }
++            self.implementation.startListeners()
+         }
+ 
+         NotificationCenter.default.addObserver(
+@@ -59,34 +58,43 @@ public class CapgoCompassPlugin: CAPPlugin, CAPBridgedPlugin {
+     }
+ 
+     @objc func startListening(_ call: CAPPluginCall) {
+-        if isListening {
+-            call.resolve()
+-            return
+-        }
++        DispatchQueue.main.async { [self] in
++            if isListening {
++                call.resolve()
++                return
++            }
+ 
+-        isListening = true
+-        implementation.setHeadingCallback { [weak self] heading in
+-            guard let self = self else { return }
+-            if heading >= 0 {
+-                self.notifyListeners("headingChange", data: [
+-                    "value": heading
+-                ])
++            isListening = true
++            implementation.setHeadingCallback { [weak self] heading in
++                guard let self = self else { return }
++                if heading >= 0 {
++                    self.notifyListeners("headingChange", data: [
++                        "value": heading
++                    ])
++                }
+             }
+-        }
+ 
+-        call.resolve()
+-    }
++            if UIApplication.shared.applicationState == .active {
++                implementation.startListeners()
++            }
+ 
+-    @objc func stopListening(_ call: CAPPluginCall) {
+-        if !isListening {
+             call.resolve()
+-            return
+         }
++    }
+ 
+-        isListening = false
+-        implementation.setHeadingCallback(nil)
++    @objc func stopListening(_ call: CAPPluginCall) {
++        DispatchQueue.main.async { [self] in
++            if !isListening {
++                call.resolve()
++                return
++            }
++
++            isListening = false
++            implementation.setHeadingCallback(nil)
++            implementation.stopListeners()
+ 
+-        call.resolve()
++            call.resolve()
++        }
+     }
+ 
+     @objc override public func checkPermissions(_ call: CAPPluginCall) {

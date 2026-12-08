@@ -20,7 +20,10 @@ import {
 } from '../uiSpecification';
 import {isComputedFieldName} from './computedFields';
 import {runDerivedFieldPasses} from './derivedFieldPasses';
-import {DerivedReadCache, DerivedReadEngine} from './recordContext';
+import {
+  DerivedReadCache,
+  DerivedReadEngine,
+} from '../databaseEngine/derivedRead';
 import {resolveParentValues} from './resolveParentValues';
 import {linkedRecordId, resolveRelatedValues} from './resolveRelatedValues';
 

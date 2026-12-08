@@ -346,7 +346,7 @@ describe('applyComputedValues in an export run', () => {
       },
       form: {getExistingFormData},
     } as unknown as DerivedReadEngine;
-    const derivedCache = new Map<string, unknown>();
+    const derivedCache = new Map();
 
     const record = await applyComputedValues({
       engine,

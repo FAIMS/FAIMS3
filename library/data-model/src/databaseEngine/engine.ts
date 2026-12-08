@@ -11,6 +11,13 @@ import {
   RELATED_RECORD_SELECTOR,
 } from '../uiSpecification';
 import {differenceSets, randomUuid} from '../utils';
+import {
+  DerivedCoreReads,
+  DerivedFormReads,
+  DerivedHydratedReads,
+  DerivedReadCache,
+  DerivedReadEngine,
+} from './derivedRead';
 import * as Exceptions from './exceptions';
 import {
   AvpDBDocument,
@@ -258,15 +265,6 @@ export const UNKNOWN_TYPE_FALLBACK = '??:??';
 /** Parent or link hops a read resolves computed values across; records
  * further out contribute their stored values. */
 const MAX_DERIVED_DEPTH = 10;
-
-/**
- * Records resolved during one list or export run, each with the depth it was
- * resolved at. Holds finished results only, so a read never waits on another.
- */
-type ResolvedRecordCache = Map<
-  string,
-  {depth: number; result: InitialFormData}
->;
 /** CouchDB `allDocs({keys})` batch size — keeps the keys body modest. */
 const ALL_DOCS_KEY_CHUNK = 200;
 /** In-flight `allDocs` chunks. Node's per-host socket pool is small (~15). */
@@ -312,7 +310,7 @@ export interface HydratedRecordConfig {
  * Unified data engine providing typed API for all database operations. Includes
  * embedded Core, Hydrated, and Form submodules for different access patterns.
  */
-export class DataEngine {
+export class DataEngine implements DerivedReadEngine {
   // The PouchDB interface
   public readonly db: DatabaseInterface;
 
@@ -392,7 +390,7 @@ export class DataEngine {
  * Core database operations providing type-safe CRUD for all document types.
  * This is the lowest-level API for direct database access.
  */
-export class CoreOperations {
+export class CoreOperations implements DerivedCoreReads {
   public readonly db: DatabaseInterface;
 
   constructor(db: DatabaseInterface) {
@@ -992,7 +990,7 @@ export class CoreOperations {
  * {@link HydratedRecord}. Single-record path: {@link getHydratedRecord}.
  * Listing-page path: {@link hydrateListedRecords} (two bulk waves).
  */
-class HydratedOperations {
+class HydratedOperations implements DerivedHydratedReads {
   private readonly hridFieldMap: HridFieldMap;
 
   /** Build the formId → HRID field map from `uiSpec`. */
@@ -1651,7 +1649,7 @@ class HydratedOperations {
  * Form record operations providing high-level create/update interface. Handles
  * complex logic like change detection, AVP reuse, and attachment processing.
  */
-class FormOperations {
+class FormOperations implements DerivedFormReads {
   constructor(
     private readonly core: CoreOperations,
     private readonly hydrated: HydratedOperations,
@@ -2310,7 +2308,7 @@ class FormOperations {
     revisionId?: string;
     config?: Partial<HydratedRecordConfig>;
     derivedDepth?: number;
-    derivedCache?: ResolvedRecordCache;
+    derivedCache?: DerivedReadCache;
   }): Promise<InitialFormData> {
     // Only head reads are shared. A result resolved at this depth or
     // shallower had at least as much depth left to spend as this read.
@@ -2364,7 +2362,7 @@ class FormOperations {
     recordId: string;
     parents?: ReadonlyArray<{recordId: string}>;
     derivedDepth: number;
-    derivedCache?: ResolvedRecordCache;
+    derivedCache?: DerivedReadCache;
   }): Promise<InitialFormData> {
     const values: Record<string, unknown> = {};
     for (const [fieldName, entry] of Object.entries(formData.data)) {
@@ -2480,7 +2478,7 @@ class FormOperations {
     const errors: HydratedListHydrationError[] = [];
     // One cache for the page: a parent or linked record shared by many rows
     // is resolved once.
-    const derivedCache: ResolvedRecordCache = new Map();
+    const derivedCache: DerivedReadCache = new Map();
     for (const result of hydrations) {
       if (!result.ok) {
         errors.push({
