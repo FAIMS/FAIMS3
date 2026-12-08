@@ -1,12 +1,7 @@
 # Deploy Fieldmark to Digital Ocean via Terraform
 
-This directory contains the DigitalOcean deployment modules and the staging ground for the repo's modernised deployment model.
-
-## Current state
-
-The DigitalOcean path is in transition from the older, manual deployment pattern to the same configuration-driven deployment architecture used elsewhere in the repo.
-
-The older example under `infrastructure/digital-ocean/example/` is useful as a historical reference, but it reflects the manual `.env` + committed-state pattern we want to replace.
+This directory contains the DigitalOcean deployment modules
+and the staging ground for the repo's modernised deployment model.
 
 ## Configuration model
 
@@ -36,7 +31,7 @@ currently covers only the fields consumed by the Terraform deployment and
 rejects unknown fields so new settings must be added deliberately as modules
 adopt them.
 
-CouchDB backup behavior is configured from `do.json` under `backup`:
+CouchDB backup behaviour is configured from `do.json` under `backup`:
 
 - `bucket` and `endpoint` (required) for the Spaces repository
 - optional `schedule.onCalendar` and `schedule.randomizedDelayMinutes` for the
@@ -54,16 +49,6 @@ The capacity manager creates a separate worker app from the capacity-manager
 worker template and sets `workerInstanceSize`. The spatial worker receives the
 configured `SPATIAL_WORKER_IDLE_EXIT_MS` value and exits when idle. The capacity
 manager waits until no worker instance remains before deleting the worker app.
-
-### Migrating from a standalone spatial-worker app
-
-Deployments that previously created `modules/spatial-worker` keep that resource
-address in Terraform state until it is destroyed. The deployment root now
-contains a temporary migration shim that reattaches the old provider and marks
-the standalone app for destruction. Run the normal apply with SOPS credentials
-available; review and approve the plan to remove the standalone app. After that
-apply succeeds, remove the `module "spatial_worker"` migration block and the
-`modules/spatial-worker` directory, then run plan once more.
 
 Validate an environment directory with:
 
@@ -108,14 +93,3 @@ provisioning the target with the backed-up version and node name. This keeps
 the existing shard placement metadata valid without rewriting it. Temporary
 restores remain available for manual inspection or an explicitly controlled
 metadata repair; they are not automatically made live.
-
-## Planned migration
-
-Phase 1 work is to establish the config structure and compatibility model before reworking the Terraform root deployment itself.
-
-The next steps are:
-
-1. standardise the config layout and naming
-2. replace ad hoc `.env`-driven values with config-backed inputs
-3. add the map-layer / spatial-processing and backup / ttl-cleanup hooks to the platform config
-4. convert the example deployment into a coherent runtime root using the new config model

@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+/*
+  CouchDB module for deployment on DigitalOcean Droplet
+*/
+// First generate some file templates from configuration settings
 locals {
   generated_backup_env = <<-EOT
 COUCHDB_DATA_DIR=/mnt/couchdb/data
@@ -155,6 +160,8 @@ methods = GET, PUT, POST, HEAD, DELETE
 EOT
 }
 
+// The droplet is configured through cloud-init which installs CouchDB and other
+// required components
 data "cloudinit_config" "couchdb_config" {
   gzip          = false
   base64_encode = false

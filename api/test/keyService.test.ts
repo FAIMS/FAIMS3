@@ -2,7 +2,7 @@
 
 import {generateKeyPairSync} from 'node:crypto';
 import {describe, expect, it} from 'vitest';
-import {decodeBase64KeyPair} from '../src/services/keyEnv';
+import {decodeBase64KeyPair} from '../src/services/keyService';
 
 describe('environment signing keys', () => {
   it('decodes the PEM public key for CouchDB', () => {

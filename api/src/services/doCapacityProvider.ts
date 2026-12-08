@@ -1,4 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+/**
+ * Capacity provider implementation for Digital Ocean
+ *
+ * Uses the App Platform.  One small worker app runs the capacity manager script
+ * and provisions a larger spatial worker app on demand.
+ *
+ * Since DO does not support scale to zero for workers, the capacity provider
+ * must also destroy idle workers.  We wait for a configurable period after
+ * observing an empty queue before removing the idle worker app.
+ *
+ */
+
 import {
   createDigitalOceanClient,
   DigitalOceanApiKeyAuthenticationProvider,
@@ -9,6 +21,9 @@ import {
 import {FetchRequestAdapter} from '@microsoft/kiota-http-fetchlibrary';
 import type {CapacitySnapshot} from './capacityProvider';
 
+/**
+ * Our interface for controlling Digital Ocean App Platform worker apps.
+ */
 export interface DoAppWorkerControlPlane {
   resolveAppId?(appName: string): Promise<string>;
   findApp?(appName: string): Promise<{id: string; spec: App_spec} | undefined>;
@@ -20,9 +35,10 @@ export interface DoAppWorkerControlPlane {
   ): Promise<string>;
   deleteApp?(appId: string): Promise<void>;
   getAppSpec(appId: string): Promise<App_spec>;
-  updateAppSpec(appId: string, spec: App_spec): Promise<void>;
 }
-
+/**
+ * Configuration for the Digital Ocean App Platform capacity provider.
+ */
 export interface DoAppPlatformCapacityProviderConfig {
   appId?: string;
   appName?: string;
@@ -38,11 +54,11 @@ export type DoScaleRetryConfig = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-const defaultSleep = (ms: number) =>
-  new Promise<void>(resolve => {
-    setTimeout(resolve, ms);
-  });
-
+/**
+ * Generate the spec for a spatial worker app based on that of the current (capacity manager) app.
+ * Ensures that all secrets are copied over carefully from the environment.
+ * Modifies the worker size and the entry point command for the spatial worker.
+ */
 export function prepareNewWorkerSpec({
   template,
   workerName,
@@ -111,6 +127,9 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
     this.client = createDigitalOceanClient(adapter);
   }
 
+  /**
+   * Get the ID of a Digital Ocean app from its name.
+   */
   async resolveAppId(appName: string): Promise<string> {
     try {
       const response = await this.client.v2.apps.get({
@@ -153,6 +172,9 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
     return app.id;
   }
 
+  /**
+   * Get the app-spec for an app given it's name
+   */
   async findApp(
     appName: string
   ): Promise<{id: string; spec: App_spec} | undefined> {
@@ -166,6 +188,10 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
     return {id: app.id, spec: app.spec};
   }
 
+  /**
+   * Create an new worker app based on the owner app's capacity-manager worker template
+   * but with configured name and instance size
+   */
   async createApp(
     ownerAppName: string,
     workerAppName: string,
@@ -199,6 +225,9 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
     return response.app.id;
   }
 
+  /**
+   * Delete a worker app given an id
+   */
   async deleteApp(appId: string): Promise<void> {
     await this.client.v2.apps.byApp_Id(appId).delete();
   }
@@ -211,13 +240,10 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
     }
     return spec;
   }
-
-  async updateAppSpec(appId: string, spec: App_spec): Promise<void> {
-    await this.client.v2.apps.byApp_Id(appId).put({spec});
-  }
 }
 
 export class DoAppPlatformCapacityProvider {
+  // DO needs to scale down as well as up explicitly
   readonly supportsScaleDown = true;
   private readonly config: DoAppPlatformCapacityProviderConfig;
   private readonly controlPlane: DoAppWorkerControlPlane;
@@ -265,21 +291,27 @@ export class DoAppPlatformCapacityProvider {
     if (desired < 0) {
       throw new Error(`desired capacity must be >= 0 (got ${desired})`);
     }
+    // if we need some capacity, then we create it by ensuring the worker app exists
     if (desired > 0) {
       this.emptySinceMs = undefined;
       await this.ensureWorkerApp();
       return;
     }
+    // So now, desired capacity is zero, we work out whether to delete an existing worker app
+
+    // For typescript type narrowing, ensure the control plane supports findApp and deleteApp
     if (!this.controlPlane.findApp || !this.controlPlane.deleteApp) {
       throw new Error('DO control plane does not support worker app deletion');
     }
     const workerApp = await this.controlPlane.findApp(
       this.config.workerAppName
     );
+    // there is no existing worker, all is good
     if (!workerApp) {
       this.emptySinceMs = undefined;
       return;
     }
+    // now, we have a worker, but don't delete it until we've waited a suitable idle buffer period
     const now = this.now();
     if (this.emptySinceMs === undefined) {
       this.emptySinceMs = now;
@@ -291,6 +323,7 @@ export class DoAppPlatformCapacityProvider {
       );
       return;
     }
+    // Ok, we've waited long enough. Who will rid me of this troublesome worker app?
     await this.controlPlane.deleteApp(workerApp.id);
     this.emptySinceMs = undefined;
     console.log(
@@ -298,6 +331,7 @@ export class DoAppPlatformCapacityProvider {
     );
   }
 
+  // Ensure that we have a worker app running, either it is there already or we make one
   private async ensureWorkerApp(): Promise<void> {
     if (!this.controlPlane.findApp || !this.controlPlane.createApp) {
       throw new Error('DO control plane does not support worker app creation');

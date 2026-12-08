@@ -382,7 +382,6 @@ export class S3AttachmentStorageService extends BaseAttachmentStorageService {
    */
   private async ensureBrowserCors(): Promise<void> {
     if (!this.config.endpoint) {
-      console.log('No S3 endpoint configured; skipping CORS setup.');
       return;
     }
     await this.client.send(

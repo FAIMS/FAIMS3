@@ -5,7 +5,6 @@ import {importPKCS8, importSPKI, KeyLike} from 'jose';
 import {config, privateKeyPath, publicKeyPath} from '../buildconfig';
 import {SecretsManager} from 'aws-sdk';
 import NodeCache from 'node-cache';
-import {decodeBase64KeyPair} from './keyEnv';
 
 /** How many times to re-read PEMs if parse fails (torn write while keys regenerate). */
 const FILE_KEY_READ_ATTEMPTS = 3;
@@ -68,6 +67,18 @@ export interface KeyConfig {
   instanceName: string;
   /** The key ID */
   keyId: string;
+}
+
+export function decodeBase64KeyPair(
+  encodedPrivateKey: string,
+  encodedPublicKey: string
+): {privateKeyString: string; publicKeyString: string} {
+  return {
+    privateKeyString: Buffer.from(encodedPrivateKey, 'base64').toString(
+      'utf-8'
+    ),
+    publicKeyString: Buffer.from(encodedPublicKey, 'base64').toString('utf-8'),
+  };
 }
 
 /**

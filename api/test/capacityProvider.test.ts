@@ -110,7 +110,6 @@ describe('capacity providers', () => {
         workerExists = false;
       }),
       getAppSpec: vi.fn(async () => ({workers: []})),
-      updateAppSpec: vi.fn(async () => undefined),
     };
 
     const provider = new DoAppPlatformCapacityProvider({
@@ -217,7 +216,6 @@ describe('capacity providers', () => {
         name: 'capacity-manager-example',
         workers: [{name: 'spatial-worker', instanceCount: 1}],
       })),
-      updateAppSpec: vi.fn(async () => undefined),
     };
     const provider = new DoAppPlatformCapacityProvider({
       config: {

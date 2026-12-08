@@ -1,4 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Where the capacity manager asks for spatial workers.
+ *
+ * `ECS` starts Fargate tasks (they exit themselves when idle).
+ * `FIXED` is an always-on pool (compose / on-prem); ensure is a no-op.
+ * `MOCK` records calls in memory for tests.
+ * `DO_APP_PLATFORM` uses DigitalOcean App Platform to manage workers.
+ */
+
 import {ECSClient, ListTasksCommand, RunTaskCommand} from '@aws-sdk/client-ecs';
 import {
   DoAppPlatformCapacityProvider,
@@ -27,11 +37,16 @@ export enum CapacityProviderType {
   DO_APP_PLATFORM = 'DO_APP_PLATFORM',
 }
 
+/** Workers that exist or are still starting. The manager must not stop them. */
 export type CapacitySnapshot = {
   running: number;
   pending: number;
 };
 
+/**
+ * Adds worker capacity. Implementations must not stop or replace in-flight
+ * workers — idle exit is the worker's job.
+ */
 export interface ICapacityProvider {
   readonly supportsScaleDown: boolean;
   getCapacity(): Promise<CapacitySnapshot>;
@@ -39,7 +54,11 @@ export interface ICapacityProvider {
   ensureCapacity(desired: number): Promise<void>;
 }
 
+/**
+ * Abstract base for capacity providers.
+ */
 export abstract class BaseCapacityProvider implements ICapacityProvider {
+  // AWS doesn't need to support scale down because Fargate tasks exit themselves when idle.
   readonly supportsScaleDown = false;
   abstract getCapacity(): Promise<CapacitySnapshot>;
   abstract ensureCapacity(desired: number): Promise<void>;
@@ -48,15 +67,21 @@ export abstract class BaseCapacityProvider implements ICapacityProvider {
   }
 }
 
+/** Always-on pool. `ensureCapacity` does not start or stop anything. */
 export class FixedCapacityProvider extends BaseCapacityProvider {
   private readonly replicas: number;
+  /** Replica count reported by {@link FixedCapacityProvider.getCapacity}. */
   constructor({replicas}: {replicas: number}) {
     super();
     this.replicas = replicas;
   }
+
+  /** Report the configured replica count as already running. */
   async getCapacity(): Promise<CapacitySnapshot> {
     return {running: this.replicas, pending: 0};
   }
+
+  /** Log the request; a FIXED pool is already running. */
   async ensureCapacity(desired: number): Promise<void> {
     console.log(
       `[capacity] FIXED pool (${this.replicas} running); not changing capacity (wanted ${desired})`
@@ -64,18 +89,28 @@ export class FixedCapacityProvider extends BaseCapacityProvider {
   }
 }
 
+/**
+ * In-memory provider for tests. `ensureCapacity` raises `running` up to
+ * `desired` and never lowers it.
+ */
 export class MockCapacityProvider extends BaseCapacityProvider {
+  /** Every `ensureCapacity` argument, including no-op calls. */
   readonly ensured: number[] = [];
   running: number;
   pending: number;
+
   constructor(running = 0, pending = 0) {
     super();
     this.running = running;
     this.pending = pending;
   }
+
+  /** Current in-memory running/pending counts. */
   async getCapacity(): Promise<CapacitySnapshot> {
     return {running: this.running, pending: this.pending};
   }
+
+  /** Raise `running` up to `desired`; never lowers it. */
   async ensureCapacity(desired: number): Promise<void> {
     this.ensured.push(desired);
     const have = this.running + this.pending;
@@ -85,16 +120,25 @@ export class MockCapacityProvider extends BaseCapacityProvider {
   }
 }
 
+/** ECS RunTask settings. Scale-down is worker idle-exit, not StopTask. */
 export interface EcsCapacityProviderConfig {
+  /** Cluster name or ARN. */
   cluster: string;
+  /** Task definition ARN (family:revision) passed to RunTask. */
   taskDefinition: string;
+  /** Task definition family used to list running and pending tasks. */
   taskFamily: string;
+  /** Container name inside the task definition (RunTask override). */
   containerName: string;
   subnets: string[];
   securityGroups: string[];
   assignPublicIp: 'ENABLED' | 'DISABLED';
 }
 
+/**
+ * Narrow ECS surface so tests can fake ListTasks / RunTask.
+ * There is no stop or update-service method on purpose.
+ */
 export interface EcsControlPlane {
   listTasks(input: {
     cluster: string;
@@ -102,6 +146,7 @@ export interface EcsControlPlane {
     desiredStatus: 'RUNNING' | 'PENDING';
     nextToken?: string;
   }): Promise<{taskArns?: string[]; nextToken?: string}>;
+
   runTask(input: {
     cluster: string;
     taskDefinition: string;
@@ -113,13 +158,21 @@ export interface EcsControlPlane {
   }): Promise<{failureReasons: string[]}>;
 }
 
+/** ECS allows at most 10 tasks per RunTask call. */
 const ECS_RUN_TASK_MAX_COUNT = 10;
 
+/**
+ * AWS SDK adapter. Starts drain workers with RunTask. Does not call
+ * StopTask or UpdateService.
+ */
 export class AwsEcsControlPlane implements EcsControlPlane {
   private readonly client: ECSClient;
+
   constructor(client: ECSClient = new ECSClient({})) {
     this.client = client;
   }
+
+  /** List RUNNING or PENDING tasks for one family (paginated). */
   async listTasks(input: {
     cluster: string;
     family: string;
@@ -136,6 +189,8 @@ export class AwsEcsControlPlane implements EcsControlPlane {
     );
     return {taskArns: page.taskArns, nextToken: page.nextToken};
   }
+
+  /** Start Fargate tasks. Failures are returned, not thrown. */
   async runTask(input: {
     cluster: string;
     taskDefinition: string;
@@ -176,9 +231,14 @@ export class AwsEcsControlPlane implements EcsControlPlane {
   }
 }
 
+/**
+ * Starts Fargate drain workers when the queue is deeper than the tasks
+ * already running or pending. Never stops a task.
+ */
 export class EcsCapacityProvider extends BaseCapacityProvider {
   private readonly config: EcsCapacityProviderConfig;
   private readonly ecs: EcsControlPlane;
+
   constructor({
     config,
     ecs = new AwsEcsControlPlane(),
@@ -190,6 +250,8 @@ export class EcsCapacityProvider extends BaseCapacityProvider {
     this.config = config;
     this.ecs = ecs;
   }
+
+  /** Count RUNNING and PENDING tasks for the worker family. */
   async getCapacity(): Promise<CapacitySnapshot> {
     const [running, pending] = await Promise.all([
       this.countTasks('RUNNING'),
@@ -197,9 +259,14 @@ export class EcsCapacityProvider extends BaseCapacityProvider {
     ]);
     return {running, pending};
   }
+
+  /** RunTask enough new workers to close the gap; never stops existing ones. */
   async ensureCapacity(desired: number): Promise<void> {
     const snapshot = await this.getCapacity();
     let gap = desired - snapshot.running - snapshot.pending;
+    if (gap <= 0) {
+      return;
+    }
     while (gap > 0) {
       const count = Math.min(gap, ECS_RUN_TASK_MAX_COUNT);
       const result = await this.ecs.runTask({
@@ -219,6 +286,8 @@ export class EcsCapacityProvider extends BaseCapacityProvider {
       gap -= count;
     }
   }
+
+  /** Paginated ListTasks count for one desired status. */
   private async countTasks(
     desiredStatus: 'RUNNING' | 'PENDING'
   ): Promise<number> {
@@ -238,6 +307,9 @@ export class EcsCapacityProvider extends BaseCapacityProvider {
   }
 }
 
+/**
+ * A union type for capacity provider input types.
+ */
 export type FixedCapacityProviderInput = {
   type: CapacityProviderType.FIXED;
   replicas?: number;
@@ -264,10 +336,15 @@ export type CapacityProviderInput =
   | MockCapacityProviderInput
   | DoAppPlatformCapacityProviderInput;
 
+/**
+ * Creates the capacity provider selected by env / the caller.
+ * @throws Error if ECS is selected without config, or the type is unknown.
+ */
 export function createCapacityProvider(
   input: CapacityProviderInput
 ): ICapacityProvider {
-  switch (input.type) {
+  const providerType = input.type;
+  switch (providerType) {
     case CapacityProviderType.ECS:
       return new EcsCapacityProvider({
         config: input.ecs,
@@ -299,9 +376,8 @@ export function createCapacityProvider(
       });
     }
     default: {
-      const exhaustive: never = input;
       throw new Error(
-        `Unsupported capacity provider type: ${String(exhaustive)}`
+        `Unsupported capacity provider type: ${String(providerType)}`
       );
     }
   }

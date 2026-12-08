@@ -1,18 +1,7 @@
 # FAIMS3 Digital Ocean Deployment
 
-The example root is deliberately thin: it accepts `config_dir`,
-`do_token`, and optional registry credentials, then delegates resource
-coordination to `modules/deployment`. That module owns core/DO config parsing,
-domain derivation, env generation, and wiring between the API, apps, CouchDB,
-and documentation modules.
-
-This folder contains the Terraform configuration for deploying FAIMS3 to Digital Ocean. When using this template:
-
-1. Create a new private repository for your deployment
-2. Copy this example folder to your new repository
-3. Configure your Digital Ocean credentials
-4. Run Terraform commands to deploy
-5. Commit the resulting Terraform state files along with your code
+This folder contains the Terraform configuration for deploying FAIMS3
+to Digital Ocean.
 
 ## Prerequisites
 
@@ -22,20 +11,28 @@ This folder contains the Terraform configuration for deploying FAIMS3 to Digital
 
 ## Configuration
 
-The deployment is driven by an explicit `config_dir` input. This must point at the environment folder that contains the canonical config files, for example:
+The deployment is driven by an explicit `config_dir` input. This must point at the
+environment folder that contains the canonical config files, for example:
 
 ```text
-config/dev/core.json
-config/dev/do.json
-config/dev/secrets.enc.json   # optional SOPS-encrypted overlay
-config/dev/do-secrets.enc.json # required SOPS-encrypted DigitalOcean backup secrets
+core.json
+do.json
+secrets.enc.json
+do-secrets.enc.json
 ```
 
-No fixed fallback path is used. The example deployment is intentionally required to receive its config location as a Terraform input so every deployment remains explicit and reproducible.
+No fixed fallback path is used. The example deployment is intentionally required
+to receive its config location as a Terraform input so every deployment remains
+explicit and reproducible.
 
-The shared logic for generating application env values lives in the reusable module at `infrastructure/digital-ocean/modules/config`. It reads `core.json`, decrypts and merges `secrets.enc.json` via SOPS when present, and invokes the repo-wide `generate-build-config.ts` contract instead of hand-building a custom `.env` flow.
+The shared logic for generating application env values lives in the reusable
+module at `infrastructure/digital-ocean/modules/config`. It reads `core.json`,
+decrypts and merges `secrets.enc.json` via SOPS when present, and invokes the
+repo-wide `generate-build-config.ts` contract instead of hand-building a custom `.env` flow.
 
-`do.json` remains a deployment/infrastructure input and is read by the root deployment to configure DigitalOcean-specific resources (region, instance sizing, storage, etc.), not to derive application env variables.
+`do.json` remains a deployment/infrastructure input and is read by the root
+deployment to configure DigitalOcean-specific resources (region, instance
+sizing, storage, etc.), not to derive application env variables.
 
 An exception is DigitalOcean App Platform capacity-provider overrides under
 `do.json.spatialCapacity`: those fields intentionally configure one
@@ -159,16 +156,23 @@ merged into `core.json` or passed to `generate-build-config`. The API module
 selects `KEY_SOURCE=ENV` and injects both signing-key values as DigitalOcean
 App Platform secret environment variables.
 
-For API deployment, that module now emits separate non-secret and secret env payloads. Secret keys are derived from values that come from `secrets.enc.json` and are sent to DigitalOcean App Platform with `type = "SECRET"`.
+For API deployment, that module now emits separate non-secret and secret env
+payloads. Secret keys are derived from values that come from `secrets.enc.json`
+and are sent to DigitalOcean App Platform with `type = "SECRET"`.
 
 The API uses the public, load-balanced CouchDB URL for both
 `COUCHDB_INTERNAL_URL` and `COUCHDB_PUBLIC_URL`. DigitalOcean App Platform
 does not have private-network access to the CouchDB Droplet; its HTTPS request
 terminates at the load balancer, which forwards HTTP to CouchDB on port 5984.
-The API module therefore also sets the CouchDB and Conductor external ports to 443. The CouchDB A record belongs to the deployment's base DNS zone alongside
+The API module therefore also sets the CouchDB and Conductor external ports
+to 443. The CouchDB A record belongs to the deployment's base DNS zone alongside
 the other service records.
 
-Deployment/runtime secrets should come from `secrets.enc.json` and be decrypted at deploy time via SOPS. The generated API env is loaded into DigitalOcean App Platform as `type = "SECRET"` entries. Terraform inputs should be limited to deployment credentials such as `do_token` (and registry auth if required), not a second source of app secrets.
+Deployment/runtime secrets should come from `secrets.enc.json` and be decrypted
+at deploy time via SOPS. The generated API env is loaded into DigitalOcean App
+Platform as `type = "SECRET"` entries. Terraform inputs should be limited to
+deployment credentials such as `do_token` (and registry auth if required),
+not a second source of app secrets.
 
 ## Deployment
 
