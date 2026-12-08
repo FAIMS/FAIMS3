@@ -304,23 +304,6 @@ module "capacity_manager" {
   conductor_docker_image_tag = local.conductor_image_tag
 }
 
-# Migration shim: binds the old standalone-worker state address back to a
-# provider, then destroys the resource. Remove this module after apply succeeds.
-module "spatial_worker" {
-  source = "../spatial-worker"
-
-  enabled                    = false
-  do_token                   = var.do_token
-  deployment_domain          = local.base_domain
-  region                     = local.region
-  worker_name                = local.spatial_capacity_worker_name
-  instance_size              = local.spatial_capacity_worker_size
-  registry_credentials       = var.registry_credentials
-  conductor_registry_type    = local.conductor_registry_type
-  conductor_registry         = local.conductor_registry
-  conductor_repository       = local.conductor_repository
-  conductor_docker_image_tag = local.conductor_image_tag
-}
 
 module "documentation" {
   source              = "../documentation"
