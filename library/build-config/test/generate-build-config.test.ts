@@ -246,18 +246,18 @@ test('core.sample.json matches current build config schema', () => {
     'developerMode',
     'debugApp',
     'debugPouchDb',
-    'showWipe',
   ]);
-  assert.equal(parsed.dev.showWipe, true);
-  assert.deepEqual(Object.keys(base.appSecurity), [
+  assert.deepEqual(Object.keys(base.app), ['showWipe', 'security']);
+  assert.equal(parsed.app.showWipe, true);
+  assert.deepEqual(Object.keys(base.app.security), [
     'showPouchDbBrowser',
     'showOnDeviceBackup',
     'webContentsDebuggingEnabled',
     'screenCaptureBlocked',
   ]);
-  assert.equal(parsed.appSecurity.webContentsDebuggingEnabled, true);
-  assert.equal(parsed.appSecurity.screenCaptureBlocked, false);
-  assert.equal(parsed.appSecurity.showOnDeviceBackup, true);
+  assert.equal(parsed.app.security.webContentsDebuggingEnabled, true);
+  assert.equal(parsed.app.security.screenCaptureBlocked, false);
+  assert.equal(parsed.app.security.showOnDeviceBackup, true);
 });
 
 test('mobile sample + secrets deep merge matches current build config schema', () => {
@@ -540,10 +540,12 @@ test('generator emits boolean and integer values as strings', () => {
       dev: {
         debugApp: true,
       },
-      appSecurity: {
-        webContentsDebuggingEnabled: true,
-        screenCaptureBlocked: true,
-        showOnDeviceBackup: false,
+      app: {
+        security: {
+          webContentsDebuggingEnabled: true,
+          screenCaptureBlocked: true,
+          showOnDeviceBackup: false,
+        },
       },
       pouchdb: {pouchBatchSize: 25},
     },

@@ -53,17 +53,17 @@ describe('deployment sample core', () => {
       'developerMode',
       'debugApp',
       'debugPouchDb',
-      'showWipe',
     ]);
-    expect(parsed.dev.showWipe).toBe(true);
-    expect(Object.keys(raw.appSecurity)).toEqual([
+    expect(Object.keys(raw.app)).toEqual(['showWipe', 'security']);
+    expect(parsed.app.showWipe).toBe(true);
+    expect(Object.keys(raw.app.security)).toEqual([
       'showPouchDbBrowser',
       'showOnDeviceBackup',
       'webContentsDebuggingEnabled',
       'screenCaptureBlocked',
     ]);
-    expect(parsed.appSecurity.webContentsDebuggingEnabled).toBe(false);
-    expect(parsed.appSecurity.screenCaptureBlocked).toBe(false);
+    expect(parsed.app.security.webContentsDebuggingEnabled).toBe(false);
+    expect(parsed.app.security.screenCaptureBlocked).toBe(false);
   });
 });
 

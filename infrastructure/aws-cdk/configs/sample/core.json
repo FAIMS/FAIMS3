@@ -128,13 +128,15 @@
   "dev": {
     "developerMode": false,
     "debugApp": false,
-    "debugPouchDb": false,
-    "showWipe": true
+    "debugPouchDb": false
   },
-  "appSecurity": {
-    "showPouchDbBrowser": true,
-    "showOnDeviceBackup": true,
-    "webContentsDebuggingEnabled": false,
-    "screenCaptureBlocked": false
+  "app": {
+    "showWipe": true,
+    "security": {
+      "showPouchDbBrowser": true,
+      "showOnDeviceBackup": true,
+      "webContentsDebuggingEnabled": false,
+      "screenCaptureBlocked": false
+    }
   }
 }

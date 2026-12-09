@@ -11,11 +11,11 @@ gitignored `capacitor.config.json` (via `bin/generateCapacitorConfig.sh` /
 `pnpm run generate-capacitor-config`, also invoked by `runconfig`). App name and
 id come from `VITE_APP_NAME` / `VITE_APP_ID`. WebView inspection
 (`android.webContentsDebuggingEnabled` and `ios.webContentsDebuggingEnabled`)
-comes from `VITE_WEB_CONTENTS_DEBUGGING_ENABLED` (`appSecurity.webContentsDebuggingEnabled`
+comes from `VITE_WEB_CONTENTS_DEBUGGING_ENABLED` (`app.security.webContentsDebuggingEnabled`
 in the build config). Local development sets that true; production must leave it
 false, because an attached inspector can read tokens and records.
 The generator also writes the Android `screen_capture_blocked` boolean resource
-from `VITE_SCREEN_CAPTURE_BLOCKED` (`appSecurity.screenCaptureBlocked`). It defaults to false, so screenshots stay
+from `VITE_SCREEN_CAPTURE_BLOCKED` (`app.security.screenCaptureBlocked`). It defaults to false, so screenshots stay
 allowed until a deployment sets it true. Android then blocks screenshots,
 recording, and the recents thumbnail. The setting has no effect on iOS.
 ADB

@@ -457,22 +457,25 @@ of what core says.
 
 ### `dev` and `pouchdb` — development / PouchDB tuning
 
-| Field               | Type    | Default | Notes                        |
-| ------------------- | ------- | ------- | ---------------------------- |
-| `developerMode`     | boolean | `false` | Developer mode.              |
-| `debugApp`          | boolean | `false` | App debug build.             |
-| `debugPouchDb`      | boolean | `false` | PouchDB debug build.         |
-| `showWipe`          | boolean | `true`  | Show the "wipe data" option. |
-| `pouchBatchSize`    | number  | `10`    | PouchDB batch size.          |
-| `pouchBatchesLimit` | number  | `10`    | PouchDB batches limit.       |
+| Field               | Type    | Default | Notes                  |
+| ------------------- | ------- | ------- | ---------------------- |
+| `developerMode`     | boolean | `false` | Developer mode.        |
+| `debugApp`          | boolean | `false` | App debug build.       |
+| `debugPouchDb`      | boolean | `false` | PouchDB debug build.   |
+| `pouchBatchSize`    | number  | `10`    | PouchDB batch size.    |
+| `pouchBatchesLimit` | number  | `10`    | PouchDB batches limit. |
 
-### `appSecurity` — device exposure and native lockdown
+### `app` — installed app
+
+| Field      | Type    | Default | Notes                        |
+| ---------- | ------- | ------- | ---------------------------- |
+| `showWipe` | boolean | `true`  | Show the "wipe data" option. |
+
+#### `app.security` — device exposure and native lockdown
 
 Controls for what the installed app can expose or export, and for native
-inspection and screen capture. Debug logging and the wipe action stay in `dev`.
-`showPouchDbBrowser`, `showOnDeviceBackup`, `webContentsDebuggingEnabled`, and
-`screenCaptureBlocked` used to sit under `dev`; a `dev` object that still
-contains them fails validation.
+inspection and screen capture. Debug logging is under `dev`. The wipe action
+is `app.showWipe`.
 
 | Field                         | Type    | Default | Notes                                                                  |
 | ----------------------------- | ------- | ------- | ---------------------------------------------------------------------- |
@@ -481,7 +484,7 @@ contains them fails validation.
 | `webContentsDebuggingEnabled` | boolean | `false` | iOS and Android WebView inspection. Production stays off.              |
 | `screenCaptureBlocked`        | boolean | `false` | Android only: block screenshots, recording, and the recents thumbnail. |
 
-`appSecurity.webContentsDebuggingEnabled` is the single switch for native WebView inspection.
+`app.security.webContentsDebuggingEnabled` is the single switch for native WebView inspection.
 The apps env emits it as `VITE_WEB_CONTENTS_DEBUGGING_ENABLED`, and the Capacitor
 prebuild writes that value to both `ios.webContentsDebuggingEnabled` and
 `android.webContentsDebuggingEnabled`. When it is `true`, Safari Web Inspector and
@@ -489,20 +492,18 @@ Chrome DevTools can attach to the WebView, read tokens and records, and call the
 native bridge. Development configs set it `true` (local `app/.env.dist` and
 `library/build-config/config/core.sample.json`). Production configs leave it
 `false` (the schema default, and `infrastructure/aws-cdk/configs/sample/core.json`).
-An omitted key stays `false`, so an existing production `core.json` does not turn
-inspection on.
+An omitted key is `false`.
 
-`appSecurity.screenCaptureBlocked` is Android-only and defaults to `false`. The apps env
+`app.security.screenCaptureBlocked` is Android-only and defaults to `false`. The apps env
 emits it as `VITE_SCREEN_CAPTURE_BLOCKED`, and prebuild writes the Android
 boolean resource `screen_capture_blocked`. When enabled, Android sets
 `FLAG_SECURE` to protect screenshots, recording, the recents thumbnail, and
 non-secure displays. iOS does not change its capture or app-switcher behavior.
 
-`appSecurity.showOnDeviceBackup` defaults to `true`. The apps env emits it as
+`app.security.showOnDeviceBackup` defaults to `true`. The apps env emits it as
 `VITE_SHOW_ON_DEVICE_BACKUP`. When true, About Build offers a JSONL dump of
 on-device databases via the share sheet. Set it `false` to hide that action.
-An omitted key stays `true`, so an existing production `core.json` keeps the
-dump.
+An omitted key is `true`.
 
 ## Secret slots
 
