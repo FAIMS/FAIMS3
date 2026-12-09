@@ -2,7 +2,6 @@
 import fs from 'fs/promises';
 import path from 'node:path';
 import {importPKCS8, importSPKI, KeyLike} from 'jose';
-import {config, privateKeyPath, publicKeyPath} from '../buildconfig';
 import {SecretsManager} from 'aws-sdk';
 import NodeCache from 'node-cache';
 
@@ -67,6 +66,14 @@ export interface KeyConfig {
   instanceName: string;
   /** The key ID */
   keyId: string;
+}
+
+export interface KeyServiceDependencies {
+  conductorInstanceName: string;
+  conductorKeyId: string;
+  awsSecretKeyArn?: string;
+  privateKeyPath: () => string;
+  publicKeyPath: () => string;
 }
 
 export function decodeBase64KeyPair(
@@ -388,30 +395,33 @@ class AWSSecretsManagerKeyService extends BaseKeyService {
  * @returns An instance of IKeyService.
  * @throws Error if an unsupported key source is specified.
  */
-function createKeyService(keySource: KeySource = KeySource.FILE): IKeyService {
+function createKeyService(
+  keySource: KeySource,
+  dependencies: KeyServiceDependencies
+): IKeyService {
   const keyConfig: KeyConfig = {
     signingAlgorithm: 'RS256',
-    instanceName: config.conductorInstanceName,
-    keyId: config.conductorKeyId,
+    instanceName: dependencies.conductorInstanceName,
+    keyId: dependencies.conductorKeyId,
   };
 
   switch (keySource) {
     case KeySource.FILE:
       return new FileKeyService(keyConfig, {
         // This will error if the configuration is not setup properly
-        publicKeyFile: path.resolve(publicKeyPath()),
-        privateKeyFile: path.resolve(privateKeyPath()),
+        publicKeyFile: path.resolve(dependencies.publicKeyPath()),
+        privateKeyFile: path.resolve(dependencies.privateKeyPath()),
       });
     case KeySource.ENV:
       return new EnvKeyService(keyConfig);
     case KeySource.AWS_SM:
-      if (!config.awsSecretKeyArn) {
+      if (!dependencies.awsSecretKeyArn) {
         throw new Error(
           'AWS_SECRET_KEY_ARN is not set but KEY_SOURCE is AWS_SM'
         );
       }
       return new AWSSecretsManagerKeyService(keyConfig, {
-        secretArn: config.awsSecretKeyArn,
+        secretArn: dependencies.awsSecretKeyArn,
         cacheExpirySeconds: AWS_SM_CACHE_TIMEOUT_S,
       });
     default:
@@ -425,7 +435,8 @@ function createKeyService(keySource: KeySource = KeySource.FILE): IKeyService {
  * @returns An instance of IKeyService.
  */
 export function getKeyService(
-  keySource: KeySource = KeySource.FILE
+  keySource: KeySource,
+  dependencies: KeyServiceDependencies
 ): IKeyService {
-  return createKeyService(keySource);
+  return createKeyService(keySource, dependencies);
 }

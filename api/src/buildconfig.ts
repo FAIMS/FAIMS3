@@ -121,7 +121,13 @@ export function assertLocalStartupConfig(): void {
 }
 
 /** Signing-key singleton. */
-export const keyService: IKeyService = getKeyService(config.keySource);
+export const keyService: IKeyService = getKeyService(config.keySource, {
+  conductorInstanceName: config.conductorInstanceName,
+  conductorKeyId: config.conductorKeyId,
+  awsSecretKeyArn: config.awsSecretKeyArn,
+  privateKeyPath,
+  publicKeyPath,
+});
 
 /** Email singleton. Tests may stub methods on this instance. */
 export const emailService: IEmailService = createEmailService({
