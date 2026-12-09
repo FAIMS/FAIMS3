@@ -28,12 +28,16 @@ import {
   getTokenByTokenId,
   getTokensByExchangeTokenHash,
   getTokensByUserId,
+  getTokenByPreviousToken,
   invalidateToken,
+  REFRESH_ROTATION_GRACE_MS,
   validateRefreshToken,
 } from '../src/couchdb/refreshTokens';
 import {getExpressUserFromEmailOrUserId} from '../src/couchdb/users';
 import {app} from '../src/expressSetup';
 import {hashChallengeCode} from '../src/utils';
+import {refreshCookieName} from '../src/authRefreshCookie';
+import {getAuthDB} from '../src/couchdb';
 import {listTemplates} from './template.test';
 import {
   adminToken,
@@ -691,5 +695,248 @@ describe('token refresh tests', () => {
     tokens = await getTokensByUserId(localUser.user_id!);
     expect(tokens.length).toBe(3);
     expect(tokens.every(t => !t.enabled)).toBe(true);
+  });
+
+  const browserOrigin = 'http://localhost:3001';
+
+  const setCookieHeaders = (res: request.Response): string[] => {
+    const raw = res.headers['set-cookie'];
+    if (!raw) return [];
+    return Array.isArray(raw) ? raw : [raw];
+  };
+
+  const cookieValue = (header: string): string => {
+    const pair = header.split(';')[0];
+    return decodeURIComponent(pair.slice(pair.indexOf('=') + 1));
+  };
+
+  const exchangeForCookie = async (secure: boolean) => {
+    const localUser = (await getExpressUserFromEmailOrUserId(localUserName))!;
+    const {exchangeToken} = await createNewRefreshToken({
+      userId: localUser.user_id!,
+    });
+    let pending = request(app)
+      .post('/api/auth/exchange')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .send({exchangeToken});
+    if (secure) {
+      pending = pending.set('X-Forwarded-Proto', 'https');
+    }
+    const res = await pending.expect(200);
+    return {res, localUser};
+  };
+
+  it('cookie-mode exchange sets an HttpOnly refresh cookie and omits the token body', async () => {
+    const {res, localUser} = await exchangeForCookie(true);
+    expect(res.body).not.toHaveProperty('refreshToken');
+    expect(res.body.accessToken).toEqual(expect.any(String));
+
+    const cookies = setCookieHeaders(res);
+    const secureName = refreshCookieName(localUser._id!, true);
+    const set = cookies.find(header => header.startsWith(`${secureName}=`));
+    expect(set).toBeDefined();
+    expect(set).toMatch(/HttpOnly/i);
+    expect(set).toMatch(/Secure/);
+    expect(set).toMatch(/SameSite=Lax/i);
+    expect(set).toMatch(/Path=\/api\/auth/);
+    expect(cookies.some(header => header.startsWith('faims_rt_'))).toBe(false);
+  });
+
+  it('cookie-mode exchange over HTTP uses the plain cookie name', async () => {
+    const {res, localUser} = await exchangeForCookie(false);
+    const plainName = refreshCookieName(localUser._id!, false);
+    const cookies = setCookieHeaders(res);
+    expect(cookies.some(header => header.startsWith(`${plainName}=`))).toBe(
+      true
+    );
+    expect(
+      cookies.some(header => header.startsWith('__Secure-faims_rt_'))
+    ).toBe(false);
+    expect(res.body).not.toHaveProperty('refreshToken');
+  });
+
+  it('legacy exchange still returns the refresh token and sets no cookie', async () => {
+    const localUser = (await getExpressUserFromEmailOrUserId(localUserName))!;
+    const {exchangeToken, refresh} = await createNewRefreshToken({
+      userId: localUser.user_id!,
+    });
+    const res = await request(app)
+      .post('/api/auth/exchange')
+      .send({exchangeToken})
+      .expect(200);
+    expect(res.body.refreshToken).toBe(refresh.token);
+    expect(
+      setCookieHeaders(res).some(header => header.includes('faims_rt_'))
+    ).toBe(false);
+  });
+
+  it('cookie-mode refresh rotates, honours the grace window, and rejects reuse', async () => {
+    const {res, localUser} = await exchangeForCookie(true);
+    const secureName = refreshCookieName(localUser._id!, true);
+    const original = cookieValue(
+      setCookieHeaders(res).find(header => header.startsWith(`${secureName}=`))!
+    );
+
+    const rotated = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${secureName}=${original}`)
+      .send({username: localUserName})
+      .expect(200);
+    expect(rotated.body.token).toEqual(expect.any(String));
+    const rotatedValue = cookieValue(
+      setCookieHeaders(rotated).find(header =>
+        header.startsWith(`${secureName}=`)
+      )!
+    );
+    expect(rotatedValue).not.toBe(original);
+    expect(await getTokenByToken(original)).toBeNull();
+    expect((await getTokenByToken(rotatedValue))?.token).toBe(rotatedValue);
+
+    const grace = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${secureName}=${original}`)
+      .send({username: localUserName})
+      .expect(200);
+    expect(
+      cookieValue(
+        setCookieHeaders(grace).find(header =>
+          header.startsWith(`${secureName}=`)
+        )!
+      )
+    ).toBe(rotatedValue);
+    expect((await getTokenByPreviousToken(original))?.token).toBe(rotatedValue);
+
+    const record = (await getTokenByToken(rotatedValue))!;
+    record.previousTokenRotatedAtMs =
+      Date.now() - REFRESH_ROTATION_GRACE_MS - 1000;
+    await getAuthDB().put(record);
+
+    await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${secureName}=${original}`)
+      .send({username: localUserName})
+      .expect(400);
+
+    expect((await getTokenByToken(rotatedValue))?.enabled).toBe(false);
+  });
+
+  it('rejects cookie-mode refresh with a disallowed or missing Origin', async () => {
+    const {res, localUser} = await exchangeForCookie(true);
+    const secureName = refreshCookieName(localUser._id!, true);
+    const original = cookieValue(
+      setCookieHeaders(res).find(header => header.startsWith(`${secureName}=`))!
+    );
+
+    await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', 'https://evil.example')
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${secureName}=${original}`)
+      .send({username: localUserName})
+      .expect(400);
+
+    await request(app)
+      .post('/api/auth/refresh')
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${secureName}=${original}`)
+      .send({username: localUserName})
+      .expect(400);
+
+    expect((await getTokenByToken(original))?.enabled).toBe(true);
+  });
+
+  it('legacy body refresh does not rotate', async () => {
+    const localUser = (await getExpressUserFromEmailOrUserId(localUserName))!;
+    const refresh = (await generateUserToken(localUser, true)).refreshToken!;
+    await request(app)
+      .post('/api/auth/refresh')
+      .send({refreshToken: refresh})
+      .expect(200);
+    expect((await getTokenByToken(refresh))?.token).toBe(refresh);
+  });
+
+  it('selects a refresh cookie by username and rejects an unknown hint', async () => {
+    const localUser = (await getExpressUserFromEmailOrUserId(localUserName))!;
+    const adminUser = (await getExpressUserFromEmailOrUserId(adminUserName))!;
+    const localRefresh = (await generateUserToken(localUser, true))
+      .refreshToken!;
+    const adminRefresh = (await generateUserToken(adminUser, true))
+      .refreshToken!;
+    const localName = refreshCookieName(localUser._id!, true);
+    const adminName = refreshCookieName(adminUser._id!, true);
+
+    const refreshed = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set(
+        'Cookie',
+        `${localName}=${localRefresh}; ${adminName}=${adminRefresh}`
+      )
+      .send({username: localUserName})
+      .expect(200);
+    expect(refreshed.body.token).toEqual(expect.any(String));
+    expect(await getTokenByToken(localRefresh)).toBeNull();
+    expect((await getTokenByToken(adminRefresh))?.token).toBe(adminRefresh);
+
+    await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${adminName}=${adminRefresh}`)
+      .send({username: localUserName})
+      .expect(400);
+  });
+
+  it('cookie-mode logout invalidates the record and clears both cookie names', async () => {
+    const {res, localUser} = await exchangeForCookie(true);
+    const secureName = refreshCookieName(localUser._id!, true);
+    const plainName = refreshCookieName(localUser._id!, false);
+    const original = cookieValue(
+      setCookieHeaders(res).find(header => header.startsWith(`${secureName}=`))!
+    );
+    const accessToken = res.body.accessToken as string;
+
+    const loggedOut = await request(app)
+      .put('/api/auth/logout')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Cookie', `${secureName}=${original}`)
+      .send({username: localUserName})
+      .expect(200);
+
+    const cleared = setCookieHeaders(loggedOut);
+    expect(cleared.some(header => header.startsWith(`${secureName}=`))).toBe(
+      true
+    );
+    expect(cleared.some(header => header.startsWith(`${plainName}=`))).toBe(
+      true
+    );
+    expect((await getTokenByToken(original))?.enabled).toBe(false);
+
+    await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', browserOrigin)
+      .set('X-FAIMS-Auth-Mode', 'cookie')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Cookie', `${secureName}=${original}`)
+      .send({username: localUserName})
+      .expect(400);
   });
 });

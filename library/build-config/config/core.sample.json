@@ -144,6 +144,7 @@
     "urlencodedBodyLimit": "1mb",
     "restoreUploadMaxBytes": 1073741824,
     "downloadCookieSameSite": "lax",
+    "authRefreshCookieSameSite": "lax",
     "recordsHydratedPageLimit": 150,
     "adminStatsCacheTtlMs": 120000
   },

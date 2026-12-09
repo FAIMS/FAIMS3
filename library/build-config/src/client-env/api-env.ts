@@ -209,6 +209,10 @@ export const ApiEnvSchema = z
       DownloadCookieSameSiteSchema,
       'lax'
     ),
+    AUTH_REFRESH_COOKIE_SAME_SITE: enumWithDefault(
+      DownloadCookieSameSiteSchema,
+      'lax'
+    ),
     RECORDS_HYDRATED_PAGE_LIMIT: intWithDefault(
       SHARED_DEFAULTS.recordsHydratedPageLimit
     ),
@@ -566,6 +570,7 @@ export function parseApiEnv(
     // Snapshot TTL for GET /api/admin/stats (milliseconds).
     adminStatsCacheTtlMs: env.ADMIN_STATS_CACHE_TTL_MS,
     downloadCookieSameSite: env.DOWNLOAD_COOKIE_SAMESITE,
+    authRefreshCookieSameSite: env.AUTH_REFRESH_COOKIE_SAME_SITE,
     developerMode: env.DEVELOPER_MODE,
     bugsnagApiKey: parseBugsnagKey(env.BUGSNAG_API_KEY),
     conductorKeyId,

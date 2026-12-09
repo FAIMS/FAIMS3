@@ -44,7 +44,7 @@ export default function NotebookActivationSwitch({
   const handleClose = () => setOpen(false);
   const handleActivationClick = () => {
     if (!checkIsOnline()) return;
-    if (activeUser) {
+    if (activeUser?.token) {
       dispatch(
         activateProject({
           jwtToken: activeUser.token,
@@ -55,7 +55,7 @@ export default function NotebookActivationSwitch({
       setTabID('1');
       handleClose();
     } else {
-      console.warn('No active user but trying to activate a project.');
+      console.warn('No signed-in user but trying to activate a project.');
     }
   };
 

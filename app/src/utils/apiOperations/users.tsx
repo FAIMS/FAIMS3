@@ -5,6 +5,7 @@ import {
   LIST_LIMIT_MAX,
   PostImpersonateUserResponse,
 } from '@faims3/data-model';
+import {cookieAuthOptions} from './auth';
 import FetchManager from './client';
 
 /**
@@ -78,6 +79,7 @@ export const impersonateUser = async (
     serverId,
     username,
     `/api/users/${encodeURIComponent(targetUserId)}/impersonate`,
-    {}
+    {},
+    cookieAuthOptions()
   );
 };

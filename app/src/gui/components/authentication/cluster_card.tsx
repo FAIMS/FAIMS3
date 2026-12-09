@@ -35,6 +35,7 @@ import {
 } from '@mui/material';
 import {useState} from 'react';
 import {IS_WEB_PLATFORM} from '../../../buildconfig';
+import {logoutServerSession} from '../../../utils/apiOperations/auth';
 import {
   isTokenValid,
   removeServerConnection,
@@ -90,6 +91,19 @@ export default function ClusterCard(props: ClusterCardProps) {
   const handleLogout = async (username: string) => {
     // close menu if open
     handleActionMenuClose();
+    if (props.conductor_url) {
+      const info = authServers[props.serverId]?.users[username];
+      try {
+        await logoutServerSession({
+          serverUrl: props.conductor_url,
+          username,
+          accessToken: info?.token,
+          refreshToken: info?.refreshToken,
+        });
+      } catch {
+        // The local connection is still removed below.
+      }
+    }
     // remove the server connection on logout
     dispatch(removeServerConnection({serverId: props.serverId, username}));
   };

@@ -102,7 +102,9 @@ export class ListingFetch {
       }
 
       return {
-        Authorization: `Bearer ${tokenInfo.token}`,
+        ...(tokenInfo.token
+          ? {Authorization: `Bearer ${tokenInfo.token}`}
+          : {}),
         'Content-Type': 'application/json',
       };
     }

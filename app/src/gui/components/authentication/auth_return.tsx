@@ -8,10 +8,6 @@
  *    to the main page
  */
 
-import {
-  PostExchangeTokenInput,
-  PostExchangeTokenResponseSchema,
-} from '@faims3/data-model';
 import {Button, Stack} from '@mui/material';
 import {useEffect, useRef, useState} from 'react';
 import {useNavigate} from 'react-router';
@@ -26,6 +22,7 @@ import {
 } from '../../../context/slices/projectSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
 import {parseToken} from '../../../users';
+import {exchangeLoginToken} from '../../../utils/apiOperations/auth';
 
 async function getListingForConductorUrl(
   conductorUrl: string,
@@ -142,28 +139,24 @@ export function AuthReturn() {
         return;
       }
 
-      // We have the URL - do the exchange
-      const response = await fetch(serverUrl + '/api/auth/exchange', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
+      let session: {accessToken: string; refreshToken?: string};
+      try {
+        session = await exchangeLoginToken({
+          serverUrl,
           exchangeToken: decodedExchangeToken,
-        } satisfies PostExchangeTokenInput),
-      });
-
-      if (!response.ok) {
-        // we don't know about this server - this is troubling
+        });
+      } catch (error) {
+        console.error('Token exchange failed', error);
         setErrorAndReturnHome(
           "An error occurred while logging in. Returning home. If refreshing your page and trying again doesn't help, contact an administrator."
         );
         return;
       }
 
-      const {accessToken, refreshToken} = PostExchangeTokenResponseSchema.parse(
-        await response.json()
-      );
-
-      await storeToken({token: accessToken, refreshToken});
+      await storeToken({
+        token: session.accessToken,
+        refreshToken: session.refreshToken,
+      });
     };
 
     const params = new URLSearchParams(window.location.search);

@@ -399,6 +399,16 @@ test('parseApiEnv parses spatial worker, GDAL, and observability flags', () => {
   assert.equal(parsed.tippecanoeMaxThreads, 4);
 });
 
+test('parseApiEnv defaults the refresh-cookie SameSite to lax', () => {
+  const parsed = parseApiEnv(MINIMAL_API);
+  assert.equal(parsed.authRefreshCookieSameSite, 'lax');
+  const none = parseApiEnv({
+    ...MINIMAL_API,
+    AUTH_REFRESH_COOKIE_SAME_SITE: 'none',
+  });
+  assert.equal(none.authRefreshCookieSameSite, 'none');
+});
+
 test('parseApiEnv forces disableMigrateOnStartup under test', () => {
   const omitted = parseApiEnv(MINIMAL_API, {runningUnderTest: false});
   assert.equal(omitted.disableMigrateOnStartup, false);

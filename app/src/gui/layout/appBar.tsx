@@ -435,7 +435,7 @@ export default function MainAppBar() {
           </Box>
         </Drawer>
       </div>
-      {activeUser && (
+      {activeUser?.token && (
         <FeedbackDialog
           open={feedbackOpen}
           onClose={() => setFeedbackOpen(false)}

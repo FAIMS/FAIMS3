@@ -87,8 +87,10 @@ export const postImpersonateUser = async ({
     `${config.apiUrl}/api/users/${encodeURIComponent(targetUserId)}/impersonate`,
     {
       method: 'POST',
+      credentials: 'include',
       headers: {
         Authorization: `Bearer ${user.token}`,
+        'X-FAIMS-Auth-Mode': 'cookie',
       },
     }
   );
@@ -112,14 +114,11 @@ export function useImpersonateUser() {
       if (!user) {
         throw new Error('Not authenticated');
       }
-      const {accessToken, refreshToken} = await postImpersonateUser({
+      const {accessToken} = await postImpersonateUser({
         user,
         targetUserId,
       });
-      const {status, message} = await startImpersonation(
-        accessToken,
-        refreshToken
-      );
+      const {status, message} = await startImpersonation(accessToken);
       if (status !== 'success') {
         throw new Error(message || 'Failed to start impersonation');
       }

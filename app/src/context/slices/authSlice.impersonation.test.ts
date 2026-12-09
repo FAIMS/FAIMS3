@@ -3,6 +3,10 @@ import {configureStore} from '@reduxjs/toolkit';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 // Mock heavy/side-effectful deps so importing the slice is isolated.
+vi.mock('../../buildconfig', () => ({
+  IS_WEB_PLATFORM: false,
+  config: {tokenRefreshWindowMs: 60000, tokenRefreshIntervalMs: 15000},
+}));
 vi.mock('../../utils/apiOperations/users', () => ({
   impersonateUser: vi.fn(),
   listUsers: vi.fn(),
@@ -12,6 +16,7 @@ vi.mock('../../utils/apiOperations/users', () => ({
 // (client.tsx -> store.tsx) which sets up redux-persist/IndexedDB.
 vi.mock('../../utils/apiOperations/auth', () => ({
   requestTokenRefresh: vi.fn(),
+  logoutServerSession: vi.fn(),
 }));
 vi.mock('./projectSlice', () => ({
   // reducer default export (in case anything imports it)

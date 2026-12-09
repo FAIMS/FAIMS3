@@ -24,7 +24,6 @@ function user(username: string, extras: Partial<TokenContents> = {}): User {
   return {
     user: {} as User['user'],
     token: 't',
-    refreshToken: 'r',
     decodedToken: {
       username,
       name: username,
@@ -42,7 +41,6 @@ describe('map layer permission wrappers', () => {
     const signedOut: User = {
       user: {} as User['user'],
       token: 't',
-      refreshToken: 'r',
       decodedToken: null,
     };
     expect(canMutateMapAsset(signedOut, asset)).toBe(false);

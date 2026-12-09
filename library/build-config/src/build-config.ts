@@ -479,6 +479,7 @@ const LimitsBuildConfigSchema = z
       .positive()
       .default(SHARED_DEFAULTS.restoreUploadMaxBytes),
     downloadCookieSameSite: DownloadCookieSameSiteSchema.default('lax'),
+    authRefreshCookieSameSite: DownloadCookieSameSiteSchema.default('lax'),
     recordsHydratedPageLimit: z
       .number()
       .int()

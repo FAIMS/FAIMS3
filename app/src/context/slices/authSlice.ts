@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import {PutLogoutInput, TokenContents} from '@faims3/data-model';
+import {TokenContents} from '@faims3/data-model';
 import {
   createAsyncThunk,
   createSelector,
   createSlice,
   PayloadAction,
 } from '@reduxjs/toolkit';
-import {config} from '../../buildconfig';
+import {config, IS_WEB_PLATFORM} from '../../buildconfig';
 import {parseToken} from '../../users';
-import {requestTokenRefresh} from '../../utils/apiOperations/auth';
+import {
+  logoutServerSession,
+  requestTokenRefresh,
+} from '../../utils/apiOperations/auth';
 import {impersonateUser} from '../../utils/apiOperations/users';
 import {AppDispatch, RootState} from '../store';
 import {initialiseProjects, updateDatabaseCredentials} from './projectSlice';
@@ -16,7 +19,8 @@ import {addAlert} from './alertSlice';
 
 // Types
 export interface TokenInfo {
-  token: string;
+  // Absent on browser builds until a cookie refresh puts one in memory.
+  token?: string;
   refreshToken?: string;
   parsedToken: TokenContents;
   expiresAt: number;
@@ -25,6 +29,9 @@ export interface TokenInfo {
   // state so it survives token refreshes (the JWT audit claim is dropped on
   // refresh).
   impersonatingUser?: string;
+  // Browser builds only: Conductor rejected the refresh cookie. Background
+  // refreshes skip the connection until the user signs in again.
+  signInRequired?: boolean;
 }
 
 export interface ServerUserMap {
@@ -40,7 +47,7 @@ export interface ServerMap {
 export interface ActiveUser {
   serverId: string;
   username: string;
-  token: string;
+  token?: string;
   parsedToken: TokenContents;
   expiresAt: number;
   // Present only for impersonation sessions - the admin username to return to.
@@ -75,7 +82,9 @@ export interface ServerUserIdentity {
 // UTILITY FUNCTIONS
 // =================
 
-export const isTokenValid = (tokenInfo: TokenInfo | undefined): boolean => {
+export const isTokenValid = (
+  tokenInfo: TokenInfo | undefined
+): tokenInfo is TokenInfo & {token: string} => {
   // Present
   if (!tokenInfo) return false;
   // Present (token property)
@@ -87,8 +96,12 @@ export const isTokenValid = (tokenInfo: TokenInfo | undefined): boolean => {
   return true;
 };
 
-const isTokenRefreshable = (tokenInfo: TokenInfo | undefined): boolean => {
+export const isTokenRefreshable = (
+  tokenInfo: TokenInfo | undefined
+): boolean => {
   if (!tokenInfo) return false;
+  // Browser sessions refresh with the HttpOnly cookie and a username hint.
+  if (IS_WEB_PLATFORM) return true;
   return !!tokenInfo.refreshToken;
 };
 
@@ -104,6 +117,7 @@ const shouldTokenRefresh = (
   tokenInfo: TokenInfo,
   windowMs: number
 ): boolean => {
+  if (!tokenInfo.token) return true;
   // Multiply the expiresAt by 1000 to bring to ms
   return Date.now() + windowMs >= tokenInfo.expiresAt * 1000;
 };
@@ -157,7 +171,7 @@ const authSlice = createSlice({
 
       state.servers[serverId].users[username] = {
         token,
-        refreshToken,
+        refreshToken: IS_WEB_PLATFORM ? undefined : refreshToken,
         parsedToken,
         expiresAt,
         impersonatingUser,
@@ -261,6 +275,14 @@ const authSlice = createSlice({
     clearActiveConnection: state => {
       state.activeUser = undefined;
       state.isAuthenticated = false;
+    },
+
+    markSignInRequired: (state, action: PayloadAction<ServerUserIdentity>) => {
+      const {serverId, username} = action.payload;
+      const connection = state.servers[serverId]?.users[username];
+      if (connection) {
+        connection.signInRequired = true;
+      }
     },
   },
 });
@@ -412,8 +434,16 @@ export const setActiveUserAndRefreshProjects = createAsyncThunk<
     const dispatch = rawDispatch as AppDispatch;
     const stateBefore = (getState() as RootState).auth;
     const previousToken = stateBefore.activeUser?.token;
+
+    if (IS_WEB_PLATFORM) {
+      await dispatch(
+        refreshToken({serverId: args.serverId, username: args.username})
+      );
+    }
+
+    const stateNow = (getState() as RootState).auth;
     const newToken =
-      stateBefore.servers[args.serverId]?.users[args.username]?.token;
+      stateNow.servers[args.serverId]?.users[args.username]?.token;
 
     dispatch(setActiveUser(args));
 
@@ -448,6 +478,7 @@ export const refreshToken = createAsyncThunk<
         severity: 'warning',
       })
     );
+    return;
   }
 
   if (!isTokenRefreshable(connection)) {
@@ -457,12 +488,15 @@ export const refreshToken = createAsyncThunk<
         severity: 'warning',
       })
     );
+    return;
   }
 
   try {
-    const {token} = await requestTokenRefresh(serverId, username, {
-      refreshToken: connection.refreshToken!,
-    });
+    const {token} = await requestTokenRefresh(
+      serverId,
+      username,
+      IS_WEB_PLATFORM ? {username} : {refreshToken: connection.refreshToken!}
+    );
     const parsedToken = parseToken(token);
 
     // Update this connection with newest token
@@ -478,8 +512,57 @@ export const refreshToken = createAsyncThunk<
     );
   } catch (error) {
     console.warn('Token refresh failed:', error);
+    // Offline and server errors stay silent and are retried on the next tick.
+    if (
+      IS_WEB_PLATFORM &&
+      isRefreshRejected(error) &&
+      !connection.signInRequired
+    ) {
+      appDispatch(markSignInRequired({serverId, username}));
+      appDispatch(
+        addAlert({
+          message: `Sign-in required for ${username}. Records already on this device stay here.`,
+          severity: 'warning',
+        })
+      );
+    }
   }
 });
+
+/** True when Conductor answered and refused the refresh (HTTP 4xx). */
+const isRefreshRejected = (error: unknown): boolean => {
+  const status = (error as {response?: {status?: unknown}} | null)?.response
+    ?.status;
+  return typeof status === 'number' && status >= 400 && status < 500;
+};
+
+/**
+ * After rehydration, restore browser sessions from HttpOnly cookies.
+ * Failure does not remove connections or local databases.
+ */
+export const bootstrapWebSessions = createAsyncThunk<void, void>(
+  'auth/bootstrapWebSessions',
+  async (_, {dispatch, getState}) => {
+    if (!IS_WEB_PLATFORM) {
+      return;
+    }
+    const state = getState() as RootState;
+    const appDispatch = dispatch as AppDispatch;
+    const connections = listAllConnections({state: state.auth}).filter(
+      conn => conn.parsedToken?.username && !conn.signInRequired
+    );
+    await Promise.all(
+      connections.map(conn =>
+        appDispatch(
+          refreshToken({
+            serverId: conn.serverId,
+            username: conn.parsedToken.username,
+          })
+        )
+      )
+    );
+  }
+);
 
 /**
  * Atomic async operation on store to refresh the active user's token
@@ -529,6 +612,9 @@ export const refreshAllUsers = createAsyncThunk<void, void>(
 
     // refresh all of them
     for (const conn of connections) {
+      if (IS_WEB_PLATFORM && conn.signInRequired) {
+        continue;
+      }
       // Only dispatch a refresh operation if the token is going to expire soon
       if (shouldTokenRefresh(conn, config.tokenRefreshWindowMs)) {
         appDispatch(
@@ -635,6 +721,34 @@ export const stopImpersonation = createAsyncThunk<void, void>(
     const impersonatedUsername = activeUser.username;
     const adminUsername = activeUser.impersonatingUser;
 
+    if (IS_WEB_PLATFORM) {
+      const serverUrl = state.projects.servers[serverId]?.serverUrl;
+      if (serverUrl) {
+        try {
+          await logoutServerSession({
+            serverUrl,
+            username: impersonatedUsername,
+            accessToken: activeUser.token,
+          });
+        } catch (error) {
+          console.warn('Failed to invalidate impersonation session:', error);
+        }
+      }
+      const adminConnection =
+        state.auth.servers[serverId]?.users[adminUsername];
+      if (adminConnection) {
+        await appDispatch(
+          setActiveUserAndRefreshProjects({serverId, username: adminUsername})
+        );
+      } else {
+        appDispatch(clearActiveConnection());
+      }
+      appDispatch(
+        removeServerConnection({serverId, username: impersonatedUsername})
+      );
+      return;
+    }
+
     // Restore the admin as the active user if their connection still exists.
     const adminConnection = state.auth.servers[serverId]?.users[adminUsername];
     if (adminConnection) {
@@ -652,15 +766,11 @@ export const stopImpersonation = createAsyncThunk<void, void>(
       ?.serverUrl;
     if (serverUrl && impersonatedConnection?.refreshToken) {
       try {
-        await fetch(`${serverUrl}/auth/logout`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${impersonatedConnection.token}`,
-          },
-          body: JSON.stringify({
-            refreshToken: impersonatedConnection.refreshToken,
-          } satisfies PutLogoutInput),
+        await logoutServerSession({
+          serverUrl,
+          username: impersonatedUsername,
+          accessToken: impersonatedConnection.token,
+          refreshToken: impersonatedConnection.refreshToken,
         });
       } catch (error) {
         console.warn('Failed to invalidate impersonation token:', error);
@@ -680,6 +790,7 @@ export const {
   clearActiveConnection,
   refreshIsAuthenticated,
   assignServerConnection,
+  markSignInRequired,
 } = authSlice.actions;
 
 export default authSlice.reducer;

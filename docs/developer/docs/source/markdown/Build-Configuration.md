@@ -362,6 +362,7 @@ resolved from Secrets Manager on AWS. Non-secret fields (`displayName`, `helperT
 | `urlencodedBodyLimit`          | string  | `1mb`        | URL-encoded request body limit.                                 |
 | `restoreUploadMaxBytes`        | number  | `1073741824` | Max restore-upload size.                                        |
 | `downloadCookieSameSite`       | string  | `lax`        | Download-cookie SameSite.                                       |
+| `authRefreshCookieSameSite`    | string  | `lax`        | Refresh-token cookie SameSite (`lax`, `strict`, or `none`).     |
 | `recordsHydratedPageLimit`     | number  | `150`        | Hydrated-record page limit.                                     |
 | `adminStatsCacheTtlMs`         | number  | `120000`     | Admin stats snapshot cache TTL (ms).                            |
 

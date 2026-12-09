@@ -378,7 +378,9 @@ export const getTokenByToken = async (
     }
   );
 
-  const filtered = result.rows.filter(r => !!r.doc).map(row => row.doc!);
+  const filtered = result.rows
+    .filter(r => !!r.doc && r.doc.token === token)
+    .map(row => row.doc!);
 
   if (filtered.length === 0) {
     return null;
@@ -391,6 +393,116 @@ export const getTokenByToken = async (
   }
 
   return filtered[0];
+};
+
+/** How long a rotated-out refresh token may still mint an access token. */
+export const REFRESH_ROTATION_GRACE_MS = 30_000;
+
+/**
+ * Look up a refresh record by the value it held before the latest rotation.
+ * The current-token lookup ignores these rows.
+ */
+export const getTokenByPreviousToken = async (
+  token: string
+): Promise<RefreshRecordExistingDocument | null> => {
+  const authDB = getAuthDB();
+
+  const result = await authDB.query<RefreshRecordExistingDocument>(
+    'viewsDocument/refreshTokensByToken',
+    {
+      key: token,
+      include_docs: true,
+    }
+  );
+
+  const filtered = result.rows
+    .filter(r => !!r.doc && r.doc.previousToken === token)
+    .map(row => row.doc!);
+
+  if (filtered.length === 0) {
+    return null;
+  }
+
+  if (filtered.length > 1) {
+    throw new InternalSystemError(
+      'Duplicate items sharing a previous token. Cannot validate this refresh token.'
+    );
+  }
+
+  return filtered[0];
+};
+
+export type CookieRefreshOutcome =
+  | {outcome: 'rotated'; doc: RefreshRecordExistingDocument}
+  | {outcome: 'grace'; doc: RefreshRecordExistingDocument}
+  | {outcome: 'theft'}
+  | {outcome: 'invalid'; reason: string};
+
+/**
+ * Cookie-mode refresh. Rotates the current token, honours a 30s grace window
+ * for a just-rotated value, and disables the record when that value is reused
+ * later. Legacy body refresh does not call this.
+ */
+export const consumeRefreshTokenForCookieMode = async (
+  presentedToken: string
+): Promise<CookieRefreshOutcome> => {
+  const authDB = getAuthDB();
+  let current = await getTokenByToken(presentedToken);
+  if (!current) {
+    current = await getTokenByPreviousToken(presentedToken);
+  }
+  if (!current) {
+    return {
+      outcome: 'invalid',
+      reason: 'Document was not present for specified token.',
+    };
+  }
+
+  let record: RefreshRecordExistingDocument = current;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!record.enabled) {
+      return {outcome: 'invalid', reason: 'Token is not enabled.'};
+    }
+    if (record.expiryTimestampMs < Date.now()) {
+      return {outcome: 'invalid', reason: 'Token has expired'};
+    }
+
+    if (record.token === presentedToken) {
+      const updated: RefreshRecordExistingDocument = {
+        ...record,
+        token: crypto.randomUUID(),
+        previousToken: record.token,
+        previousTokenRotatedAtMs: Date.now(),
+      };
+      const written = await safeWriteDocument({
+        db: authDB,
+        data: updated,
+        writeOnClash: false,
+      });
+      if (written) {
+        return {outcome: 'rotated', doc: {...updated, _rev: written.rev}};
+      }
+      record = (await authDB.get(record._id)) as RefreshRecordExistingDocument;
+      continue;
+    }
+
+    if (record.previousToken === presentedToken) {
+      const rotatedAt = record.previousTokenRotatedAtMs ?? 0;
+      if (Date.now() - rotatedAt <= REFRESH_ROTATION_GRACE_MS) {
+        return {outcome: 'grace', doc: record};
+      }
+      record.enabled = false;
+      await safeWriteDocument({db: authDB, data: record});
+      return {outcome: 'theft'};
+    }
+
+    return {
+      outcome: 'invalid',
+      reason: 'Document was not present for specified token.',
+    };
+  }
+
+  return {outcome: 'invalid', reason: 'Token refresh conflicted.'};
 };
 
 /**

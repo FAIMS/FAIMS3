@@ -16,6 +16,7 @@ import {
   PostRefreshTokenResponse,
   PublicServerInfo,
   GetDirectoryResponse,
+  RefreshRecordExistingDocument,
 } from '@faims3/data-model';
 import express, {Response} from 'express';
 import multer from 'multer';
@@ -34,6 +35,15 @@ import {
   consumeExchangeTokenForRefreshToken,
   validateRefreshToken,
 } from '../couchdb/refreshTokens';
+import {
+  applyCookieRefresh,
+  clearRefreshCookie,
+  cookieModeOriginAllowed,
+  isCookieAuthMode,
+  selectRefreshCookie,
+  setRefreshCookie,
+} from '../authRefreshCookie';
+import {isRequestHttps} from '../downloadCookie';
 import * as Exceptions from '../exceptions';
 import {
   isAllowedToMiddleware,
@@ -44,6 +54,7 @@ import patch from '../utils/patchExpressAsync';
 import {validateLongLivedToken} from '../couchdb/longLivedTokens';
 import {nowIso} from '../time';
 import {hashChallengeCode} from '../utils';
+import {registerLogoutRoute} from '../auth/logoutRoute';
 
 // TODO: configure this directory
 // Cap the restore upload size (configurable via RESTORE_UPLOAD_MAX_BYTES)
@@ -56,6 +67,8 @@ const upload = multer({
 patch();
 
 export const api: express.Router = express.Router();
+
+registerLogoutRoute(api, '/auth/logout');
 
 api.get('/hello/', requireAuthenticationAPI, (_req: any, res: any) => {
   res.send({message: 'hello from the api!'});
@@ -129,6 +142,32 @@ api.get(
   }
 );
 
+const refreshFailed = (
+  res: Response<PostRefreshTokenResponse | ErrorResponse>,
+  validationError: string
+) => {
+  res.status(400).json({
+    error: {
+      message: `Validation of refresh token failed. Validation error: ${validationError}.`,
+      status: 400,
+    },
+  });
+};
+
+const writeRefreshCookie = (
+  req: {secure?: boolean; get?: (name: string) => string | undefined},
+  res: Response,
+  record: RefreshRecordExistingDocument
+) => {
+  setRefreshCookie({
+    res,
+    userId: record.userId,
+    token: record.token,
+    expiryTimestampMs: record.expiryTimestampMs,
+    secure: isRequestHttps(req),
+  });
+};
+
 /**
  * Token exchange - trade an exchange token for a refresh + access token.
  */
@@ -136,10 +175,15 @@ api.post(
   '/auth/exchange',
   optionalAuthenticationJWT,
   validate({body: PostExchangeTokenInputSchema}),
-  async (
-    {user, body: {exchangeToken}},
-    res: Response<PostExchangeTokenResponse>
-  ) => {
+  async (req, res: Response<PostExchangeTokenResponse>) => {
+    if (isCookieAuthMode(req) && !cookieModeOriginAllowed(req)) {
+      throw new Exceptions.InvalidRequestException('Origin is not allowed.');
+    }
+
+    const {
+      user,
+      body: {exchangeToken},
+    } = req;
     // If the user is logged in - then record the user ID as an additional
     // security measure - don't allow a user who currently has a JWT of user
     // A, to use a refresh token for user B, but if the user is not logged in
@@ -171,6 +215,12 @@ api.post(
       impersonatingUserId: refreshDocument.impersonatingUserId,
     });
 
+    if (isCookieAuthMode(req)) {
+      writeRefreshCookie(req, res, refreshDocument);
+      res.json({accessToken: token});
+      return;
+    }
+
     // return the tokens
     res.json({accessToken: token, refreshToken: refreshDocument.token});
   }
@@ -186,6 +236,64 @@ api.post(
   optionalAuthenticationJWT,
   validate({body: PostRefreshTokenInputSchema}),
   async (req, res: Response<PostRefreshTokenResponse | ErrorResponse>) => {
+    if (isCookieAuthMode(req)) {
+      if (!cookieModeOriginAllowed(req)) {
+        refreshFailed(res, 'Origin is not allowed.');
+        return;
+      }
+
+      const selected = await selectRefreshCookie(req, req.body.username);
+      if (!selected.ok) {
+        refreshFailed(res, selected.message);
+        return;
+      }
+
+      const {presentedToken, record} = selected.selected;
+      const outcome = await applyCookieRefresh(presentedToken);
+      if (outcome.outcome === 'invalid' || outcome.outcome === 'theft') {
+        clearRefreshCookie({
+          res,
+          userId: record.userId,
+          secure: isRequestHttps(req),
+        });
+        refreshFailed(
+          res,
+          outcome.outcome === 'theft'
+            ? 'Refresh token was reused.'
+            : outcome.reason
+        );
+        return;
+      }
+
+      // The credential is the cookie. Do not bind this to a bearer user:
+      // bootstrap has no access token, and stopping impersonation refreshes
+      // the admin while the bearer may still be the target.
+      const {valid, validationError, user, impersonatingUserId} =
+        await validateRefreshToken(outcome.doc.token);
+      if (!valid || !user) {
+        clearRefreshCookie({
+          res,
+          userId: record.userId,
+          secure: isRequestHttps(req),
+        });
+        refreshFailed(res, validationError ?? 'Token is not valid.');
+        return;
+      }
+
+      writeRefreshCookie(req, res, outcome.doc);
+      const expressUser = await upgradeCouchUserToExpressUser({dbUser: user});
+      const {token} = await generateUserToken(expressUser, false, {
+        impersonatingUserId,
+      });
+      res.json({token});
+      return;
+    }
+
+    if (!req.body.refreshToken) {
+      refreshFailed(res, 'Refresh token is required.');
+      return;
+    }
+
     // If the user is logged in - then record the user ID as an additional
     // security measure - don't allow a user who currently has a JWT of user
     // A, to use a refresh token for user B, but if the user is not logged in
@@ -200,12 +308,7 @@ api.post(
     // If the refresh token is not valid, let user know
     if (!valid) {
       // Explicitly return a response here so that we're not reporting an error eg. to BugSnag
-      res.status(400).json({
-        error: {
-          message: `Validation of refresh token failed. Validation error: ${validationError}.`,
-          status: 400,
-        },
-      });
+      refreshFailed(res, validationError ?? 'Token is not valid.');
       return;
     }
 

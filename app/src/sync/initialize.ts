@@ -10,6 +10,7 @@ import {initialiseMaps} from '@faims3/forms';
 import PouchDB from 'pouchdb-browser';
 import pouchdbDebug from 'pouchdb-debug';
 import {config} from '../buildconfig';
+import {bootstrapWebSessions} from '../context/slices/authSlice';
 import {
   compileSpecs,
   initialiseAllProjects,
@@ -125,6 +126,12 @@ export async function initialise() {
 
   // Compile all ui specs (synchronously)
   compileSpecs(store.getState().projects);
+
+  // Browser builds hold no persisted tokens. Restore them from the refresh
+  // cookies now that local DBs exist for updateDatabaseCredentials to re-arm,
+  // and before the server and project fetches below need them. Failure leaves
+  // the connection signed out; local data stays usable.
+  await store.dispatch(bootstrapWebSessions());
 
   // This initialises and potentially updates the servers by fetching their data
   // from corresponding API
