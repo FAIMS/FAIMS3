@@ -630,8 +630,18 @@ const DevBuildConfigSchema = z
     developerMode: z.boolean().default(false),
     debugApp: z.boolean().default(false),
     debugPouchDb: z.boolean().default(false),
-    /** Show the "wipe data" developer action. */
+    /** Show the "wipe data" action on About Build. */
     showWipe: z.boolean().default(true),
+  })
+  .strict();
+
+/**
+ * Mobile-app controls for exposing or exporting data on the device, and for
+ * native inspection and screen capture. These are deployment security posture,
+ * separate from `dev` diagnostics.
+ */
+const AppSecurityBuildConfigSchema = z
+  .object({
     showPouchDbBrowser: z.boolean().default(true),
     /**
      * Show the About Build "Backup from this device" action that dumps
@@ -817,6 +827,7 @@ export type SharedBuildConfig = {
   couchdb: z.infer<typeof CouchdbBuildConfigSchema>;
   conductor: z.infer<typeof ConductorBuildConfigSchema>;
   dev: z.infer<typeof DevBuildConfigSchema>;
+  appSecurity: z.infer<typeof AppSecurityBuildConfigSchema>;
   pouchdb: z.infer<typeof PouchdbBuildConfigSchema>;
   /** Dedicated, optional secret slots; empty in committed core. */
   secrets: z.infer<typeof SecretsBuildConfigSchema>;
@@ -1048,6 +1059,9 @@ export const BuildConfigCoreObjectSchema = z
       ConductorBuildConfigSchema.parse({})
     ),
     dev: DevBuildConfigSchema.default(() => DevBuildConfigSchema.parse({})),
+    appSecurity: AppSecurityBuildConfigSchema.default(() =>
+      AppSecurityBuildConfigSchema.parse({})
+    ),
     pouchdb: PouchdbBuildConfigSchema.default(() =>
       PouchdbBuildConfigSchema.parse({})
     ),

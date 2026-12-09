@@ -567,7 +567,7 @@ test('web contents debugging defaults off and round-trips', () => {
 
   const enabledRaw = envMap(
     generateEnv({
-      config: {dev: {webContentsDebuggingEnabled: true}},
+      config: {appSecurity: {webContentsDebuggingEnabled: true}},
       platform: 'apps',
     })
   );
@@ -605,7 +605,7 @@ test('screen capture blocking defaults off and round-trips', () => {
 
   const blockedRaw = envMap(
     generateEnv({
-      config: {dev: {screenCaptureBlocked: true}},
+      config: {appSecurity: {screenCaptureBlocked: true}},
       platform: 'apps',
     })
   );
@@ -650,7 +650,7 @@ test('on-device backup defaults on and round-trips', () => {
 
   const disabledRaw = envMap(
     generateEnv({
-      config: {dev: {showOnDeviceBackup: false}},
+      config: {appSecurity: {showOnDeviceBackup: false}},
       platform: 'apps',
     })
   );

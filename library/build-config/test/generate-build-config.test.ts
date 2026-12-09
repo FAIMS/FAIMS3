@@ -242,9 +242,22 @@ test('core.sample.json matches current build config schema', () => {
   const parsed = parseBuildConfig(base);
   assert.equal(parsed.auth.keySource, 'FILE');
   assert.equal(parsed.authProviders.google?.type, 'google');
-  assert.equal(parsed.dev.webContentsDebuggingEnabled, true);
-  assert.equal(parsed.dev.screenCaptureBlocked, false);
-  assert.equal(parsed.dev.showOnDeviceBackup, true);
+  assert.deepEqual(Object.keys(base.dev), [
+    'developerMode',
+    'debugApp',
+    'debugPouchDb',
+    'showWipe',
+  ]);
+  assert.equal(parsed.dev.showWipe, true);
+  assert.deepEqual(Object.keys(base.appSecurity), [
+    'showPouchDbBrowser',
+    'showOnDeviceBackup',
+    'webContentsDebuggingEnabled',
+    'screenCaptureBlocked',
+  ]);
+  assert.equal(parsed.appSecurity.webContentsDebuggingEnabled, true);
+  assert.equal(parsed.appSecurity.screenCaptureBlocked, false);
+  assert.equal(parsed.appSecurity.showOnDeviceBackup, true);
 });
 
 test('mobile sample + secrets deep merge matches current build config schema', () => {
@@ -526,6 +539,8 @@ test('generator emits boolean and integer values as strings', () => {
       ...sampleConfig,
       dev: {
         debugApp: true,
+      },
+      appSecurity: {
         webContentsDebuggingEnabled: true,
         screenCaptureBlocked: true,
         showOnDeviceBackup: false,

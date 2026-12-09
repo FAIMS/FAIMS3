@@ -126,6 +126,14 @@
     }
   },
   "dev": {
+    "developerMode": false,
+    "debugApp": false,
+    "debugPouchDb": false,
+    "showWipe": true
+  },
+  "appSecurity": {
+    "showPouchDbBrowser": true,
+    "showOnDeviceBackup": true,
     "webContentsDebuggingEnabled": false,
     "screenCaptureBlocked": false
   }

@@ -206,7 +206,9 @@
     "developerMode": false,
     "debugApp": true,
     "debugPouchDb": false,
-    "showWipe": true,
+    "showWipe": true
+  },
+  "appSecurity": {
     "showPouchDbBrowser": true,
     "showOnDeviceBackup": true,
     "webContentsDebuggingEnabled": true,

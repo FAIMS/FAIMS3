@@ -48,8 +48,22 @@ describe('deployment sample core', () => {
         'utf8'
       )
     );
-    expect(parseBuildConfig(raw).dev.webContentsDebuggingEnabled).toBe(false);
-    expect(parseBuildConfig(raw).dev.screenCaptureBlocked).toBe(false);
+    const parsed = parseBuildConfig(raw);
+    expect(Object.keys(raw.dev)).toEqual([
+      'developerMode',
+      'debugApp',
+      'debugPouchDb',
+      'showWipe',
+    ]);
+    expect(parsed.dev.showWipe).toBe(true);
+    expect(Object.keys(raw.appSecurity)).toEqual([
+      'showPouchDbBrowser',
+      'showOnDeviceBackup',
+      'webContentsDebuggingEnabled',
+      'screenCaptureBlocked',
+    ]);
+    expect(parsed.appSecurity.webContentsDebuggingEnabled).toBe(false);
+    expect(parsed.appSecurity.screenCaptureBlocked).toBe(false);
   });
 });
 
