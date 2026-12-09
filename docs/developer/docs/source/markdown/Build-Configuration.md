@@ -350,10 +350,10 @@ Required. This group is the Conductor's permanent id. It has no default.
 
 The API still runs slugify on `serverId` when it publishes the id. If that slug differs from the configured value, the process logs a warning and sends it to Bugsnag. The field app stores surveys under the slug.
 
-| Where          | Role of `serverId`                                                                                          |
-| -------------- | ----------------------------------------------------------------------------------------------------------- |
-| Conductor API  | Published as `id` on `GET /api/info` (`conductorServerId`).                                                 |
-| Login redirect | `serverId` query parameter sent back to the field app.                                                     |
+| Where          | Role of `serverId`                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Conductor API  | Published as `id` on `GET /api/info` (`conductorServerId`).                                                           |
+| Login redirect | `serverId` query parameter sent back to the field app.                                                                |
 | Field app      | Servers, users, and surveys are stored under `GET /api/info` `id`. A different id is a separate server on the device. |
 
 `branding.api.serverName` and `serverDescription` are the `name` and `description` on that same `GET /api/info` response. Those are display strings and can change without moving the storage key.
