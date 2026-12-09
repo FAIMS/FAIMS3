@@ -380,7 +380,7 @@ aws backup delete-backup-vault \
 
 ### Conductor (API) Configuration
 
-Conductor configuration is split between **`core.json`** (the persistent server id `identity.serverId`, the JWT issuer `auth.jwtIss`, shared instance branding, and startup-migration flags) and **`aws.json`** (Fargate image/sizing, autoscaling, `localhostWhitelist`, and `enhancedObservability`). `serverId` is the id already published to installed apps, lowercase letters, digits, and single hyphens (`bushfire-surveyor-system` when the old instance name was `Bushfire Surveyor System`). `jwtIss` is an https URL. `branding.api.serverName` and `serverDescription` are the display strings on `GET /api/info`.
+Conductor configuration is split between **`core.json`** (the persistent server id `identity.serverId`, the JWT issuer `auth.jwtIss`, shared instance branding, and startup-migration flags) and **`aws.json`** (Fargate image/sizing, autoscaling, `localhostWhitelist`, and `enhancedObservability`). `serverId` is a persistent URL- and storage-safe slug using lowercase ASCII letters, digits, and single hyphens (for example `my-field-server`). `jwtIss` is an https URL. `branding.api.serverName` and `serverDescription` are the display strings on `GET /api/info`.
 
 In **`core.json`**:
 

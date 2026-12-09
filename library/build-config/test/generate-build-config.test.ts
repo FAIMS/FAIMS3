@@ -704,24 +704,24 @@ test('serverId must already be the published slug', () => {
   assert.throws(
     () =>
       parseBuildConfigRaw({
-        identity: {serverId: 'Bushfire Surveyor System'},
+        identity: {serverId: 'My Field Server'},
         auth: {jwtIss: 'https://issuer.example'},
       }),
-    /bushfire-surveyor-system/
+    /my-field-server/
   );
   assert.throws(
     () =>
       parseBuildConfigRaw({
-        identity: {serverId: 'bushfire_surveyor_system'},
+        identity: {serverId: 'my_field_server'},
         auth: {jwtIss: 'https://issuer.example'},
       }),
     /lowercase/
   );
   const parsed = parseBuildConfigRaw({
-    identity: {serverId: 'bushfire-surveyor-system'},
+    identity: {serverId: 'my-field-server'},
     auth: {jwtIss: 'https://issuer.example'},
   });
-  assert.equal(parsed.identity.serverId, 'bushfire-surveyor-system');
+  assert.equal(parsed.identity.serverId, 'my-field-server');
 });
 
 test('D4: branding labels fall back to the long or short title', () => {
@@ -752,7 +752,7 @@ test('each branding label is independent once set', () => {
         longTitle: 'My Company Collector App',
         shortTitle: '  Collect  ',
       },
-      app: {titleBar: 'Surveyor'},
+      app: {titleBar: 'Collector'},
       native: {selectorTitle: 'Collect'},
       web: {documentTitle: 'Control Centre', logoSubtitle: 'Control Centre'},
       api: {serverName: 'Collect Server', inviteCodePrefix: 'Collect'},
@@ -760,7 +760,7 @@ test('each branding label is independent once set', () => {
   });
   assert.equal(parsed.branding.defaults.shortTitle, 'Collect');
   assert.equal(parsed.branding.app.browserTitle, 'My Company Collector App');
-  assert.equal(parsed.branding.app.titleBar, 'Surveyor');
+  assert.equal(parsed.branding.app.titleBar, 'Collector');
   assert.equal(parsed.branding.app.aboutName, 'My Company Collector App');
   assert.equal(parsed.branding.native.selectorTitle, 'Collect');
   assert.equal(

@@ -494,7 +494,7 @@ export const JwtIssuerSchema = z
  *
  * Slugify lowercases, maps spaces and `_` to `-`, and collapses repeated
  * hyphens. The published field-app id is already that result, for example
- * `bushfire-surveyor-system`. `serverId` must be written in that form.
+ * `my-field-server`. `serverId` must be written in that form.
  */
 export const SERVER_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -505,7 +505,7 @@ export const ServerIdSchema = z
   .min(1, 'serverId is required')
   .regex(
     SERVER_ID_PATTERN,
-    'serverId must be lowercase letters, digits, and single hyphens, for example bushfire-surveyor-system'
+    'serverId must be lowercase letters, digits, and single hyphens, for example my-field-server'
   );
 
 /**
@@ -535,7 +535,7 @@ const IdentityBuildConfigSchema = z
     /**
      * Persistent id of this Conductor. Required, with no default.
      * Lowercase letters, digits, and single hyphens, for example
-     * `bushfire-surveyor-system`. This is `id` on `GET /api/info`, the
+     * `my-field-server`. This is `id` on `GET /api/info`, the
      * login-redirect `serverId`, and the field app's storage key for
      * servers, users, and notebooks. On an existing server copy the id
      * already published (the slug of the old conductor instance name).

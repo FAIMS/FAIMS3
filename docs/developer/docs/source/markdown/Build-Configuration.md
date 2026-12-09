@@ -344,11 +344,11 @@ Invariant: the lock cannot be enabled while `disableMigrateOnStartup` is `true`.
 
 ### `identity`
 
-Required. This group is the Conductor's permanent id. It has no default.
+Required. This group holds the Conductor's permanent identifier. It has no default.
 
-`serverId` is that id. It is lowercase letters, digits, and single hyphens, for example `bushfire-surveyor-system`. That is the form slugify already published: it lowercases, and it turns spaces and underscores into hyphens. The configured value is the published id itself, so slugify does not change it. It is `id` on `GET /api/info` and the `serverId` query parameter on the login redirect. The field app uses it as the storage key for the server, its users, and its surveys. On a server that already has installed apps, copy the `id` those apps already stored (the slug of the old conductor instance name). Changing `serverId` makes those apps treat this deployment as a different server: surveys already stored on the device stay under the old key. Env: `CONDUCTOR_SERVER_ID`.
+`serverId` must be a URL- and storage-safe slug using only lowercase ASCII letters, digits, and single hyphens — no spaces, underscores, or uppercase characters (for example `my-field-server`). It is published as `id` on `GET /api/info` and passed as the `serverId` query parameter on the login redirect. The field app uses it as the storage key for the server, its users, and its surveys. On an existing deployment, keep `serverId` matching the `id` published by `GET /api/info`: changing it makes installed apps treat this deployment as a separate server, leaving surveys stored on the device under the old key. Env: `CONDUCTOR_SERVER_ID`.
 
-The API still runs slugify on `serverId` when it publishes the id. If that slug differs from the configured value, the process logs a warning and sends it to Bugsnag. The field app stores surveys under the slug.
+If `CONDUCTOR_SERVER_ID` is set directly to a value that is not already a valid slug, the API slugifies it on publish and logs a warning (also sent to Bugsnag).
 
 | Where          | Role of `serverId`                                                                                                    |
 | -------------- | --------------------------------------------------------------------------------------------------------------------- |

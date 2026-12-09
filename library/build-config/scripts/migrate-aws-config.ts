@@ -661,7 +661,7 @@ export async function migrateOldAwsConfig(
   if (!previousServerId || !SERVER_ID_PATTERN.test(previousServerId)) {
     report.error(
       'identity',
-      'Legacy conductor.name is missing or does not slugify to a server id. Set core.identity.serverId to the id this server already publishes (GET /api/info id), for example bushfire-surveyor-system.'
+      'Legacy conductor.name is missing or does not slugify to a server id. Set core.identity.serverId to the id this server already publishes (GET /api/info id), for example my-field-server.'
     );
   } else if (previousDisplayName !== previousServerId) {
     report.info(
