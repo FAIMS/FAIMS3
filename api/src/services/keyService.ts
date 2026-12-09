@@ -375,7 +375,7 @@ class AWSSecretsManagerKeyService extends BaseKeyService {
 function createKeyService(keySource: KeySource = KeySource.FILE): IKeyService {
   const keyConfig: KeyConfig = {
     signingAlgorithm: 'RS256',
-    instanceName: config.conductorInstanceName,
+    instanceName: config.jwtIss,
     keyId: config.conductorKeyId,
   };
 

@@ -79,7 +79,11 @@ import {execFile, execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {parseBuildConfig} from '../src/build-config.js';
+import {
+  parseBuildConfig,
+  SERVER_ID_PATTERN,
+  slugifyServerId,
+} from '../src/build-config.js';
 
 // ---------------------------------------------------------------------------
 // Report
@@ -483,14 +487,23 @@ export async function migrateOldAwsConfig(
       "uiTheme 'bubble' was retired in the new theme set; mapped to 'default'. Check the app/web theme choice."
     );
   }
+  const websiteTitle = str(rec(old.web).title);
   core.branding = prune({
-    appName: str(ui.appName),
-    headingAppName: str(ui.headingAppName),
+    defaults: prune({
+      longTitle: str(ui.appName),
+      shortTitle: str(ui.headingAppName),
+    }),
+    web: prune({
+      documentTitle: websiteTitle,
+      logoSubtitle: websiteTitle,
+    }),
+    api: prune({
+      serverName: str(conductorOld.name),
+      serverDescription: str(conductorOld.description),
+      inviteCodePrefix: str(conductorOld.shortCodePrefix),
+      emailDisplayName: str(conductorOld.name),
+    }),
     theme: themeRaw === 'bubble' ? 'default' : themeRaw,
-    websiteTitle: str(rec(old.web).title),
-    conductorInstanceName: str(conductorOld.name),
-    conductorDescription: str(conductorOld.description),
-    conductorShortCodePrefix: str(conductorOld.shortCodePrefix),
   });
   warnUnknown(report, rec(old.web), ['title'], 'web');
   if (isRec(old.docs) && Object.keys(rec(old.docs)).length) {
@@ -641,6 +654,28 @@ export async function migrateOldAwsConfig(
 
   // ---- auth (non-provider) ----------------------------------------------
   const disableLocalLogin = bool(authProvOld.disableLocalLogin);
+  const previousDisplayName = str(conductorOld.name);
+  const previousServerId = previousDisplayName
+    ? slugifyServerId(previousDisplayName)
+    : '';
+  if (!previousServerId || !SERVER_ID_PATTERN.test(previousServerId)) {
+    report.error(
+      'identity',
+      'Legacy conductor.name is missing or does not slugify to a server id. Set core.identity.serverId to the id this server already publishes (GET /api/info id), for example my-field-server.'
+    );
+  } else if (previousDisplayName !== previousServerId) {
+    report.info(
+      'identity',
+      `core.identity.serverId is the slug of legacy conductor.name (${previousDisplayName} -> ${previousServerId}). Installed apps already store surveys under that slug.`
+    );
+  }
+  core.identity = prune({
+    serverId: previousServerId || undefined,
+  });
+  report.error(
+    'auth',
+    'Set core.auth.jwtIss to an https URL with no query or fragment. That URL is the JWT iss. Existing access tokens stop verifying until they are refreshed. Refresh tokens, long-lived tokens, and invites are unchanged.'
+  );
   core.auth = prune({
     profileName: 'default',
     keySource: str(rec(old.secrets).privateKey) ? 'AWS_SM' : undefined,
@@ -651,7 +686,7 @@ export async function migrateOldAwsConfig(
   });
   report.info(
     'auth',
-    "core.auth.profileName set to 'default' and keySource to 'AWS_SM' with the legacy private-key ARN, matching what the old CDK hard-coded into the Conductor environment. The signing keys themselves are not exported (see aws.secrets)."
+    "core.identity.serverId is the slug of legacy conductor.name (lowercase, digits, and single hyphens). That slug is the id the field app uses as its survey storage key. core.auth.jwtIss is not copied: set an https issuer URL before the config will validate. core.auth.profileName is set to 'default' and keySource to 'AWS_SM' with the legacy private-key ARN, matching what the old CDK hard-coded into the Conductor environment. The signing keys themselves are not exported (see aws.secrets)."
   );
 
   // ---- migration ----------------------------------------------------------

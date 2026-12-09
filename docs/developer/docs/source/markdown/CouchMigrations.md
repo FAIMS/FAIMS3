@@ -29,7 +29,6 @@ The system recognizes several database types, each with its own versioning:
 export enum DatabaseType {
   AUTH = 'AUTH',
   DATA = 'DATA',
-  DIRECTORY = 'DIRECTORY',
   INVITES = 'INVITES',
   PEOPLE = 'PEOPLE',
   PROJECTS = 'PROJECTS',

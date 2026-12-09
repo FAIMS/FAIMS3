@@ -266,12 +266,8 @@ echo "Installing monorepo dependencies"
 echo "> pnpm install"
 pnpm install
 
-# turbo build
-echo "Turbo build"
-echo "> npx turbo build"
-npx turbo build
-
-# create .env files if they don't already exist, using the .env.dist templates
+# The app prebuild and Vite read app/.env and web/.env. Copy the templates
+# before turbo build so a clean tree still has the branding env vars.
 echo "Creating .env files from .env.dist templates (if they don't already exist)"
 if [ ! -f ./.env ]; then
   echo "> cp ./.env.dist ./.env"
@@ -289,6 +285,11 @@ if [ ! -f ./app/.env ]; then
   echo "> cp ./app/.env.dist ./app/.env"
   cp ./app/.env.dist ./app/.env
 fi
+
+# turbo build
+echo "Turbo build"
+echo "> npx turbo build"
+npx turbo build
 
 # create local keys
 echo "Generating local keys"

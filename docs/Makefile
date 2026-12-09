@@ -7,9 +7,9 @@ docker: Dockerfile
 user-docs: docker
 	docker run -it --rm\
 		-v ./user:/docs\
-		-e VITE_APP_NAME\
+		-e VITE_APP_LONG_TITLE\
 		-e VITE_NOTEBOOK_NAME\
-		-e VITE_WEBSITE_TITLE\
+		-e VITE_WEB_DOCUMENT_TITLE\
 		-e VITE_THEME\
 		-e VITE_API_URL\
 		-e VITE_APP_URL\
@@ -22,9 +22,9 @@ user-docs: docker
 developer-docs: docker
 	docker run -it --rm\
 		-v ./developer/docs:/docs\
-		-e VITE_APP_NAME\
+		-e VITE_APP_LONG_TITLE\
 		-e VITE_NOTEBOOK_NAME\
-		-e VITE_WEBSITE_TITLE\
+		-e VITE_WEB_DOCUMENT_TITLE\
 		-e VITE_THEME\
 		-e VITE_API_URL\
 		-e VITE_APP_URL\

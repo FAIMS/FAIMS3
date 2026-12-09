@@ -58,7 +58,7 @@ test('Check about-build component', async () => {
 
   const configList = within(configuration);
   expect(configList.getByText('App name')).toBeTruthy();
-  expect(configList.getByText(config.headingAppName)).toBeTruthy();
+  expect(configList.getByText(config.aboutName)).toBeTruthy();
   expect(configList.getByText('App ID')).toBeTruthy();
   expect(configList.getByText(config.appId)).toBeTruthy();
   const serverLabel = config.conductorUrls.length > 1 ? 'Servers' : 'Server';

@@ -88,7 +88,6 @@ export const EXPECTED_GLOBAL_DBS: ReadonlyArray<{
   dbName: string;
 }> = [
   {dbType: DatabaseType.AUTH, dbName: 'auth'},
-  {dbType: DatabaseType.DIRECTORY, dbName: 'directory'},
   {dbType: DatabaseType.INVITES, dbName: 'invites'},
   {dbType: DatabaseType.PEOPLE, dbName: 'people'},
   {dbType: DatabaseType.PROJECTS, dbName: 'projects'},

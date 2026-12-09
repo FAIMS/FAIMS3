@@ -1,11 +1,19 @@
 {
   "branding": {
     "theme": "default",
-    "appName": "FAIMS Mobile",
-    "websiteTitle": "Control Centre",
-    "conductorInstanceName": "FAIMS Server",
-    "conductorDescription": "FAIMS Conductor instance deployment.",
-    "conductorShortCodePrefix": "FAIMS"
+    "defaults": {
+      "longTitle": "FAIMS Mobile",
+      "shortTitle": "FAIMS"
+    },
+    "web": {
+      "documentTitle": "Control Centre",
+      "logoSubtitle": "Control Centre"
+    },
+    "api": {
+      "serverName": "FAIMS Server",
+      "serverDescription": "FAIMS Conductor instance deployment.",
+      "inviteCodePrefix": "FAIMS"
+    }
   },
   "notebookAndRecordUX": {
     "notebookListType": "tabs",
@@ -53,7 +61,11 @@
     "testEmailAddress": "admin@your-domain.com",
     "smtpCacheExpirySeconds": 300
   },
+  "identity": {
+    "serverId": "faims-server"
+  },
   "auth": {
+    "jwtIss": "https://api.example.com",
     "disableLocalLogin": false,
     "provisionSsoUsersPolicy": "reject"
   },

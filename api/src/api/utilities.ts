@@ -92,10 +92,10 @@ api.post(
 api.get('/info', async (req, res) => {
   const response: PublicServerInfo = {
     id: config.conductorServerId,
-    name: config.conductorInstanceName,
+    name: config.serverName,
     conductor_url: config.conductorPublicUrl,
-    description: config.instanceDescription,
-    prefix: config.shortCodePrefix,
+    description: config.serverDescription,
+    prefix: config.inviteCodePrefix,
     // Report the server version e.g. 1.3.1
     serverVersion: config.apiVersion,
   };
@@ -339,13 +339,13 @@ api.post(
       // Build the debug email content
       const emailOptions = {
         to: testEmailAddress,
-        subject: `Email Service Test from ${config.conductorInstanceName}`,
+        subject: `Email Service Test from ${config.emailDisplayName}`,
         html: `
           <h1>Email Service Test</h1>
-          <p>This is a test email from the ${config.conductorInstanceName} server.</p>
+          <p>This is a test email from the ${config.emailDisplayName} server.</p>
           <h2>Service Information</h2>
           <ul>
-            <li><strong>Server:</strong> ${config.conductorInstanceName}</li>
+            <li><strong>Server:</strong> ${config.emailDisplayName}</li>
             <li><strong>Conductor URL:</strong> ${config.conductorPublicUrl}</li>
             <li><strong>Email Service Type:</strong> ${config.emailServiceType}</li>
             <li><strong>From Address:</strong> ${config.email.fromEmail}</li>
@@ -359,10 +359,10 @@ api.post(
         text: `
 Email Service Test
 
-This is a test email from the ${config.conductorInstanceName} server.
+This is a test email from the ${config.emailDisplayName} server.
 
 Service Information:
-- Server: ${config.conductorInstanceName}
+- Server: ${config.emailDisplayName}
 - Conductor URL: ${config.conductorPublicUrl}
 - Email Service Type: ${config.emailServiceType}
 - From Address: ${config.email.fromEmail}

@@ -28,11 +28,11 @@ registerClient({
 
 // Change the page title to configured app name
 if (document.getElementsByTagName('title')[0])
-  document.getElementsByTagName('title')[0].innerText = config.appName;
+  document.getElementsByTagName('title')[0].innerText = config.browserTitle;
 // and the meta description tag
 document
   .querySelector('meta[name=description]')
-  ?.setAttribute('content', `${config.appName} app`);
+  ?.setAttribute('content', `${config.browserTitle} app`);
 
 const root = ReactDOM.createRoot(
   document.getElementById('root') as HTMLElement

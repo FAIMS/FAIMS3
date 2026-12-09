@@ -16,7 +16,6 @@
  */
 import {initAuthDB} from '../authDB/init';
 import {initDataDB} from '../dataDB/init';
-import {initDirectoryDB} from '../directoryDB/init';
 import {initInvitesDB} from '../invitesDB/init';
 import {initMapAssetsDB} from '../mapAssetsDB/init';
 import {initMigrationsDB} from '../migrationsDB/init';
@@ -92,7 +91,6 @@ export type DbSetupVersions = {design: number; security: number};
 export const DB_SETUP_VERSIONS: Record<DbSetupType, DbSetupVersions> = {
   AUTH: {design: 1, security: 1},
   DATA: {design: 1, security: 1},
-  DIRECTORY: {design: 1, security: 1},
   INVITES: {design: 1, security: 1},
   PEOPLE: {design: 1, security: 1},
   PROJECTS: {design: 1, security: 1},
@@ -170,7 +168,6 @@ export function isDbSetupDoc(doc: unknown): doc is DbSetupDoc {
 /**
  * Init payload this build would write for `setupType`. DATA uses
  * {@link DB_SETUP_FINGERPRINT_PROJECT_ID} unless `projectId` is given.
- * Directory is returned without the conductor env default document.
  */
 export function contentForSetupType(
   setupType: DbSetupType,
@@ -183,8 +180,6 @@ export function contentForSetupType(
       return initDataDB({
         projectId: options.projectId ?? DB_SETUP_FINGERPRINT_PROJECT_ID,
       });
-    case 'DIRECTORY':
-      return initDirectoryDB({});
     case 'INVITES':
       return initInvitesDB({});
     case 'PEOPLE':

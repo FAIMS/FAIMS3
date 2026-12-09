@@ -39,6 +39,12 @@ const AUTH_SECRET = 'SENTINEL-google-client-secret-71bc';
 const COUCH_PASS = 'SENTINEL-couch-password-44d0';
 const COOKIE = 'SENTINEL-cookie-secret-88e1';
 
+/** Migration cannot invent an OIDC issuer URL. Supply one before parsing. */
+function withJwtIss(core: Record<string, unknown>) {
+  const auth = (core.auth ?? {}) as Record<string, unknown>;
+  return {...core, auth: {...auth, jwtIss: 'https://issuer.example'}};
+}
+
 const legacy = {
   stackName: 'ExampleStack',
   hostedZone: {id: 'Z123', name: 'example.com'},
@@ -218,11 +224,23 @@ test('legacy AWS config migrates to core + secrets + aws that all validate', asy
   const result = await migrateOldAwsConfig(legacy, fakeFetcher());
 
   // Core spot checks across the renamed/restructured fields.
-  const core = parseBuildConfig(result.core);
+  assert.ok(
+    result.report.some(
+      entry => entry.level === 'error' && entry.message.includes('jwtIss')
+    )
+  );
+  const core = parseBuildConfig(
+    withJwtIss(result.core as Record<string, unknown>)
+  );
   assert.equal(core.branding.theme, 'bssTheme');
-  assert.equal(core.branding.appName, 'Example App');
-  assert.equal(core.branding.conductorInstanceName, 'Example Server');
-  assert.equal(core.branding.websiteTitle, 'Example Control Centre');
+  assert.equal(core.branding.defaults.longTitle, 'Example App');
+  assert.equal(core.branding.defaults.shortTitle, 'Example');
+  assert.equal(core.branding.api.serverName, 'Example Server');
+  assert.equal(core.branding.api.serverDescription, 'An example deployment');
+  assert.equal(core.identity.serverId, 'example-server');
+  assert.equal(core.branding.api.inviteCodePrefix, 'EXM');
+  assert.equal(core.branding.web.documentTitle, 'Example Control Centre');
+  assert.equal(core.branding.web.logoSubtitle, 'Example Control Centre');
   assert.equal(core.android.appId, 'au.example.app');
   assert.equal(core.maps.autosuggestSource, 'mapbox');
   assert.deepEqual(core.maps.mapboxAddressCountry, ['AU', 'NZ']);
@@ -259,8 +277,14 @@ test('legacy AWS config migrates to core + secrets + aws that all validate', asy
   assert.deepEqual(core.authProviders.vanguard.scope, ['profile', 'email']);
 
   // Both the committed core and the merged config must parse.
-  assert.doesNotThrow(() => parseBuildConfig(result.core));
-  const merged = parseBuildConfig(deepMerge(result.core, result.secrets));
+  assert.doesNotThrow(() =>
+    parseBuildConfig(withJwtIss(result.core as Record<string, unknown>))
+  );
+  const merged = parseBuildConfig(
+    withJwtIss(
+      deepMerge(result.core, result.secrets) as Record<string, unknown>
+    )
+  );
   assert.equal(merged.email.smtpPassword, SMTP_PASS);
   assert.equal(merged.couchdb.password, COUCH_PASS);
   assert.equal(merged.auth.cookieSecret, COOKIE);
@@ -345,7 +369,11 @@ test('offline (--no-aws) migration keeps ARNs and reports unresolved secrets', a
     legacy.smtp.credentialsSecretArn
   );
   assert.doesNotThrow(() =>
-    parseBuildConfig(deepMerge(result.core, result.secrets))
+    parseBuildConfig(
+      withJwtIss(
+        deepMerge(result.core, result.secrets) as Record<string, unknown>
+      )
+    )
   );
   assert.ok(
     result.report.some(

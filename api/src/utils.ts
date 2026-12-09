@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {slugify, TokenContents} from '@faims3/data-model';
+import {TokenContents} from '@faims3/data-model';
 import crypto from 'crypto';
 import {config} from './buildconfig';
 
@@ -15,7 +15,7 @@ export const mockTokenContentsForUser = (user: Express.User): TokenContents => {
   return {
     globalRoles: user.globalRoles,
     resourceRoles: user.resourceRoles,
-    server: slugify(config.conductorInstanceName),
+    server: config.conductorServerId,
     username: user.user_id,
     // Five minutes from now
     exp: Date.now() + 1000 * 60 * 5,

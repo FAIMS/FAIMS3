@@ -2,7 +2,10 @@
 /**
  * Layer 2 — Control Centre ENV schema.
  *
- * Required: VITE_WEB_URL, VITE_API_URL, VITE_APP_URL, VITE_APP_NAME.
+ * Required: VITE_WEB_URL, VITE_API_URL, VITE_APP_URL.
+ * Name fields are optional; each falls back to VITE_APP_LONG_TITLE or
+ * VITE_APP_SHORT_TITLE, and those fall back to `FAIMS`. Generated env
+ * always sets the specific key for each surface.
  */
 import {z} from 'zod';
 import {
@@ -14,7 +17,6 @@ import {
   optionalEnvString,
   OptionalCsvSchema,
   parseBugsnagKey,
-  requiredEnvString,
   requiredEnvUrl,
   resolveInjectedAppVersion,
   stringWithDefault,
@@ -38,9 +40,13 @@ export const WebEnvSchema = z
     VITE_WEB_URL: requiredEnvUrl('VITE_WEB_URL', {stripSlash: false}),
     VITE_API_URL: requiredEnvUrl('VITE_API_URL'),
     VITE_APP_URL: requiredEnvUrl('VITE_APP_URL'),
-    VITE_APP_NAME: requiredEnvString('VITE_APP_NAME'),
-    VITE_APP_SHORT_NAME: optionalEnvString(),
-    VITE_WEBSITE_TITLE: stringWithDefault('Control Centre'),
+    VITE_APP_LONG_TITLE: optionalEnvString(),
+    VITE_APP_SHORT_TITLE: optionalEnvString(),
+    VITE_WEB_DOCUMENT_TITLE: optionalEnvString(),
+    VITE_WEB_LOGO_TITLE: optionalEnvString(),
+    VITE_WEB_LOGO_SUBTITLE: optionalEnvString(),
+    VITE_WEB_OPEN_APP_LABEL: optionalEnvString(),
+    VITE_WEB_OPEN_APP_TOOLTIP: optionalEnvString(),
     VITE_NOTEBOOK_NAME: stringWithDefault('project'),
     VITE_THEME: stringWithDefault('default'),
     VITE_DEVELOPER_MODE: boolWithDefault(false),
@@ -79,7 +85,8 @@ export interface ParseWebEnvOptions {
 
 /**
  * Parse the Control Centre Vite environment into a typed runtime config.
- * Web / API / app URLs and the app name are required.
+ * Web, API, and app URLs are required. Display names fall back to the
+ * long or short title when a surface-specific variable is unset.
  */
 export function parseWebEnv(
   raw: Record<string, unknown>,
@@ -87,6 +94,8 @@ export function parseWebEnv(
 ) {
   const env = WebEnvSchema.parse(raw);
   const names = deriveNotebookNames(env.VITE_NOTEBOOK_NAME);
+  const longTitle = env.VITE_APP_LONG_TITLE || 'FAIMS';
+  const shortTitle = env.VITE_APP_SHORT_TITLE || longTitle;
   const providedHints = env.VITE_LONG_LIVED_TOKEN_DURATION_HINTS
     ? OptionalCsvSchema.parse(env.VITE_LONG_LIVED_TOKEN_DURATION_HINTS)
         .map(item => Number.parseInt(item, 10))
@@ -98,7 +107,13 @@ export function parseWebEnv(
 
   return {
     ...names,
-    websiteTitle: env.VITE_WEBSITE_TITLE,
+    documentTitle: env.VITE_WEB_DOCUMENT_TITLE || longTitle,
+    logoTitle: env.VITE_WEB_LOGO_TITLE || longTitle,
+    logoSubtitle: env.VITE_WEB_LOGO_SUBTITLE || shortTitle,
+    openAppLabel: env.VITE_WEB_OPEN_APP_LABEL || `${shortTitle} App`,
+    openAppTooltip:
+      env.VITE_WEB_OPEN_APP_TOOLTIP ||
+      `Open the ${longTitle} data collection app in a new window`,
     docsUrl: env.VITE_DOCS_URL ?? '',
     theme: env.VITE_THEME,
     developerMode: env.VITE_DEVELOPER_MODE,
@@ -117,8 +132,6 @@ export function parseWebEnv(
     mapStyle: env.VITE_MAP_STYLE,
     satelliteSource: env.VITE_SATELLITE_SOURCE,
     bugsnagApiKey: parseBugsnagKey(env.VITE_BUGSNAG_KEY),
-    appName: env.VITE_APP_NAME,
-    appShortName: env.VITE_APP_SHORT_NAME || env.VITE_APP_NAME,
     webUrl,
     apiUrl,
     appUrl,

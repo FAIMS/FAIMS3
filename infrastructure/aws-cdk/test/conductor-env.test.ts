@@ -6,6 +6,8 @@ import {
 } from '../lib/components/conductor';
 
 const core = parseBuildConfig({
+  identity: {serverId: 'test-issuer'},
+  auth: {jwtIss: 'https://issuer.example'},
   authProviders: {
     google: {
       id: 'google',
@@ -122,7 +124,11 @@ function envForMigration(migration: {
   startupMigrationLockEnabled?: boolean;
 }) {
   return buildConductorRuntimeEnv({
-    coreConfig: parseBuildConfig({migration}),
+    coreConfig: parseBuildConfig({
+      migration,
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+    }),
     conductorEndpoint: 'https://api.example.com:443',
     webAppPublicUrl: 'https://app.example.com',
     webUrl: 'https://web.example.com',
@@ -196,6 +202,8 @@ describe('authSecretFieldsForProvider', () => {
 
 describe('buildConductorRuntimeEnv SAML idpPublicKey', () => {
   const samlCore = parseBuildConfig({
+    identity: {serverId: 'test-issuer'},
+    auth: {jwtIss: 'https://issuer.example'},
     authProviders: {
       someSaml: {
         id: 'someSaml',

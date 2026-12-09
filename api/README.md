@@ -154,6 +154,8 @@ pnpm run debug-migration-lock
 pnpm run debug-migration-lock --help
 ```
 
+Older builds also created a Couch database named `directory`. This build does not. After upgrading, stop the API and remove the leftover database with `pnpm run delete-directory-database` (`--dry-run` lists it first). See `api/doc/DATABASE.md`.
+
 The full explanation (what a run does, settings, the lock, rolling deploys
 and rollbacks, failure handling, and every debugger command) is in the
 developer docs: `docs/developer/docs/source/markdown/DatabaseMigrationProcess.md`.

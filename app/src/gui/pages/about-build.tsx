@@ -93,7 +93,7 @@ function configurationRows(): ConfigurationRow[] {
   const serverLabel = config.conductorUrls.length > 1 ? 'Servers' : 'Server';
   const addressSearch = describeAddressSearch();
   const rows: ConfigurationRow[] = [
-    {label: 'App name', value: config.headingAppName},
+    {label: 'App name', value: config.aboutName},
     {label: 'App ID', value: config.appId},
     {
       label: serverLabel,

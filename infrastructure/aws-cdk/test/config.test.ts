@@ -193,8 +193,14 @@ describe('ConfigSchema is { core, aws }', () => {
     expect(() => ConfigSchema.parse({core: {}})).toThrow(ZodError);
   });
 
-  it('accepts an empty core (all groups default) plus aws', () => {
-    const parsed = ConfigSchema.parse({core: {}, aws: minimalAws()});
+  it('accepts a core with only the required identity and issuer plus aws', () => {
+    const parsed = ConfigSchema.parse({
+      core: {
+        identity: {serverId: 'test-issuer'},
+        auth: {jwtIss: 'https://issuer.example'},
+      },
+      aws: minimalAws(),
+    });
     // core defaults apply
     expect(parsed.core.branding.theme).toBe('default');
     expect(parsed.core.attachmentStorage.prefix).toBe('map-assets');
@@ -207,6 +213,8 @@ describe('ConfigSchema is { core, aws }', () => {
     // and frontend bundles fell back to localhost defaults.
     const parsed = ConfigSchema.parse({
       core: {
+        identity: {serverId: 'test-issuer'},
+        auth: {jwtIss: 'https://issuer.example'},
         domains: {
           base: 'example.com',
           services: {conductor: 'api', web: 'web', app: 'app'},
@@ -227,6 +235,8 @@ describe('parseConfig cross-file provider rule', () => {
   it('accepts enabled providers defined in core', () => {
     const parsed = parseConfig(
       {
+        identity: {serverId: 'test-issuer'},
+        auth: {jwtIss: 'https://issuer.example'},
         authProviders: {
           google: {
             id: 'google',
@@ -246,7 +256,10 @@ describe('parseConfig cross-file provider rule', () => {
   it('rejects enabled providers missing from core.authProviders', () => {
     expect(() =>
       parseConfig(
-        {},
+        {
+          identity: {serverId: 'test-issuer'},
+          auth: {jwtIss: 'https://issuer.example'},
+        },
         minimalAws({
           authProviders: {providers: ['google'], secretArn: 'arn:sm:auth'},
         })
@@ -276,6 +289,8 @@ describe('loadConfigFromEnv', () => {
     baseDir = path.join(repoRoot, 'infrastructure', 'aws-cdk');
     mirrorEnvDir = path.join(repoRoot, 'config', 'dev');
     writeJson(path.join(mirrorEnvDir, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
       domains: {
         base: 'example.com',
         services: {conductor: 'api'},
@@ -298,7 +313,10 @@ describe('loadConfigFromEnv', () => {
 
   it('loads via CONFIG_DIR in place (config-repo checkout, as in CI)', () => {
     const ext = path.join(repoRoot, 'config-repo', 'configs', 'prod');
-    writeJson(path.join(ext, 'core.json'), {});
+    writeJson(path.join(ext, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+    });
     writeJson(path.join(ext, 'aws.json'), minimalAws());
     const config = loadConfigFromEnv(baseDir, {CONFIG_DIR: ext});
     expect(config.aws.stackName).toBe('faims-test');
