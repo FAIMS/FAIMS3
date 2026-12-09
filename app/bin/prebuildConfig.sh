@@ -12,21 +12,19 @@ else
   echo "Package version during build: '${npm_package_version}'"
 fi
 
-# Each native/PWA label is its own env var, already resolved by the generator.
-require_env() {
-  local name="$1"
-  if [ -z "${!name:-}" ]; then
-    echo "Error: ${name} is not set. Generate app env from core.json branding." >&2
-    exit 1
-  fi
-}
+# Same fallbacks as parseAppEnv. A generated app/.env sets each key. A clean
+# turbo build, or an older .env that only has the long/short title, still
+# gets a launcher name. App id matches capacitor.config.dist.json.
+long_title="${VITE_APP_LONG_TITLE:-${VITE_APP_NAME:-FAIMS}}"
+short_title="${VITE_APP_SHORT_TITLE:-$long_title}"
+export VITE_NATIVE_SELECTOR_TITLE="${VITE_NATIVE_SELECTOR_TITLE:-$short_title}"
+export VITE_APP_CATALOGUE_TITLE="${VITE_APP_CATALOGUE_TITLE:-$long_title}"
+export VITE_APP_CATALOGUE_SHORT_TITLE="${VITE_APP_CATALOGUE_SHORT_TITLE:-$short_title}"
+export VITE_NATIVE_CAPACITOR_NAME="${VITE_NATIVE_CAPACITOR_NAME:-$long_title}"
+export VITE_APP_ID="${VITE_APP_ID:-org.fedarch.faims3}"
 
-require_env VITE_NATIVE_SELECTOR_TITLE
-require_env VITE_APP_CATALOGUE_TITLE
-require_env VITE_APP_CATALOGUE_SHORT_TITLE
-require_env VITE_APP_ID
-
-xml_escape() {
+xml_escape() (
+  shopt -u patsub_replacement 2>/dev/null || true
   local value="$1"
   value=${value//&/&amp;}
   value=${value//</&lt;}
@@ -34,7 +32,7 @@ xml_escape() {
   value=${value//\'/&apos;}
   value=${value//\"/&quot;}
   printf '%s' "${value}"
-}
+)
 
 LAUNCHER_NAME_XML=$(xml_escape "${VITE_NATIVE_SELECTOR_TITLE}")
 

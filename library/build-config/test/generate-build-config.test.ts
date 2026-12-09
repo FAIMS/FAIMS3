@@ -26,14 +26,11 @@ function withIssuer<T extends Record<string, unknown>>(
 ): T & {auth: {jwtIss: string}; identity: {serverId: string}} {
   const auth = {...((config.auth ?? {}) as Record<string, unknown>)};
   const identity = {...((config.identity ?? {}) as Record<string, unknown>)};
-  const serverIdFromAuth = auth.serverId;
-  delete auth.serverId;
   return {
     ...config,
     auth: {jwtIss: 'https://issuer.example', ...auth},
     identity: {
-      serverId:
-        typeof serverIdFromAuth === 'string' ? serverIdFromAuth : 'test-issuer',
+      serverId: 'test-issuer',
       ...identity,
     },
   };
@@ -193,8 +190,10 @@ test('generator supports api platform export selection', () => {
     sync: {},
     attachments: {},
     migration: {},
-    auth: {
+    identity: {
       serverId: 'dev-issuer',
+    },
+    auth: {
       profileName: 'dev-profile',
       keyFilePath: '.',
       keySource: 'FILE' as const,
@@ -423,8 +422,10 @@ test('generated API env includes conductor, auth, and email contract values', ()
         inviteCodePrefix: 'EXM',
       },
     },
-    auth: {
+    identity: {
       serverId: 'prod-issuer',
+    },
+    auth: {
       profileName: 'prod',
       keySource: 'FILE',
       disableLocalLogin: true,
@@ -725,7 +726,7 @@ test('serverId must already be the published slug', () => {
 
 test('D4: branding labels fall back to the long or short title', () => {
   const parsed = parseBuildConfig({
-    auth: {serverId: 'existing-issuer'},
+    identity: {serverId: 'existing-issuer'},
     branding: {defaults: {longTitle: 'Fieldmark'}},
   });
   assert.equal(parsed.branding.defaults.shortTitle, 'Fieldmark');
@@ -745,7 +746,7 @@ test('D4: branding labels fall back to the long or short title', () => {
 
 test('each branding label is independent once set', () => {
   const parsed = parseBuildConfig({
-    auth: {serverId: 'existing-issuer'},
+    identity: {serverId: 'existing-issuer'},
     branding: {
       defaults: {
         longTitle: 'My Company Collector App',
@@ -780,7 +781,7 @@ test('each branding label is independent once set', () => {
 
   const env = generateEnv({
     config: {
-      auth: {serverId: 'existing-issuer'},
+      identity: {serverId: 'existing-issuer'},
       branding: {
         defaults: {
           longTitle: 'My Company Collector App',
@@ -800,7 +801,7 @@ test('each branding label is independent once set', () => {
   assert.throws(
     () =>
       parseBuildConfig({
-        auth: {serverId: 'existing-issuer'},
+        identity: {serverId: 'existing-issuer'},
         branding: {defaults: {shortTitle: '   '}},
       }),
     /shortTitle/

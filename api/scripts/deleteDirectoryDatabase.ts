@@ -38,6 +38,9 @@ import {
 /** Couch database this script is allowed to destroy. */
 export const LEGACY_DIRECTORY_DB_NAME = 'directory';
 
+/** Couch database holding migration version and db-setup records. */
+const MIGRATIONS_DB_NAME = 'migrations';
+
 /** Former {@link DatabaseType} value stored on this database's migration records. */
 export const LEGACY_DIRECTORY_DB_TYPE = 'DIRECTORY';
 
@@ -247,23 +250,20 @@ const ask = (rl: readline.Interface, question: string): Promise<string> =>
     rl.question(question, answer => resolve(answer.trim()));
   });
 
-function openDirectoryDatabase(): PouchDB.Database {
+function openExistingDatabase(dbName: string): PouchDB.Database {
   const options: PouchDB.Configuration.RemoteDatabaseConfiguration = {
     skip_setup: true,
   };
   if (config.localCouchdbAuth !== undefined) {
     options.auth = config.localCouchdbAuth;
   }
-  return new PouchDB(
-    `${config.couchdbInternalUrl}/${LEGACY_DIRECTORY_DB_NAME}`,
-    options
-  );
+  return new PouchDB(`${config.couchdbInternalUrl}/${dbName}`, options);
 }
 
-async function readDirectoryDocuments(): Promise<
-  Array<{id: string; doc: unknown}>
-> {
-  const db = openDirectoryDatabase();
+async function readAllDocuments(
+  dbName: string
+): Promise<Array<{id: string; doc: unknown}>> {
+  const db = openExistingDatabase(dbName);
   try {
     const result = await db.allDocs({include_docs: true});
     return result.rows.map(row => ({id: row.id, doc: row.doc}));
@@ -437,17 +437,17 @@ async function main(): Promise<void> {
 
   const databaseNames = await listCouchDatabaseNames();
   const databasePresent = databaseNames.includes(LEGACY_DIRECTORY_DB_NAME);
-  const directoryDocs = databasePresent ? await readDirectoryDocuments() : [];
-  const migrationResult = await getMigrationDbStore().allDocs({
-    include_docs: true,
-  });
+  const migrationsPresent = databaseNames.includes(MIGRATIONS_DB_NAME);
+  const directoryDocs = databasePresent
+    ? await readAllDocuments(LEGACY_DIRECTORY_DB_NAME)
+    : [];
+  const migrationDocs = migrationsPresent
+    ? await readAllDocuments(MIGRATIONS_DB_NAME)
+    : [];
   const plan = planDirectoryRemoval({
     databaseNames,
     directoryDocs,
-    migrationDocs: migrationResult.rows.map(row => ({
-      id: row.id,
-      doc: row.doc,
-    })),
+    migrationDocs,
   });
   printPlan(plan, config.couchdbInternalUrl);
 

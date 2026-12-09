@@ -40,18 +40,13 @@ function generateEnv(
   const config = (args.config ?? {}) as Record<string, unknown>;
   const auth = {...((config.auth ?? {}) as Record<string, unknown>)};
   const identity = {...((config.identity ?? {}) as Record<string, unknown>)};
-  const serverIdFromAuth = auth.serverId;
-  delete auth.serverId;
   return generateEnvRaw({
     ...args,
     config: {
       ...config,
       auth: {jwtIss: 'https://issuer.example', ...auth},
       identity: {
-        serverId:
-          typeof serverIdFromAuth === 'string'
-            ? serverIdFromAuth
-            : 'test-issuer',
+        serverId: 'test-issuer',
         ...identity,
       },
     },
@@ -544,8 +539,10 @@ test('parseApiEnv maps a generated api env into ApiRuntimeConfig', () => {
     branding: {
       api: {serverName: 'Example', inviteCodePrefix: 'EXM'},
     },
-    auth: {
+    identity: {
       serverId: 'example-issuer',
+    },
+    auth: {
       jwtIss: 'https://issuer.example/faims',
       profileName: 'prod',
       disableLocalLogin: true,
