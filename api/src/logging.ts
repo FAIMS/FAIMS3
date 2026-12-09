@@ -16,6 +16,19 @@ import {config} from './buildconfig';
 import {nowIso} from './time';
 
 /**
+ * Send an already-logged warning to Bugsnag. No-op when no API key is set.
+ * Call after Bugsnag has started.
+ */
+export function notifyBugsnag(error: Error, context: string): void {
+  if (!config.bugsnagApiKey) return;
+  Bugsnag.notify(error, event => {
+    event.context = context;
+    event.severity = 'warning';
+    event.addMetadata('log', {context});
+  });
+}
+
+/**
  * Logs an error to the console and reports it to Bugsnag when configured.
  *
  * Ordinary 401s and intentional tombstone 404s are still written to stderr

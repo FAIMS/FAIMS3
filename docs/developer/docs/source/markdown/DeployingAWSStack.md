@@ -260,8 +260,14 @@ starting point:
 {
   "branding": {
     "theme": "default",
-    "appName": "FAIMS Mobile",
-    "websiteTitle": "Control Centre"
+    "defaults": {
+      "longTitle": "FAIMS Mobile",
+      "shortTitle": "FAIMS"
+    },
+    "web": {
+      "documentTitle": "Control Centre",
+      "logoSubtitle": "Control Centre"
+    }
   },
   "notebookAndRecordUX": {
     "notebookListType": "tabs",
@@ -374,15 +380,23 @@ aws backup delete-backup-vault \
 
 ### Conductor (API) Configuration
 
-Conductor configuration is split between **`core.json`** (shared instance branding and startup-migration flags) and **`aws.json`** (Fargate image/sizing, autoscaling, `localhostWhitelist`, and `enhancedObservability`).
+Conductor configuration is split between **`core.json`** (the persistent server id `identity.serverId`, the JWT issuer `auth.jwtIss`, shared instance branding, and startup-migration flags) and **`aws.json`** (Fargate image/sizing, autoscaling, `localhostWhitelist`, and `enhancedObservability`). `serverId` is the id already published to installed apps, lowercase letters, digits, and single hyphens (`bushfire-surveyor-system` when the old instance name was `Bushfire Surveyor System`). `jwtIss` is an https URL. `branding.api.serverName` and `serverDescription` are the display strings on `GET /api/info`.
 
 In **`core.json`**:
 
 ```json
+  "identity": {
+    "serverId": "faims-server"
+  },
+  "auth": {
+    "jwtIss": "https://api.example.com"
+  },
   "branding": {
-    "conductorInstanceName": "FAIMS Server",
-    "conductorDescription": "FAIMS Conductor instance deployment.",
-    "conductorShortCodePrefix": "FAIMS"
+    "api": {
+      "serverName": "FAIMS Server",
+      "serverDescription": "FAIMS Conductor instance deployment.",
+      "inviteCodePrefix": "FAIMS"
+    }
   },
   "migration": {
     "disableMigrateOnStartup": false,
@@ -874,7 +888,6 @@ Public keys will be configured during migration
 AWS SM Key Cache miss
 JWT public key configured in CouchDB
 Database auth (AUTH) is already up to date at version 5
-Database directory (DIRECTORY) is already up to date at version 1
 Database invites (INVITES) is already up to date at version 3
 Database people (PEOPLE) is already up to date at version 4
 Database projects (PROJECTS) is already up to date at version 2

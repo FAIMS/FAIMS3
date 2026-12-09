@@ -34,7 +34,7 @@ export default function SupportEmail() {
         className={'support-link'}
         email={config.supportEmail}
         headers={{
-          subject: `${config.appName} Support`,
+          subject: config.supportSubject,
           body: bodyContent,
         }}
       />

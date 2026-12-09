@@ -19,14 +19,20 @@
     "redirectWhitelist": ["http://localhost:3000", "http://localhost:3001"]
   },
   "branding": {
-    "appName": "FAIMS",
-    "appShortName": "FAIMS",
-    "headingAppName": "FAIMS",
+    "defaults": {
+      "longTitle": "FAIMS",
+      "shortTitle": "FAIMS"
+    },
+    "web": {
+      "documentTitle": "Control Centre",
+      "logoSubtitle": "Control Centre"
+    },
+    "api": {
+      "serverName": "Local FAIMS Server",
+      "serverDescription": "Local development server instance",
+      "inviteCodePrefix": "LOC"
+    },
     "theme": "default",
-    "websiteTitle": "Control Centre",
-    "conductorInstanceName": "Local FAIMS Server",
-    "conductorDescription": "Local development server instance",
-    "conductorShortCodePrefix": "LOC",
     "clusterAdminGroupName": "cluster-admin"
   },
   "support": {
@@ -96,7 +102,11 @@
     "startupMigrationLockEnabled": false,
     "startupMigrationLockTimeoutMs": 1800000
   },
+  "identity": {
+    "serverId": "local-faims-server"
+  },
   "auth": {
+    "jwtIss": "https://api.example.com",
     "profileName": "local",
     "keyFilePath": ".",
     "keySource": "FILE",

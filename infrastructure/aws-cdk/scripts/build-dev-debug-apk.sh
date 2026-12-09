@@ -119,7 +119,7 @@ echo "App dir: ${APP_DIR}" >&2
 # Load KEY=value from the generated .env so Vite, env-cmd --no-override, and
 # Gradle all see the same values even if ENV_FILE is not app/.env.
 # Do not `source` the file: dotenv values are unquoted and can contain spaces
-# (e.g. VITE_APP_NAME=Bushfire Surveyor System), which bash would execute.
+# (e.g. VITE_APP_LONG_TITLE=Bushfire Surveyor System), which bash would execute.
 while IFS= read -r line || [[ -n "${line}" ]]; do
   case "${line}" in
     '' | \#*) continue ;;

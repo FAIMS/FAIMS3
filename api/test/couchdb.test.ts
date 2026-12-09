@@ -30,11 +30,9 @@ import {
 } from '@faims3/data-model';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {upgradeCouchUserToExpressUser} from '../src/auth/keySigning/create';
-import {config} from '../src/buildconfig';
 import {
   DB_INIT_CONCURRENCY,
   getDataDb,
-  getDirectoryDB,
   getMigrationDb,
   initialiseDbAndKeys,
   localGetProjectsDb,
@@ -88,18 +86,8 @@ describe('notebook api', () => {
   it('check initialise', async () => {
     await initialiseDbAndKeys({});
 
-    const directoryDB = getDirectoryDB();
-    expect(directoryDB).not.toBe(undefined);
-    if (directoryDB) {
-      const default_document = (await directoryDB.get('default')) as any;
-      expect(default_document.name).toBe(config.conductorInstanceName);
-
-      // This actually doesn't exist anymore as this record is redundant now
-      //const permissions_document = (await directoryDB.get(
-      //  '_design/permissions'
-      //)) as any;
-      //expect(permissions_document['_id']).toBe('_design/permissions');
-    }
+    const projectsIndex = await localGetProjectsDb().get('_design/index');
+    expect(projectsIndex._id).toBe('_design/index');
   });
 
   it('project roles', async () => {

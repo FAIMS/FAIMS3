@@ -63,7 +63,7 @@ function App() {
 
   // Set the website title. Brand class is applied without replacing light/dark.
   useEffect(() => {
-    document.title = config.websiteTitle ?? 'Control Centre';
+    document.title = config.documentTitle;
     const root = document.documentElement;
     const brandClass = getThemeClass();
     root.classList.remove('theme-default', 'theme-bss');

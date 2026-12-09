@@ -116,12 +116,12 @@ if ! jq -e . "$CONFIG_ABS" >/dev/null 2>&1; then
 fi
 
 # A core.json is recognised by its shared groups (android.appId drives both
-# VITE_APP_ID and the Gradle APP_ID; branding drives the app name/theme).
+# VITE_APP_ID and the Gradle APP_ID; branding.defaults.longTitle is the product name).
 if ! jq -e '
   (.android.appId | type == "string" and length > 0)
-  and (.branding.appName | type == "string" and length > 0)
+  and (.branding.defaults.longTitle | type == "string" and length > 0)
 ' "$CONFIG_ABS" >/dev/null; then
-  echo "Error: ${CONFIG_ABS} does not look like a core.json (need android.appId, branding.appName)." >&2
+  echo "Error: ${CONFIG_ABS} does not look like a core.json (need android.appId, branding.defaults.longTitle)." >&2
   echo "Note: this script now takes core.json, not a legacy combined CDK config." >&2
   exit 1
 fi

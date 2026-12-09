@@ -183,12 +183,12 @@ export async function createGlobalInvite({
 }
 
 /**
- * Generate a unique invite document ID: `{shortCodePrefix}-{nanoid}`.
+ * Generate a unique invite document ID: `{inviteCodePrefix}-{nanoid}`.
  * Links/QR codes encode this ID; typing the code is an advanced fallback.
  * Uniqueness is enforced by {@link writeNewInvite} collision retries.
  */
 function generateInviteId(): string {
-  return `${config.shortCodePrefix}-${generateInviteCodeBody()}`;
+  return `${config.inviteCodePrefix}-${generateInviteCodeBody()}`;
 }
 
 /**

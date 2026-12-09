@@ -11,7 +11,7 @@ sys.path.append(str(Path('_ext').resolve()))
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
-project = os.getenv("VITE_APP_NAME", "FAIMS")
+project = os.getenv("VITE_APP_LONG_TITLE", "FAIMS")
 copyright = "2023, Electronic Field Notebooks Pty Ltd"
 author = "Electronic Field Notebooks Pty Ltd"
 release = "1.11.0"
@@ -91,7 +91,7 @@ myst_enable_extensions = [
 ]
 
 NOTEBOOK_NAME = os.getenv("VITE_NOTEBOOK_NAME", "notebook")
-DASHBOARD_NAME = os.getenv("VITE_WEBSITE_TITLE", "dashboard")
+DASHBOARD_NAME = os.getenv("VITE_WEB_DOCUMENT_TITLE", "dashboard")
 
 API_URL = os.getenv("VITE_API_URL")
 APP_URL = os.getenv("VITE_APP_URL")

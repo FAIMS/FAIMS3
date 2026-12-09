@@ -19,7 +19,6 @@ import {
   DatabaseType,
   initAuthDB,
   initDataDB,
-  initDirectoryDB,
   initInvitesDB,
   initMigrationsDB,
   initPeopleDB,
@@ -63,7 +62,6 @@ import {getAllProjectsListing} from './notebooks';
 import type {StartupMigrationLockStore} from './startupMigrationLock';
 import {registerAdminUser} from './users';
 
-const DIRECTORY_DB_NAME = 'directory';
 const PROJECTS_DB_NAME = 'projects';
 const TEMPLATES_DB_NAME = 'templates';
 const AUTH_DB_NAME = 'auth';
@@ -74,7 +72,6 @@ const TEAMS_DB_NAME = 'teams';
 const MAP_ASSETS_DB_NAME = 'mapassets';
 const TOMBSTONE_DB_NAME = 'tombstone';
 
-let _directoryDB: DatabaseInterface | undefined;
 let _projectsDB: DatabaseInterface<ProjectDocument> | undefined;
 let _templatesDb: TemplateDB | undefined;
 let _authDB: AuthDatabase | undefined;
@@ -217,22 +214,6 @@ export const waitForCouchDBConnection = async (
     last = await verifyCouchDBConnection();
   }
   return last;
-};
-
-export const getDirectoryDB = (): DatabaseInterface => {
-  if (!_directoryDB) {
-    const pouch_options = pouchOptions();
-
-    const directorydb = config.couchdbInternalUrl + '/' + DIRECTORY_DB_NAME;
-    try {
-      _directoryDB = new PouchDB(directorydb, pouch_options);
-    } catch (error) {
-      throw new Exceptions.InternalSystemError(
-        'Error occurred while getting directory database.'
-      );
-    }
-  }
-  return _directoryDB;
 };
 
 export const getAuthDB = (): AuthDatabase => {
@@ -472,8 +453,6 @@ export const getDbById: GetDbById = async ({dbType, id}) => {
       return getAuthDB();
     case DatabaseType.DATA:
       return getDataDb(id as ProjectID);
-    case DatabaseType.DIRECTORY:
-      return getDirectoryDB();
     case DatabaseType.INVITES:
       return getInvitesDB();
     case DatabaseType.PEOPLE:
@@ -683,8 +662,6 @@ export const initialiseDbAndKeys = async ({
     `${DB_INIT_LOG} Starting (force=${force}, forceSetup=${forceSetup}, pushKeys=${pushKeys})`
   );
 
-  // Directory DB includes a default document which establishes identity of
-  // this conductor
   const globalDbs: {
     setupType: DbSetupType;
     dbName: string;
@@ -696,20 +673,6 @@ export const initialiseDbAndKeys = async ({
       dbName: AUTH_DB_NAME,
       db: getAuthDB(),
       content: initAuthDB({}),
-    },
-    {
-      setupType: DatabaseType.DIRECTORY,
-      dbName: DIRECTORY_DB_NAME,
-      db: getDirectoryDB(),
-      content: initDirectoryDB({
-        defaultConfig: {
-          conductorInstanceName: config.conductorInstanceName,
-          conductorUrl: config.conductorPublicUrl,
-          description: config.instanceDescription,
-          peopleDbName: PEOPLE_DB_NAME,
-          projectsDbName: PROJECTS_DB_NAME,
-        },
-      }),
     },
     {
       setupType: DatabaseType.PROJECTS,
@@ -956,11 +919,6 @@ export const initialiseAndMigrateDBs = async ({
 
   let dbs: {dbType: DATABASE_TYPE; dbName: string; db: DatabaseInterface}[] = [
     {db: getAuthDB(), dbType: DatabaseType.AUTH, dbName: AUTH_DB_NAME},
-    {
-      db: getDirectoryDB(),
-      dbType: DatabaseType.DIRECTORY,
-      dbName: DIRECTORY_DB_NAME,
-    },
     {
       db: getInvitesDB(),
       dbType: DatabaseType.INVITES,

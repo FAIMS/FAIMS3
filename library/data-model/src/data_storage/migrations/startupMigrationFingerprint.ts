@@ -7,8 +7,7 @@
  * - each {@link DB_TARGET_VERSIONS} `targetVersion`
  * - {@link CURRENT_NOTEBOOK_UI_SCHEMA_VERSION}
  * - each `init*DB` couchInitialiser payload (data DBs use
- *   {@link STARTUP_MIGRATION_FINGERPRINT_PROJECT_ID}; directory is hashed
- *   without the conductor env default document)
+ *   {@link STARTUP_MIGRATION_FINGERPRINT_PROJECT_ID})
  * - each database type's design/security setup versions and hashes
  *
  * Not hashed: live DB versions, pending diffs, registry `{from,to}` rows,
@@ -93,7 +92,7 @@ async function setupTargetForType(
 
 /**
  * Snapshot of this build's intended boot end-state. Does not read Couch or
- * environment (directory `defaultConfig` is omitted on purpose).
+ * environment.
  */
 export async function buildStartupMigrationFingerprintInput(): Promise<StartupMigrationFingerprintInput> {
   const initPayloads = DB_SETUP_TYPES.map(type => ({

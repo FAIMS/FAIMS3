@@ -9,6 +9,7 @@
  */
 import {z} from 'zod';
 import {readAuthProviderConfigFromEnv} from '../auth-provider-config.js';
+import {JwtIssuerSchema, ServerIdSchema} from '../build-config.js';
 import {
   boolWithDefault,
   capacityScaleThresholdsWithDefault,
@@ -117,9 +118,20 @@ export const ApiEnvSchema = z
     PROFILE_NAME: optionalEnvString(),
     KEY_FILE_PATH: stringWithDefault('.'),
     /** Blank falls back to the resolved key id (PROFILE_NAME or `test`). */
-    CONDUCTOR_INSTANCE_NAME: optionalEnvString(),
-    CONDUCTOR_DESCRIPTION: stringWithDefault('FAIMS Conductor Server'),
-    CONDUCTOR_SHORT_CODE_PREFIX: stringWithDefault('FAIMS'),
+    CONDUCTOR_SERVER_NAME: optionalEnvString(),
+    CONDUCTOR_SERVER_DESCRIPTION: stringWithDefault('FAIMS Conductor Server'),
+    CONDUCTOR_INVITE_CODE_PREFIX: stringWithDefault('FAIMS'),
+    CONDUCTOR_EMAIL_DISPLAY_NAME: optionalEnvString(),
+    /**
+     * Persistent server id (`identity.serverId`). Required. No fallback.
+     * Lowercase letters, digits, and single hyphens.
+     */
+    CONDUCTOR_SERVER_ID: requiredEnvString('CONDUCTOR_SERVER_ID').pipe(
+      ServerIdSchema
+    ),
+    /** JWT iss (`auth.jwtIss`). Required https URL. No fallback. */
+    CONDUCTOR_JWT_ISS:
+      requiredEnvString('CONDUCTOR_JWT_ISS').pipe(JwtIssuerSchema),
     FAIMS_COOKIE_SECRET: optionalEnvString(),
     KEY_SOURCE: enumWithDefault(KeySourceSchema, 'FILE'),
     /** Required when KEY_SOURCE=AWS_SM. */
@@ -470,8 +482,9 @@ export function parseApiEnv(
   const profileName = (env.PROFILE_NAME ?? '').trim();
   const conductorKeyId = profileName === '' ? 'test' : profileName;
   const keyFileHost = profileName === '' ? 'conductor' : profileName;
-  const conductorInstanceName =
-    (env.CONDUCTOR_INSTANCE_NAME ?? '').trim() || conductorKeyId;
+  const serverName = (env.CONDUCTOR_SERVER_NAME ?? '').trim() || conductorKeyId;
+  const emailDisplayName =
+    (env.CONDUCTOR_EMAIL_DISPLAY_NAME ?? '').trim() || serverName;
 
   const emailServiceType: EmailServiceType = runningUnderTest
     ? 'MOCK'
@@ -516,8 +529,9 @@ export function parseApiEnv(
     couchdbPublicUrl: env.COUCHDB_PUBLIC_URL,
     conductorInternalPort: env.CONDUCTOR_INTERNAL_PORT,
     conductorExternalPort: env.CONDUCTOR_EXTERNAL_PORT,
-    instanceDescription: env.CONDUCTOR_DESCRIPTION,
-    shortCodePrefix: env.CONDUCTOR_SHORT_CODE_PREFIX,
+    serverDescription: env.CONDUCTOR_SERVER_DESCRIPTION,
+    inviteCodePrefix: env.CONDUCTOR_INVITE_CODE_PREFIX,
+    emailDisplayName,
     keySource: env.KEY_SOURCE,
     awsSecretKeyArn: env.AWS_SECRET_KEY_ARN,
     provisionSSOUsersPolicy: env.PROVISION_SSO_USERS_POLICY,
@@ -569,7 +583,9 @@ export function parseApiEnv(
     developerMode: env.DEVELOPER_MODE,
     bugsnagApiKey: parseBugsnagKey(env.BUGSNAG_API_KEY),
     conductorKeyId,
-    conductorInstanceName,
+    serverName,
+    serverId: env.CONDUCTOR_SERVER_ID,
+    jwtIss: env.CONDUCTOR_JWT_ISS,
     keyFilePath: env.KEY_FILE_PATH,
     keyFileHost,
     localCouchdbAuth: {

@@ -129,21 +129,107 @@ export const DomainsBuildConfigSchema = z
   .strict()
   .optional();
 
+/** Non-empty display string. Blank and whitespace-only values are rejected. */
+const BrandingNameSchema = z.string().trim().min(1);
+
+const optionalBrandingName = BrandingNameSchema.optional();
+
+/**
+ * The only two names other labels may copy. Every other branding string is
+ * optional and is filled from one of these during {@link applySharedInvariants}.
+ */
+const BrandingDefaultsSchema = z
+  .object({
+    /** Full product name. Long labels fall back to this. */
+    longTitle: BrandingNameSchema.default('FAIMS'),
+    /** Compact product name. Short labels fall back to this, then to `longTitle`. */
+    shortTitle: optionalBrandingName,
+  })
+  .strict();
+
+/** Labels rendered inside the data-collection app (browser and in-app UI). */
+const BrandingAppNamesSchema = z
+  .object({
+    /** Browser tab `<title>` and meta description. Falls back to `longTitle`. */
+    browserTitle: optionalBrandingName,
+    /** Sign-in screen heading. Falls back to `longTitle`. */
+    signInTitle: optionalBrandingName,
+    /** Title bar in the app chrome. Falls back to `shortTitle`. */
+    titleBar: optionalBrandingName,
+    /** About Build "App name" row. Falls back to `longTitle`. */
+    aboutName: optionalBrandingName,
+    /** Full subject of the in-app support email. Falls back to `{longTitle} Support`. */
+    supportSubject: optionalBrandingName,
+    /** Attribution string passed into map and photo fields. Falls back to `longTitle`. */
+    mapAttribution: optionalBrandingName,
+    /** PWA manifest `name` (install dialog). Falls back to `longTitle`. */
+    catalogueTitle: optionalBrandingName,
+    /** PWA manifest `short_name` (browser home-screen label). Falls back to `shortTitle`. */
+    catalogueShortTitle: optionalBrandingName,
+  })
+  .strict();
+
+/** Labels written into the iOS and Android projects at prebuild. */
+const BrandingNativeNamesSchema = z
+  .object({
+    /**
+     * Name under the icon and in the app switcher.
+     * iOS `CFBundleDisplayName` and `CFBundleName`; Android `app_name` and
+     * `title_activity_main`. Falls back to `shortTitle`.
+     */
+    selectorTitle: optionalBrandingName,
+    /** `appName` in `capacitor.config.json`. Not the launcher label. Falls back to `longTitle`. */
+    capacitorName: optionalBrandingName,
+  })
+  .strict();
+
+/** Labels rendered in the Control Centre. */
+const BrandingWebNamesSchema = z
+  .object({
+    /** Control Centre browser-tab title. Falls back to `longTitle`. */
+    documentTitle: optionalBrandingName,
+    /** Primary line of the Control Centre logo. Falls back to `longTitle`. */
+    logoTitle: optionalBrandingName,
+    /** Secondary line of the Control Centre logo. Falls back to `shortTitle`. */
+    logoSubtitle: optionalBrandingName,
+    /** Header button that opens the data-collection app. Falls back to `{shortTitle} App`. */
+    openAppLabel: optionalBrandingName,
+    /**
+     * Tooltip on that button. Falls back to
+     * `Open the {longTitle} data collection app in a new window`.
+     */
+    openAppTooltip: optionalBrandingName,
+  })
+  .strict();
+
+/** Conductor strings served by `GET /api/info`, plus invite and mail labels. */
+const BrandingApiNamesSchema = z
+  .object({
+    /** Server display name in `GET /api/info` `name`. Falls back to `longTitle`. */
+    serverName: optionalBrandingName,
+    /** `GET /api/info` `description`. Falls back to `{longTitle} Conductor Server`. */
+    serverDescription: optionalBrandingName,
+    /** Invite id prefix `{prefix}-{code}`. Falls back to the alphanumeric characters of `shortTitle`. */
+    inviteCodePrefix: optionalBrandingName,
+    /** Display name in operational mail (SMTP test). Falls back to `longTitle`. */
+    emailDisplayName: optionalBrandingName,
+  })
+  .strict();
+
 const BrandingBuildConfigSchema = z
   .object({
-    appName: z.string().default('FAIMS'),
-    /** Falls back to `appName`. */
-    appShortName: z.string().optional(),
-    /** Banner heading; falls back to `appName`. */
-    headingAppName: z.string().optional(),
+    defaults: BrandingDefaultsSchema.default(() =>
+      BrandingDefaultsSchema.parse({})
+    ),
+    app: BrandingAppNamesSchema.default(() => BrandingAppNamesSchema.parse({})),
+    native: BrandingNativeNamesSchema.default(() =>
+      BrandingNativeNamesSchema.parse({})
+    ),
+    web: BrandingWebNamesSchema.default(() => BrandingWebNamesSchema.parse({})),
+    api: BrandingApiNamesSchema.default(() => BrandingApiNamesSchema.parse({})),
     theme: ThemeSchema.default('default'),
-    websiteTitle: z.string().default('Control Centre'),
-    /** Couch/directory cluster-admin group name baked into the app build. */
+    /** Couch/directory cluster-admin group id baked into the app build. Not a display name. */
     clusterAdminGroupName: z.string().default('cluster-admin'),
-    conductorInstanceName: z.string().default('Development FAIMS Server'),
-    conductorDescription: z.string().default('FAIMS Conductor Server'),
-    /** Invite-code prefix `{prefix}-{code}`. */
-    conductorShortCodePrefix: z.string().default('FAIMS'),
   })
   .strict();
 
@@ -363,8 +449,110 @@ const MigrationBuildConfigSchema = z
     ),
   }));
 
+/**
+ * OpenID Connect issuer identifier (Core 1.0): an https URL with a host,
+ * optional port and path, and no userinfo, query, or fragment. The trimmed
+ * string is kept unchanged so `iss` matches the configured value.
+ * Returns an error message, or undefined when the value is valid.
+ */
+export function jwtIssuerError(value: string): string | undefined {
+  if (value.includes('?') || value.includes('#')) {
+    return 'jwtIss must be an https URL with no query or fragment';
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'jwtIss must be an https URL';
+  }
+  if (url.protocol !== 'https:') {
+    return 'jwtIss must use the https scheme';
+  }
+  if (url.username || url.password) {
+    return 'jwtIss must not include userinfo';
+  }
+  if (!url.hostname) {
+    return 'jwtIss must include a host';
+  }
+  return undefined;
+}
+
+/** Required JWT `iss`. See {@link jwtIssuerError}. */
+export const JwtIssuerSchema = z
+  .string()
+  .trim()
+  .min(1, 'jwtIss is required')
+  .superRefine((value, ctx) => {
+    const message = jwtIssuerError(value);
+    if (message) {
+      ctx.addIssue({code: 'custom', message});
+    }
+  });
+
+/**
+ * Ids that `@faims3/data-model` `slugify` leaves unchanged.
+ *
+ * Slugify lowercases, maps spaces and `_` to `-`, and collapses repeated
+ * hyphens. The published field-app id is already that result, for example
+ * `bushfire-surveyor-system`. `serverId` must be written in that form.
+ */
+export const SERVER_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Required `identity.serverId`. See {@link SERVER_ID_PATTERN}. */
+export const ServerIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'serverId is required')
+  .regex(
+    SERVER_ID_PATTERN,
+    'serverId must be lowercase letters, digits, and single hyphens, for example bushfire-surveyor-system'
+  );
+
+/**
+ * Same transform as `@faims3/data-model` `slugify`. Legacy display names are
+ * converted with this when writing `identity.serverId`. The API still
+ * slugifies with the data-model function and warns if the two differ.
+ */
+export function slugifyServerId(value: string): string {
+  let str = value.trim().toLowerCase();
+  const from = 'ãàáäâáº½èéëêìíïîõòóöôùúüûñç·/_,:;';
+  const to = 'aaaaaeeeeeiiiiooooouuuunc------';
+  for (let i = 0, l = from.length; i < l; i++) {
+    str = str.replace(new RegExp(from.charAt(i), 'g'), to.charAt(i));
+  }
+  return str
+    .replace(/[^a-z0-9 -]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+}
+
+/**
+ * Persistent identity of this Conductor. Required, with no default.
+ * `serverId` is the storage key, not a display name.
+ */
+const IdentityBuildConfigSchema = z
+  .object({
+    /**
+     * Persistent id of this Conductor. Required, with no default.
+     * Lowercase letters, digits, and single hyphens, for example
+     * `bushfire-surveyor-system`. This is `id` on `GET /api/info`, the
+     * login-redirect `serverId`, and the field app's storage key for
+     * servers, users, and notebooks. On an existing server copy the id
+     * already published (the slug of the old conductor instance name).
+     * Changing it makes installed apps treat this as a different server.
+     */
+    serverId: ServerIdSchema,
+  })
+  .strict();
+
 const AuthBuildConfigSchema = z
   .object({
+    /**
+     * JWT `iss` and the signing key's instance name. Required https URL.
+     * No default and no fallback. Changing it rejects existing access JWTs.
+     * Refresh tokens, long-lived API tokens, and invites do not store it.
+     */
+    jwtIss: JwtIssuerSchema,
     /** Auth profile / JWT key id. */
     profileName: z.string().default('local-dev'),
     keyFilePath: z.string().default('.'),
@@ -823,6 +1011,7 @@ export type SharedBuildConfig = {
   attachmentStorage: z.infer<typeof AttachmentStorageBuildConfigSchema>;
   spatialCapacity: z.infer<typeof SpatialCapacityBuildConfigSchema>;
   migration: z.infer<typeof MigrationBuildConfigSchema>;
+  identity: z.infer<typeof IdentityBuildConfigSchema>;
   auth: z.infer<typeof AuthBuildConfigSchema>;
   authProviders: z.infer<typeof AuthProviderConfigMapSchema>;
   authTokens: z.infer<typeof AuthTokensBuildConfigSchema>;
@@ -953,13 +1142,64 @@ function applySecretsOverlay(c: SharedBuildConfig): void {
  *  - non-empty `secrets.*` slots overlay onto their target groups
  *  - endpoints are derived from the domain structure when `domains` is set
  *  - conductorUrls falls back to apiUrl when empty (login needs at least one)
- *  - short / heading names fall back to the app name
+ *  - branding labels fall back to defaults.longTitle or defaults.shortTitle
  *  - ios.bundleIdentifier falls back to android.appId
  *  - offline maps are forced off for OSM (no bulk download)
  *  - long-lived token hints default to the shared chip list, then are clamped
  *    to the max duration, deduped, sorted
  *  - redirectWhitelist falls back to the derived public endpoints
  */
+/** Alphanumeric characters of `shortTitle`, used as the invite-code prefix. */
+function invitePrefixFromShortTitle(shortTitle: string): string {
+  const compact = shortTitle.replace(/[^A-Za-z0-9]/g, '');
+  return compact || 'FAIMS';
+}
+
+/**
+ * Fill every branding label from `defaults.longTitle` or `defaults.shortTitle`.
+ * An explicit value is kept. Composed strings (support subject, open-app
+ * label and tooltip, server description) are whole-string overrides.
+ */
+function resolveBrandingNames(branding: SharedBuildConfig['branding']): void {
+  const longTitle = branding.defaults.longTitle;
+  const shortTitle = branding.defaults.shortTitle || longTitle;
+  branding.defaults.shortTitle = shortTitle;
+
+  const long = (value: string | undefined) => value || longTitle;
+  const short = (value: string | undefined) => value || shortTitle;
+
+  const app = branding.app;
+  app.browserTitle = long(app.browserTitle);
+  app.signInTitle = long(app.signInTitle);
+  app.titleBar = short(app.titleBar);
+  app.aboutName = long(app.aboutName);
+  app.supportSubject = app.supportSubject || `${longTitle} Support`;
+  app.mapAttribution = long(app.mapAttribution);
+  app.catalogueTitle = long(app.catalogueTitle);
+  app.catalogueShortTitle = short(app.catalogueShortTitle);
+
+  const native = branding.native;
+  native.selectorTitle = short(native.selectorTitle);
+  native.capacitorName = long(native.capacitorName);
+
+  const web = branding.web;
+  web.documentTitle = long(web.documentTitle);
+  web.logoTitle = long(web.logoTitle);
+  web.logoSubtitle = short(web.logoSubtitle);
+  web.openAppLabel = web.openAppLabel || `${shortTitle} App`;
+  web.openAppTooltip =
+    web.openAppTooltip ||
+    `Open the ${longTitle} data collection app in a new window`;
+
+  const api = branding.api;
+  api.serverName = long(api.serverName);
+  api.serverDescription =
+    api.serverDescription || `${longTitle} Conductor Server`;
+  api.inviteCodePrefix =
+    api.inviteCodePrefix || invitePrefixFromShortTitle(shortTitle);
+  api.emailDisplayName = long(api.emailDisplayName);
+}
+
 function applySharedInvariants(c: SharedBuildConfig): SharedBuildConfig {
   applySecretsOverlay(c);
   // Derive the concrete endpoints from the domain structure (when present),
@@ -978,9 +1218,7 @@ function applySharedInvariants(c: SharedBuildConfig): SharedBuildConfig {
   if (!c.endpoints.conductorUrls.length && c.endpoints.apiUrl) {
     c.endpoints.conductorUrls = [c.endpoints.apiUrl];
   }
-  if (!c.branding.appShortName) c.branding.appShortName = c.branding.appName;
-  if (!c.branding.headingAppName)
-    c.branding.headingAppName = c.branding.appName;
+  resolveBrandingNames(c.branding);
   if (!c.ios.bundleIdentifier) c.ios.bundleIdentifier = c.android.appId;
   c.maps.offlineMaps = clampOfflineMaps(c.maps.mapSource, c.maps.offlineMaps);
   c.authTokens.longLivedTokenDurationHints = resolveLongLivedDurationHints(
@@ -1035,7 +1273,8 @@ export const BuildConfigCoreObjectSchema = z
     migration: MigrationBuildConfigSchema.default(() =>
       MigrationBuildConfigSchema.parse({})
     ),
-    auth: AuthBuildConfigSchema.default(() => AuthBuildConfigSchema.parse({})),
+    identity: IdentityBuildConfigSchema,
+    auth: AuthBuildConfigSchema,
     authProviders: AuthProviderConfigMapSchema.default(() =>
       AuthProviderConfigMapSchema.parse({})
     ),

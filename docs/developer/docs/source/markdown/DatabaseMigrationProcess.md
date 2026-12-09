@@ -35,7 +35,6 @@ Each database has some setup documents that come from the code rather than from 
 
 - **Design documents** (`_design/…`). These hold the database's **views and indexes** (for example, the project listing), and sometimes a **`validate_doc_update`** function. CouchDB runs that function on every write and rejects writes that break its rules.
 - **The security document** (`_security`). This says which users and roles can read or write the database.
-- **A default document**, for some databases. For example, the `directory` database holds a document that identifies this Conductor.
 
 Every migration run (step 1 below) decides what to do from the `db-setup` record for that database. Design and security are decided **separately**. The names in brackets are the `SetupAction` values used in code and logs:
 
@@ -43,8 +42,6 @@ Every migration run (step 1 below) decides what to do from the `db-setup` record
 - **Recorded version equal, and the stored hash matches this build** (`up_to_date`): skip all reads and writes of that part. The record is trusted.
 - **Recorded version equal, but the hash does not match** (`patch`): log a warning and push this build's documents. Use this for a quick fix you do not want to promote as a new version.
 - **Recorded version lower, or no record yet** (`upgrade`): push this build's documents and update the record. This is a normal migrate.
-
-The default document (for example the directory identity document) is **not** versioned. It still uses the old "write if missing, overwrite if `force` and the content differs" behaviour.
 
 Hand edits made directly in Couch are not repaired on the happy path. `debug-migration-lock verify-setup` shows the drift; `reset-setup` clears the record so the next run pushes.
 
@@ -59,7 +56,9 @@ Changing a view also makes CouchDB rebuild that index. On a large database, the 
 
 ### Which databases
 
-These global databases each have one version record: `auth`, `directory`, `invites`, `people`, `projects`, `templates`, `teams`, `mapassets` and `tombstone`. Each survey (project) also has its own `data-{projectId}` database, and each of those has its own version record.
+These global databases each have one version record: `auth`, `invites`, `people`, `projects`, `templates`, `teams`, `mapassets` and `tombstone`. Each survey (project) also has its own `data-{projectId}` database, and each of those has its own version record.
+
+The `directory` database is no longer created. A deployment upgraded from an older build can delete the leftover database and its migration records with `pnpm run delete-directory-database` from `api/` (see `api/doc/DATABASE.md`). Stop the API first.
 
 The `migrations` database holds the version records, setup records, lock and notebook marker (see [The migrations database](#the-migrations-database)). It has its own `db-setup` record (design and security versions) like every other database.
 

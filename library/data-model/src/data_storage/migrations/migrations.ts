@@ -814,7 +814,6 @@ export const dataV1toV2Migration: MigrationFunc = async (doc, context) => {
 export const DB_TARGET_VERSIONS: DBTargetVersions = {
   [DatabaseType.AUTH]: {defaultVersion: 1, targetVersion: 6},
   [DatabaseType.DATA]: {defaultVersion: 1, targetVersion: 2},
-  [DatabaseType.DIRECTORY]: {defaultVersion: 1, targetVersion: 1},
   [DatabaseType.INVITES]: {defaultVersion: 1, targetVersion: 4},
   [DatabaseType.PEOPLE]: {defaultVersion: 1, targetVersion: 5},
   [DatabaseType.PROJECTS]: {defaultVersion: 1, targetVersion: 5},

@@ -79,7 +79,10 @@ function conductorServiceProperties(
     webAppPublicUrl: 'https://app.example.com',
     appId: 'org.example.app',
     config,
-    coreConfig: parseBuildConfig({}),
+    coreConfig: parseBuildConfig({
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+    }),
     cookieSecret,
     smtpCredsArn:
       'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:smtp-AbCdEf',

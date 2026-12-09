@@ -192,7 +192,7 @@ function RouteComponent() {
                               <LogoIcon size={24} />
                             </span>
                             <span className="align-middle font-semibold">
-                              {config.appShortName} App{' '}
+                              {config.openAppLabel}{' '}
                             </span>
                             <ExternalLinkIcon className="inline-block" />
                           </a>
@@ -200,8 +200,7 @@ function RouteComponent() {
                       </span>
                     </TooltipTrigger>
                     <TooltipContent className="w-32 text-balance">
-                      Open the {config.appName} data collection app in a new
-                      window
+                      {config.openAppTooltip}
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
