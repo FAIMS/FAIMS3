@@ -630,9 +630,48 @@ const DevBuildConfigSchema = z
     developerMode: z.boolean().default(false),
     debugApp: z.boolean().default(false),
     debugPouchDb: z.boolean().default(false),
-    /** Show the "wipe data" developer action. */
-    showWipe: z.boolean().default(true),
+  })
+  .strict();
+
+/**
+ * Mobile-app controls for exposing or exporting data on the device, and for
+ * native inspection and screen capture. These are deployment security posture,
+ * separate from `dev` diagnostics.
+ */
+const AppSecurityBuildConfigSchema = z
+  .object({
     showPouchDbBrowser: z.boolean().default(true),
+    /**
+     * Show the About Build "Backup from this device" action that dumps
+     * local databases to a JSONL file and offers it via the share sheet.
+     * Shown by default. Set false to hide the action.
+     */
+    showOnDeviceBackup: z.boolean().default(true),
+    /**
+     * Allow Safari Web Inspector and Chrome DevTools to attach to the iOS
+     * and Android WebViews. Written to `ios.webContentsDebuggingEnabled` and
+     * `android.webContentsDebuggingEnabled` in the generated Capacitor config.
+     *
+     * Development builds set this true. Production must leave it false: an
+     * inspector can read tokens and records and call the native bridge.
+     */
+    webContentsDebuggingEnabled: z.boolean().default(false),
+    /**
+     * Android only: set FLAG_SECURE to protect screenshots, recording, the
+     * recents thumbnail, and non-secure displays. Defaults to false.
+     */
+    screenCaptureBlocked: z.boolean().default(false),
+  })
+  .strict();
+
+/** Installed-app behaviour. Security posture is nested under `security`. */
+const AppBuildConfigSchema = z
+  .object({
+    /** Show the "wipe data" action on About Build. */
+    showWipe: z.boolean().default(true),
+    security: AppSecurityBuildConfigSchema.default(() =>
+      AppSecurityBuildConfigSchema.parse({})
+    ),
   })
   .strict();
 
@@ -797,6 +836,7 @@ export type SharedBuildConfig = {
   couchdb: z.infer<typeof CouchdbBuildConfigSchema>;
   conductor: z.infer<typeof ConductorBuildConfigSchema>;
   dev: z.infer<typeof DevBuildConfigSchema>;
+  app: z.infer<typeof AppBuildConfigSchema>;
   pouchdb: z.infer<typeof PouchdbBuildConfigSchema>;
   /** Dedicated, optional secret slots; empty in committed core. */
   secrets: z.infer<typeof SecretsBuildConfigSchema>;
@@ -1028,6 +1068,7 @@ export const BuildConfigCoreObjectSchema = z
       ConductorBuildConfigSchema.parse({})
     ),
     dev: DevBuildConfigSchema.default(() => DevBuildConfigSchema.parse({})),
+    app: AppBuildConfigSchema.default(() => AppBuildConfigSchema.parse({})),
     pouchdb: PouchdbBuildConfigSchema.default(() =>
       PouchdbBuildConfigSchema.parse({})
     ),
@@ -1059,13 +1100,17 @@ export const RuntimeConfigSchema = BuildConfigSchema;
 export type RuntimeConfig = SharedBuildConfig;
 
 /**
- * A config where each top-level group and its scalar fields may be absent.
- * Consumed by toRuntimeConfig (whose schema fills the remaining defaults)
- * when generating env from a partial JSON object.
+ * A config where groups and their fields may be absent, including one level
+ * of nesting such as `app.security`. Arrays stay intact. Consumed by
+ * toRuntimeConfig, whose schema fills the remaining defaults.
  */
-export type PartialBuildConfig = {
-  [K in keyof SharedBuildConfig]?: Partial<SharedBuildConfig[K]>;
-};
+type DeepPartial<T> = T extends readonly (infer U)[]
+  ? readonly U[]
+  : T extends object
+    ? {[K in keyof T]?: DeepPartial<T[K]>}
+    : T;
+
+export type PartialBuildConfig = DeepPartial<SharedBuildConfig>;
 
 /** Parse and validate source JSON config into the canonical config. */
 export function parseBuildConfig(raw: unknown): SharedBuildConfig {
