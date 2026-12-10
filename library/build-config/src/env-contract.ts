@@ -84,8 +84,11 @@ const baseContract: Record<string, EnvResolver> = {
   VITE_DELETE_ON_DEACTIVATION: runtime =>
     runtime.sync.deleteOnDeactivation ?? false,
   VITE_BUGSNAG_KEY: runtime => runtime.observability.bugsnagApiKey ?? '',
-  VITE_SHOW_WIPE: runtime => runtime.dev.showWipe ?? true,
-  VITE_SHOW_POUCHDB_BROWSER: runtime => runtime.dev.showPouchDbBrowser ?? true,
+  VITE_SHOW_WIPE: runtime => runtime.app.showWipe ?? true,
+  VITE_SHOW_POUCHDB_BROWSER: runtime =>
+    runtime.app.security.showPouchDbBrowser ?? true,
+  VITE_SHOW_ON_DEVICE_BACKUP: runtime =>
+    runtime.app.security.showOnDeviceBackup ?? true,
   VITE_SHOW_STATUS_TAB: runtime =>
     runtime.notebookAndRecordUX.showStatusTab ?? true,
   VITE_SHOW_NEW_NOTEBOOK: runtime =>
@@ -94,6 +97,12 @@ const baseContract: Record<string, EnvResolver> = {
     runtime.notebookAndRecordUX.showRecordSummaryCounts ?? true,
   VITE_DEBUG_APP: runtime => runtime.dev.debugApp ?? false,
   VITE_DEBUG_POUCHDB: runtime => runtime.dev.debugPouchDb ?? false,
+  /** iOS and Android WebView inspection. Production default is off. */
+  VITE_WEB_CONTENTS_DEBUGGING_ENABLED: runtime =>
+    runtime.app.security.webContentsDebuggingEnabled ?? false,
+  /** Android only: block screenshots, recording, and the recents thumbnail. Default false. */
+  VITE_SCREEN_CAPTURE_BLOCKED: runtime =>
+    runtime.app.security.screenCaptureBlocked ?? false,
   VITE_POUCH_BATCH_SIZE: runtime =>
     runtime.pouchdb.pouchBatchSize ?? SHARED_DEFAULTS.pouchBatchSize,
   VITE_POUCH_BATCHES_LIMIT: runtime =>

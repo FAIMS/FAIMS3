@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 PROJECT_DIR="${SCRIPT_DIR}/../"
@@ -19,7 +20,8 @@ fi
 
 echo "Configuring app name ${VITE_APP_NAME} and id ${VITE_APP_ID}"
 
-# app name and appId → capacitor.config.json (also honors CAP_ANDROID_ADB_FORWARD / CAP_SERVER_URL)
+# app name, appId, and WebView debugging → capacitor.config.json
+# (also honors CAP_ANDROID_ADB_FORWARD / CAP_SERVER_URL)
 ./bin/generateCapacitorConfig.sh
 
 # public/manifest.json

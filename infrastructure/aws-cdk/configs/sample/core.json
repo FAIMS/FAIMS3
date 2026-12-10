@@ -124,5 +124,19 @@
     "auth": {
       "authProviders": {}
     }
+  },
+  "dev": {
+    "developerMode": false,
+    "debugApp": false,
+    "debugPouchDb": false
+  },
+  "app": {
+    "showWipe": true,
+    "security": {
+      "showPouchDbBrowser": true,
+      "showOnDeviceBackup": true,
+      "webContentsDebuggingEnabled": false,
+      "screenCaptureBlocked": false
+    }
   }
 }
