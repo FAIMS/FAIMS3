@@ -147,7 +147,14 @@ type CompiledArg = {
 //   field is left blank.
 // - Evaluation: a throw from ev is caught by the expression's evaluate, which
 //   returns null, so the field shows blank. Nothing is shown to the user.
-type ExpressionFunction = (args: CompiledArg[]) => CompiledNode;
+type ExpressionFunction = {
+  /** How a call is written, e.g. "avg(value, ...)". Shown in the Designer. */
+  signature: string;
+  /** One-line description. Shown in the Designer. */
+  description: string;
+  /** Checks the arguments and returns the compiled call. */
+  compile: (args: CompiledArg[]) => CompiledNode;
+};
 
 // Builds a function over the non-blank values of one or more number
 // arguments. When every argument is blank there is nothing to reduce, so the
@@ -155,7 +162,10 @@ type ExpressionFunction = (args: CompiledArg[]) => CompiledNode;
 // therefore never given an empty list: avg cannot divide by zero, and min and
 // max cannot return Infinity.
 const numberReducer =
-  (name: string, reduce: (values: number[]) => number): ExpressionFunction =>
+  (
+    name: string,
+    reduce: (values: number[]) => number
+  ): ExpressionFunction['compile'] =>
   args => {
     if (args.length === 0) {
       throw new ExpressionError(`${name} needs at least one value`);
@@ -183,40 +193,82 @@ const numberReducer =
 const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
 // The functions an expression can call, by name. No other call is allowed.
-// To add a function, add an entry here.
+// To add a function, add an entry here: its validation, evaluation and the
+// text the Designer shows for it all live in the entry.
 const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
   [
     'isBlank',
-    args => {
-      if (args.length !== 1 || !args[0].bareRef) {
-        throw new ExpressionError(
-          'isBlank takes one field reference with no default, e.g. isBlank({Field-ID})'
-        );
-      }
-      const arg = args[0];
-      return {type: 'boolean', ev: s => arg.ev(s) === undefined};
+    {
+      signature: 'isBlank(field)',
+      description: 'True when the field is blank',
+      compile: args => {
+        if (args.length !== 1 || !args[0].bareRef) {
+          throw new ExpressionError(
+            'isBlank takes one field reference with no default, e.g. isBlank({Field-ID})'
+          );
+        }
+        const arg = args[0];
+        return {type: 'boolean', ev: s => arg.ev(s) === undefined};
+      },
     },
   ],
-  ['avg', numberReducer('avg', v => total(v) / v.length)],
-  ['sum', numberReducer('sum', total)],
-  ['min', numberReducer('min', v => Math.min(...v))],
-  ['max', numberReducer('max', v => Math.max(...v))],
+  [
+    'avg',
+    {
+      signature: 'avg(value, ...)',
+      description: 'Average of the values that are not blank',
+      compile: numberReducer('avg', v => total(v) / v.length),
+    },
+  ],
+  [
+    'sum',
+    {
+      signature: 'sum(value, ...)',
+      description: 'Total of the values that are not blank',
+      compile: numberReducer('sum', total),
+    },
+  ],
+  [
+    'min',
+    {
+      signature: 'min(value, ...)',
+      description: 'Smallest of the values that are not blank',
+      compile: numberReducer('min', v => Math.min(...v)),
+    },
+  ],
+  [
+    'max',
+    {
+      signature: 'max(value, ...)',
+      description: 'Largest of the values that are not blank',
+      compile: numberReducer('max', v => Math.max(...v)),
+    },
+  ],
   [
     'count',
-    args => {
-      if (args.length === 0) {
-        throw new ExpressionError('count needs at least one value');
-      }
-      return {
-        type: 'number',
-        ev: s => args.filter(arg => arg.ev(s) !== undefined).length,
-      };
+    {
+      signature: 'count(value, ...)',
+      description: 'How many of the values are not blank',
+      compile: args => {
+        if (args.length === 0) {
+          throw new ExpressionError('count needs at least one value');
+        }
+        return {
+          type: 'number',
+          ev: s => args.filter(arg => arg.ev(s) !== undefined).length,
+        };
+      },
     },
   ],
 ]);
 
 /** Names of the functions callable from an expression. */
 export const EXPRESSION_FUNCTION_NAMES = [...EXPRESSION_FUNCTIONS.keys()];
+
+/** Name, signature and description of each function, for pickers and help. */
+export const EXPRESSION_FUNCTION_INFO = [...EXPRESSION_FUNCTIONS].map(
+  ([name, {signature, description}]) => ({name, signature, description})
+);
 
 // Operator implementations, grouped by the types they accept. Selection and
 // type checking happen at compile time.
@@ -646,7 +698,7 @@ function compileNode(
         );
       }
       // The function checks its own arguments.
-      return fn(
+      return fn.compile(
         n.arguments.map(arg => compileArg(arg, refs, placeholders, fieldTypes))
       );
     }
