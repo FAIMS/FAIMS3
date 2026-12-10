@@ -22,27 +22,13 @@ deployment refactor.
 - Wired TTL cleanup as an App Platform Job
 - Added maintenance notifications for backup + TTL jobs using separate
   report/failure webhooks from `do-secrets.enc.json`
+- Added CI validation for DigitalOcean Terraform in the Build & Lint workflow
+  (`terraform fmt -check`, `terraform init -backend=false`, `terraform validate`
+  against the example stack)
 
 ### 🚧 Outstanding
 
-### 1) Finalise CI validation for Terraform deployment changes
-
-Config validation exists, but Terraform deployment validation for this stack
-should be explicit in CI.
-
-Required work:
-
-- Add/confirm CI checks for DigitalOcean Terraform changes:
-  - `terraform fmt -check`
-  - `terraform validate`
-  - `terraform plan` (at least against a safe/staging config)
-- Capture command usage and required secrets/permissions in docs.
-
-Acceptance criteria:
-
-- PRs affecting DO Terraform receive automated Terraform validation feedback.
-
-### 2) Confirm and document production-grade Terraform state workflow
+### 1) Confirm and document production-grade Terraform state workflow
 
 The long-term target is remote state with locking and controlled access per
 environment.
@@ -59,7 +45,7 @@ Acceptance criteria:
 - State handling is documented and reproducible for a new maintainer.
 - No ambiguity remains about state location/locking/access model.
 
-### 3) Post-migration cleanup (after stable rollout)
+### 2) Post-migration cleanup (after stable rollout)
 
 Required work:
 
@@ -76,6 +62,5 @@ Acceptance criteria:
 ## Recommended execution order
 
 1. Implement scheduled TTL cleanup. (Done)
-2. Add/confirm Terraform CI validation.
-3. Finalise/document remote state workflow.
-4. Remove migration shims and legacy artifacts.
+2. Finalise/document remote state workflow.
+3. Remove migration shims and legacy artifacts.
