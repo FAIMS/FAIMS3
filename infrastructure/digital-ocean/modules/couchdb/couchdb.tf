@@ -20,6 +20,8 @@ BACKUP_TAG=${var.backup_tag}
 LOG_DIR=${var.backup_log_dir}
 NOTIFY_EMAIL=
 NOTIFY_WEBHOOK=
+NOTIFY_REPORT_WEBHOOK=${var.backup_report_webhook}
+NOTIFY_ALERT_WEBHOOK=${var.backup_alert_webhook}
 EOT
 
   generated_backup_service = <<-EOT

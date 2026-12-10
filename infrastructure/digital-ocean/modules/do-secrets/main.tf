@@ -72,3 +72,13 @@ output "do_capacity_api_token" {
   value     = data.external.do_secrets.result.do_capacity_api_token
   sensitive = true
 }
+
+output "maintenance_report_webhook" {
+  value     = data.external.do_secrets.result.maintenance_report_webhook
+  sensitive = true
+}
+
+output "maintenance_alert_webhook" {
+  value     = data.external.do_secrets.result.maintenance_alert_webhook
+  sensitive = true
+}

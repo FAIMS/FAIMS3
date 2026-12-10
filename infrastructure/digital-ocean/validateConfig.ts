@@ -195,6 +195,18 @@ export const DoSecretsSchema = z
         publicKey: base64Pem('PUBLIC KEY'),
       })
       .strict(),
+    notifications: z
+      .object({
+        reportWebhook: z
+          .url()
+          .refine(value => value.startsWith('https://'), {
+            message: 'notifications.reportWebhook must use HTTPS',
+          }),
+        alertWebhook: z.url().refine(value => value.startsWith('https://'), {
+          message: 'notifications.alertWebhook must use HTTPS',
+        }),
+      })
+      .strict(),
     spatialCapacity: z
       .object({
         doApiToken: nonEmptyString,
@@ -326,6 +338,8 @@ export function doSecretsToTerraformOutput(secrets: DoSecrets): {
   signing_private_key: string;
   signing_public_key: string;
   do_capacity_api_token: string;
+  maintenance_report_webhook: string;
+  maintenance_alert_webhook: string;
 } {
   return {
     backup_access_key_id: secrets.backup.accessKeyId,
@@ -334,6 +348,8 @@ export function doSecretsToTerraformOutput(secrets: DoSecrets): {
     signing_private_key: secrets.signingKeys.privateKey,
     signing_public_key: secrets.signingKeys.publicKey,
     do_capacity_api_token: secrets.spatialCapacity?.doApiToken ?? '',
+    maintenance_report_webhook: secrets.notifications.reportWebhook,
+    maintenance_alert_webhook: secrets.notifications.alertWebhook,
   };
 }
 

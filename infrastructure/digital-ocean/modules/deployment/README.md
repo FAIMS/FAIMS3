@@ -23,6 +23,7 @@ Top-level composition module for the full DigitalOcean stack.
 - Reads `core.json` + `do.json` to derive domains, image settings, sizing, and feature toggles
 - Builds deterministic App Platform names within DO limits
 - Merges generated env with DigitalOcean capacity settings
+- Wires shared maintenance report/alert webhooks into backup + TTL job paths
 - Gates API deployment on CouchDB load-balancer readiness
 
 ## Outputs

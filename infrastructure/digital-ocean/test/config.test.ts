@@ -62,6 +62,10 @@ const validSecrets = {
     resticPassword: 'restic-encryption-password',
   },
   signingKeys: validSigningKeys,
+  notifications: {
+    reportWebhook: 'https://hooks.slack.com/services/example/report',
+    alertWebhook: 'https://hooks.slack.com/services/example/alert',
+  },
   spatialCapacity: {
     doApiToken: 'do-test-token',
   },
@@ -328,6 +332,29 @@ test('DoSecretsSchema rejects missing backup credentials', () => {
   );
 });
 
+test('DoSecretsSchema rejects non-HTTPS notification webhooks', () => {
+  assert.throws(
+    () =>
+      DoSecretsSchema.parse({
+        ...validSecrets,
+        notifications: {
+          reportWebhook: 'http://example.test/report',
+          alertWebhook: 'https://hooks.slack.com/services/example/alert',
+        },
+      }),
+    ZodError
+  );
+});
+
+test('DoSecretsSchema requires notification webhooks', () => {
+  const {notifications: _notifications, ...secretsWithoutNotifications} =
+    validSecrets;
+  assert.throws(
+    () => DoSecretsSchema.parse(secretsWithoutNotifications),
+    ZodError
+  );
+});
+
 test('DigitalOcean config validates do.json and do-secrets together', () => {
   const parsed = parseDigitalOceanConfig(validConfig, validSecrets);
   assert.equal(parsed.do.backup.bucket, 'faims-example-backups');
@@ -398,6 +425,7 @@ test('generated signing keys satisfy the DigitalOcean secret contract', () => {
   assert.doesNotThrow(() =>
     DoSecretsSchema.parse({
       backup: validSecrets.backup,
+      notifications: validSecrets.notifications,
       ...generated,
     })
   );
@@ -412,5 +440,9 @@ test('Terraform output mapping is owned by the DO secret contract', () => {
     signing_private_key: validSigningKeys.privateKey,
     signing_public_key: validSigningKeys.publicKey,
     do_capacity_api_token: 'do-test-token',
+    maintenance_report_webhook:
+      'https://hooks.slack.com/services/example/report',
+    maintenance_alert_webhook:
+      'https://hooks.slack.com/services/example/alert',
   });
 });

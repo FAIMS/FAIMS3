@@ -21,3 +21,5 @@ Deploys CouchDB on a dedicated DigitalOcean Droplet, fronted by a managed HTTPS 
 - CouchDB package version is pinned via `couchdb_version`.
 - The module supports volume restore via `couchdb_volume_snapshot_id`.
 - The module includes a readiness path used by higher-level deployment orchestration.
+- Backup notifications support separate webhooks for success reports and failure
+  alerts.

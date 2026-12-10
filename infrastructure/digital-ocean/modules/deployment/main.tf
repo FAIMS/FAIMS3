@@ -137,9 +137,21 @@ locals {
     if trimspace(tostring(value)) != ""
   }
 
+  maintenance_secret_env_map = {
+    for key, value in {
+      TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK = module.do_secrets.maintenance_report_webhook
+      TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK  = module.do_secrets.maintenance_alert_webhook
+    } : key => tostring(value)
+    if trimspace(tostring(value)) != ""
+  }
+
   api_public_env_map = merge(local.api_public_env_map_from_config, local.do_capacity_public_env_map)
-  api_secret_env_map = merge(local.api_secret_env_map_from_config, local.do_capacity_secret_env_map)
-  api_env_map        = merge(local.api_public_env_map, local.api_secret_env_map)
+  api_secret_env_map = merge(
+    local.api_secret_env_map_from_config,
+    local.do_capacity_secret_env_map,
+    local.maintenance_secret_env_map
+  )
+  api_env_map = merge(local.api_public_env_map, local.api_secret_env_map)
 
   rendered_api_public_env = join("\n", [for k in sort(keys(local.api_public_env_map)) : "${k}=${local.api_public_env_map[k]}"])
   rendered_api_secret_env = join("\n", [for k in sort(keys(local.api_secret_env_map)) : "${k}=${local.api_secret_env_map[k]}"])
@@ -203,6 +215,8 @@ module "couchdb" {
   backup_access_key_id        = module.do_secrets.backup_access_key_id
   backup_secret_access_key    = module.do_secrets.backup_secret_access_key
   restic_password             = module.do_secrets.restic_password
+  backup_report_webhook       = module.do_secrets.maintenance_report_webhook
+  backup_alert_webhook        = module.do_secrets.maintenance_alert_webhook
   do_token                    = var.do_token
   region                      = local.region
   droplet_size                = local.couch_droplet_size

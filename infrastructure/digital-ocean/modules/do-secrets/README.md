@@ -8,6 +8,7 @@ Decrypts and validates deployment secrets used by DigitalOcean Terraform modules
 - Validates and reshapes values through `@faims3/infra-digital-ocean` config validation
 - Exposes typed secret outputs for downstream modules, including:
   - backup credentials and restic password
+  - maintenance report/alert webhooks
   - signing key pair
   - capacity-manager DigitalOcean API token
 

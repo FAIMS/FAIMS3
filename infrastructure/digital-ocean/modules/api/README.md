@@ -19,6 +19,9 @@ Deploys the Conductor API as a DigitalOcean App Platform service.
 - When enabled, the TTL cleanup job runs once after each deployment
   (`kind=POST_DEPLOY`) using a fixed `node scripts/ttlCleanup.js` command
   plus optional `ttl_cleanup_args` on the same image/env/secrets
+- TTL cleanup can emit completion/failure webhook notifications when
+  `TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK` / `TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK`
+  are set as secret env vars
 
 ## Safety checks
 

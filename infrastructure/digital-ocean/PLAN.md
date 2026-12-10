@@ -19,47 +19,13 @@ deployment refactor.
 - App naming constraints and deterministic naming support are implemented.
 - Module-level documentation has been added under
   `infrastructure/digital-ocean/modules/*/README.md`.
+- Wired TTL cleanup as an App Platform Job
+- Added maintenance notifications for backup + TTL jobs using separate
+  report/failure webhooks from `do-secrets.enc.json`
 
 ### 🚧 Outstanding
 
-### 1) Schedule TTL cleanup as a deployment-managed operational job (priority)
-
-The TTL cleanup script exists in the API codebase (`api/src/scripts/ttlCleanup.ts`)
-but is not yet scheduled in the DigitalOcean deployment path.
-
-Required work:
-
-- Choose and implement a DO-native scheduler/runner pattern for
-  `node scripts/ttlCleanup.js` (one-shot, non-interactive).
-- Add config schema for schedule settings (time, timezone, dry-run toggle,
-  optional compact toggle).
-- Inject required env/secrets the same way as other backend jobs.
-- Ensure failures are visible (non-zero exit surfaced in logs + alert path).
-- Document operational run/rollback steps.
-
-Acceptance criteria:
-
-- TTL cleanup runs automatically on schedule in staging/prod.
-- Job execution can be observed and failures are actionable.
-- No manual SSH/script invocation is required for routine cleanup.
-
-### 2) Add explicit alerting for maintenance job failures
-
-Backups are scheduled via systemd timer on the CouchDB Droplet, but failure
-alerting should be explicit and documented.
-
-Required work:
-
-- Define how backup job failures are detected and notified.
-- Ensure TTL cleanup failures use the same alerting expectations.
-- Document where operators check status/logs and what action to take.
-
-Acceptance criteria:
-
-- Backup and TTL job failures generate clear, operator-visible alerts.
-- Alert destinations and response steps are documented.
-
-### 3) Finalise CI validation for Terraform deployment changes
+### 1) Finalise CI validation for Terraform deployment changes
 
 Config validation exists, but Terraform deployment validation for this stack
 should be explicit in CI.
@@ -76,7 +42,7 @@ Acceptance criteria:
 
 - PRs affecting DO Terraform receive automated Terraform validation feedback.
 
-### 4) Confirm and document production-grade Terraform state workflow
+### 2) Confirm and document production-grade Terraform state workflow
 
 The long-term target is remote state with locking and controlled access per
 environment.
@@ -93,7 +59,7 @@ Acceptance criteria:
 - State handling is documented and reproducible for a new maintainer.
 - No ambiguity remains about state location/locking/access model.
 
-### 5) Post-migration cleanup (after stable rollout)
+### 3) Post-migration cleanup (after stable rollout)
 
 Required work:
 
@@ -109,8 +75,7 @@ Acceptance criteria:
 
 ## Recommended execution order
 
-1. Implement scheduled TTL cleanup.
-2. Wire failure alerting for backup + TTL jobs.
-3. Add/confirm Terraform CI validation.
-4. Finalise/document remote state workflow.
-5. Remove migration shims and legacy artifacts.
+1. Implement scheduled TTL cleanup. (Done)
+2. Add/confirm Terraform CI validation.
+3. Finalise/document remote state workflow.
+4. Remove migration shims and legacy artifacts.

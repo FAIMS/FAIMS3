@@ -69,6 +69,8 @@ BACKUP_METADATA_FILE="/var/tmp/faims-couchdb-backup-metadata.json"
 # Notification settings (optional, can be set in .env)
 NOTIFY_EMAIL="${NOTIFY_EMAIL:-}"
 NOTIFY_WEBHOOK="${NOTIFY_WEBHOOK:-}"
+NOTIFY_REPORT_WEBHOOK="${NOTIFY_REPORT_WEBHOOK:-$NOTIFY_WEBHOOK}"
+NOTIFY_ALERT_WEBHOOK="${NOTIFY_ALERT_WEBHOOK:-$NOTIFY_WEBHOOK}"
 
 #############################################
 # SETUP
@@ -105,16 +107,25 @@ log_warning() {
 send_notification() {
     local status=$1
     local message=$2
+    local webhook=""
     
     if [[ -n "$NOTIFY_EMAIL" ]]; then
         echo "$message" | mail -s "CouchDB Backup: $status" "$NOTIFY_EMAIL"
     fi
-    
-    if [[ -n "$NOTIFY_WEBHOOK" ]]; then
-        curl -X POST "$NOTIFY_WEBHOOK" \
+
+    if [[ "$status" == "FAILED" ]]; then
+        webhook="$NOTIFY_ALERT_WEBHOOK"
+    else
+        webhook="$NOTIFY_REPORT_WEBHOOK"
+    fi
+
+    if [[ -n "$webhook" ]]; then
+        if ! curl --fail --silent --show-error -X POST "$webhook" \
             -H "Content-Type: application/json" \
             -d "{\"status\":\"$status\",\"message\":\"$message\",\"timestamp\":\"$(date -Iseconds)\"}" \
-            2>/dev/null || true
+            >/dev/null; then
+            log_warning "Webhook notification failed for status $status"
+        fi
     fi
 }
 

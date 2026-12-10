@@ -268,7 +268,26 @@ const TtlCleanupConfigSchema = z.object({
   cpu: z.number().int().positive().default(256),
   /** Fargate memory (MiB) for the cleanup task. */
   memory: z.number().int().positive().default(512),
-});
+  /**
+   * Optional Secrets Manager ARN for webhook URL used on successful cleanup
+   * runs (`TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK`).
+   */
+  reportWebhookSecretArn: z.string().optional(),
+  /**
+   * Optional Secrets Manager ARN for webhook URL used on failed cleanup runs
+   * (`TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK`).
+   */
+  alertWebhookSecretArn: z.string().optional(),
+}).refine(
+  data =>
+    (data.reportWebhookSecretArn === undefined) ===
+    (data.alertWebhookSecretArn === undefined),
+  {
+    message:
+      'ttlCleanup.reportWebhookSecretArn and ttlCleanup.alertWebhookSecretArn must be configured together',
+    path: ['alertWebhookSecretArn'],
+  }
+);
 
 /**
  * Capacity manager (always-on, desired 1) plus a spatial-worker task

@@ -94,6 +94,14 @@ Config flags map to CLI argv via `buildTtlCleanupCommand`:
 | `includeLongLived`       | `--include-longlived`        | `false` |
 | `deleteExhaustedInvites` | `--delete-exhausted-invites` | `false` |
 
+Optional webhook notifications (from Secrets Manager ARNs in `aws.json`):
+
+- `reportWebhookSecretArn` → `TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK`
+- `alertWebhookSecretArn` → `TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK`
+
+Set both keys together; report handles success/completion, alert handles failures.
+Store each webhook as the full Secrets Manager `SecretString` value.
+
 Suggested ops order: ship an API image that includes the script → enable the
 schedule with `dryRun: true` in staging → enable deletes → keep `compact: false`
 on the daily schedule (compact manually or on a rarer cadence).
@@ -106,6 +114,9 @@ On DigitalOcean App Platform, TTL cleanup is currently run by an **optional
 - command: `node scripts/ttlCleanup.js ...`
 - same image/env/secrets as the API service
 - configuration from `do.json.ttlCleanup` mapped to CLI flags
+- optional notifications via secret env vars:
+  - `TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK` (success/completion reports)
+  - `TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK` (failures)
 
 This gives one cleanup pass after each successful deployment.
 

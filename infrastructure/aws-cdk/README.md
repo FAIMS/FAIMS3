@@ -74,6 +74,9 @@ The `FaimsTtlCleanup` construct (gated by `ttlCleanup.enabled`) runs expired eph
 - **EventBridge Scheduler → ECS RunTask** (`taskCount: 1`) so Conductor auto-scaling does not multiply cleanup runs.
 - **Schedule timezone:** cron hours use `ttlCleanup.scheduleExpressionTimezone` (default `Australia/Sydney`), so the default `cron(0 2 * * ? *)` is **02:00 Sydney local** (AEST/AEDT), not UTC.
 - Shares Conductor cluster, security group, env, and Couch/KEY_SOURCE secrets; logs under CloudWatch prefix `faims-ttl-cleanup`.
+- Optional webhook notifications can be injected from Secrets Manager:
+  `ttlCleanup.reportWebhookSecretArn` → `TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK`,
+  `ttlCleanup.alertWebhookSecretArn` → `TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK`.
 - **Failure alerts:** an EventBridge rule watches ECS Task State Change for this task family; if the cleanup container exits non-zero, a clear message is published to the CouchDB ops SNS topic (`couch.monitoring.alarmTopic.emailAddress` subscribers).
 - Design notes and retention rules: [TtlCleanup.md](../../docs/developer/docs/source/markdown/TtlCleanup.md).
 
@@ -346,8 +349,34 @@ The **`aws`** fields are documented below.
   - `compact`: Pass `--compact` after successful deletes (default: `false`; keep off on frequent schedules)
   - `includeLongLived`: Pass `--include-longlived` for optional long-lived token sweep (default: `false`)
   - `deleteExhaustedInvites`: Pass `--delete-exhausted-invites` for non-expired invites with exhausted uses (default: `false`; keep off so uses can be raised later)
+  - `reportWebhookSecretArn` / `alertWebhookSecretArn`: optional Secrets Manager ARNs for success/failure webhook URLs injected as `TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK` / `TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK` (must be set together)
   - `cpu` / `memory`: Fargate size for the one-shot task (defaults: `256` / `512`)
   - Failure alerts use the CouchDB monitoring SNS topic (`couch.monitoring.alarmTopic.emailAddress`)
+
+TTL webhook secret example (recommended: store the webhook URL as the full
+`SecretString`, not JSON):
+
+```bash
+aws secretsmanager create-secret \
+  --name faims/prod/ttl-cleanup-report-webhook \
+  --secret-string 'https://hooks.slack.com/services/REPORT/WEBHOOK/URL'
+
+aws secretsmanager create-secret \
+  --name faims/prod/ttl-cleanup-alert-webhook \
+  --secret-string 'https://hooks.slack.com/services/ALERT/WEBHOOK/URL'
+```
+
+Then in `aws.json`:
+
+```json
+{
+  "ttlCleanup": {
+    "enabled": true,
+    "reportWebhookSecretArn": "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:faims/prod/ttl-cleanup-report-webhook",
+    "alertWebhookSecretArn": "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:faims/prod/ttl-cleanup-alert-webhook"
+  }
+}
+```
 - Shared UI, maps, support, and email fields live in `core.json` — see
   [Build Configuration](../../docs/developer/docs/source/markdown/Build-Configuration.md)
   and `configs/sample/core.json`. Map / autosuggest keys in `core.maps` are

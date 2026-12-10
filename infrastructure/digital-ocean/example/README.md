@@ -112,11 +112,12 @@ is omitted, Terraform creates an environment-specific Let's Encrypt certificate
 as before.
 
 DigitalOcean-only secrets live separately in `do-secrets.enc.json`. The
-deployment requires the backup credentials and a long-lived signing key pair
-at `signingKeys.privateKey` and `signingKeys.publicKey`. Both signing keys are
-base64-encoded PEM values: PKCS#8 for the private key and SPKI for the public
-key. Generate them once per environment and do not rotate or regenerate them
-during ordinary deploys.
+deployment requires backup credentials, maintenance notification webhooks
+(`notifications.reportWebhook` and `notifications.alertWebhook`), and a
+long-lived signing key pair at `signingKeys.privateKey` and
+`signingKeys.publicKey`. Both signing keys are base64-encoded PEM values:
+PKCS#8 for the private key and SPKI for the public key. Generate them once per
+environment and do not rotate or regenerate them during ordinary deploys.
 
 When `do.json.spatialCapacity.doApp` is configured, set
 `spatialCapacity.doApiToken` in `do-secrets.enc.json`; Terraform injects it as

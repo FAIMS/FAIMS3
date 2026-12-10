@@ -10,7 +10,8 @@ The DO deployment should follow the same pattern as the AWS deployment flow:
 - `core.json` for shared non-secret runtime config
 - `do.json` for DigitalOcean-specific deployment settings
 - optional encrypted `secrets.enc.json` overlays via SOPS
-- `do-secrets.enc.json` for DigitalOcean-only backup credentials
+- `do-secrets.enc.json` for DigitalOcean-only backup credentials and
+  maintenance notification webhooks
 - local mirror under `config/<environment>/`
 - sync via `scripts/sync-deployment-config.sh`
 
@@ -50,6 +51,13 @@ Scheduled TTL cleanup can be configured under `do.json.ttlCleanup`. When
 enabled, Terraform adds an optional `ttl-cleanup` App Platform **job**
 component to the API app. The job runs `node scripts/ttlCleanup.js` as a
 `POST_DEPLOY` cleanup pass after successful deployments.
+
+Maintenance notifications can be configured via `do-secrets.enc.json`:
+
+- `notifications.reportWebhook` for success/completion reports
+- `notifications.alertWebhook` for failures
+
+These are wired to both CouchDB backups and TTL cleanup runs.
 
 Validate an environment directory with:
 

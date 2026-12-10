@@ -225,3 +225,17 @@ variable "restic_password" {
     error_message = "restic_password must be supplied."
   }
 }
+
+variable "backup_report_webhook" {
+  description = "Optional webhook for successful backup reports"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "backup_alert_webhook" {
+  description = "Optional webhook for backup failure alerts"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
