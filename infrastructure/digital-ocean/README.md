@@ -3,6 +3,15 @@
 This directory contains the DigitalOcean deployment modules
 and the staging ground for the repo's modernised deployment model.
 
+## Recommended production workflow
+
+For production/staging/client deployments, use these modules from a separate
+private "deployment-live" repository and run Terraform from that repository's
+CI. Pin FAIMS module refs to immutable tags/commits. Keep environment config in
+the private config repo (`core.json`/`do.json`/`do-secrets.enc.json`) and pass
+only deployment credentials via CI secrets (for example `TF_VAR_do_token`).
+`registry_credentials` is optional and only needed when pulling private images.
+
 ## Configuration model
 
 The DO deployment should follow the same pattern as the AWS deployment flow:
