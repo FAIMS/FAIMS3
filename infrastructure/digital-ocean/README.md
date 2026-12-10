@@ -12,6 +12,16 @@ the private config repo (`core.json`/`do.json`/`do-secrets.enc.json`) and pass
 only deployment credentials via CI secrets (for example `TF_VAR_do_token`).
 `registry_credentials` is optional and only needed when pulling private images.
 
+Typical operator flow:
+
+1. Update deployment config in the private config repo (`configs/<environment>/`).
+2. Update pinned FAIMS module ref in the private deployment-live repo when
+   taking infrastructure changes.
+3. Open a PR in deployment-live and review Terraform plan output in CI.
+4. Apply from a protected GitHub Environment (for example `prod`) after review.
+5. Keep Terraform state in a remote backend with locking; do not commit
+   `*.tfstate` to git.
+
 ## Configuration model
 
 The DO deployment should follow the same pattern as the AWS deployment flow:

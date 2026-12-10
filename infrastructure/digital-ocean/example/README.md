@@ -3,6 +3,11 @@
 This folder contains the Terraform configuration for deploying FAIMS3
 to Digital Ocean.
 
+> This example root is intended for module development and local validation in
+> this repository. For real client/staging/production deployments, use a
+> separate private deployment-live repository that consumes these modules via a
+> pinned FAIMS git ref and runs plan/apply in CI.
+
 ## Prerequisites
 
 - Digital Ocean account
@@ -231,9 +236,11 @@ ssh -i assets/private_key.pem conductor@conductor.faims.example.com
 
 ## State Management
 
-The Terraform state files (`.tfstate`) should be committed to this private
-repository after deployment. This means that anyone with access to the repository
-can manage the deployment - updating the servers, adding new servers, etc.
+Do not commit Terraform state (`*.tfstate`) to git. Use a remote backend with
+locking for any shared or production deployment.
+
+For production, keep state and applies in the private deployment-live repo and
+use protected CI environments for applies.
 
 ## Maintenance
 
