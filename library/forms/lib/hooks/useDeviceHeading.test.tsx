@@ -49,7 +49,6 @@ vi.mock('../native/iosCompassAvailability', () => ({
   getIOSCompassAvailability: mocks.getIOSCompassAvailability,
 }));
 
-import {displayHeadingDegrees} from '../components/maps/heading';
 // Reload the hook module between tests to isolate its shared native session.
 type UseDeviceHeadingModule = typeof import('./useDeviceHeading');
 let useDeviceHeading: UseDeviceHeadingModule['useDeviceHeading'];

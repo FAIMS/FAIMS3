@@ -96,6 +96,8 @@ test('generator emits shared app and web env values', () => {
   assert.match(output, /VITE_CLUSTER_ADMIN_GROUP_NAME=cluster-admin/);
   assert.match(output, /VITE_SHOW_NEW_NOTEBOOK=true/);
   assert.match(output, /VITE_SHOW_RECORD_SUMMARY_COUNTS=true/);
+  assert.match(output, /VITE_WEB_CONTENTS_DEBUGGING_ENABLED=false/);
+  assert.match(output, /VITE_SCREEN_CAPTURE_BLOCKED=false/);
 });
 
 test('generator resolves git commit version automatically', () => {
@@ -240,6 +242,22 @@ test('core.sample.json matches current build config schema', () => {
   const parsed = parseBuildConfig(base);
   assert.equal(parsed.auth.keySource, 'FILE');
   assert.equal(parsed.authProviders.google?.type, 'google');
+  assert.deepEqual(Object.keys(base.dev), [
+    'developerMode',
+    'debugApp',
+    'debugPouchDb',
+  ]);
+  assert.deepEqual(Object.keys(base.app), ['showWipe', 'security']);
+  assert.equal(parsed.app.showWipe, true);
+  assert.deepEqual(Object.keys(base.app.security), [
+    'showPouchDbBrowser',
+    'showOnDeviceBackup',
+    'webContentsDebuggingEnabled',
+    'screenCaptureBlocked',
+  ]);
+  assert.equal(parsed.app.security.webContentsDebuggingEnabled, true);
+  assert.equal(parsed.app.security.screenCaptureBlocked, false);
+  assert.equal(parsed.app.security.showOnDeviceBackup, true);
 });
 
 test('mobile sample + secrets deep merge matches current build config schema', () => {
@@ -542,12 +560,24 @@ test('generator emits boolean and integer values as strings', () => {
   const env = generateEnv({
     config: {
       ...sampleConfig,
-      dev: {debugApp: true},
+      dev: {
+        debugApp: true,
+      },
+      app: {
+        security: {
+          webContentsDebuggingEnabled: true,
+          screenCaptureBlocked: true,
+          showOnDeviceBackup: false,
+        },
+      },
       pouchdb: {pouchBatchSize: 25},
     },
     platform: 'apps',
   });
   assert.match(env, /VITE_DEBUG_APP=true/);
+  assert.match(env, /VITE_WEB_CONTENTS_DEBUGGING_ENABLED=true/);
+  assert.match(env, /VITE_SCREEN_CAPTURE_BLOCKED=true/);
+  assert.match(env, /VITE_SHOW_ON_DEVICE_BACKUP=false/);
   assert.match(env, /VITE_POUCH_BATCH_SIZE=25/);
 });
 
