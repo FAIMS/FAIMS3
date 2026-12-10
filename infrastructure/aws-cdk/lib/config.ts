@@ -239,55 +239,57 @@ const BackupConfigSchema = z
  * Independent of Conductor service scaling (EventBridge Scheduler → RunTask).
  * See docs/developer/docs/source/markdown/TtlCleanup.md.
  */
-const TtlCleanupConfigSchema = z.object({
-  /** When false, no schedule / task definition is created. */
-  enabled: z.boolean().default(false),
-  /**
-   * EventBridge Scheduler cron/rate expression. Hours/minutes are interpreted in
-   * `scheduleExpressionTimezone` (default Australia/Sydney), not UTC.
-   */
-  scheduleExpression: z.string().default('cron(0 2 * * ? *)'),
-  /**
-   * IANA timezone for `scheduleExpression` (EventBridge Scheduler
-   * ScheduleExpressionTimezone). Default Australia/Sydney so daily runs stay at
-   * local 02:00 through AEST/AEDT.
-   */
-  scheduleExpressionTimezone: z.string().default('Australia/Sydney'),
-  /** Pass --dry-run to the cleanup script (report only). */
-  dryRun: z.boolean().default(false),
-  /** Pass --compact after successful deletes (prefer rarer cadence). */
-  compact: z.boolean().default(false),
-  /** Pass --include-longlived for optional long-lived token sweep. */
-  includeLongLived: z.boolean().default(false),
-  /**
-   * Pass --delete-exhausted-invites for non-expired invites with exhausted uses.
-   * Default false — exhausted invites may still be useful if uses are raised later.
-   */
-  deleteExhaustedInvites: z.boolean().default(false),
-  /** Fargate CPU units for the cleanup task. */
-  cpu: z.number().int().positive().default(256),
-  /** Fargate memory (MiB) for the cleanup task. */
-  memory: z.number().int().positive().default(512),
-  /**
-   * Optional Secrets Manager ARN for webhook URL used on successful cleanup
-   * runs (`TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK`).
-   */
-  reportWebhookSecretArn: z.string().optional(),
-  /**
-   * Optional Secrets Manager ARN for webhook URL used on failed cleanup runs
-   * (`TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK`).
-   */
-  alertWebhookSecretArn: z.string().optional(),
-}).refine(
-  data =>
-    (data.reportWebhookSecretArn === undefined) ===
-    (data.alertWebhookSecretArn === undefined),
-  {
-    message:
-      'ttlCleanup.reportWebhookSecretArn and ttlCleanup.alertWebhookSecretArn must be configured together',
-    path: ['alertWebhookSecretArn'],
-  }
-);
+const TtlCleanupConfigSchema = z
+  .object({
+    /** When false, no schedule / task definition is created. */
+    enabled: z.boolean().default(false),
+    /**
+     * EventBridge Scheduler cron/rate expression. Hours/minutes are interpreted in
+     * `scheduleExpressionTimezone` (default Australia/Sydney), not UTC.
+     */
+    scheduleExpression: z.string().default('cron(0 2 * * ? *)'),
+    /**
+     * IANA timezone for `scheduleExpression` (EventBridge Scheduler
+     * ScheduleExpressionTimezone). Default Australia/Sydney so daily runs stay at
+     * local 02:00 through AEST/AEDT.
+     */
+    scheduleExpressionTimezone: z.string().default('Australia/Sydney'),
+    /** Pass --dry-run to the cleanup script (report only). */
+    dryRun: z.boolean().default(false),
+    /** Pass --compact after successful deletes (prefer rarer cadence). */
+    compact: z.boolean().default(false),
+    /** Pass --include-longlived for optional long-lived token sweep. */
+    includeLongLived: z.boolean().default(false),
+    /**
+     * Pass --delete-exhausted-invites for non-expired invites with exhausted uses.
+     * Default false — exhausted invites may still be useful if uses are raised later.
+     */
+    deleteExhaustedInvites: z.boolean().default(false),
+    /** Fargate CPU units for the cleanup task. */
+    cpu: z.number().int().positive().default(256),
+    /** Fargate memory (MiB) for the cleanup task. */
+    memory: z.number().int().positive().default(512),
+    /**
+     * Optional Secrets Manager ARN for webhook URL used on successful cleanup
+     * runs (`TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK`).
+     */
+    reportWebhookSecretArn: z.string().optional(),
+    /**
+     * Optional Secrets Manager ARN for webhook URL used on failed cleanup runs
+     * (`TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK`).
+     */
+    alertWebhookSecretArn: z.string().optional(),
+  })
+  .refine(
+    data =>
+      (data.reportWebhookSecretArn === undefined) ===
+      (data.alertWebhookSecretArn === undefined),
+    {
+      message:
+        'ttlCleanup.reportWebhookSecretArn and ttlCleanup.alertWebhookSecretArn must be configured together',
+      path: ['alertWebhookSecretArn'],
+    }
+  );
 
 /**
  * Capacity manager (always-on, desired 1) plus a spatial-worker task

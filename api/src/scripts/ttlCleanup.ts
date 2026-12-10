@@ -250,7 +250,10 @@ const main = async () => {
         console.error(`  ${e}`);
       }
     }
-    await sendNotification('FAILED', 'TTL cleanup failed: cannot reach CouchDB');
+    await sendNotification(
+      'FAILED',
+      'TTL cleanup failed: cannot reach CouchDB'
+    );
     process.exit(1);
   }
 
@@ -268,12 +271,18 @@ const main = async () => {
     batchSize: args.batchSize,
   });
 
-  await sendNotification(result.success ? 'SUCCESS' : 'FAILED', summariseResult(result));
+  await sendNotification(
+    result.success ? 'SUCCESS' : 'FAILED',
+    summariseResult(result)
+  );
   process.exit(result.success ? 0 : 1);
 };
 
 main().catch(async error => {
   console.error('ttlCleanup failed:', error);
-  await sendNotification('FAILED', `TTL cleanup failed: ${(error as Error).message}`);
+  await sendNotification(
+    'FAILED',
+    `TTL cleanup failed: ${(error as Error).message}`
+  );
   process.exit(1);
 });

@@ -442,7 +442,6 @@ test('Terraform output mapping is owned by the DO secret contract', () => {
     do_capacity_api_token: 'do-test-token',
     maintenance_report_webhook:
       'https://hooks.slack.com/services/example/report',
-    maintenance_alert_webhook:
-      'https://hooks.slack.com/services/example/alert',
+    maintenance_alert_webhook: 'https://hooks.slack.com/services/example/alert',
   });
 });

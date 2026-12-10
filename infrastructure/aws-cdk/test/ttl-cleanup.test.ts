@@ -220,7 +220,10 @@ describe('FaimsTtlCleanup synth', () => {
       },
       secrets: {
         COUCHDB_USER: ecs.Secret.fromSecretsManager(couchSecret, 'username'),
-        COUCHDB_PASSWORD: ecs.Secret.fromSecretsManager(couchSecret, 'password'),
+        COUCHDB_PASSWORD: ecs.Secret.fromSecretsManager(
+          couchSecret,
+          'password'
+        ),
       },
       privateKeySecretArn: privateKeyArn,
       alarmTopic,

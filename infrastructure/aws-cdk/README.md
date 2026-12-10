@@ -377,6 +377,7 @@ Then in `aws.json`:
   }
 }
 ```
+
 - Shared UI, maps, support, and email fields live in `core.json` — see
   [Build Configuration](../../docs/developer/docs/source/markdown/Build-Configuration.md)
   and `configs/sample/core.json`. Map / autosuggest keys in `core.maps` are

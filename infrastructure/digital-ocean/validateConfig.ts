@@ -197,11 +197,9 @@ export const DoSecretsSchema = z
       .strict(),
     notifications: z
       .object({
-        reportWebhook: z
-          .url()
-          .refine(value => value.startsWith('https://'), {
-            message: 'notifications.reportWebhook must use HTTPS',
-          }),
+        reportWebhook: z.url().refine(value => value.startsWith('https://'), {
+          message: 'notifications.reportWebhook must use HTTPS',
+        }),
         alertWebhook: z.url().refine(value => value.startsWith('https://'), {
           message: 'notifications.alertWebhook must use HTTPS',
         }),
