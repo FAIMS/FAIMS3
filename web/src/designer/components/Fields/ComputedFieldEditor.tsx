@@ -39,6 +39,7 @@ import {fieldUpdated} from '../../store/slices/uiSpec';
 import {
   ConstantSearchAutocomplete,
   FieldSearchAutocomplete,
+  FunctionSearchAutocomplete,
 } from '../field-selector';
 import {applyFieldFilters} from '../../features/field-search';
 import {
@@ -322,8 +323,23 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
                   Constants: {'{_CONSTANT.PI}'} - also E, SQRT2, SQRT1_2, LN2,
                   LN10, LOG2E, LOG10E
                 </li>
+                <li>
+                  Value when blank: hover a field chip and enter a value to use
+                  when that field is blank
+                </li>
+                <li>
+                  Blank check: isBlank({'{Depth}'}) - true when the field has no
+                  value
+                </li>
+                <li>
+                  Functions: avg, sum, min, max, count - e.g. avg({'{A}'},{' '}
+                  {'{B}'}, {'{C}'}) uses only the fields that have a value. Use
+                  Insert function, then Insert field for each value
+                </li>{' '}
               </ul>
-              The result must be {isText ? 'text' : 'a number'}.
+              A blank field makes the result blank, unless it has a default or
+              is used in isBlank or one of the functions. The result must be{' '}
+              {isText ? 'text' : 'a number'}.
             </Typography>
           </AccordionDetails>
         </Accordion>
@@ -421,6 +437,14 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
               <ConstantSearchAutocomplete
                 onSelect={insertFieldRef}
                 data-testid="computed-constant-insert"
+              />
+            </Box>
+            <Box sx={{mt: 1, maxWidth: 400}}>
+              <FunctionSearchAutocomplete
+                onSelect={name =>
+                  expressionEditorRef.current?.insertFunction(name)
+                }
+                data-testid="computed-function-insert"
               />
             </Box>
           </>

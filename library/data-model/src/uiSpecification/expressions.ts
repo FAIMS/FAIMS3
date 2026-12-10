@@ -22,6 +22,11 @@
  *   - < > <= >=   two numbers or two strings
  *   - == !=       matching types only
  *   - a ? b : c   condition must be boolean; both branches the same type
+ *   A blank reference blanks the result, except where the expression allows
+ *   for it:
+ *   - {Field-ID, 0}        a default, used when the field is blank
+ *   - isBlank({Field-ID})  whether the field is blank
+ *   - avg sum min max count  skip blank field references
  */
 
 import jsep from 'jsep';
@@ -66,12 +71,17 @@ export const FAIMS_TYPE_TO_EXPR_TYPE: {[faimsType: string]: ExprType} = {
 export interface CompiledExpression {
   /** Field IDs referenced by the expression. */
   references: string[];
+  /**
+   * References that may be blank without blanking the result: those with a
+   * default, or passed to isBlank or a blank-skipping function.
+   */
+  optionalReferences: string[];
   /** The type the expression produces. */
   returnType: ExprType;
   /**
-   * Evaluates against a scope of field ID -> value. Returns null when a
-   * referenced value is missing, evaluation fails, or a numeric result is not
-   * finite.
+   * Evaluates against a scope of field ID -> value; a blank field has no
+   * entry. Returns null when a value the expression needs is missing,
+   * evaluation fails, or a numeric result is not finite.
    */
   evaluate: (scope: Map<string, ExprValue>) => ExprValue | null;
 }
@@ -87,6 +97,179 @@ type CompiledNode = {
 // references while jsep parses. Chosen to not collide with a real expression.
 const PLACEHOLDER_PREFIX = '__faimsRef';
 
+/** The contents of a braced reference: {ref} or {ref, default}. */
+export type BracedReference = {
+  /** The field ID or prefixed reference. */
+  ref: string;
+  /** Source of the default literal, when one is given. */
+  defaultSource?: string;
+};
+
+/**
+ * Splits the contents of a braced reference at its first comma into the
+ * reference and the source of its default.
+ *
+ * @param inner The text between the braces, e.g. "Depth, 0"
+ */
+export const parseBracedReference = (inner: string): BracedReference => {
+  const comma = inner.indexOf(',');
+  if (comma === -1) {
+    return {ref: inner};
+  }
+  return {
+    ref: inner.slice(0, comma).trim(),
+    defaultSource: inner.slice(comma + 1).trim(),
+  };
+};
+
+// References collected during compilation.
+type RefCollector = {
+  all: Set<string>;
+  // Those used at least once where a blank is allowed.
+  optional: Set<string>;
+};
+
+// A function argument. A bare field reference may be blank, which evaluates
+// to undefined; any other argument compiles as usual.
+type CompiledArg = {
+  type: ExprType;
+  bareRef: boolean;
+  ev: (scope: Map<string, ExprValue>) => ExprValue | undefined;
+};
+
+// A function callable from an expression. Each one is self-contained: it
+// checks its own arguments (how many, and their types) and returns the
+// compiled call. A function that takes no arguments checks for none.
+//
+// Errors are handled in two places:
+// - Compile time: throw ExpressionError for bad arguments. The Designer shows
+//   the message under the expression. At notebook load it is logged and the
+//   field is left blank.
+// - Evaluation: a throw from ev is caught by the expression's evaluate, which
+//   returns null, so the field shows blank. Nothing is shown to the user.
+type ExpressionFunction = {
+  /** How a call is written, e.g. "avg(value, ...)". Shown in the Designer. */
+  signature: string;
+  /** One-line description. Shown in the Designer. */
+  description: string;
+  /** Checks the arguments and returns the compiled call. */
+  compile: (args: CompiledArg[]) => CompiledNode;
+};
+
+// Builds a function over the non-blank values of one or more number
+// arguments. When every argument is blank there is nothing to reduce, so the
+// call throws and the result is blank (see ExpressionFunction). reduce is
+// therefore never given an empty list: avg cannot divide by zero, and min and
+// max cannot return Infinity.
+const numberReducer =
+  (
+    name: string,
+    reduce: (values: number[]) => number
+  ): ExpressionFunction['compile'] =>
+  args => {
+    if (args.length === 0) {
+      throw new ExpressionError(`${name} needs at least one value`);
+    }
+    const mistyped = args.find(arg => arg.type !== 'number');
+    if (mistyped) {
+      throw new ExpressionError(
+        `${name} requires numbers, got ${mistyped.type}`
+      );
+    }
+    return {
+      type: 'number',
+      ev: s => {
+        const present = args
+          .map(arg => arg.ev(s))
+          .filter((v): v is number => v !== undefined);
+        if (present.length === 0) {
+          throw new ExpressionError(`${name}: every value is blank`);
+        }
+        return reduce(present);
+      },
+    };
+  };
+
+const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+// The functions an expression can call, by name. No other call is allowed.
+// To add a function, add an entry here: its validation, evaluation and the
+// text the Designer shows for it all live in the entry.
+const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
+  [
+    'isBlank',
+    {
+      signature: 'isBlank(field)',
+      description: 'True when the field is blank',
+      compile: args => {
+        if (args.length !== 1 || !args[0].bareRef) {
+          throw new ExpressionError(
+            'isBlank takes one field reference with no default, e.g. isBlank({Field-ID})'
+          );
+        }
+        const arg = args[0];
+        return {type: 'boolean', ev: s => arg.ev(s) === undefined};
+      },
+    },
+  ],
+  [
+    'avg',
+    {
+      signature: 'avg(value, ...)',
+      description: 'Average of the values that are not blank',
+      compile: numberReducer('avg', v => total(v) / v.length),
+    },
+  ],
+  [
+    'sum',
+    {
+      signature: 'sum(value, ...)',
+      description: 'Total of the values that are not blank',
+      compile: numberReducer('sum', total),
+    },
+  ],
+  [
+    'min',
+    {
+      signature: 'min(value, ...)',
+      description: 'Smallest of the values that are not blank',
+      compile: numberReducer('min', v => Math.min(...v)),
+    },
+  ],
+  [
+    'max',
+    {
+      signature: 'max(value, ...)',
+      description: 'Largest of the values that are not blank',
+      compile: numberReducer('max', v => Math.max(...v)),
+    },
+  ],
+  [
+    'count',
+    {
+      signature: 'count(value, ...)',
+      description: 'How many of the values are not blank',
+      compile: args => {
+        if (args.length === 0) {
+          throw new ExpressionError('count needs at least one value');
+        }
+        return {
+          type: 'number',
+          ev: s => args.filter(arg => arg.ev(s) !== undefined).length,
+        };
+      },
+    },
+  ],
+]);
+
+/** Names of the functions callable from an expression. */
+export const EXPRESSION_FUNCTION_NAMES = [...EXPRESSION_FUNCTIONS.keys()];
+
+/** Name, signature and description of each function, for pickers and help. */
+export const EXPRESSION_FUNCTION_INFO = [...EXPRESSION_FUNCTIONS].map(
+  ([name, {signature, description}]) => ({name, signature, description})
+);
+
 // Operator implementations, grouped by the types they accept. Selection and
 // type checking happen at compile time.
 const arithOps: {[op: string]: (l: number, r: number) => number} = {
@@ -97,9 +280,11 @@ const arithOps: {[op: string]: (l: number, r: number) => number} = {
   '%': (l, r) => l % r,
   '^': (l, r) => l ** r,
 };
-const boolOps: {[op: string]: (l: boolean, r: boolean) => boolean} = {
-  '&&': (l, r) => l && r,
-  '||': (l, r) => l || r,
+// The right side is evaluated only when needed, so a blank check can guard
+// a reference: !isBlank({a}) && {a} > 0.
+const boolOps: {[op: string]: (l: boolean, r: () => boolean) => boolean} = {
+  '&&': (l, r) => l && r(),
+  '||': (l, r) => l || r(),
 };
 const orderOps: {
   [op: string]: (l: number | string, r: number | string) => boolean;
@@ -119,9 +304,9 @@ const eqOps: {[op: string]: (l: ExprValue, r: ExprValue) => boolean} = {
 // hyphens) being read as operators. Throws on malformed braces.
 function substituteReferences(source: string): {
   processed: string;
-  placeholders: Map<string, string>;
+  placeholders: Map<string, BracedReference>;
 } {
-  const placeholders = new Map<string, string>();
+  const placeholders = new Map<string, BracedReference>();
   let counter = 0;
   let out = '';
   let i = 0;
@@ -139,8 +324,12 @@ function substituteReferences(source: string): {
       if (inner.includes('{')) {
         throw new ExpressionError('Nested braces are not allowed');
       }
+      const reference = parseBracedReference(inner);
+      if (reference.ref.length === 0) {
+        throw new ExpressionError(`Missing field ID in {${inner}}`);
+      }
       const placeholder = `${PLACEHOLDER_PREFIX}${counter++}`;
-      placeholders.set(placeholder, inner);
+      placeholders.set(placeholder, reference);
       out += placeholder;
       i = close + 1;
     } else if (ch === '}') {
@@ -157,6 +346,8 @@ function substituteReferences(source: string): {
 export type ExprRefSpan = {
   /** Inner id, e.g. `f_abc` or `_CONSTANT.PI`. */
   ref: string;
+  /** Source of the default in `{ref, default}`, when one is given. */
+  defaultSource?: string;
   /** Index of the opening `{`. */
   from: number;
   /** Index after the closing `}`. */
@@ -181,7 +372,7 @@ export const scanExpressionReferences = (source: string): ExprRefSpan[] => {
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(source)) !== null) {
     spans.push({
-      ref: match[1],
+      ...parseBracedReference(match[1]),
       from: match.index,
       to: match.index + match[0].length,
     });
@@ -203,15 +394,89 @@ export const extractExpressionReferences = (source: string): string[] => [
   ...new Set(scanExpressionReferences(source).map(span => span.ref)),
 ];
 
+// Parses the default of {ref, default}. It must be a literal of the field's
+// type; a negative number is allowed.
+function compileDefault(
+  fieldId: string,
+  source: string,
+  fieldType: ExprType
+): ExprValue {
+  const shown = `{${fieldId}, ${source}}`;
+  let node: jsep.Expression;
+  try {
+    node = jsep(source);
+  } catch (e) {
+    throw new ExpressionError(`${shown}: ${(e as Error).message}`);
+  }
+  let value: unknown;
+  if (node.type === 'Literal') {
+    value = node.value;
+  } else if (
+    node.type === 'UnaryExpression' &&
+    node.operator === '-' &&
+    (node.argument as jsep.Expression).type === 'Literal' &&
+    typeof (node.argument as jsep.Expression).value === 'number'
+  ) {
+    value = -((node.argument as jsep.Expression).value as number);
+  }
+  if (
+    typeof value !== 'number' &&
+    typeof value !== 'string' &&
+    typeof value !== 'boolean'
+  ) {
+    throw new ExpressionError(
+      `${shown}: the default must be a number, quoted text, or true/false`
+    );
+  }
+  if (typeof value !== fieldType) {
+    throw new ExpressionError(
+      `${shown}: the default must be a ${fieldType} to match the field, got ${typeof value}`
+    );
+  }
+  return value;
+}
+
+// Compiles a function argument (see CompiledArg).
+function compileArg(
+  node: jsep.Expression,
+  refs: RefCollector,
+  placeholders: Map<string, BracedReference>,
+  fieldTypes: Map<string, ExprType>
+): CompiledArg {
+  const reference =
+    node.type === 'Identifier'
+      ? placeholders.get((node as unknown as {name: string}).name)
+      : undefined;
+  if (
+    reference === undefined ||
+    reference.defaultSource !== undefined ||
+    isConstantRef(reference.ref)
+  ) {
+    return {
+      ...compileNode(node, refs, placeholders, fieldTypes),
+      bareRef: false,
+    };
+  }
+  const fieldId = reference.ref;
+  const fieldType = fieldTypes.get(fieldId);
+  if (fieldType === undefined) {
+    throw new ExpressionError(`Unknown field: ${fieldId}`);
+  }
+  refs.all.add(fieldId);
+  refs.optional.add(fieldId);
+  return {type: fieldType, bareRef: true, ev: scope => scope.get(fieldId)};
+}
+
 // Recursively compiles an AST node into a typed closure, collecting referenced
 // field ids and type checking as it goes. Disallowed node types (member access,
-// calls, arrays, etc.) are rejected here - the safety boundary, with no path to
-// property access or invocation. Note jsep emits && and || as
-// LogicalExpression, not BinaryExpression.
+// arrays, calls to anything but the listed functions, etc.) are rejected here -
+// the safety boundary, with no path to property access or arbitrary
+// invocation. Note jsep emits && and || as LogicalExpression, not
+// BinaryExpression.
 function compileNode(
   node: jsep.Expression,
-  refs: Set<string>,
-  placeholders: Map<string, string>,
+  refs: RefCollector,
+  placeholders: Map<string, BracedReference>,
   fieldTypes: Map<string, ExprType>
 ): CompiledNode {
   switch (node.type) {
@@ -233,14 +498,21 @@ function compileNode(
     }
     case 'Identifier': {
       const raw = (node as unknown as {name: string}).name;
-      const fieldId = placeholders.get(raw);
-      if (fieldId === undefined) {
+      const reference = placeholders.get(raw);
+      if (reference === undefined) {
         throw new ExpressionError(
           `Field references must be wrapped in braces, e.g. {${raw}}`
         );
       }
+      const fieldId = reference.ref;
+      const defaultSource = reference.defaultSource;
       // Named constants fold to number literals and are not references.
       if (isConstantRef(fieldId)) {
+        if (defaultSource !== undefined) {
+          throw new ExpressionError(
+            `{${fieldId}}: a constant cannot take a default`
+          );
+        }
         const name = decodeConstantRef(fieldId);
         const value =
           name === null ? undefined : EXPRESSION_CONSTANTS.get(name);
@@ -256,7 +528,12 @@ function compileNode(
       if (fieldType === undefined) {
         throw new ExpressionError(`Unknown field: ${fieldId}`);
       }
-      refs.add(fieldId);
+      refs.all.add(fieldId);
+      if (defaultSource !== undefined) {
+        const fallback = compileDefault(fieldId, defaultSource, fieldType);
+        refs.optional.add(fieldId);
+        return {type: fieldType, ev: scope => scope.get(fieldId) ?? fallback};
+      }
       return {
         type: fieldType,
         ev: scope => {
@@ -339,7 +616,7 @@ function compileNode(
         const f = boolOps[op];
         return {
           type: 'boolean',
-          ev: s => f(left.ev(s) as boolean, right.ev(s) as boolean),
+          ev: s => f(left.ev(s) as boolean, () => right.ev(s) as boolean),
         };
       }
       if (op in orderOps) {
@@ -402,6 +679,29 @@ function compileNode(
         ev: s => (test.ev(s) ? consequent.ev(s) : alternate.ev(s)),
       };
     }
+    case 'CallExpression': {
+      const n = node as unknown as {
+        callee: jsep.Expression;
+        arguments: jsep.Expression[];
+      };
+      // Only a bare name from the fixed list can be called.
+      const name =
+        n.callee.type === 'Identifier'
+          ? (n.callee as unknown as {name: string}).name
+          : undefined;
+      const fn =
+        name === undefined ? undefined : EXPRESSION_FUNCTIONS.get(name);
+      if (!fn) {
+        throw new ExpressionError(
+          `Unknown function${name === undefined ? '' : `: ${name}`} - ` +
+            `available functions are ${EXPRESSION_FUNCTION_NAMES.join(', ')}`
+        );
+      }
+      // The function checks its own arguments.
+      return fn.compile(
+        n.arguments.map(arg => compileArg(arg, refs, placeholders, fieldTypes))
+      );
+    }
     default:
       throw new ExpressionError(`Unsupported expression element: ${node.type}`);
   }
@@ -438,7 +738,7 @@ export const compileComputedExpression = (
     throw new ExpressionError((e as Error).message);
   }
 
-  const refs = new Set<string>();
+  const refs: RefCollector = {all: new Set(), optional: new Set()};
   const root = compileNode(ast, refs, placeholders, fieldTypes);
 
   if (requiredType && root.type !== requiredType) {
@@ -459,5 +759,10 @@ export const compileComputedExpression = (
     }
   };
 
-  return {references: [...refs], returnType: root.type, evaluate};
+  return {
+    references: [...refs.all],
+    optionalReferences: [...refs.optional],
+    returnType: root.type,
+    evaluate,
+  };
 };
