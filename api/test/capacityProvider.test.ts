@@ -2,10 +2,13 @@
 import {describe, expect, it, vi} from 'vitest';
 import {
   CapacityProviderType,
+  DoAppPlatformCapacityProvider,
   EcsCapacityProvider,
   FixedCapacityProvider,
   MockCapacityProvider,
   createCapacityProvider,
+  prepareNewWorkerSpec,
+  type DoAppWorkerControlPlane,
   type EcsControlPlane,
 } from '../src/services/capacityProvider';
 
@@ -75,15 +78,163 @@ describe('capacity providers', () => {
     ).toBe(true);
   });
 
-  it('createCapacityProvider rejects ECS without config', () => {
-    expect(() =>
-      createCapacityProvider({serviceType: CapacityProviderType.ECS})
-    ).toThrow(/ECS capacity configuration/);
+  it('createCapacityProvider constructs providers from typed input', () => {
     expect(
-      createCapacityProvider({serviceType: CapacityProviderType.FIXED})
+      createCapacityProvider({type: CapacityProviderType.FIXED})
     ).toBeInstanceOf(FixedCapacityProvider);
     expect(
-      createCapacityProvider({serviceType: CapacityProviderType.MOCK})
+      createCapacityProvider({type: CapacityProviderType.MOCK})
     ).toBeInstanceOf(MockCapacityProvider);
+    expect(
+      createCapacityProvider({type: CapacityProviderType.ECS, ecs: ecsConfig})
+    ).toBeInstanceOf(EcsCapacityProvider);
+  });
+
+  it('DO App Platform provider creates and deletes a worker app', async () => {
+    let workerExists = false;
+    let now = 0;
+    const controlPlane: DoAppWorkerControlPlane = {
+      findApp: vi.fn(async appName =>
+        workerExists
+          ? {
+              id: 'worker-app-id',
+              spec: {name: appName, workers: []},
+            }
+          : undefined
+      ),
+      createApp: vi.fn(async () => {
+        workerExists = true;
+        return 'worker-app-id';
+      }),
+      deleteApp: vi.fn(async () => {
+        workerExists = false;
+      }),
+      getAppSpec: vi.fn(async () => ({workers: []})),
+    };
+
+    const provider = new DoAppPlatformCapacityProvider({
+      config: {
+        appName: 'capacity-manager-example',
+        workerAppName: 'worker-app-123',
+        workerName: 'spatial-worker',
+      },
+      controlPlane,
+      deleteIdleBufferMs: 300000,
+      now: () => now,
+    });
+
+    expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
+    await provider.setDesiredCapacity(1);
+    expect(await provider.getCapacity()).toEqual({running: 1, pending: 0});
+    await provider.ensureCapacity(1);
+    expect(controlPlane.createApp).toHaveBeenCalledOnce();
+    await provider.setDesiredCapacity(0);
+    expect(controlPlane.deleteApp).not.toHaveBeenCalled();
+    now = 300000;
+    await provider.setDesiredCapacity(0);
+    expect(await provider.getCapacity()).toEqual({running: 0, pending: 0});
+    expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
+  });
+
+  it('prepares a new worker spec without encrypted secret env values', () => {
+    const spec = prepareNewWorkerSpec({
+      template: {
+        name: 'capacity-manager',
+        envs: [
+          {key: 'PUBLIC_SETTING', type: 'GENERAL', value: 'public'},
+          {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'encrypted'},
+        ],
+      },
+      workerName: 'spatial-worker',
+      workerAppName: 'worker-app-123',
+      region: 'syd',
+      workerInstanceSize: 'basic-m',
+      envSource: {
+        COUCHDB_PASSWORD: 'plain-couch-secret',
+      },
+    });
+
+    expect(spec.name).toBe('worker-app-123');
+    expect(spec.workers?.[0].instanceSizeSlug).toBe('basic-m');
+    expect(spec.workers?.[0].envs).toEqual([
+      {key: 'PUBLIC_SETTING', type: 'GENERAL', value: 'public'},
+      {key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'plain-couch-secret'},
+    ]);
+  });
+
+  it('rejects worker app creation when a secret runtime value is missing', () => {
+    expect(() =>
+      prepareNewWorkerSpec({
+        template: {
+          name: 'capacity-manager',
+          envs: [{key: 'COUCHDB_PASSWORD', type: 'SECRET', value: 'encrypted'}],
+        },
+        workerName: 'spatial-worker',
+        workerAppName: 'worker-app-123',
+        region: 'syd',
+        envSource: {},
+      })
+    ).toThrow(/Missing runtime secret env values: COUCHDB_PASSWORD/);
+  });
+
+  it('createCapacityProvider rejects DO_APP_PLATFORM without required config', () => {
+    expect(() =>
+      createCapacityProvider({
+        type: CapacityProviderType.DO_APP_PLATFORM,
+        doAppPlatform: {
+          appId: 'app-123',
+          workerAppName: 'worker-app-123',
+          workerName: 'spatial-worker',
+        },
+      })
+    ).toThrow(/DO API token is required/);
+  });
+
+  it('DO App Platform provider resolves app name and scales by app ID', async () => {
+    let workerExists = false;
+    const controlPlane: DoAppWorkerControlPlane = {
+      resolveAppId: vi.fn(async () => 'app-from-name'),
+      findApp: vi.fn(async appName =>
+        workerExists
+          ? {
+              id: 'worker-app-id',
+              spec: {
+                name: appName,
+                workers: [{name: 'spatial-worker', instanceCount: 1}],
+              },
+            }
+          : undefined
+      ),
+      createApp: vi.fn(async () => {
+        workerExists = true;
+        return 'worker-app-id';
+      }),
+      deleteApp: vi.fn(async () => {
+        workerExists = false;
+      }),
+      getAppSpec: vi.fn(async () => ({
+        name: 'capacity-manager-example',
+        workers: [{name: 'spatial-worker', instanceCount: 1}],
+      })),
+    };
+    const provider = new DoAppPlatformCapacityProvider({
+      config: {
+        appName: 'capacity-manager-example',
+        workerAppName: 'worker-app-example',
+        workerName: 'spatial-worker',
+      },
+      controlPlane,
+      deleteIdleBufferMs: 0,
+    });
+
+    await provider.setDesiredCapacity(1);
+    expect(controlPlane.createApp).toHaveBeenCalledWith(
+      'capacity-manager-example',
+      'worker-app-example',
+      'spatial-worker',
+      undefined
+    );
+    await provider.setDesiredCapacity(0);
+    expect(controlPlane.deleteApp).toHaveBeenCalledWith('worker-app-id');
   });
 });

@@ -54,6 +54,75 @@ type CliArgs = {
   help: boolean;
 };
 
+type NotificationStatus = 'SUCCESS' | 'FAILED';
+
+const isHttpsUrl = (value: string): boolean => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+const getNotificationWebhook = (status: NotificationStatus): string | null => {
+  const reportWebhook = process.env.TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK?.trim();
+  const alertWebhook = process.env.TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK?.trim();
+  const candidate = status === 'FAILED' ? alertWebhook : reportWebhook;
+  if (!candidate) return null;
+  if (!isHttpsUrl(candidate)) {
+    console.error(
+      `Ignoring invalid ${status === 'FAILED' ? 'alert' : 'report'} webhook URL`
+    );
+    return null;
+  }
+  return candidate;
+};
+
+const sendNotification = async (
+  status: NotificationStatus,
+  message: string
+): Promise<void> => {
+  const webhook = getNotificationWebhook(status);
+  if (!webhook) return;
+  try {
+    const response = await fetch(webhook, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        status,
+        message,
+        timestamp: new Date().toISOString(),
+      }),
+    });
+    if (!response.ok) {
+      console.error(
+        `TTL cleanup notification failed: ${response.status} ${response.statusText}`
+      );
+    }
+  } catch (error) {
+    console.error('TTL cleanup notification failed:', error);
+  }
+};
+
+const summariseResult = (
+  result: Awaited<ReturnType<typeof runTtlCleanup>>
+): string => {
+  const scanned = Object.values(result.stats).reduce(
+    (sum, stat) => sum + stat.scanned,
+    0
+  );
+  const deleted = Object.values(result.stats).reduce(
+    (sum, stat) => sum + stat.deleted,
+    0
+  );
+  const errors = Object.values(result.stats).reduce(
+    (sum, stat) => sum + stat.errors,
+    0
+  );
+  return `TTL cleanup ${result.success ? 'succeeded' : 'failed'} (dryRun=${result.dryRun}, scanned=${scanned}, deleted=${deleted}, errors=${errors}, durationMs=${result.durationMs})`;
+};
+
 const showHelp = () => {
   console.log(`Usage: pnpm run ttl-cleanup [options]
 
@@ -181,6 +250,10 @@ const main = async () => {
         console.error(`  ${e}`);
       }
     }
+    await sendNotification(
+      'FAILED',
+      'TTL cleanup failed: cannot reach CouchDB'
+    );
     process.exit(1);
   }
 
@@ -198,10 +271,18 @@ const main = async () => {
     batchSize: args.batchSize,
   });
 
+  await sendNotification(
+    result.success ? 'SUCCESS' : 'FAILED',
+    summariseResult(result)
+  );
   process.exit(result.success ? 0 : 1);
 };
 
-main().catch(error => {
+main().catch(async error => {
   console.error('ttlCleanup failed:', error);
+  await sendNotification(
+    'FAILED',
+    `TTL cleanup failed: ${(error as Error).message}`
+  );
   process.exit(1);
 });

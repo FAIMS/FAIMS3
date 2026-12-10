@@ -62,6 +62,42 @@ describe('AwsConfigSchema', () => {
     // spatialCapacity defaults
     expect(parsed.spatialCapacity.maxCapacity).toBe(4);
     expect(parsed.spatialCapacity.ephemeralStorageGiB).toBe(80);
+    expect(parsed.ttlCleanup?.reportWebhookSecretArn).toBeUndefined();
+    expect(parsed.ttlCleanup?.alertWebhookSecretArn).toBeUndefined();
+  });
+
+  it('accepts paired ttlCleanup webhook secret ARNs', () => {
+    const parsed = AwsConfigSchema.parse(
+      minimalAws({
+        ttlCleanup: {
+          enabled: true,
+          reportWebhookSecretArn:
+            'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ttl-cleanup-report-webhook',
+          alertWebhookSecretArn:
+            'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ttl-cleanup-alert-webhook',
+        },
+      })
+    );
+    expect(parsed.ttlCleanup?.reportWebhookSecretArn).toContain(
+      'ttl-cleanup-report-webhook'
+    );
+    expect(parsed.ttlCleanup?.alertWebhookSecretArn).toContain(
+      'ttl-cleanup-alert-webhook'
+    );
+  });
+
+  it('rejects unpaired ttlCleanup webhook secret ARNs', () => {
+    expect(() =>
+      AwsConfigSchema.parse(
+        minimalAws({
+          ttlCleanup: {
+            enabled: true,
+            reportWebhookSecretArn:
+              'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ttl-cleanup-report-webhook',
+          },
+        })
+      )
+    ).toThrow(ZodError);
   });
 
   it('has no secrets.publicKey slot (public key lives in the privateKey secret)', () => {

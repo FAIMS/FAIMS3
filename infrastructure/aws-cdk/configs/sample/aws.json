@@ -71,6 +71,8 @@
     "compact": false,
     "includeLongLived": false,
     "deleteExhaustedInvites": false,
+    "reportWebhookSecretArn": "arn:aws:secretsmanager:region:account-id:secret:ttl-cleanup-report-webhook",
+    "alertWebhookSecretArn": "arn:aws:secretsmanager:region:account-id:secret:ttl-cleanup-alert-webhook",
     "cpu": 256,
     "memory": 512
   },

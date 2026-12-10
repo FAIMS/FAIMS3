@@ -24,6 +24,21 @@ import {TtlCleanupConfig} from '../config';
 
 /** Container name used in the task definition and failure event filter. */
 export const TTL_CLEANUP_CONTAINER_NAME = 'ttl-cleanup-container';
+export const TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK_ENV =
+  'TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK';
+export const TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK_ENV =
+  'TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK';
+
+const webhookSecretFromArn = (
+  scope: Construct,
+  id: string,
+  secretArn: string
+): sm.ISecret =>
+  sm.Secret.fromSecretAttributes(scope, id, {
+    ...(secretArn.match(/-[A-Za-z0-9]{6}$/)
+      ? {secretCompleteArn: secretArn}
+      : {secretPartialArn: secretArn}),
+  });
 
 /**
  * Properties for the FaimsTtlCleanup construct
@@ -151,12 +166,33 @@ export class FaimsTtlCleanup extends Construct {
     );
 
     const command = buildTtlCleanupCommand(props.config);
+    const cleanupSecrets = {...props.secrets};
+    if (props.config.reportWebhookSecretArn) {
+      cleanupSecrets[TTL_CLEANUP_NOTIFY_REPORT_WEBHOOK_ENV] =
+        ecs.Secret.fromSecretsManager(
+          webhookSecretFromArn(
+            this,
+            'ttlCleanupReportWebhookSecret',
+            props.config.reportWebhookSecretArn
+          )
+        );
+    }
+    if (props.config.alertWebhookSecretArn) {
+      cleanupSecrets[TTL_CLEANUP_NOTIFY_ALERT_WEBHOOK_ENV] =
+        ecs.Secret.fromSecretsManager(
+          webhookSecretFromArn(
+            this,
+            'ttlCleanupAlertWebhookSecret',
+            props.config.alertWebhookSecretArn
+          )
+        );
+    }
 
     this.taskDefinition.addContainer(TTL_CLEANUP_CONTAINER_NAME, {
       image: props.containerImage,
       command,
       environment: props.environment,
-      secrets: props.secrets,
+      secrets: cleanupSecrets,
       logging: ecs.LogDriver.awsLogs({
         streamPrefix: 'faims-ttl-cleanup',
         logRetention: logs.RetentionDays.ONE_MONTH,

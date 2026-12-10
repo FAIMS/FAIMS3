@@ -143,15 +143,14 @@ export function capacityNeeded({
 
 export type ReconcileCapacityResult = {
   needed: number;
-  /** True when ensureCapacity was called. Never true for a scale-down. */
+  /** True when provider capacity was adjusted this reconcile pass. */
   ensured: boolean;
 };
 
 /**
- * Start workers when the backlog is deeper than running + pending capacity,
- * or when the oldest unclaimed job has passed the starvation timeout
- * (and later cooldown steps). Never asks for more workers than jobs.
- * When `needed` is 0 this does nothing — idle workers exit on their own.
+ * Adjust workers to match needed backlog capacity. Scale-up is supported by
+ * every provider; scale-down is only applied when a provider declares support.
+ * Never asks for more workers than jobs.
  */
 export async function reconcileCapacity({
   provider,
@@ -178,13 +177,14 @@ export async function reconcileCapacity({
     starvationMs,
     scaleInCooldownMs,
   });
-  if (needed === 0) {
-    return {needed, ensured: false};
-  }
   const snapshot = await provider.getCapacity();
-  if (snapshot.running + snapshot.pending >= needed) {
+  const have = snapshot.running + snapshot.pending;
+  if (have === needed) {
     return {needed, ensured: false};
   }
-  await provider.ensureCapacity(needed);
+  if (have > needed && !provider.supportsScaleDown) {
+    return {needed, ensured: false};
+  }
+  await provider.setDesiredCapacity(needed);
   return {needed, ensured: true};
 }

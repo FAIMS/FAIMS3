@@ -7,6 +7,22 @@ on:
     types: [opened, synchronize]
 
 jobs:
+  detect-do-terraform-changes:
+    name: Detect DO Terraform changes
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.filter.outputs.do_terraform }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+      - name: Detect relevant file changes
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            do_terraform:
+              - 'infrastructure/digital-ocean/**/*.tf'
+
   build:
     name: Build and Test
     timeout-minutes: 15
@@ -75,3 +91,25 @@ jobs:
           cp .env.dist .env
           cd ../
           npx turbo run test --filter=@faims3/api --filter=@faims3/data-model --filter=@faims3/app --filter=@faims3/forms --filter=@faims3/build-config --filter=@faims3/infra-aws-cdk
+
+  terraform-digital-ocean:
+    name: Terraform (DigitalOcean)
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    needs: detect-do-terraform-changes
+    if: needs.detect-do-terraform-changes.outputs.changed == 'true'
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform format check
+        run: terraform -chdir=infrastructure/digital-ocean fmt -check -recursive
+
+      - name: Terraform init (example)
+        run: terraform -chdir=infrastructure/digital-ocean/example init -backend=false
+
+      - name: Terraform validate (example)
+        run: terraform -chdir=infrastructure/digital-ocean/example validate
