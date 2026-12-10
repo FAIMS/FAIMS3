@@ -168,6 +168,64 @@ describe('ExpressionEditor', () => {
     expect(view.state.doc.toString()).toBe('{f_xyz, 0}');
   });
 
+  /** The nth chip in the editor. */
+  const chipAt = (index: number): HTMLElement => {
+    const chip = document.querySelectorAll(`.${EXPR_CHIP_CLASS}`)[index];
+    if (!(chip instanceof HTMLElement)) throw new Error('Chip not found');
+    return chip;
+  };
+
+  it('sets a default on a chip from its popover', () => {
+    const {onChange} = renderEditor({value: '{f_xyz} + 1'});
+    fireEvent.mouseOver(chipAt(0));
+    const input = screen.getByLabelText('Value when blank');
+    fireEvent.change(input, {target: {value: '5'}});
+    fireEvent.keyDown(input, {key: 'Enter'});
+    expect(viewFromEditor().state.doc.toString()).toBe('{f_xyz, 5} + 1');
+    expect(onChange).toHaveBeenCalledWith('{f_xyz, 5} + 1');
+    expect(screen.queryByLabelText('Value when blank')).toBeNull();
+    expect(chipAt(0).textContent).toBe('Width, 5');
+  });
+
+  it('shows the current default and removes it when cleared', () => {
+    renderEditor({value: '1 + {f_xyz, 5}'});
+    fireEvent.mouseOver(chipAt(0));
+    const input = screen.getByLabelText('Value when blank');
+    expect(input).toHaveProperty('value', '5');
+    fireEvent.change(input, {target: {value: ''}});
+    fireEvent.keyDown(input, {key: 'Enter'});
+    expect(viewFromEditor().state.doc.toString()).toBe('1 + {f_xyz}');
+  });
+
+  it('sets the default on the hovered chip when a field is used twice', () => {
+    renderEditor({value: '{f_xyz} + {f_xyz}'});
+    fireEvent.mouseOver(chipAt(1));
+    const input = screen.getByLabelText('Value when blank');
+    fireEvent.change(input, {target: {value: '0'}});
+    fireEvent.blur(input);
+    expect(viewFromEditor().state.doc.toString()).toBe('{f_xyz} + {f_xyz, 0}');
+  });
+
+  it('builds a function call from the pickers', () => {
+    const {handle, onChange} = renderEditor({value: ''});
+    act(() => handle.current?.insertFunction('avg'));
+    expect(viewFromEditor().state.doc.toString()).toBe('avg()');
+    act(() => handle.current?.insertRef('f_abc'));
+    act(() => handle.current?.insertRef('f_xyz'));
+    expect(viewFromEditor().state.doc.toString()).toBe('avg({f_abc}, {f_xyz})');
+    expect(onChange).toHaveBeenLastCalledWith('avg({f_abc}, {f_xyz})');
+  });
+
+  it('discards a default edit on Escape', () => {
+    renderEditor({value: '{f_xyz} + 1'});
+    fireEvent.mouseOver(chipAt(0));
+    const input = screen.getByLabelText('Value when blank');
+    fireEvent.change(input, {target: {value: '7'}});
+    fireEvent.keyDown(input, {key: 'Escape'});
+    expect(screen.queryByLabelText('Value when blank')).toBeNull();
+    expect(viewFromEditor().state.doc.toString()).toBe('{f_xyz} + 1');
+  });
+
   it('deletes an entire chip on backspace', () => {
     const {handle} = renderEditor({value: '{f_abc} * 2'});
     const view = viewFromEditor();

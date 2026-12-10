@@ -39,6 +39,7 @@ import {fieldUpdated} from '../../store/slices/uiSpec';
 import {
   ConstantSearchAutocomplete,
   FieldSearchAutocomplete,
+  FunctionSearchAutocomplete,
 } from '../field-selector';
 import {applyFieldFilters} from '../../features/field-search';
 import {
@@ -323,8 +324,8 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
                   LN10, LOG2E, LOG10E
                 </li>
                 <li>
-                  Default for a blank field: {'{Depth, 0}'} - type the field and
-                  its default inside the braces
+                  Value when blank: hover a field chip and enter a value to use
+                  when that field is blank
                 </li>
                 <li>
                   Blank check: isBlank({'{Depth}'}) - true when the field has no
@@ -332,8 +333,9 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
                 </li>
                 <li>
                   Functions: avg, sum, min, max, count - e.g. avg({'{A}'},{' '}
-                  {'{B}'}, {'{C}'}) uses only the fields that have a value
-                </li>
+                  {'{B}'}, {'{C}'}) uses only the fields that have a value. Use
+                  Insert function, then Insert field for each value
+                </li>{' '}
               </ul>
               A blank field makes the result blank, unless it has a default or
               is used in isBlank or one of the functions. The result must be{' '}
@@ -435,6 +437,14 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
               <ConstantSearchAutocomplete
                 onSelect={insertFieldRef}
                 data-testid="computed-constant-insert"
+              />
+            </Box>
+            <Box sx={{mt: 1, maxWidth: 400}}>
+              <FunctionSearchAutocomplete
+                onSelect={name =>
+                  expressionEditorRef.current?.insertFunction(name)
+                }
+                data-testid="computed-function-insert"
               />
             </Box>
           </>
