@@ -215,13 +215,15 @@ one hidden by a condition, in three ways:
 
 **Defaults.** The default must be a number, text in quotes, or
 `true`/`false`, matching the field's type: `{Depth, 0}` or
-`{Site-Code, 'unknown'}`. To add one in the Editor, type the reference
-with its default using the Field Heading, e.g. `{Depth, 0}`. The chip
-then shows the heading and the default. To change a default, delete the
-chip and type it again. Parent, linked record and metadata references
-take a default the same way, e.g. `{_PARENT.Calibration-Factor, 1}`.
+`{Site-Code, 'unknown'}`. To set one in the Editor, hover the field's
+chip and enter a **Value when blank**. The chip then shows the heading
+and the default. Clear the value to remove the default. Parent, linked
+record and metadata references take a default the same way, e.g.
+`{_PARENT.Calibration-Factor, 1}`.
 
-**Functions.** `avg`, `sum`, `min`, `max` and `count` skip blank fields,
+**Functions.** Choose a function from **Insert function** below the
+expression, then use **Insert field** for each value; the commas are
+added for you. `avg`, `sum`, `min`, `max` and `count` skip blank fields,
 so `avg({A}, {B}, {C}, {D})` with `B` blank is the average of the other
 three. To count a blank field as zero instead, give it a default:
 `avg({A, 0}, {B, 0}, {C, 0}, {D, 0})`. If every field is blank, `avg`,
