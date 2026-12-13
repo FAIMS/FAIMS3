@@ -13,6 +13,10 @@ import {
   UiSpecModel,
   UiSpecForms,
   RecordMetadata,
+  applyComputedValues,
+  DatabaseInterface,
+  DataDocument,
+  DataEngine,
 } from '@faims3/data-model';
 import CloudDoneIcon from '@mui/icons-material/CloudDone';
 import PendingIcon from '@mui/icons-material/Pending';
@@ -1028,9 +1032,21 @@ const useRowHydration = (
     [uiSpec]
   );
 
+  // One engine for the page; it depends only on the database and the spec.
+  const engine = useMemo(
+    () =>
+      uiSpec
+        ? new DataEngine({
+            dataDb: dataDb as unknown as DatabaseInterface<DataDocument>,
+            uiSpec,
+          })
+        : undefined,
+    [dataDb, uiSpec]
+  );
+
   const hydratedQueries = useQueries({
     queries:
-      !uiSpec || !token
+      !uiSpec || !token || !engine
         ? []
         : pageRows.map(row => ({
             queryKey: [
@@ -1044,13 +1060,15 @@ const useRowHydration = (
               }),
             ],
             queryFn: async () => {
-              return await fetchAndHydrateRecord({
+              const record = await fetchAndHydrateRecord({
                 dataDb,
                 uiSpecification: uiSpec,
                 projectId,
                 recordId: row.recordId,
                 revisionId: undefined,
               });
+              // Computed values follow their current inputs, not the last save
+              return record && applyComputedValues({engine, record});
             },
             select: withSummaryValues,
             networkMode: 'always' as const,

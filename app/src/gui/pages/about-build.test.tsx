@@ -11,12 +11,38 @@ import {BrowserRouter as Router} from 'react-router-dom';
 import AboutBuild from './about-build';
 import {progressiveSaveFiles} from '../../sync/data-dump';
 import {config} from '../../buildconfig';
-import {expect, test, vi} from 'vitest';
+import {afterEach, expect, test, vi} from 'vitest';
+
+const configOverrides = vi.hoisted(() => ({
+  showOnDeviceBackup: undefined as boolean | undefined,
+}));
+
+vi.mock('../../buildconfig', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../buildconfig')>();
+  return {
+    ...actual,
+    config: new Proxy(actual.config, {
+      get(target, prop, receiver) {
+        if (
+          prop === 'showOnDeviceBackup' &&
+          configOverrides.showOnDeviceBackup !== undefined
+        ) {
+          return configOverrides.showOnDeviceBackup;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }),
+  };
+});
 
 vi.mock('../../sync/data-dump', () => ({
   progressiveSaveFiles: vi.fn(() => {}),
   doDumpDownload: vi.fn(() => {}),
 }));
+
+afterEach(() => {
+  configOverrides.showOnDeviceBackup = undefined;
+});
 
 test('Check about-build component', async () => {
   render(
@@ -61,7 +87,14 @@ test('Check about-build component', async () => {
 
   expect(screen.getByText('Refresh the app')).toBeTruthy();
 
-  expect(screen.getByText('Backup from this device')).toBeTruthy();
+  if (config.showOnDeviceBackup) {
+    expect(screen.getByText('Backup from this device')).toBeTruthy();
+    fireEvent.click(screen.getByText('Share local database contents'));
+    expect(progressiveSaveFiles).toBeCalled();
+  } else {
+    expect(screen.queryByText('Backup from this device')).toBeNull();
+    expect(screen.queryByText('Share local database contents')).toBeNull();
+  }
 
   if (config.showWipe) {
     expect(screen.getByText('Wipe and reset everything')).toBeTruthy();
@@ -70,8 +103,15 @@ test('Check about-build component', async () => {
   if (config.showPouchdbBrowser) {
     expect(screen.getByText('Open Raw Database Interface')).toBeTruthy();
   }
+});
 
-  fireEvent.click(screen.getByText('Share local database contents'));
-
-  expect(progressiveSaveFiles).toBeCalled();
+test('hides on-device backup when the config flag is off', () => {
+  configOverrides.showOnDeviceBackup = false;
+  render(
+    <Router>
+      <AboutBuild />
+    </Router>
+  );
+  expect(screen.queryByText('Backup from this device')).toBeNull();
+  expect(screen.queryByText('Share local database contents')).toBeNull();
 });

@@ -47,7 +47,14 @@ import VectorLayer from 'ol/layer/Vector';
 import Map from 'ol/Map';
 import {transformExtent} from 'ol/proj';
 import VectorSource from 'ol/source/Vector';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {Link as RouterLink} from 'react-router-dom';
 import {useNotebookRoute} from '../../../context/notebookRoute';
 import {getMapConfig} from '../../../buildconfig';
@@ -253,6 +260,20 @@ const SelectedRecordPopoverContent = ({
  */
 export const OverviewMap = (props: OverviewMapProps) => {
   const {uiSpec, project_id, records} = props;
+
+  // Reflects the fullscreen state owned by MapComponent.
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Block fullscreen immediately when a marker is tapped, before React commits.
+  const blockFullscreenRef = useRef(false);
+  const [popoverReady, setPopoverReady] = useState(false);
+
+  /** Allow fullscreen changes after the popover releases its scroll lock. */
+  const canChangeFullscreen = useCallback(
+    () => !blockFullscreenRef.current,
+    []
+  );
+
   const [map, setMap] = useState<Map | undefined>(undefined);
   const [selectedFeature, setSelectedFeature] =
     useState<RecordFeatureProps | null>(null);
@@ -261,6 +282,23 @@ export const OverviewMap = (props: OverviewMapProps) => {
     left: number;
     top: number;
   } | null>(null);
+
+  // Prepare the popover using the committed fullscreen state.
+  useLayoutEffect(() => {
+    if (popoverAnchorPosition) {
+      blockFullscreenRef.current = true;
+    }
+    setPopoverReady(!!popoverAnchorPosition);
+  }, [popoverAnchorPosition]);
+
+  // Allow fullscreen changes after MUI releases its scroll lock
+  useEffect(() => {
+    if (!popoverAnchorPosition) {
+      // MUI's child effect releases the lock before this parent effect runs.
+      blockFullscreenRef.current = false;
+    }
+  }, [popoverAnchorPosition]);
+
   const [featuresExtent, setFeaturesExtent] = useState<Extent | undefined>();
   const [formExtents, setFormExtents] = useState<
     Record<string, [number, number, number, number]>
@@ -313,6 +351,18 @@ export const OverviewMap = (props: OverviewMapProps) => {
     : isLoading || isError
       ? lastCollectionRef.current
       : featureCollection;
+
+  const showMapError = isError && !plottedCollection?.features.length;
+
+  useEffect(() => {
+    if (!showMapError) return;
+
+    // Discard the selection when the error view unmounts the popover.
+    blockFullscreenRef.current = false;
+    setPopoverReady(false);
+    setSelectedFeature(null);
+    setPopoverAnchorPosition(null);
+  }, [showMapError]);
 
   const recordFormDescriptors = useMemo(() => {
     if (!plottedCollection) {
@@ -516,6 +566,8 @@ export const OverviewMap = (props: OverviewMapProps) => {
         {hitTolerance: 10}
       );
       if (feature) {
+        // Guard fullscreen transitions before opening the popover.
+        blockFullscreenRef.current = true;
         popoverOpenedAtRef.current = Date.now();
         const mapEl = map.getTargetElement();
         const rect = mapEl.getBoundingClientRect();
@@ -588,10 +640,7 @@ export const OverviewMap = (props: OverviewMapProps) => {
 
   // Show the map even when no records have geometry — map-asset layers are
   // still useful. Only a failed hydration with nothing to plot stays an alert.
-  if (
-    isError &&
-    (!plottedCollection || plottedCollection.features.length === 0)
-  ) {
+  if (showMapError) {
     return (
       <Box sx={{p: 2}}>
         <Alert severity="error">
@@ -622,12 +671,19 @@ export const OverviewMap = (props: OverviewMapProps) => {
         config={mapConfig}
         autoFlyToCurrentLocation={false}
         enableFullscreen
+        onFullscreenChange={setIsFullscreen}
+        canChangeFullscreen={canChangeFullscreen}
         recordLayers={recordLayers}
         onUpdateRecordLayer={updateRecordLayer}
         onResetRecordLayers={resetRecordLayers}
       />
       <Popover
-        open={!!selectedFeature && !!popoverAnchorPosition}
+        // Fullscreen already locks body scrolling. Overlapping scroll locks
+        // can restore a stale overflow value when cleaned up out of order.
+        disableScrollLock={isFullscreen}
+        open={!!selectedFeature && !!popoverAnchorPosition && popoverReady}
+        // Release the scroll lock without waiting for the exit animation.
+        closeAfterTransition={false}
         onClose={handlePopoverClose}
         anchorReference="anchorPosition"
         anchorPosition={popoverAnchorPosition ?? {left: 0, top: 0}}

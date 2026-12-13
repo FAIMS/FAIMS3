@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import '@testing-library/jest-dom/vitest';
+import {Geolocation} from '@capacitor/geolocation';
 import {createTheme, ThemeProvider} from '@mui/material/styles';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {render, screen, waitFor} from '@testing-library/react';
@@ -80,6 +81,13 @@ describe('MapComponent fullscreen', () => {
     const {parentSetMap} = renderMap();
 
     await waitFor(() => expect(parentSetMap).toHaveBeenCalled());
+    const map = parentSetMap.mock.calls[0][0];
+    const target = map.getTargetElement();
+    const viewport = map.getViewport();
+    const addViewportListener = vi.spyOn(viewport, 'addEventListener');
+    const removeViewportListener = vi.spyOn(viewport, 'removeEventListener');
+    const watchCount = vi.mocked(Geolocation.watchPosition).mock.calls.length;
+    const clearCount = vi.mocked(Geolocation.clearWatch).mock.calls.length;
 
     await user.click(
       await screen.findByRole('button', {name: 'Open full screen map'})
@@ -89,6 +97,7 @@ describe('MapComponent fullscreen', () => {
       screen.getByRole('dialog', {name: 'Full screen map'})
     ).toBeInTheDocument();
     expect(document.body.style.overflow).toBe('hidden');
+    expect(map.getTargetElement()).toBe(target);
 
     await user.click(
       screen.getByRole('button', {name: 'Close full screen map'})
@@ -100,5 +109,16 @@ describe('MapComponent fullscreen', () => {
     expect(
       screen.getByRole('button', {name: 'Open full screen map'})
     ).toBeInTheDocument();
+    expect(map.getTargetElement()).toBe(target);
+    expect(parentSetMap).toHaveBeenCalledTimes(1);
+    expect(map.getViewport()).toBe(viewport);
+    expect(addViewportListener).not.toHaveBeenCalled();
+    expect(removeViewportListener).not.toHaveBeenCalled();
+    addViewportListener.mockRestore();
+    removeViewportListener.mockRestore();
+    expect(vi.mocked(Geolocation.watchPosition)).toHaveBeenCalledTimes(
+      watchCount
+    );
+    expect(vi.mocked(Geolocation.clearWatch)).toHaveBeenCalledTimes(clearCount);
   });
 });
