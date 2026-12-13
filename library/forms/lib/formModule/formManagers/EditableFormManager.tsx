@@ -24,14 +24,18 @@ import {useForm} from '@tanstack/react-form';
 import {debounce, DebouncedFunc} from 'lodash';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {logError, logInfo, logWarn} from '../../logging';
-import {formDataExtractor} from '../../utils';
+import {
+  formDataExtractor,
+  isBlockedAttachmentContentType,
+  isBlockedAttachmentSource,
+} from '../../utils';
 import {completion, getFieldId} from '../utils';
 import {
   collectFieldErrorMessages,
   CompiledFormSchema,
   FormValidation,
 } from '../../validationModule';
-import {FaimsForm, FaimsFormData} from '../types';
+import {ConditionValuesContext, FaimsForm, FaimsFormData} from '../types';
 import {LiveFormProgress} from './components/FormProgress';
 import {FormManager} from './FormManager';
 import {
@@ -40,8 +44,7 @@ import {
   useNavigationLogic,
 } from './navigation';
 import {FormBreadcrumbs} from './navigation/NavigationBreadcrumbs';
-import {onChangeTemplatedFields} from './templatedFields';
-import {onChangeComputedFields} from './computedFields';
+import {onChangeDerivedFields} from './derivedFields';
 import {
   buildConditionValues,
   resolveParentValues,
@@ -192,6 +195,14 @@ export const EditableFormManager: React.FC<
       viewsetId: props.formId,
     })
   );
+  // Same bag currentlyVisibleMap already uses, kept in state because option
+  // conditions need the values — visibleMap is only field/section hide-show.
+  const [conditionValues, setConditionValues] = useState(() =>
+    buildConditionValues({
+      values: formDataExtractor({fullData: props.initialData ?? {}}),
+      context: buildContext(),
+    })
+  );
 
   const validationSchema = useRef<CompiledFormSchema>(
     FormValidation.compileFormSchema({
@@ -280,12 +291,15 @@ export const EditableFormManager: React.FC<
   // Visibility Updates
   // ---------------------------------------------------------------------------
   const updateVisibility = useCallback(() => {
+    const values = buildConditionValues({
+      values: formDataExtractor({fullData: form.state.values}),
+      context: buildContext(),
+    });
+    // Publish both: field/section visibility, and the live bag for option filters.
+    setConditionValues(values);
     setVisibleMap(
       currentlyVisibleMap({
-        values: buildConditionValues({
-          values: formDataExtractor({fullData: form.state.values}),
-          context: buildContext(),
-        }),
+        values,
         uiSpec: dataEngine.uiSpec,
         viewsetId: props.formId,
       })
@@ -324,14 +338,7 @@ export const EditableFormManager: React.FC<
     try {
       const revisionToUpdate = await ensureWorkingRevision();
 
-      onChangeComputedFields({
-        form: form as FaimsForm,
-        formId: props.formId,
-        uiSpec: dataEngine.uiSpec,
-        runListeners: false,
-        context: buildContext(),
-      });
-      onChangeTemplatedFields({
+      onChangeDerivedFields({
         form: form as FaimsForm,
         formId: props.formId,
         uiSpec: dataEngine.uiSpec,
@@ -620,7 +627,6 @@ export const EditableFormManager: React.FC<
 
   // Resolve parent values once at mount, then recompute derived fields so a
   // template or expression referencing only parent fields fills immediately.
-  // Computed first, so templates embedding computed values read fresh results.
   useEffect(() => {
     let cancelled = false;
     resolveParentValues({
@@ -630,14 +636,7 @@ export const EditableFormManager: React.FC<
     }).then(values => {
       if (cancelled || values === null) return;
       parentValuesRef.current = values;
-      const computedChanged = onChangeComputedFields({
-        form: form as FaimsForm,
-        formId: props.formId,
-        uiSpec: dataEngine.uiSpec,
-        runListeners: false,
-        context: buildContext(),
-      });
-      const templatedChanged = onChangeTemplatedFields({
+      const derivedChanged = onChangeDerivedFields({
         form: form as FaimsForm,
         formId: props.formId,
         uiSpec: dataEngine.uiSpec,
@@ -646,7 +645,7 @@ export const EditableFormManager: React.FC<
       });
       // The writes above bypass listeners, so the pending-save machinery
       // never sees them - schedule the save explicitly when anything changed.
-      if (computedChanged || templatedChanged) {
+      if (derivedChanged) {
         pendingValuesRef.current = true;
         setHasPendingSave(true);
         debouncedSave();
@@ -712,21 +711,14 @@ export const EditableFormManager: React.FC<
         // Drop stale responses if the link changed again mid-flight.
         if (cancelled || token !== latest) return;
         relatedValuesRef.current = resolved;
-        const computedChanged = onChangeComputedFields({
+        const derivedChanged = onChangeDerivedFields({
           form: form as FaimsForm,
           formId: props.formId,
           uiSpec: dataEngine.uiSpec,
           runListeners: false,
           context: buildContext(),
         });
-        const templatedChanged = onChangeTemplatedFields({
-          form: form as FaimsForm,
-          formId: props.formId,
-          uiSpec: dataEngine.uiSpec,
-          runListeners: false,
-          context: buildContext(),
-        });
-        if (computedChanged || templatedChanged) {
+        if (derivedChanged) {
           pendingValuesRef.current = true;
           setHasPendingSave(true);
           debouncedSave();
@@ -765,6 +757,24 @@ export const EditableFormManager: React.FC<
     }) => {
       if (!blob && !base64) {
         throw new Error('Either blob or base64 data must be provided');
+      }
+
+      // Single choke point for every field (FileUploader, TakePhoto,
+      // AudioRecorder, ...): active content types are never stored, whatever
+      // UI produced them. Same type / extension / leading-byte checks as
+      // the field UIs; mirrors the CouchDB validate_doc_update list.
+      const blocked =
+        isBlockedAttachmentContentType(contentType) ||
+        (blob !== undefined &&
+          (await isBlockedAttachmentSource({
+            blob,
+            filename: `${type}.${fileFormat}`,
+            format: fileFormat,
+          })));
+      if (blocked) {
+        throw new Error(
+          `Attachments of type ${contentType} are not allowed (SVG and HTML files cannot be uploaded).`
+        );
       }
 
       attachmentSaveTrace('handleAddAttachment:start', {
@@ -1185,17 +1195,21 @@ export const EditableFormManager: React.FC<
         visibilityMap={visibleMap}
       />
 
-      {/* Main Form */}
-      <FormManager
-        key={props.recordId}
-        form={form as FaimsForm}
-        formName={props.formId}
-        uiSpec={dataEngine.uiSpec}
-        config={formManagerConfig}
-        navigationContext={props.navigationContext}
-        fieldVisibilityMap={visibleMap}
-        debugMode={debugMode}
-      />
+      {/* Main Form. Context (not a Field prop) so memo'd fields that do not
+          consume condition values skip bag updates; only ConditionValuesBridge
+          subscribes. */}
+      <ConditionValuesContext.Provider value={conditionValues}>
+        <FormManager
+          key={props.recordId}
+          form={form as FaimsForm}
+          formName={props.formId}
+          uiSpec={dataEngine.uiSpec}
+          config={formManagerConfig}
+          navigationContext={props.navigationContext}
+          fieldVisibilityMap={visibleMap}
+          debugMode={debugMode}
+        />
+      </ConditionValuesContext.Provider>
 
       {/* Navigation Buttons (Bottom) */}
       <NavigationButtonsDisplay

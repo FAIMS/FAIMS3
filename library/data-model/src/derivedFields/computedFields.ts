@@ -29,18 +29,30 @@ import {
   METADATA_EXPR_TYPE,
 } from '../uiSpecification';
 
-// Computed field components and the value type each produces.
+/** Computed field component names (ComputedNumber / ComputedText). */
 const COMPUTED_FIELD_NAMES = ['ComputedNumber', 'ComputedText'];
 
-// Component names whose values are themselves derived. These are excluded as
-// inputs to a computed expression in this version to avoid evaluation ordering
-// problems; referencing one yields a blank (incomplete) result. Note this
-// applies to local fields only - parent derived fields are usable, since
-// their stored values carry no ordering problem (see resolveParentRef).
+/**
+ * Component names whose values are themselves derived. These are excluded as
+ * local inputs to a computed expression to avoid evaluation ordering
+ * problems; referencing one yields a blank (incomplete) result. Parent and
+ * linked derived fields are still usable — their stored values carry no
+ * ordering problem (see resolveParentRef).
+ */
 const DERIVED_FIELD_NAMES = [
   ...COMPUTED_FIELD_NAMES,
   TEMPLATED_STRING_FIELD_NAME,
 ];
+
+/** Whether `componentName` is a computed field. */
+export function isComputedFieldName(componentName: string): boolean {
+  return COMPUTED_FIELD_NAMES.includes(componentName);
+}
+
+/** Whether `componentName` is a derived field (computed or templated). */
+export function isDerivedFieldName(componentName: string): boolean {
+  return DERIVED_FIELD_NAMES.includes(componentName);
+}
 
 /**
  * Recomputes all computed field (ComputedNumber/ComputedText) values in the
@@ -88,6 +100,7 @@ export function recomputeComputedFields({
     fieldName: string;
     expressionFn: (scope: Map<string, ExprValue>) => ExprValue | null;
     references: string[];
+    order?: number;
   }[] = [];
 
   for (const fieldName of formFieldNames) {
@@ -98,7 +111,7 @@ export function recomputeComputedFields({
     }
     const componentName = fieldDetails['component-name'];
 
-    if (DERIVED_FIELD_NAMES.includes(componentName)) {
+    if (isDerivedFieldName(componentName)) {
       derivedFields.add(fieldName);
     }
     if (COMPUTED_FIELD_NAMES.includes(componentName)) {
@@ -113,13 +126,27 @@ export function recomputeComputedFields({
         );
         continue;
       }
-      computedFields.push({fieldName, expressionFn, references});
+      computedFields.push({
+        fieldName,
+        expressionFn,
+        references,
+        order: fieldDetails.expressionOrder,
+      });
     }
   }
 
+  // Evaluate in dependency order; fields with no position go last.
+  const rank = (order?: number) => order ?? Number.MAX_SAFE_INTEGER;
+  computedFields.sort((a, b) => rank(a.order) - rank(b.order));
+  // Results so far this pass, read by later computed fields.
+  const computedResults = new Map<string, ExprValue | null>();
+
   // Resolves a local field name to a typed value, or null when missing,
-  // mistyped, or itself derived.
+  // mistyped, or derived and not yet evaluated.
   const resolveField = (name: string): ExprValue | null => {
+    if (computedResults.has(name)) {
+      return computedResults.get(name) ?? null;
+    }
     if (derivedFields.has(name)) {
       return null;
     }
@@ -226,6 +253,7 @@ export function recomputeComputedFields({
     if (result === '') {
       result = null;
     }
+    computedResults.set(fieldName, result);
 
     if (hasComputedValueChanged(values[fieldName], result)) {
       updates[fieldName] = result;

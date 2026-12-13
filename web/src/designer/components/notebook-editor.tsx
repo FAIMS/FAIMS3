@@ -15,7 +15,8 @@
 // limitations under the License.
 
 /**
- * @file Top-level designer chrome: Design vs Info routing tabs.
+ * @file Top-level designer layout: Design / Info routing tabs, plus a
+ * Setup Form tab in template mode (#2216).
  */
 
 import {TabContext, TabList} from '@mui/lab';
@@ -35,30 +36,28 @@ import {useCallback, useEffect, useState} from 'react';
 import UndoIcon from '@mui/icons-material/Undo';
 import RedoIcon from '@mui/icons-material/Redo';
 import {useDesignerUndoRedo} from '../state/use-designer-undo-redo';
-import {
-  designerCancelButtonSx,
-  designerResponsiveFrameSx,
-} from './designer-style';
+import {useDesignerActions} from '../state/designer-actions-context';
+import {useAppSelector} from '../state/hooks';
+import {selectDesignerMode} from '../store/selectors';
+import {DesignerDraftStatusLabel} from './designer-draft-status';
+import {designerResponsiveFrameSx} from './designer-style';
 import {DesignerGlobalSearch} from './design-search';
 
 /** Layout shell: Design / Info tabs and `Outlet` for nested designer routes. */
-export type NotebookEditorProps = {
-  onSave: () => void;
-  onCancelRequest: () => void;
-};
-
 export type PreviewOutletContext = {
   previewForm: boolean;
   setPreviewForm: (preview: boolean) => void;
 };
 
-export const NotebookEditor = ({
-  onSave,
-  onCancelRequest,
-}: NotebookEditorProps) => {
+export const NotebookEditor = () => {
+  const {onPublish, publishDisabled, draftStatus, draftErrorMessage} =
+    useDesignerActions();
   const {pathname} = useLocation();
   const isDesignRoute = pathname.startsWith('/design/');
   const [previewForm, setPreviewForm] = useState(false);
+
+  // Setup form authoring is template-only
+  const mode = useAppSelector(selectDesignerMode);
 
   const tabIndex = pathname.startsWith('/design/')
     ? pathname.split('/')[2]
@@ -164,17 +163,36 @@ export const NotebookEditor = ({
                 value={`/design/${tabIndex}`}
               />
               <Tab label="Info" component={Link} to="/info" value="/info" />
+              {mode === 'template' && (
+                <Tab
+                  label="Setup Form"
+                  component={Link}
+                  to="/setup"
+                  value="/setup"
+                />
+              )}
             </TabList>
           </Box>
           <Box sx={toolbarSx}>
-            <Stack direction="row" spacing={1} sx={{alignItems: 'center'}}>
-              {isDesignRoute && (
-                <>
+            <Stack
+              direction="row"
+              spacing={1}
+              sx={{alignItems: 'center', flexWrap: 'wrap'}}
+            >
+              <Tooltip
+                title={
+                  publishDisabled
+                    ? 'No unpublished changes'
+                    : 'Publish this design'
+                }
+              >
+                <span>
                   <Button
                     variant="contained"
                     color="primary"
                     size="small"
-                    onClick={onSave}
+                    onClick={onPublish}
+                    disabled={publishDisabled}
                     data-testid="web-designer-save-button"
                     sx={{
                       textTransform: 'none',
@@ -185,22 +203,12 @@ export const NotebookEditor = ({
                       py: 0.4,
                     }}
                   >
-                    Save
+                    Publish changes
                   </Button>
-                  <Button
-                    onClick={onCancelRequest}
-                    color="primary"
-                    size="small"
-                    data-testid="web-designer-cancel-button"
-                    sx={{
-                      ...designerCancelButtonSx,
-                      fontSize: '0.78rem',
-                      py: 0.4,
-                      minWidth: 72,
-                    }}
-                  >
-                    Cancel
-                  </Button>
+                </span>
+              </Tooltip>
+              {isDesignRoute && (
+                <>
                   <Tooltip
                     title={
                       canUndo
@@ -247,57 +255,64 @@ export const NotebookEditor = ({
                       </Button>
                     </span>
                   </Tooltip>
-                  <FormControlLabel
-                    sx={{
-                      ml: 0.5,
-                      alignItems: 'center',
-                      '& .MuiFormControlLabel-label': {
-                        display: 'flex',
-                        alignItems: 'center',
-                        color: 'text.secondary',
-                        fontWeight: 600,
-                        fontSize: '0.8rem',
-                      },
-                    }}
-                    label={
-                      <Stack
-                        direction="row"
-                        spacing={0.5}
-                        sx={{userSelect: 'none', alignItems: 'center'}}
-                      >
-                        <Typography variant="body2" sx={{fontWeight: 600}}>
-                          Preview
-                        </Typography>
-                        <Typography
-                          variant="caption"
-                          sx={{
-                            color: 'text.disabled',
-                            lineHeight: 1,
-                            display: 'flex',
-                            alignItems: 'center',
-                          }}
-                        >
-                          {previewForm ? 'On' : 'Off'}
-                        </Typography>
-                      </Stack>
-                    }
-                    control={
-                      <Switch
-                        size="small"
-                        checked={previewForm}
-                        onChange={e => setPreviewForm(e.target.checked)}
-                      />
-                    }
-                  />
-                  {!isDesignRoute && (
-                    <Button variant="contained" size="small" onClick={onSave}>
-                      Save
-                    </Button>
-                  )}
                 </>
               )}
+              <DesignerDraftStatusLabel
+                status={draftStatus}
+                errorMessage={draftErrorMessage}
+              />
             </Stack>
-            {isDesignRoute && <DesignerGlobalSearch />}
+            {isDesignRoute && (
+              <Stack
+                direction="row"
+                spacing={1.5}
+                sx={{alignItems: 'center', flexWrap: 'wrap'}}
+              >
+                <FormControlLabel
+                  sx={{
+                    mr: 0,
+                    alignItems: 'center',
+                    '& .MuiFormControlLabel-label': {
+                      display: 'flex',
+                      alignItems: 'center',
+                      color: 'text.secondary',
+                      fontWeight: 600,
+                      fontSize: '0.8rem',
+                    },
+                  }}
+                  label={
+                    <Stack
+                      direction="row"
+                      spacing={0.5}
+                      sx={{userSelect: 'none', alignItems: 'center'}}
+                    >
+                      <Typography variant="body2" sx={{fontWeight: 600}}>
+                        Preview
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          color: 'text.disabled',
+                          lineHeight: 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                        }}
+                      >
+                        {previewForm ? 'On' : 'Off'}
+                      </Typography>
+                    </Stack>
+                  }
+                  control={
+                    <Switch
+                      size="small"
+                      checked={previewForm}
+                      onChange={e => setPreviewForm(e.target.checked)}
+                    />
+                  }
+                />
+                <DesignerGlobalSearch />
+              </Stack>
+            )}
           </Box>
         </Box>
         <Box sx={[contentSx, designerResponsiveFrameSx]}>

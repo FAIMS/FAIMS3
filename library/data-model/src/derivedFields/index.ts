@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 export * from './computedFields';
 export * from './conditionValues';
+export * from './derivedFieldPasses';
 export * from './parentFieldScan';
 export * from './recordContext';
+export * from './resolveComputedValues';
 export * from './resolveParentField';
 export * from './resolveParentValues';
 export * from './resolveRelatedValues';

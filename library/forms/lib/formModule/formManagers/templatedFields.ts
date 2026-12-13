@@ -16,13 +16,11 @@ import {
   ValuesObject,
 } from '@faims3/data-model';
 import {getFieldInfo} from '../../fieldRegistry/registry';
-import {formDataExtractor, writeFieldUpdates} from '../../utils';
-import {FaimsForm} from '../types';
 
 // Template functions resolve through the field registry. Registry entries
 // reference functions defined in data-model's builtin map, keeping client and
 // server evaluation identical.
-const registryTemplateFunctionLookup: TemplateFunctionLookup = ({
+export const registryTemplateFunctionLookup: TemplateFunctionLookup = ({
   namespace,
   name,
 }) => getFieldInfo({namespace, name}).fieldInfo.templateFunction;
@@ -41,41 +39,4 @@ export function recomputeDerivedFields(args: {
     ...args,
     getTemplateFunction: registryTemplateFunctionLookup,
   });
-}
-
-/**
- * Wrapper for the template field logic. This provides convenient form-ready on
- * change entrypoint.
- * @param form The tanstack form
- * @param formId The target form ID to update
- * @param uiSpec The decoded UI spec
- * @param context A special context object which includes injectable context
- * @param runListeners Should we allow tanstack to fire listeners for the direct
- * field update?
- * @returns True iff a change was detected
- */
-export function onChangeTemplatedFields({
-  form,
-  uiSpec,
-  formId,
-  context,
-  runListeners,
-}: {
-  form: FaimsForm;
-  formId: string;
-  uiSpec: UiSpecModel;
-  context: RecordContext;
-  runListeners: boolean;
-}): boolean {
-  const data = formDataExtractor({fullData: form.state.values});
-  const {changes, updates} = recomputeDerivedFields({
-    context,
-    formId,
-    uiSpecification: uiSpec,
-    values: data,
-  });
-
-  writeFieldUpdates({form, updates, runListeners});
-
-  return changes;
 }

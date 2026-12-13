@@ -35,13 +35,14 @@ button in the lower right.
 ## Configuring the Field
 
 Click the field's **grey header bar** to expand it and see its settings.
-For an overview of the settings shared by all fields — including Label,
-Helper Text, Field ID, and the field toolbar — see
+For an overview of the settings shared by all fields — including Field Heading,
+Helper Text, Export Title, and the field toolbar — see
 [Field Identity](../shared-settings/field-identity.md) and
 [Field Toolbar](../shared-settings/field-toolbar.md).
 
-Give the field a meaningful Label, review the auto-populated
-Field ID, and add any desired Helper Text.
+Give the field a meaningful Field Heading (the title collectors see), review
+the auto-populated Export Title (the CSV/GIS column header), and add any
+desired Helper Text.
 
 ```{screenshot} field-types-design/computed-text-02-configured.png
 :alt: Computed Text configuration in the {{Notebook}} Editor
@@ -51,18 +52,18 @@ Field ID, and add any desired Helper Text.
 
 ### Computed Text-Specific Settings
 
-The Computed Text's key feature is the **Expression** text area, which
-defines the generated text. Each referenced field is written by wrapping
-its Field ID in braces, and text is joined with the `&` operator, e.g.
-`{Site-Code} & '-' & {Plot}`. Below the expression,
-a searchable field picker lists the referenceable
-fields in the form; selecting one inserts that field's reference, which
-avoids typing the Field ID by hand.
+The Computed Text's key feature is the **Expression** editor, which
+defines the generated text. Field references are stored as braces
+around the field's storage id, and text is joined with the `&`
+operator. The editor shows each complete reference as a **chip** with
+that field's Field Heading. Hover a chip for the field's type, export title, and
+storage id. Below the expression, a searchable field picker lists
+fields by their Field Heading; selecting one inserts a chip at the cursor.
 
-| Setting          | What It Does                                                                                                                                                 |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Expression**   | A text area where you define the generated text using literals, operators, and field references in single-brace syntax (e.g., `{Site-Code} & '-' & {Plot}`). |
-| **Insert field** | A searchable picker of the referenceable fields in the form. Selecting one inserts its braced reference into the expression.                                 |
+| Setting          | What It Does                                                                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Expression**   | The generated text: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} & '-' & {f_c4d5e6}`). |
+| **Insert field** | A searchable picker of the referenceable fields in the form. Selecting one inserts a labelled chip at the cursor.                               |
 
 The expression is typed and checked when the {{notebook}} is designed —
 mixing types is reported as an error in the Editor. The overall
@@ -84,28 +85,42 @@ expression — only the final result must be text.
 
 Referenced fields are normally in the same form as the Computed Text;
 fields on the record's parent can also be referenced (see below). A
-Computed Text cannot reference another computed field or a Templated
-String in the same form. For record identifiers (HRIDs), use a
-[Templated String](templated-string.md) instead.
+Computed Text can reference other Computed Text and Computed Number
+fields in the same form, and the field picker lists them. It cannot
+reference a Templated String in the same form. For record identifiers
+(HRIDs), use a [Templated String](templated-string.md) instead.
+
+### Referencing Other Computed Fields
+
+A computed field can build on another computed field in the same form,
+for example a `Size-Class` field of `{Volume} > 100 ? 'Large' : 'Small'`
+where `Volume` is a Computed Number. The fields are worked out in
+dependency order, and fields that depend on each other in a circle are
+reported as a **Circular reference** error in the Editor. See
+[Referencing Other Computed Fields](../number-fields/computed-number-field.md#referencing-other-computed-fields)
+in the Computed Number documentation.
 
 ### Referencing Parent Record Values
 
 When the form is a child of another form (linked through a
 Child-relation Related Records field), the expression can reference
-fields on the record's parent by prefixing the Field ID with `_PARENT.`,
-e.g. `{_PARENT.Site-Code} & '-' & {Plot}`. An **Insert parent field**
-picker below the expression lists the available parent fields.
+fields on the record's parent by prefixing the field's reference with
+`_PARENT.`, e.g. `{_PARENT.Site-Code} & '-' & {Plot}`. An **Insert
+parent field** picker below the expression lists the available parent
+fields by Field Heading.
 
-Parent references are type checked like any other reference, and —
-unlike same-form references — may point at the parent's computed fields
-and Templated Strings, whose stored values are used.
+Parent references are type checked like any other reference. They may
+point at the parent's computed fields and, unlike same-form references,
+at its Templated Strings. A referenced computed field gives its current
+value; a referenced Templated String gives its stored value.
 
-If a record has no parent, a parent reference has no value and the
-result stays blank, matching the behaviour for missing same-form
-values. The generated text is stored on save and re-derives whenever
-the record is next opened or saved; if the parent changes in the
-meantime, the stored value reflects the parent as of the record's last
-save.
+If a record has no parent, or its parent has been deleted, a parent
+reference has no value and the result stays blank, matching the
+behaviour for missing same-form values. The generated text is worked
+out from the parent's current
+values when the record is viewed and in CSV and spatial exports, so a
+change to the parent shows without reopening the record. The text is
+also stored on save.
 
 The same reference can be used in
 [field and section conditions](../../authoring/conditions.md).
@@ -115,25 +130,30 @@ The same reference can be used in
 When the form holds a
 [Related Records](../relationship-fields/related-records.md) field with
 a **Linked** relation that allows only a single link, the expression
-can reference fields on the linked record by joining the two Field IDs
-with a dot: `{Link-Field-ID.Field-ID}`. For example, with a Related
-Records field `Core-Calibration` linking one Calibration record,
+can reference fields on the linked record by joining the two field
+references with a dot: `{Link-Field.Target-Field}`. For example, with a
+Related Records field `Core-Calibration` linking one Calibration record,
 `{Core-Calibration.Cutter-ID} & '-' & {Sample-Code}` includes the
 linked record's cutter ID. An **Insert linked record field** picker below
 the expression lists the available fields.
 
 Linked record references are type checked against the linked form, and
-may point at the linked record's computed fields and Templated Strings,
-whose stored values are used. Fields that allow multiple links, and
+may point at the linked record's computed fields and Templated Strings.
+A referenced computed field gives its current value; a referenced
+Templated String gives its stored value. Fields that allow multiple links, and
 Child-relation fields, cannot be referenced this way (children
 reference their parent with `_PARENT.`); the editor reports these with
 a specific error.
 
-If nothing is linked, the reference has no value and the result stays
-blank. The value updates while editing whenever the link is changed,
-and otherwise re-derives when the record is opened or saved — if the
-linked record changes in the meantime, the stored value reflects it as
-of this record's last save.
+If nothing is linked, or the linked record has been deleted, the
+reference has no value and the result stays blank. The value updates
+while editing whenever the link is changed. When the linked record
+itself changes, the value shows the change the next time this record is
+viewed, without reopening it for editing.
+
+A parent or linked record's computed field can itself reference another
+record, forming a chain. A chain is followed for up to ten links; past
+that, the stored value of the furthest record is used.
 
 The same reference can be used in
 [field and section conditions](../../authoring/conditions.md).
@@ -170,9 +190,9 @@ records — see
 
 ## Tips
 
-- **Use the field picker to build expressions** rather than typing Field
-  IDs by hand. Selecting a field inserts the exact braced reference, so
-  you avoid typos and do not need to remember a field's ID.
+- **Use the field picker to build expressions** rather than typing
+  references by hand. Selecting a field by its Field Heading inserts the exact
+  braced reference, so you avoid typos.
 - **Nest ternaries for classifications** — thresholds like
   Low/Medium/High are a natural fit, as in the example above.
 - **The result stays blank until all referenced fields have values.**

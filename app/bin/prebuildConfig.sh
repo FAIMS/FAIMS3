@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 PROJECT_DIR="${SCRIPT_DIR}/../"
@@ -19,7 +20,8 @@ fi
 
 echo "Configuring app name ${VITE_APP_NAME} and id ${VITE_APP_ID}"
 
-# app name and appId → capacitor.config.json (also honors CAP_ANDROID_ADB_FORWARD / CAP_SERVER_URL)
+# app name, appId, and WebView debugging → capacitor.config.json
+# (also honors CAP_ANDROID_ADB_FORWARD / CAP_SERVER_URL)
 ./bin/generateCapacitorConfig.sh
 
 # public/manifest.json
@@ -64,6 +66,19 @@ if test -f ./public/assets/icons/icon-192.png; then
   mkdir -p ../web/public/assets/
   cp -r ./public/assets/icons ../web/public/assets/icons
 fi
+
+## Copy theme logos to the Sphinx user documentation
+DOCS_LOGO_DIR="../docs/user/_static/img"
+mkdir -p "$DOCS_LOGO_DIR"
+for theme_dir in ./public/base-assets/*/; do
+  theme_name=$(basename "$theme_dir")
+  logo="${theme_dir}logo.png"
+  if test -f "$logo"; then
+    cp "$logo" "${DOCS_LOGO_DIR}/${theme_name}-logo.png"
+  else
+    echo "Warning: Logo not found for ${theme_name} theme at ${logo}" >&2
+  fi
+done
 
 # Warn if the loading screen icon was not generated
 if ! test -f ./public/assets/icons/icon-512.png; then
