@@ -15,11 +15,51 @@ export type SupportedPlatform = 'apps' | 'api' | 'all';
 type EnvResolver = (runtime: RuntimeConfig) => EnvValue;
 
 const baseContract: Record<string, EnvResolver> = {
-  VITE_APP_NAME: runtime => runtime.branding.appName ?? '',
-  // Falls back to the app name so an unset short name still
-  // emits a usable value and round-trips losslessly.
-  VITE_APP_SHORT_NAME: runtime =>
-    runtime.branding.appShortName ?? runtime.branding.appName ?? '',
+  VITE_APP_LONG_TITLE: runtime => runtime.branding.defaults.longTitle,
+  VITE_APP_SHORT_TITLE: runtime =>
+    runtime.branding.defaults.shortTitle ?? runtime.branding.defaults.longTitle,
+  VITE_APP_BROWSER_TITLE: runtime =>
+    runtime.branding.app.browserTitle ?? runtime.branding.defaults.longTitle,
+  VITE_APP_SIGN_IN_TITLE: runtime =>
+    runtime.branding.app.signInTitle ?? runtime.branding.defaults.longTitle,
+  VITE_APP_TITLE_BAR: runtime =>
+    runtime.branding.app.titleBar ??
+    runtime.branding.defaults.shortTitle ??
+    runtime.branding.defaults.longTitle,
+  VITE_APP_ABOUT_NAME: runtime =>
+    runtime.branding.app.aboutName ?? runtime.branding.defaults.longTitle,
+  VITE_APP_SUPPORT_SUBJECT: runtime =>
+    runtime.branding.app.supportSubject ??
+    `${runtime.branding.defaults.longTitle} Support`,
+  VITE_APP_MAP_ATTRIBUTION: runtime =>
+    runtime.branding.app.mapAttribution ?? runtime.branding.defaults.longTitle,
+  VITE_APP_CATALOGUE_TITLE: runtime =>
+    runtime.branding.app.catalogueTitle ?? runtime.branding.defaults.longTitle,
+  VITE_APP_CATALOGUE_SHORT_TITLE: runtime =>
+    runtime.branding.app.catalogueShortTitle ??
+    runtime.branding.defaults.shortTitle ??
+    runtime.branding.defaults.longTitle,
+  VITE_NATIVE_SELECTOR_TITLE: runtime =>
+    runtime.branding.native.selectorTitle ??
+    runtime.branding.defaults.shortTitle ??
+    runtime.branding.defaults.longTitle,
+  VITE_NATIVE_CAPACITOR_NAME: runtime =>
+    runtime.branding.native.capacitorName ??
+    runtime.branding.defaults.longTitle,
+  VITE_WEB_DOCUMENT_TITLE: runtime =>
+    runtime.branding.web.documentTitle ?? runtime.branding.defaults.longTitle,
+  VITE_WEB_LOGO_TITLE: runtime =>
+    runtime.branding.web.logoTitle ?? runtime.branding.defaults.longTitle,
+  VITE_WEB_LOGO_SUBTITLE: runtime =>
+    runtime.branding.web.logoSubtitle ??
+    runtime.branding.defaults.shortTitle ??
+    runtime.branding.defaults.longTitle,
+  VITE_WEB_OPEN_APP_LABEL: runtime =>
+    runtime.branding.web.openAppLabel ??
+    `${runtime.branding.defaults.shortTitle ?? runtime.branding.defaults.longTitle} App`,
+  VITE_WEB_OPEN_APP_TOOLTIP: runtime =>
+    runtime.branding.web.openAppTooltip ??
+    `Open the ${runtime.branding.defaults.longTitle} data collection app in a new window`,
   VITE_COMMIT_VERSION: runtime =>
     runtime.observability.commitVersion ?? 'local-build',
   VITE_CONDUCTOR_URL: runtime =>
@@ -29,8 +69,6 @@ const baseContract: Record<string, EnvResolver> = {
   VITE_API_URL: runtime => runtime.endpoints.apiUrl ?? '',
   VITE_WEB_URL: runtime => runtime.endpoints.webUrl ?? '',
   VITE_APP_URL: runtime => runtime.endpoints.appUrl ?? '',
-  VITE_WEBSITE_TITLE: runtime =>
-    runtime.branding.websiteTitle ?? 'Control Centre',
   VITE_THEME: runtime => runtime.branding.theme ?? 'default',
   VITE_CLUSTER_ADMIN_GROUP_NAME: runtime =>
     runtime.branding.clusterAdminGroupName ?? 'cluster-admin',
@@ -39,9 +77,6 @@ const baseContract: Record<string, EnvResolver> = {
   VITE_NOTEBOOK_LIST_TYPE: runtime =>
     runtime.notebookAndRecordUX.notebookListType ?? 'tabs',
   VITE_APP_ID: runtime => runtime.android.appId ?? 'org.fedarch.faims3',
-  // Heading falls back to the app name.
-  VITE_HEADING_APP_NAME: runtime =>
-    runtime.branding.headingAppName ?? runtime.branding.appName ?? '',
   VITE_APP_PRIVACY_POLICY_URL: runtime =>
     runtime.support.privacyPolicyUrl ?? '',
   VITE_SUPPORT_EMAIL: runtime => runtime.support.supportEmail ?? '',
@@ -164,12 +199,20 @@ const iosContract: Record<string, EnvResolver> = {
 const apiContract: Record<string, EnvResolver> = {
   PROFILE_NAME: runtime => runtime.auth.profileName ?? 'local-dev',
   KEY_FILE_PATH: runtime => runtime.auth.keyFilePath ?? '.',
-  CONDUCTOR_INSTANCE_NAME: runtime =>
-    runtime.branding.conductorInstanceName ?? 'Development FAIMS Server',
-  CONDUCTOR_DESCRIPTION: runtime =>
-    runtime.branding.conductorDescription ?? 'Development server on localhost',
-  CONDUCTOR_SHORT_CODE_PREFIX: runtime =>
-    runtime.branding.conductorShortCodePrefix ?? 'DEV',
+  CONDUCTOR_SERVER_NAME: runtime =>
+    runtime.branding.api.serverName ?? runtime.branding.defaults.longTitle,
+  CONDUCTOR_SERVER_DESCRIPTION: runtime =>
+    runtime.branding.api.serverDescription ??
+    `${runtime.branding.defaults.longTitle} Conductor Server`,
+  CONDUCTOR_INVITE_CODE_PREFIX: runtime =>
+    runtime.branding.api.inviteCodePrefix ??
+    runtime.branding.defaults.shortTitle ??
+    runtime.branding.defaults.longTitle,
+  CONDUCTOR_EMAIL_DISPLAY_NAME: runtime =>
+    runtime.branding.api.emailDisplayName ??
+    runtime.branding.defaults.longTitle,
+  CONDUCTOR_SERVER_ID: runtime => runtime.identity.serverId,
+  CONDUCTOR_JWT_ISS: runtime => runtime.auth.jwtIss,
   COUCHDB_USER: runtime => runtime.couchdb.user ?? 'admin',
   COUCHDB_PASSWORD: runtime => runtime.couchdb.password ?? '',
   COUCHDB_EXTERNAL_PORT: runtime =>

@@ -8,7 +8,10 @@ import {
 
 describe('buildFaimsAppBundlingEnv', () => {
   const env = buildFaimsAppBundlingEnv({
-    coreConfig: parseBuildConfig({}),
+    coreConfig: parseBuildConfig({
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+    }),
     conductorUrl: 'https://api.example.com',
     webUrl: 'https://web.example.com',
     appUrl: 'https://app.example.com',

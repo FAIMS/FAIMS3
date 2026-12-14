@@ -9,6 +9,7 @@
  */
 import {z} from 'zod';
 import {readAuthProviderConfigFromEnv} from '../auth-provider-config.js';
+import {JwtIssuerSchema, ServerIdSchema} from '../build-config.js';
 import {
   boolWithDefault,
   capacityScaleThresholdsWithDefault,
@@ -117,9 +118,20 @@ export const ApiEnvSchema = z
     PROFILE_NAME: optionalEnvString(),
     KEY_FILE_PATH: stringWithDefault('.'),
     /** Blank falls back to the resolved key id (PROFILE_NAME or `test`). */
-    CONDUCTOR_INSTANCE_NAME: optionalEnvString(),
-    CONDUCTOR_DESCRIPTION: stringWithDefault('FAIMS Conductor Server'),
-    CONDUCTOR_SHORT_CODE_PREFIX: stringWithDefault('FAIMS'),
+    CONDUCTOR_SERVER_NAME: optionalEnvString(),
+    CONDUCTOR_SERVER_DESCRIPTION: stringWithDefault('FAIMS Conductor Server'),
+    CONDUCTOR_INVITE_CODE_PREFIX: stringWithDefault('FAIMS'),
+    CONDUCTOR_EMAIL_DISPLAY_NAME: optionalEnvString(),
+    /**
+     * Persistent server id (`identity.serverId`). Required. No fallback.
+     * Lowercase letters, digits, and single hyphens.
+     */
+    CONDUCTOR_SERVER_ID: requiredEnvString('CONDUCTOR_SERVER_ID').pipe(
+      ServerIdSchema
+    ),
+    /** JWT iss (`auth.jwtIss`). Required https URL. No fallback. */
+    CONDUCTOR_JWT_ISS:
+      requiredEnvString('CONDUCTOR_JWT_ISS').pipe(JwtIssuerSchema),
     FAIMS_COOKIE_SECRET: optionalEnvString(),
     KEY_SOURCE: enumWithDefault(KeySourceSchema, 'FILE'),
     /** Notebook name for use in the API */
@@ -220,7 +232,7 @@ export const ApiEnvSchema = z
     ),
     /** Start the 1 Hz stdout memory sampler for leak hunts. */
     MEMORY_MONITOR_ENABLED: boolWithDefault(false),
-    /** Write Morgan combined-format HTTP access lines. */
+    /** Write Morgan combined-format HTTP access lines. Forced off under test. */
     REQUEST_LOGGING_ENABLED: boolWithDefault(true),
     /** Object-store backend for map-layer files (`S3` or `MOCK`). */
     ATTACHMENT_STORAGE_TYPE: enumWithDefault(AttachmentStorageTypeSchema, 'S3'),
@@ -319,8 +331,9 @@ export type ApiEnv = z.infer<typeof ApiEnvSchema>;
 export interface ParseApiEnvOptions {
   /**
    * Override NODE_ENV/JEST_WORKER_ID detection. Under test: MOCK email,
-   * export limiter off, login lockout off, and `disableMigrateOnStartup`
-   * forced on so API unit tests never walk Couch or notebook JSON on import.
+   * export limiter off, feedback limiter off, login lockout off, request
+   * logging off, and `disableMigrateOnStartup` forced on so API unit tests
+   * never walk Couch or notebook JSON on import.
    */
   runningUnderTest?: boolean;
 }
@@ -472,8 +485,9 @@ export function parseApiEnv(
   const profileName = (env.PROFILE_NAME ?? '').trim();
   const conductorKeyId = profileName === '' ? 'test' : profileName;
   const keyFileHost = profileName === '' ? 'conductor' : profileName;
-  const conductorInstanceName =
-    (env.CONDUCTOR_INSTANCE_NAME ?? '').trim() || conductorKeyId;
+  const serverName = (env.CONDUCTOR_SERVER_NAME ?? '').trim() || conductorKeyId;
+  const emailDisplayName =
+    (env.CONDUCTOR_EMAIL_DISPLAY_NAME ?? '').trim() || serverName;
 
   const emailServiceType: EmailServiceType = runningUnderTest
     ? 'MOCK'
@@ -518,8 +532,9 @@ export function parseApiEnv(
     couchdbPublicUrl: env.COUCHDB_PUBLIC_URL,
     conductorInternalPort: env.CONDUCTOR_INTERNAL_PORT,
     conductorExternalPort: env.CONDUCTOR_EXTERNAL_PORT,
-    instanceDescription: env.CONDUCTOR_DESCRIPTION,
-    shortCodePrefix: env.CONDUCTOR_SHORT_CODE_PREFIX,
+    serverDescription: env.CONDUCTOR_SERVER_DESCRIPTION,
+    inviteCodePrefix: env.CONDUCTOR_INVITE_CODE_PREFIX,
+    emailDisplayName,
     keySource: env.KEY_SOURCE,
     awsSecretKeyArn: env.AWS_SECRET_KEY_ARN,
     provisionSSOUsersPolicy: env.PROVISION_SSO_USERS_POLICY,
@@ -572,7 +587,9 @@ export function parseApiEnv(
     developerMode: env.DEVELOPER_MODE,
     bugsnagApiKey: parseBugsnagKey(env.BUGSNAG_API_KEY),
     conductorKeyId,
-    conductorInstanceName,
+    serverName,
+    serverId: env.CONDUCTOR_SERVER_ID,
+    jwtIss: env.CONDUCTOR_JWT_ISS,
     keyFilePath: env.KEY_FILE_PATH,
     keyFileHost,
     localCouchdbAuth: {
@@ -588,7 +605,9 @@ export function parseApiEnv(
       ? (env.TEST_EMAIL_ADDRESS ?? 'fake@gmail.com')
       : env.TEST_EMAIL_ADDRESS,
     memoryMonitorEnabled: env.MEMORY_MONITOR_ENABLED,
-    requestLoggingEnabled: env.REQUEST_LOGGING_ENABLED,
+    requestLoggingEnabled: runningUnderTest
+      ? false
+      : env.REQUEST_LOGGING_ENABLED,
     attachmentStorageType,
     attachmentStorage,
     capacityProviderType,

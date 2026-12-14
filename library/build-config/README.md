@@ -77,7 +77,7 @@ Layer 1 (`RuntimeConfig`) is a single, fully-populated object namespaced into
 the same thematic top-level groups as the input JSON
 (see [Input Shape](#input-shape-grouped)). Every field that has a default is
 always present in the parsed result; genuinely-optional fields (e.g.
-`bugsnagApiKey`, `satelliteSource`, `appShortName`, `couchdb.password`) are
+`bugsnagApiKey`, `satelliteSource`, `couchdb.password`) are
 `| undefined`.
 
 Layer 2 outputs four client-specific objects:
@@ -85,8 +85,8 @@ Layer 2 outputs four client-specific objects:
 | Parser             | Required ENV (fail fast if missing/blank)                                                                                                            | Consumer                                                                 |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `parseApiEnv`      | `CONDUCTOR_PUBLIC_URL`, `WEB_APP_PUBLIC_URL`, `COUCHDB_INTERNAL_URL`, `COUCHDB_PUBLIC_URL`, `COUCHDB_USER`, `COUCHDB_PASSWORD`, `REDIRECT_WHITELIST` | [api/src/buildconfig.ts](../../api/src/buildconfig.ts)                   |
-| `parseAppEnv`      | `VITE_CONDUCTOR_URL`, `VITE_APP_NAME`, `VITE_APP_ID`                                                                                                 | [app/src/buildconfig.ts](../../app/src/buildconfig.ts)                   |
-| `parseWebEnv`      | `VITE_WEB_URL`, `VITE_API_URL`, `VITE_APP_URL`, `VITE_APP_NAME`                                                                                      | [web/src/constants.ts](../../web/src/constants.ts)                       |
+| `parseAppEnv`      | `VITE_CONDUCTOR_URL`, `VITE_APP_ID`                                                                                                                  | [app/src/buildconfig.ts](../../app/src/buildconfig.ts)                   |
+| `parseWebEnv`      | `VITE_WEB_URL`, `VITE_API_URL`, `VITE_APP_URL`                                                                                                       | [web/src/constants.ts](../../web/src/constants.ts)                       |
 | `parseDesignerEnv` | none (both flags defaulted)                                                                                                                          | [web/src/designer/buildconfig.ts](../../web/src/designer/buildconfig.ts) |
 
 Conditionally required: `AWS_SECRET_KEY_ARN` when `KEY_SOURCE=AWS_SM`; SMTP

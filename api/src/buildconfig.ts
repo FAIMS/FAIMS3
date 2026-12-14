@@ -64,9 +64,26 @@ export const config = {
   capacityProviderType: parsed.capacityProviderType as CapacityProviderType,
   /** From package.json. Stored/logged on the startup-migration lock; not hashed. */
   apiVersion: packageVersion,
-  /** Directory / invite server id; same slug rules as `@faims3/data-model`. */
-  conductorServerId: slugify(parsed.conductorInstanceName),
+  /**
+   * Published server id. `identity.serverId` is already a slug; this applies
+   * `slugify` again so a value that slipped past validation still matches the
+   * id installed apps stored. A mismatch is logged and reported to Bugsnag.
+   */
+  conductorServerId: slugify(parsed.serverId),
 };
+
+/**
+ * Set when `slugify(serverId)` rewrites the configured id. Schema validation
+ * should make this unreachable.
+ */
+export const serverIdSlugDriftMessage =
+  config.conductorServerId === parsed.serverId
+    ? undefined
+    : `identity.serverId "${parsed.serverId}" slugifies to "${config.conductorServerId}". The field app stores surveys under the slug. Set identity.serverId to "${config.conductorServerId}".`;
+
+if (serverIdSlugDriftMessage) {
+  console.warn(serverIdSlugDriftMessage);
+}
 
 export type Config = typeof config;
 

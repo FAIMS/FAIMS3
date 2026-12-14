@@ -193,7 +193,7 @@ It regenerates `capacitor.config.json` with ADB live-reload settings, then runs
 
 `capacitor.config.dist.json` is the template; `pnpm run generate-capacitor-config`
 (also invoked by prebuild `runconfig`) writes `capacitor.config.json` with
-`VITE_APP_NAME` / `VITE_APP_ID` substituted from the environment, and sets
+`VITE_NATIVE_CAPACITOR_NAME` / `VITE_APP_ID` substituted from the environment, and sets
 `android.webContentsDebuggingEnabled` and `ios.webContentsDebuggingEnabled` from
 `VITE_WEB_CONTENTS_DEBUGGING_ENABLED` (default false). It also writes the Android
 boolean resource `screen_capture_blocked` from `VITE_SCREEN_CAPTURE_BLOCKED`

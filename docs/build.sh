@@ -4,8 +4,8 @@
 
 docker run -it --rm\
   -v ./$1:/docs\
-  -e VITE_APP_NAME\
+  -e VITE_APP_LONG_TITLE\
   -e VITE_NOTEBOOK_NAME\
-  -e VITE_WEBSITE_TITLE\
+  -e VITE_WEB_DOCUMENT_TITLE\
   -e VITE_THEME\
   sphinx-builder make html
