@@ -122,6 +122,8 @@ export const ApiEnvSchema = z
     CONDUCTOR_SHORT_CODE_PREFIX: stringWithDefault('FAIMS'),
     FAIMS_COOKIE_SECRET: optionalEnvString(),
     KEY_SOURCE: enumWithDefault(KeySourceSchema, 'FILE'),
+    /** Notebook name for use in the API */
+    NOTEBOOK_NAME: stringWithDefault('questionnaire'),
     /** Required when KEY_SOURCE=AWS_SM. */
     AWS_SECRET_KEY_ARN: optionalEnvString(),
     DISABLE_LOCAL_LOGIN: boolWithDefault(false),
@@ -522,6 +524,7 @@ export function parseApiEnv(
     awsSecretKeyArn: env.AWS_SECRET_KEY_ARN,
     provisionSSOUsersPolicy: env.PROVISION_SSO_USERS_POLICY,
     localLoginEnabled: !env.DISABLE_LOCAL_LOGIN,
+    notebookName: env.NOTEBOOK_NAME,
     cookieSecret: env.FAIMS_COOKIE_SECRET ?? crypto.randomUUID(),
     authProviderConfig: readAuthProviderConfigFromEnv(raw),
     accessTokenExpiryMinutes: env.ACCESS_TOKEN_EXPIRY_MINUTES,

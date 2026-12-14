@@ -128,6 +128,7 @@ Top-level groups include:
 - `couchdb`
 - `conductor`
 - `dev`
+- `app`
 - `pouchdb`
 
 Some previously duplicated values are now merged under one canonical setting and derived where needed (for example URL aliases and shared long-lived token duration policy).

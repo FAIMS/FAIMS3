@@ -38,7 +38,7 @@
     "docsUrl": "https://docs.fieldmark.app"
   },
   "notebookAndRecordUX": {
-    "notebookName": "survey",
+    "notebookName": "questionnaire",
     "notebookListType": "tabs",
     "navigation": "breadcrumbs",
     "showStatusTab": true,
@@ -205,9 +205,16 @@
   "dev": {
     "developerMode": false,
     "debugApp": true,
-    "debugPouchDb": false,
+    "debugPouchDb": false
+  },
+  "app": {
     "showWipe": true,
-    "showPouchDbBrowser": true
+    "security": {
+      "showPouchDbBrowser": true,
+      "showOnDeviceBackup": true,
+      "webContentsDebuggingEnabled": true,
+      "screenCaptureBlocked": false
+    }
   },
   "pouchdb": {
     "pouchBatchSize": 10,

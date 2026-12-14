@@ -8,6 +8,7 @@
 
 import {Directory, Encoding, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
+import {config} from '../buildconfig';
 import {databaseService} from '../context/slices/helpers/databaseService';
 // eslint-disable-next-line n/no-extraneous-import
 import PouchDB from 'pouchdb-browser';
@@ -108,6 +109,10 @@ async function appendToFile(path: string, rows: any[]) {
 export async function progressiveSaveFiles(
   progressCallback: (n: number) => boolean
 ) {
+  if (!config.showOnDeviceBackup) {
+    return;
+  }
+
   if (!(await Share.canShare()).value) {
     progressCallback(-1); // signal inability to share back to caller
     return;
