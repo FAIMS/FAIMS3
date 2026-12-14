@@ -211,6 +211,8 @@ const apiContract: Record<string, EnvResolver> = {
   STARTUP_MIGRATION_LOCK_TIMEOUT_MS: runtime =>
     runtime.migration.startupMigrationLockTimeoutMs ??
     SHARED_DEFAULTS.startupMigrationLockTimeoutMs,
+  NOTEBOOK_NAME: runtime =>
+    runtime.notebookAndRecordUX.notebookName ?? 'questionnaire',
   DEVELOPER_MODE: runtime => runtime.dev.developerMode ?? false,
   DISABLE_LOCAL_LOGIN: runtime => runtime.auth.disableLocalLogin ?? false,
   PROVISION_SSO_USERS_POLICY: runtime =>

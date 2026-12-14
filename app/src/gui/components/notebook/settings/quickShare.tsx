@@ -172,10 +172,13 @@ function classifyQuickShareError(error: unknown): QuickShareFailure {
     };
   }
   const server = error instanceof HttpError ? error.serverMessage() : undefined;
-  if (server && /disabled for this survey/i.test(server)) {
+  if (
+    server &&
+    new RegExp(`disabled for this ${config.notebookName}`, 'i').test(server)
+  ) {
     return {
       kind: 'disabled',
-      message: 'Quick share is disabled for this survey.',
+      message: `Quick share is disabled for this ${config.notebookName}.`,
     };
   }
   if (server && /above your current access/i.test(server)) {
@@ -193,7 +196,10 @@ function classifyQuickShareError(error: unknown): QuickShareFailure {
   }
   if (
     server &&
-    /not authorized to share this survey at that level/i.test(server)
+    new RegExp(
+      `not authorized to share this ${config.notebookName} at that level`,
+      'i'
+    ).test(server)
   ) {
     return {
       kind: 'level',
