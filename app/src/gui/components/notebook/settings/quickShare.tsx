@@ -168,14 +168,14 @@ function classifyQuickShareError(error: unknown): QuickShareFailure {
   if (isNotFound(error)) {
     return {
       kind: 'not-found',
-      message: 'This survey is no longer on the server.',
+      message: `This ${config.notebookName} is no longer on the server.`,
     };
   }
   const server = error instanceof HttpError ? error.serverMessage() : undefined;
-  if (server && /disabled for this survey/i.test(server)) {
+  if (server && new RegExp(`disabled for this .*`, 'i').test(server)) {
     return {
       kind: 'disabled',
-      message: 'Quick share is disabled for this survey.',
+      message: `Quick share is disabled for this ${config.notebookName}.`,
     };
   }
   if (server && /above your current access/i.test(server)) {
@@ -191,13 +191,10 @@ function classifyQuickShareError(error: unknown): QuickShareFailure {
       message: 'You are not allowed to revoke this code.',
     };
   }
-  if (
-    server &&
-    /not authorized to share this survey at that level/i.test(server)
-  ) {
+  if (server && /not authorized to share this .* at this level/i.test(server)) {
     return {
       kind: 'level',
-      message: 'You are not allowed to share this survey at that level.',
+      message: `You are not allowed to share this ${config.notebookName} at that level.`,
     };
   }
   return {

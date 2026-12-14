@@ -38,7 +38,7 @@
     "docsUrl": "https://docs.fieldmark.app"
   },
   "notebookAndRecordUX": {
-    "notebookName": "survey",
+    "notebookName": "questionnaire",
     "notebookListType": "tabs",
     "navigation": "breadcrumbs",
     "showStatusTab": true,
