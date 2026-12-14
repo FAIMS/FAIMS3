@@ -172,10 +172,7 @@ function classifyQuickShareError(error: unknown): QuickShareFailure {
     };
   }
   const server = error instanceof HttpError ? error.serverMessage() : undefined;
-  if (
-    server &&
-    new RegExp(`disabled for this ${config.notebookName}`, 'i').test(server)
-  ) {
+  if (server && new RegExp(`disabled for this .*`, 'i').test(server)) {
     return {
       kind: 'disabled',
       message: `Quick share is disabled for this ${config.notebookName}.`,
@@ -194,13 +191,7 @@ function classifyQuickShareError(error: unknown): QuickShareFailure {
       message: 'You are not allowed to revoke this code.',
     };
   }
-  if (
-    server &&
-    new RegExp(
-      `not authorized to share this ${config.notebookName} at that level`,
-      'i'
-    ).test(server)
-  ) {
+  if (server && /not authorized to share this .* at this level/i.test(server)) {
     return {
       kind: 'level',
       message: `You are not allowed to share this ${config.notebookName} at that level.`,
