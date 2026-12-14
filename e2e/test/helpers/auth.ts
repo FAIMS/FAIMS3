@@ -240,5 +240,5 @@ export async function logoutApp(): Promise<void> {
   } catch {
     // ignore
   }
-  await browser.url(`${getAppUrl()}/signin`);
+  await browser.url(`${getAppUrl()}/signin/`);
 }

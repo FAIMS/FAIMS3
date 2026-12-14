@@ -416,6 +416,29 @@ test('parseApiEnv parses spatial worker, GDAL, and observability flags', () => {
   assert.equal(parsed.tippecanoeMaxThreads, 4);
 });
 
+test('parseApiEnv defaults requestLoggingEnabled true outside test and forces false under test', () => {
+  const unsetOutsideTest = parseApiEnv(MINIMAL_API, {runningUnderTest: false});
+  assert.equal(unsetOutsideTest.requestLoggingEnabled, true);
+
+  const envTrueOutsideTest = parseApiEnv(
+    {...MINIMAL_API, REQUEST_LOGGING_ENABLED: 'true'},
+    {runningUnderTest: false}
+  );
+  assert.equal(envTrueOutsideTest.requestLoggingEnabled, true);
+
+  const envFalseOutsideTest = parseApiEnv(
+    {...MINIMAL_API, REQUEST_LOGGING_ENABLED: 'false'},
+    {runningUnderTest: false}
+  );
+  assert.equal(envFalseOutsideTest.requestLoggingEnabled, false);
+
+  const forcedOffUnderTest = parseApiEnv(
+    {...MINIMAL_API, REQUEST_LOGGING_ENABLED: 'true'},
+    {runningUnderTest: true}
+  );
+  assert.equal(forcedOffUnderTest.requestLoggingEnabled, false);
+});
+
 test('parseApiEnv forces disableMigrateOnStartup under test', () => {
   const omitted = parseApiEnv(MINIMAL_API, {runningUnderTest: false});
   assert.equal(omitted.disableMigrateOnStartup, false);

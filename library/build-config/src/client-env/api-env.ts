@@ -134,6 +134,8 @@ export const ApiEnvSchema = z
       requiredEnvString('CONDUCTOR_JWT_ISS').pipe(JwtIssuerSchema),
     FAIMS_COOKIE_SECRET: optionalEnvString(),
     KEY_SOURCE: enumWithDefault(KeySourceSchema, 'FILE'),
+    /** Notebook name for use in the API */
+    NOTEBOOK_NAME: stringWithDefault('questionnaire'),
     /** Required when KEY_SOURCE=AWS_SM. */
     AWS_SECRET_KEY_ARN: optionalEnvString(),
     DISABLE_LOCAL_LOGIN: boolWithDefault(false),
@@ -230,7 +232,7 @@ export const ApiEnvSchema = z
     ),
     /** Start the 1 Hz stdout memory sampler for leak hunts. */
     MEMORY_MONITOR_ENABLED: boolWithDefault(false),
-    /** Write Morgan combined-format HTTP access lines. */
+    /** Write Morgan combined-format HTTP access lines. Forced off under test. */
     REQUEST_LOGGING_ENABLED: boolWithDefault(true),
     /** Object-store backend for map-layer files (`S3` or `MOCK`). */
     ATTACHMENT_STORAGE_TYPE: enumWithDefault(AttachmentStorageTypeSchema, 'S3'),
@@ -329,8 +331,9 @@ export type ApiEnv = z.infer<typeof ApiEnvSchema>;
 export interface ParseApiEnvOptions {
   /**
    * Override NODE_ENV/JEST_WORKER_ID detection. Under test: MOCK email,
-   * export limiter off, login lockout off, and `disableMigrateOnStartup`
-   * forced on so API unit tests never walk Couch or notebook JSON on import.
+   * export limiter off, feedback limiter off, login lockout off, request
+   * logging off, and `disableMigrateOnStartup` forced on so API unit tests
+   * never walk Couch or notebook JSON on import.
    */
   runningUnderTest?: boolean;
 }
@@ -536,6 +539,7 @@ export function parseApiEnv(
     awsSecretKeyArn: env.AWS_SECRET_KEY_ARN,
     provisionSSOUsersPolicy: env.PROVISION_SSO_USERS_POLICY,
     localLoginEnabled: !env.DISABLE_LOCAL_LOGIN,
+    notebookName: env.NOTEBOOK_NAME,
     cookieSecret: env.FAIMS_COOKIE_SECRET ?? crypto.randomUUID(),
     authProviderConfig: readAuthProviderConfigFromEnv(raw),
     accessTokenExpiryMinutes: env.ACCESS_TOKEN_EXPIRY_MINUTES,
@@ -601,7 +605,9 @@ export function parseApiEnv(
       ? (env.TEST_EMAIL_ADDRESS ?? 'fake@gmail.com')
       : env.TEST_EMAIL_ADDRESS,
     memoryMonitorEnabled: env.MEMORY_MONITOR_ENABLED,
-    requestLoggingEnabled: env.REQUEST_LOGGING_ENABLED,
+    requestLoggingEnabled: runningUnderTest
+      ? false
+      : env.REQUEST_LOGGING_ENABLED,
     attachmentStorageType,
     attachmentStorage,
     capacityProviderType,

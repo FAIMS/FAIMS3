@@ -1,6 +1,6 @@
 import {$$, browser, expect} from '@wdio/globals';
 import {Page} from './page.ts';
-import {getAppUrl} from '../helpers/env.ts';
+import {getAppUrl, getNotebookNamePlural} from '../helpers/env.ts';
 import {byTestId} from '../helpers/selectors.ts';
 import {waitForTestId} from '../helpers/wait.ts';
 
@@ -141,7 +141,8 @@ class AppNotebooksPage extends Page {
     await expect(activate).toBeDisabled();
     await row.click();
     await browser.waitUntil(
-      async () => /\/(surveys|notebooks)\//.test(await browser.getUrl()),
+      async () =>
+        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
       {timeout: 15000, timeoutMsg: `Expected to navigate into "${name}"`}
     );
   }
@@ -152,7 +153,8 @@ class AppNotebooksPage extends Page {
     const row = await this.waitForNotebookRow(name);
     await row.click();
     await browser.waitUntil(
-      async () => /\/(surveys|notebooks)\//.test(await browser.getUrl()),
+      async () =>
+        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
       {timeout: 15000, timeoutMsg: `Expected to navigate into "${name}"`}
     );
   }
