@@ -62,7 +62,9 @@ vi.mock('../components/ui/BackButton', () => ({
 }));
 
 vi.mock('../components/maps/NotebookContextualLayers', () => ({
-  NotebookContextualLayers: ({children}: {children: ReactNode}) => <>{children}</>,
+  NotebookContextualLayers: ({children}: {children: ReactNode}) => (
+    <>{children}</>
+  ),
 }));
 
 beforeEach(() => {
