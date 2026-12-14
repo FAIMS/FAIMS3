@@ -7,7 +7,7 @@ import {
 } from '@faims3/forms';
 import {Alert, Box, Button, Paper, Typography} from '@mui/material';
 import {useCallback, useEffect, useState} from 'react';
-import {useNavigate} from 'react-router';
+import {useNavigate} from 'react-router-dom';
 import {config} from '../../../../buildconfig';
 import * as ROUTES from '../../../../constants/routes';
 import {
