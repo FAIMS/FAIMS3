@@ -8,7 +8,7 @@ import {
   vitestMaxWorkers,
 } from '../../scripts/vitest-helpers.mjs';
 
-const rootDir = __dirname;
+const rootDir = import.meta.dirname;
 
 export default defineConfig({
   plugins: [muiSubpathPlugin(rootDir), autoUnmockPlugin()],
