@@ -16,8 +16,36 @@
 import PouchDB from 'pouchdb-browser';
 import PouchDBAdaptorMemory from 'pouchdb-adapter-memory';
 import {ProjectID} from '@faims3/data-model';
-import {vi} from 'vitest';
+import {cleanup} from '@testing-library/react';
+import {afterAll, afterEach, vi} from 'vitest';
 PouchDB.plugin(PouchDBAdaptorMemory);
+
+afterEach(() => {
+  cleanup();
+});
+
+afterAll(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage?.clear();
+      window.sessionStorage?.clear();
+    } catch {
+      // ignore opaque origins
+    }
+    try {
+      window.history?.replaceState?.({}, '', '/');
+    } catch {
+      // ignore
+    }
+    document.body.innerHTML = '';
+    document.body.style.overflow = '';
+    document.documentElement.style.overflow = '';
+  }
+});
 
 const projdbs: any = {};
 
