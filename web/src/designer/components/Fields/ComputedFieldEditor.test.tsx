@@ -130,6 +130,15 @@ const storedExpression = (store: DesignerStore) =>
     'component-parameters'
   ].expression;
 
+/** Open the Insert picker and return its search input. */
+const openInsertPicker = () => {
+  const input = within(screen.getByTestId('computed-insert')).getByRole(
+    'combobox'
+  );
+  fireEvent.mouseDown(input);
+  return input;
+};
+
 describe('ComputedFieldEditor', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -146,9 +155,8 @@ describe('ComputedFieldEditor', () => {
     const store = storeWithComputed();
     renderEditor(store);
 
-    const picker = screen.getByTestId('computed-field-insert');
-    fireEvent.mouseDown(within(picker).getByRole('combobox'));
-    fireEvent.click(screen.getByRole('option', {name: /Width/}));
+    openInsertPicker();
+    fireEvent.click(screen.getByRole('option', {name: /^Width/}));
 
     expect(storedExpression(store)).toBe(`{${WIDTH_ID}}`);
     expect(document.querySelector(`.${EXPR_CHIP_CLASS}`)?.textContent).toBe(
@@ -159,13 +167,48 @@ describe('ComputedFieldEditor', () => {
   it('offers computed fields in the insert picker, but not templated strings or itself', () => {
     renderEditor(storeWithComputed());
 
-    const picker = screen.getByTestId('computed-field-insert');
-    fireEvent.mouseDown(within(picker).getByRole('combobox'));
-    expect(screen.getByRole('option', {name: /Width/})).toBeTruthy();
-    expect(screen.getByRole('option', {name: /Derived Label/})).toBeTruthy();
-    expect(screen.getByRole('option', {name: /Total/})).toBeTruthy();
-    expect(screen.queryByRole('option', {name: /Summary/})).toBeNull();
-    expect(screen.queryByRole('option', {name: /Area/})).toBeNull();
+    openInsertPicker();
+    // Anchored to the row's start: the sum function's description also
+    // contains "Total".
+    expect(screen.getByRole('option', {name: /^Width/})).toBeTruthy();
+    expect(screen.getByRole('option', {name: /^Derived Label/})).toBeTruthy();
+    expect(screen.getByRole('option', {name: /^Total/})).toBeTruthy();
+    expect(screen.queryByRole('option', {name: /^Summary/})).toBeNull();
+    expect(screen.queryByRole('option', {name: /^Area/})).toBeNull();
+  });
+
+  it('builds a function call from the insert picker', () => {
+    const store = storeWithComputed();
+    renderEditor(store);
+
+    openInsertPicker();
+    fireEvent.click(screen.getByRole('option', {name: /^avg\(/}));
+    expect(storedExpression(store)).toBe('avg()');
+
+    openInsertPicker();
+    fireEvent.click(screen.getByRole('option', {name: /^Width/}));
+    openInsertPicker();
+    fireEvent.click(screen.getByRole('option', {name: /^Total/}));
+    expect(storedExpression(store)).toBe(`avg({${WIDTH_ID}}, {${TOTAL_ID}})`);
+  });
+
+  it('finds a function by keyword ahead of a field with the same word', () => {
+    renderEditor(storeWithComputed());
+
+    const input = openInsertPicker();
+    fireEvent.change(input, {target: {value: 'total'}});
+    const rows = screen.getAllByRole('option');
+    expect(rows[0].textContent).toContain('sum(value, ...)');
+    expect(rows[1].textContent).toContain('Total');
+  });
+
+  it('inserts a constant from the insert picker', () => {
+    const store = storeWithComputed();
+    renderEditor(store);
+
+    openInsertPicker();
+    fireEvent.click(screen.getByRole('option', {name: /^PI/}));
+    expect(storedExpression(store)).toBe('{_CONSTANT.PI}');
   });
 
   it('accepts a reference to another computed field', () => {

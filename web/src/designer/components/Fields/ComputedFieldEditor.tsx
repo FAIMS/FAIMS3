@@ -7,10 +7,6 @@ import {
   Box,
   FormHelperText,
   Typography,
-  FormControl,
-  InputLabel,
-  MenuItem,
-  Select,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import {useMemo, useRef} from 'react';
@@ -36,12 +32,11 @@ import {
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
+import {ExpressionInsertAutocomplete} from '../field-selector';
 import {
-  ConstantSearchAutocomplete,
-  FieldSearchAutocomplete,
-  FunctionSearchAutocomplete,
-} from '../field-selector';
-import {applyFieldFilters} from '../../features/field-search';
+  applyFieldFilters,
+  buildFieldSearchEntries,
+} from '../../features/field-search';
 import {
   selectUiFields,
   selectUiViews,
@@ -50,9 +45,11 @@ import {
 } from '../../store/selectors';
 import {BaseFieldEditor} from './BaseFieldEditor';
 import {
+  buildInsertOptions,
   createChipCatalog,
   ExpressionEditor,
   type ExpressionEditorHandle,
+  type InsertOption,
 } from '../../features/expression-editor';
 
 /** Props for {@link ComputedFieldEditor}. `viewId` is unused (form comes from `viewsetId`). */
@@ -247,12 +244,42 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
     dispatch(fieldUpdated({fieldName, newField}));
   };
 
+  /** Everything the Insert picker offers for this field. */
+  const insertOptions = useMemo(
+    () =>
+      buildInsertOptions({
+        fields: buildFieldSearchEntries(
+          referenceableFieldIds,
+          allFields,
+          views,
+          viewsets
+        ),
+        parentFields: parentFieldOptions,
+        linkedFields: relatedFieldOptions,
+        metadata: metadataOptions,
+      }),
+    [
+      referenceableFieldIds,
+      allFields,
+      views,
+      viewsets,
+      parentFieldOptions,
+      relatedFieldOptions,
+      metadataOptions,
+    ]
+  );
+
   /**
-   * Insert `{id}` at the caret. Do not also call {@link updateExpression} —
-   * the editor emits `onChange` so Redux echo does not fight the caret.
+   * Insert the chosen option at the caret: a function call, or a `{ref}`.
+   * Do not also call {@link updateExpression} — the editor emits `onChange`
+   * so Redux echo does not fight the caret.
    */
-  const insertFieldRef = (id: string) => {
-    expressionEditorRef.current?.insertRef(id);
+  const insertOption = (option: InsertOption) => {
+    if (option.kind === 'function') {
+      expressionEditorRef.current?.insertFunction(option.value);
+    } else {
+      expressionEditorRef.current?.insertRef(option.value);
+    }
   };
 
   return (
@@ -334,8 +361,8 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
                 <li>
                   Functions: avg, sum, min, max, count - e.g. avg({'{A}'},{' '}
                   {'{B}'}, {'{C}'}) uses only the fields that have a value. Use
-                  Insert function, then Insert field for each value
-                </li>{' '}
+                  Insert to add the function, then each field
+                </li>
               </ul>
               A blank field makes the result blank, unless it has a default or
               is used in isBlank or one of the functions. The result must be{' '}
@@ -343,112 +370,14 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
             </Typography>
           </AccordionDetails>
         </Accordion>
-        {referenceableFieldCount > 0 ? (
-          <>
-            <Box sx={{mt: 2, maxWidth: 400}}>
-              <FieldSearchAutocomplete
-                value={null}
-                onChange={fieldId => {
-                  if (fieldId) insertFieldRef(fieldId);
-                }}
-                scope={{kind: 'viewset', viewsetId}}
-                filters={referenceableFieldFilters}
-                label="Insert field"
-                placeholder="Search fields…"
-                size="small"
-                clearOnSelect
-                noOptionsText="No field search results"
-                data-testid="computed-field-insert"
-              />
-            </Box>
-            {parentFieldOptions.length > 0 && (
-              <Box sx={{mt: 1, maxWidth: 400}}>
-                <FormControl fullWidth size="small">
-                  <InputLabel id="parent-field-insert-label">
-                    Insert parent field
-                  </InputLabel>
-                  <Select
-                    labelId="parent-field-insert-label"
-                    label="Insert parent field"
-                    value=""
-                    data-testid="computed-parent-field-insert"
-                    onChange={e => {
-                      if (e.target.value) insertFieldRef(e.target.value);
-                    }}
-                  >
-                    {parentFieldOptions.map(({ref, label}) => (
-                      <MenuItem key={ref} value={ref}>
-                        {label} ({ref})
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Box>
-            )}
-            {relatedFieldOptions.length > 0 && (
-              <Box sx={{mt: 1, maxWidth: 400}}>
-                <FormControl fullWidth size="small">
-                  <InputLabel id="related-field-insert-label">
-                    Insert linked record field
-                  </InputLabel>
-                  <Select
-                    labelId="related-field-insert-label"
-                    label="Insert linked record field"
-                    value=""
-                    data-testid="computed-related-field-insert"
-                    onChange={e => {
-                      if (e.target.value) insertFieldRef(e.target.value);
-                    }}
-                  >
-                    {relatedFieldOptions.map(({ref, label}) => (
-                      <MenuItem key={ref} value={ref}>
-                        {label} ({ref})
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Box>
-            )}
-            {metadataOptions.length > 0 && (
-              <Box sx={{mt: 1, maxWidth: 400}}>
-                <FormControl fullWidth size="small">
-                  <InputLabel id="metadata-insert-label">
-                    Insert notebook metadata
-                  </InputLabel>
-                  <Select
-                    labelId="metadata-insert-label"
-                    label="Insert notebook metadata"
-                    value=""
-                    data-testid="computed-metadata-insert"
-                    onChange={e => {
-                      if (e.target.value) insertFieldRef(e.target.value);
-                    }}
-                  >
-                    {metadataOptions.map(({ref, label}) => (
-                      <MenuItem key={ref} value={ref}>
-                        {label} ({ref})
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Box>
-            )}
-            <Box sx={{mt: 1, maxWidth: 400}}>
-              <ConstantSearchAutocomplete
-                onSelect={insertFieldRef}
-                data-testid="computed-constant-insert"
-              />
-            </Box>
-            <Box sx={{mt: 1, maxWidth: 400}}>
-              <FunctionSearchAutocomplete
-                onSelect={name =>
-                  expressionEditorRef.current?.insertFunction(name)
-                }
-                data-testid="computed-function-insert"
-              />
-            </Box>
-          </>
-        ) : (
+        <Box sx={{mt: 2, maxWidth: 400}}>
+          <ExpressionInsertAutocomplete
+            options={insertOptions}
+            onInsert={insertOption}
+            data-testid="computed-insert"
+          />
+        </Box>
+        {referenceableFieldCount === 0 && (
           <Alert severity="info" sx={{mt: 2}}>
             No referenceable fields in this form. Add number, text, or checkbox
             fields to reference them in the expression.
@@ -456,9 +385,8 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
         )}
         <FormHelperText>
           Field references appear as chips. The stored expression uses each
-          field's storage id in braces.
-          {referenceableFieldCount > 0 &&
-            ' Use the field picker above to insert a reference at the cursor.'}
+          field's storage id in braces. Use Insert to add a field, function or
+          constant at the cursor.
         </FormHelperText>
       </Box>
     </BaseFieldEditor>

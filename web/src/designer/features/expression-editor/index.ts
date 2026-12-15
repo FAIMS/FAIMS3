@@ -17,6 +17,12 @@ export {
   fallbackChipModel,
 } from './chipModel';
 export type {ChipCatalog, ChipModel, ChipModelContext} from './chipModel';
+export {buildInsertOptions, searchInsertOptions} from './insertOptions';
+export type {
+  InsertKind,
+  InsertOption,
+  InsertSearchResult,
+} from './insertOptions';
 export {
   CHIP_LABEL_MAX_LENGTH,
   EXPR_CHIP_CLASS,
