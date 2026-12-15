@@ -64,7 +64,11 @@ jobs:
         run: pnpm run typecheck
 
       - name: Build
-        run: pnpm run build
+        run: |
+          cp .env.dist .env
+          cp app/.env.dist app/.env
+          cp web/.env.dist web/.env
+          pnpm run build
 
       - name: API Unit tests
         run: |

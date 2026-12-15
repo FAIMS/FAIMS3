@@ -2,7 +2,7 @@
 import {Stack} from '@mui/material';
 import {DataGrid, GridColDef, GridEventListener} from '@mui/x-data-grid';
 import {config} from '../../../buildconfig';
-import {useNavigate} from 'react-router';
+import {useNavigate} from 'react-router-dom';
 import * as ROUTES from '../../../constants/routes';
 import {theme} from '../../themes';
 import {

@@ -25,7 +25,6 @@ export * from './utils';
 // Nested folders
 export * from './authDB';
 export * from './dataDB';
-export * from './directoryDB';
 export * from './invitesDB';
 export * from './migrations';
 export * from './migrationsDB';

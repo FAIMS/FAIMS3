@@ -6,7 +6,7 @@ import {Page} from './page.ts';
  */
 class LoginPage extends Page {
   public open() {
-    return super.open('signin');
+    return super.open('signin/');
   }
 
   /**

@@ -34,7 +34,6 @@ export const IS_TESTING = process.env.NODE_ENV === 'test';
 export enum DatabaseType {
   AUTH = 'AUTH',
   DATA = 'DATA',
-  DIRECTORY = 'DIRECTORY',
   INVITES = 'INVITES',
   PEOPLE = 'PEOPLE',
   PROJECTS = 'PROJECTS',
@@ -47,7 +46,6 @@ export enum DatabaseType {
 export const DATABASE_TYPES = [
   DatabaseType.AUTH,
   DatabaseType.DATA,
-  DatabaseType.DIRECTORY,
   DatabaseType.INVITES,
   DatabaseType.PEOPLE,
   DatabaseType.PROJECTS,

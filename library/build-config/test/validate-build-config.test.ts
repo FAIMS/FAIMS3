@@ -44,15 +44,23 @@ test('validateBuildConfig accepts core.sample.json via --config', () => {
   );
   assert.equal(result.secretsMerged, false);
   assert.match(result.summary, /Configuration is valid/);
-  assert.equal(result.core.branding.appName, 'FAIMS');
+  assert.equal(result.core.branding.defaults.longTitle, 'FAIMS');
+  assert.equal(result.core.branding.web.documentTitle, 'Control Centre');
+  assert.equal(result.core.branding.native.selectorTitle, 'FAIMS');
+  assert.equal(result.core.identity.serverId, 'local-faims-server');
+  assert.equal(result.core.branding.api.serverName, 'Local FAIMS Server');
 });
 
 test('validateBuildConfig reads core.json from --config-dir', () => {
   const dir = makeTempDir();
   try {
-    writeJson(path.join(dir, 'core.json'), {branding: {appName: 'DirApp'}});
+    writeJson(path.join(dir, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+      branding: {defaults: {longTitle: 'DirApp'}},
+    });
     const result = validateBuildConfig({'config-dir': dir}, {cwd: dir});
-    assert.equal(result.core.branding.appName, 'DirApp');
+    assert.equal(result.core.branding.defaults.longTitle, 'DirApp');
     assert.equal(result.secretsMerged, false);
     assert.equal(result.messages.length, 0);
   } finally {
@@ -63,9 +71,13 @@ test('validateBuildConfig reads core.json from --config-dir', () => {
 test('validateBuildConfig reads CONFIG_DIR when no path flags are set', () => {
   const dir = makeTempDir();
   try {
-    writeJson(path.join(dir, 'core.json'), {branding: {appName: 'EnvDirApp'}});
+    writeJson(path.join(dir, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+      branding: {defaults: {longTitle: 'EnvDirApp'}},
+    });
     const result = validateBuildConfig({}, {cwd: dir, env: {CONFIG_DIR: dir}});
-    assert.equal(result.core.branding.appName, 'EnvDirApp');
+    assert.equal(result.core.branding.defaults.longTitle, 'EnvDirApp');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
@@ -74,16 +86,20 @@ test('validateBuildConfig reads CONFIG_DIR when no path flags are set', () => {
 test('validateBuildConfig deep-merges a plaintext secrets overlay', () => {
   const dir = makeTempDir();
   try {
-    writeJson(path.join(dir, 'core.json'), {branding: {appName: 'CoreApp'}});
+    writeJson(path.join(dir, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+      branding: {defaults: {longTitle: 'CoreApp'}},
+    });
     writeJson(path.join(dir, 'secrets.json'), {
-      branding: {appName: 'OverlayApp'},
+      branding: {defaults: {longTitle: 'OverlayApp'}},
     });
     const result = validateBuildConfig(
       {'config-dir': dir, secrets: path.join(dir, 'secrets.json')},
       {cwd: dir}
     );
     assert.equal(result.secretsMerged, true);
-    assert.equal(result.merged?.branding.appName, 'OverlayApp');
+    assert.equal(result.merged?.branding.defaults.longTitle, 'OverlayApp');
     assert.match(result.summary, /core \+ secrets overlay/);
     assert.match(result.summary, /OverlayApp/);
   } finally {
@@ -117,7 +133,11 @@ test('validateBuildConfig rejects an overlay that breaks the schema', () => {
 test('validateBuildConfig skips secrets.enc.json when no SOPS key is set', () => {
   const dir = makeTempDir();
   try {
-    writeJson(path.join(dir, 'core.json'), {branding: {appName: 'CoreOnly'}});
+    writeJson(path.join(dir, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+      branding: {defaults: {longTitle: 'CoreOnly'}},
+    });
     writeJson(path.join(dir, 'secrets.enc.json'), {enc: true});
     const result = validateBuildConfig(
       {'config-dir': dir},
@@ -133,18 +153,24 @@ test('validateBuildConfig skips secrets.enc.json when no SOPS key is set', () =>
 test('validateBuildConfig decrypts secrets.enc.json when a SOPS key is set', () => {
   const dir = makeTempDir();
   try {
-    writeJson(path.join(dir, 'core.json'), {branding: {appName: 'CoreApp'}});
+    writeJson(path.join(dir, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+      branding: {defaults: {longTitle: 'CoreApp'}},
+    });
     writeJson(path.join(dir, 'secrets.enc.json'), {enc: true});
     const result = validateBuildConfig(
       {'config-dir': dir},
       {
         cwd: dir,
         env: {SOPS_AGE_KEY: 'AGE-SECRET-KEY-TEST'},
-        decryptEncryptedSecrets: () => ({branding: {appName: 'FromSops'}}),
+        decryptEncryptedSecrets: () => ({
+          branding: {defaults: {longTitle: 'FromSops'}},
+        }),
       }
     );
     assert.equal(result.secretsMerged, true);
-    assert.equal(result.merged?.branding.appName, 'FromSops');
+    assert.equal(result.merged?.branding.defaults.longTitle, 'FromSops');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
@@ -184,7 +210,11 @@ test('deepMerge matches jq object-merge / rest-wins semantics', () => {
 test('formatValidateError pretty-prints Zod issues', () => {
   const dir = makeTempDir();
   try {
-    writeJson(path.join(dir, 'core.json'), {notAGroup: true});
+    writeJson(path.join(dir, 'core.json'), {
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+      notAGroup: true,
+    });
     try {
       validateBuildConfig({'config-dir': dir}, {cwd: dir});
       assert.fail('expected ZodError');

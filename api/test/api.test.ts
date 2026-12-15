@@ -79,10 +79,10 @@ describe('API tests', () => {
       .get('/api/info')
       .expect(200)
       .expect(response => {
-        expect(response.body.name).toBe(config.conductorInstanceName);
-        expect(response.body.description).toBe(config.instanceDescription);
+        expect(response.body.name).toBe(config.serverName);
+        expect(response.body.description).toBe(config.serverDescription);
         expect(response.body.conductor_url).toBe(config.conductorPublicUrl);
-        expect(response.body.prefix).toBe(config.shortCodePrefix);
+        expect(response.body.prefix).toBe(config.inviteCodePrefix);
       });
   });
 

@@ -12,7 +12,6 @@ import {
 import {config} from '../src/buildconfig';
 import {
   getAuthDB,
-  getDirectoryDB,
   getInvitesDB,
   getMapAssetsDB,
   getMigrationDb,
@@ -133,7 +132,6 @@ const getAllGlobalDbs = (): DatabaseInterface[] => {
     getTeamsDB(),
     getTombstoneDB(),
     getMigrationDb(),
-    getDirectoryDB(),
     getMapAssetsDB(),
   ];
   for (const db of dbs) {
@@ -394,7 +392,6 @@ export const resetNonBackupGlobalDatabases = async (options?: {
     getTemplatesDb(),
     getTeamsDB(),
     getTombstoneDB(),
-    getDirectoryDB(),
     getMapAssetsDB(),
   ];
   for (const db of nonBackupDbs) {

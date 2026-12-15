@@ -381,7 +381,7 @@ The **`aws`** fields are documented below.
     - `http5xx`: (Optional) HTTP 5xx errors alarm settings (same structure as cpu, but threshold is count of errors)
     - `alarmTopic`: (Optional) SNS topic settings for alarms
       - `emailAddress`: Email address to send alarm notifications
-- `conductor`: AWS-specific configuration for the Conductor API service (Fargate image/sizing, autoscaling, `localhostWhitelist`, `enhancedObservability`). Shared instance identity (`core.branding.conductorInstanceName`, `conductorDescription`, `conductorShortCodePrefix`), SSO policy (`core.auth.provisionSsoUsersPolicy`), and migration flags (`core.migration.*`) live in **`core.json`** — see [Build Configuration](../../docs/developer/docs/source/markdown/Build-Configuration.md).
+- `conductor`: AWS-specific configuration for the Conductor API service (Fargate image/sizing, autoscaling, `localhostWhitelist`, `enhancedObservability`). Shared instance labels (`core.branding.api.serverName`, `serverDescription`, `inviteCodePrefix`), the persistent server id (`core.identity.serverId`), the JWT issuer URL (`core.auth.jwtIss`), SSO policy (`core.auth.provisionSsoUsersPolicy`), and migration flags (`core.migration.*`) live in **`core.json`** — see [Build Configuration](../../docs/developer/docs/source/markdown/Build-Configuration.md).
   - `conductorDockerImage`: Conductor docker image name from public registry (e.g. ghcr.io/faims/faims3-api or org/faims3-api)
   - `conductorDockerImageTag`: (default "latest") Image tag; composed with `conductorDockerImage` as `image`:`tag`.
   - `enhancedObservability`: (Optional) Enable ECS enhanced observability (container insights)

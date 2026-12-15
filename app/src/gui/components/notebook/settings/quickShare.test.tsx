@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {Role} from '@faims3/data-model';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {fireEvent, render, screen} from '@testing-library/react';
+import {render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {ThemeProvider, createTheme} from '@mui/material/styles';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {Project} from '../../../../context/slices/projectSlice';
@@ -83,6 +84,7 @@ vi.mock('qrcode', () => ({
 import QRCode from 'qrcode';
 import {HttpError} from '../../../../utils/apiOperations/client';
 import NotebookQuickShare from './quickShare';
+import {config} from '../../../../buildconfig';
 
 function conductorError(status: number, statusText: string, message: string) {
   return new HttpError(
@@ -97,6 +99,20 @@ const project = {
   isActivated: true,
   name: 'Creek survey',
 } as Project;
+
+const theme = createTheme({
+  transitions: {
+    duration: {
+      shortest: 0,
+      shorter: 0,
+      short: 0,
+      standard: 0,
+      complex: 0,
+      enteringScreen: 0,
+      leavingScreen: 0,
+    },
+  },
+});
 
 function createTestQueryClient() {
   return new QueryClient({
@@ -115,7 +131,7 @@ function shareTree(
 ) {
   return (
     <QueryClientProvider client={client}>
-      <ThemeProvider theme={createTheme()}>
+      <ThemeProvider theme={theme}>
         <NotebookQuickShare project={next} layout={layout} />
       </ThemeProvider>
     </QueryClientProvider>
@@ -133,8 +149,8 @@ function renderShare(
   };
 }
 
-function openShareDialog() {
-  fireEvent.click(screen.getByTestId('app-quick-share-open'));
+async function openShareDialog(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByTestId('app-quick-share-open'));
 }
 
 function storedShare(
@@ -210,7 +226,8 @@ describe('NotebookQuickShare', () => {
     expect(screen.queryByTestId('app-quick-share')).toBeNull();
   });
 
-  it('uses a heading, description, and primary button on the settings tab', () => {
+  it('uses a heading, description, and primary button on the settings tab', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -218,24 +235,25 @@ describe('NotebookQuickShare', () => {
     expect(screen.getByRole('heading', {name: 'Quick share'})).toBeTruthy();
     expect(
       screen.getByText(
-        'Share this survey with another user by generating a temporary QR code.'
+        `Share this ${config.notebookName} with another user by generating a temporary QR code.`
       )
     ).toBeTruthy();
     const open = screen.getByRole('button', {name: /^Share this /});
     expect(open).toBe(screen.getByTestId('app-quick-share-open'));
     expect(open.className).toMatch(/MuiButton-outlined/);
     expect(open.className).toMatch(/MuiButton-colorPrimary/);
-    fireEvent.click(open);
+    await user.click(open);
     expect(screen.getByTestId('app-quick-share')).toBeTruthy();
   });
 
-  it('offers only the invite levels a manager can create', () => {
+  it('offers only the invite levels a manager can create', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
     renderShare();
-    openShareDialog();
-    fireEvent.mouseDown(screen.getByRole('combobox'));
+    await openShareDialog(user);
+    await user.click(screen.getByRole('combobox'));
     expect(screen.getByRole('option', {name: /^Guest/})).toBeTruthy();
     expect(screen.getByRole('option', {name: /^Contributor/})).toBeTruthy();
     expect(screen.getByRole('option', {name: /^Manager/})).toBeTruthy();
@@ -245,13 +263,14 @@ describe('NotebookQuickShare', () => {
     );
   });
 
-  it('shows a short grant prompt only while generating a code', () => {
+  it('shows a short grant prompt only while generating a code', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
     renderShare();
     expect(screen.queryByTestId('app-quick-share')).toBeNull();
-    openShareDialog();
+    await openShareDialog(user);
     expect(screen.getByTestId('app-quick-share')).toBeTruthy();
     expect(
       screen.getByText('The user will be granted the role selected below.')
@@ -259,13 +278,14 @@ describe('NotebookQuickShare', () => {
     expect(screen.queryByTestId('app-quick-share-revoke')).toBeNull();
   });
 
-  it('disables generating a code while offline', () => {
+  it('disables generating a code while offline', async () => {
+    const user = userEvent.setup();
     harness.isOnline = false;
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
     renderShare();
-    openShareDialog();
+    await openShareDialog(user);
     expect(screen.getByTestId('app-quick-share-offline')).toBeTruthy();
     expect(
       (screen.getByTestId('app-quick-share-generate') as HTMLButtonElement)
@@ -274,12 +294,13 @@ describe('NotebookQuickShare', () => {
   });
 
   it('stores invite metadata on the project without a QR image', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
     renderShare();
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-generate'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-generate'));
     await vi.waitFor(() => expect(harness.dispatch).toHaveBeenCalled());
     const action = harness.dispatch.mock.calls[0][0];
     expect(action.payload.quickShare.inviteId).toBe('FAIMS-quicksharecode');
@@ -297,6 +318,7 @@ describe('NotebookQuickShare', () => {
   });
 
   it('rebuilds the QR from invite metadata including a default HTTPS port', async () => {
+    const user = userEvent.setup();
     harness.serverUrl = 'https://conductor.example.com:443';
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
@@ -305,7 +327,7 @@ describe('NotebookQuickShare', () => {
       ...project,
       quickShare: storedShare(),
     });
-    openShareDialog();
+    await openShareDialog(user);
     const encoded =
       'https://conductor.example.com:443/register?inviteId=FAIMS-quicksharecode';
     await waitForQr();
@@ -319,6 +341,7 @@ describe('NotebookQuickShare', () => {
   });
 
   it('shows the stored code, its role and expiry, and opens the lightbox', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -330,7 +353,7 @@ describe('NotebookQuickShare', () => {
         expiry,
       }),
     });
-    openShareDialog();
+    await openShareDialog(user);
     expect(screen.queryByTestId('app-quick-share-generate')).toBeNull();
     expect(
       screen.queryByText('The user will be granted the role selected below.')
@@ -354,13 +377,14 @@ describe('NotebookQuickShare', () => {
       'http://localhost:8080/register?inviteId=FAIMS-quicksharecode',
       expect.objectContaining({width: 2048})
     );
-    fireEvent.click(screen.getByTestId('app-quick-share-qr'));
+    await user.click(screen.getByTestId('app-quick-share-qr'));
     expect(screen.getByAltText('Full size preview').getAttribute('src')).toBe(
       'data:image/png;base64,http://localhost:8080/register?inviteId=FAIMS-quicksharecode'
     );
   });
 
   it('reuses the in-memory QR cache when the dialog is opened again', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -372,7 +396,7 @@ describe('NotebookQuickShare', () => {
       },
       {client}
     );
-    openShareDialog();
+    await openShareDialog(user);
     await waitForQr();
     expect(QRCode.toDataURL).toHaveBeenCalledTimes(1);
     first.unmount();
@@ -384,12 +408,13 @@ describe('NotebookQuickShare', () => {
       },
       {client}
     );
-    openShareDialog();
+    await openShareDialog(user);
     await waitForQr();
     expect(QRCode.toDataURL).toHaveBeenCalledTimes(1);
   });
 
-  it('returns to generating a code when the stored one has expired', () => {
+  it('returns to generating a code when the stored one has expired', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -397,7 +422,7 @@ describe('NotebookQuickShare', () => {
       ...project,
       quickShare: storedShare({expiry: Date.now() - 1000}),
     });
-    openShareDialog();
+    await openShareDialog(user);
     expect(screen.getByTestId('app-quick-share-generate')).toBeTruthy();
     expect(screen.queryByText('Expired')).toBeNull();
     expect(screen.queryByTestId('app-quick-share-qr')).toBeNull();
@@ -408,7 +433,8 @@ describe('NotebookQuickShare', () => {
     );
   });
 
-  it('fits the new-code confirmation on a narrow phone', () => {
+  it('fits the new-code confirmation on a narrow phone', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -416,8 +442,8 @@ describe('NotebookQuickShare', () => {
       ...project,
       quickShare: storedShare(),
     });
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-revoke'));
 
     const cancel = screen.getByTestId('app-quick-share-revoke-cancel');
     const confirm = screen.getByTestId('app-quick-share-revoke-confirm');
@@ -436,6 +462,7 @@ describe('NotebookQuickShare', () => {
   });
 
   it('revokes the stored code before another one can be generated', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -443,9 +470,9 @@ describe('NotebookQuickShare', () => {
       ...project,
       quickShare: storedShare(),
     });
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke'));
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke-confirm'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-revoke'));
+    await user.click(screen.getByTestId('app-quick-share-revoke-confirm'));
     await vi.waitFor(() => expect(harness.revokeOwn).toHaveBeenCalled());
     expect(harness.revokeOwn).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -460,6 +487,7 @@ describe('NotebookQuickShare', () => {
   });
 
   it('tells the user when the survey is gone instead of failing silently', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -467,16 +495,19 @@ describe('NotebookQuickShare', () => {
       new HttpError(new Response(null, {status: 404, statusText: 'Not Found'}))
     );
     renderShare();
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-generate'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-generate'));
     expect(
-      await screen.findByText('This survey is no longer on the server.')
+      await screen.findByText(
+        `This ${config.notebookName} is no longer on the server.`
+      )
     ).toBeTruthy();
     expect(harness.dispatch).not.toHaveBeenCalled();
     expect(screen.queryByTestId('app-quick-share-result')).toBeNull();
   });
 
   it('drops the stored code when the invite is already gone', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -487,9 +518,9 @@ describe('NotebookQuickShare', () => {
       ...project,
       quickShare: storedShare(),
     });
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke'));
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke-confirm'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-revoke'));
+    await user.click(screen.getByTestId('app-quick-share-revoke-confirm'));
     await vi.waitFor(() => expect(harness.dispatch).toHaveBeenCalled());
     expect(harness.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -497,7 +528,9 @@ describe('NotebookQuickShare', () => {
       })
     );
     expect(
-      screen.queryByText('This survey is no longer on the server.')
+      screen.queryByText(
+        `This ${config.notebookName} is no longer on the server.`
+      )
     ).toBeNull();
     expect(
       screen.queryByText(
@@ -510,6 +543,7 @@ describe('NotebookQuickShare', () => {
   });
 
   it('shows the role denial only when the server says the level is not allowed', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -517,21 +551,22 @@ describe('NotebookQuickShare', () => {
       conductorError(
         401,
         'Unauthorized',
-        'You are not authorized to share this survey at that level'
+        `You are not authorized to share this ${config.notebookName} at this level`
       )
     );
     renderShare();
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-generate'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-generate'));
     expect(
       await screen.findByText(
-        'You are not allowed to share this survey at that level.'
+        `You are not allowed to share this ${config.notebookName} at that level.`
       )
     ).toBeTruthy();
     expect(screen.queryByTestId('app-quick-share-revoke-own')).toBeNull();
   });
 
   it('says when quick share is disabled instead of blaming the access level', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -539,24 +574,27 @@ describe('NotebookQuickShare', () => {
       conductorError(
         403,
         'Forbidden',
-        'Quick share is disabled for this survey'
+        `Quick share is disabled for this ${config.notebookName}`
       )
     );
     renderShare();
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-generate'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-generate'));
     expect(
-      await screen.findByText('Quick share is disabled for this survey.')
+      await screen.findByText(
+        `Quick share is disabled for this ${config.notebookName}.`
+      )
     ).toBeTruthy();
     expect(
       screen.queryByText(
-        'You are not allowed to share this survey at that level.'
+        `You are not allowed to share this ${config.notebookName} at that level.`
       )
     ).toBeNull();
     expect(screen.queryByTestId('app-quick-share-revoke-own')).toBeNull();
   });
 
   it('offers to revoke the caller’s own code when a higher-role code is still active', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -568,14 +606,14 @@ describe('NotebookQuickShare', () => {
       )
     );
     renderShare();
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-generate'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-generate'));
     expect(
       await screen.findByText(
         'A code above your current access is still active. Revoke it before generating a new one.'
       )
     ).toBeTruthy();
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke-own'));
+    await user.click(screen.getByTestId('app-quick-share-revoke-own'));
     await vi.waitFor(() => expect(harness.revokeOwn).toHaveBeenCalled());
     expect(harness.revokeOwn).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -589,6 +627,7 @@ describe('NotebookQuickShare', () => {
   });
 
   it('does not treat a status-only 403 as a level denial', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -596,8 +635,8 @@ describe('NotebookQuickShare', () => {
       new HttpError(new Response(null, {status: 403, statusText: 'Forbidden'}))
     );
     renderShare();
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-generate'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-generate'));
     expect(
       await screen.findByText(
         'Could not update the quick share code. Check your connection and try again.'
@@ -605,12 +644,13 @@ describe('NotebookQuickShare', () => {
     ).toBeTruthy();
     expect(
       screen.queryByText(
-        'You are not allowed to share this survey at that level.'
+        `You are not allowed to share this ${config.notebookName} at that level.`
       )
     ).toBeNull();
   });
 
   it('keeps the stored code when revoke is refused and explains why', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -625,9 +665,9 @@ describe('NotebookQuickShare', () => {
       ...project,
       quickShare: storedShare(),
     });
-    openShareDialog();
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke'));
-    fireEvent.click(screen.getByTestId('app-quick-share-revoke-confirm'));
+    await openShareDialog(user);
+    await user.click(screen.getByTestId('app-quick-share-revoke'));
+    await user.click(screen.getByTestId('app-quick-share-revoke-confirm'));
     expect(
       await screen.findAllByText('You are not allowed to revoke this code.')
     ).toHaveLength(2);
@@ -636,6 +676,7 @@ describe('NotebookQuickShare', () => {
   });
 
   it('tells the user a stored code is above their current access', async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
@@ -643,7 +684,7 @@ describe('NotebookQuickShare', () => {
       ...project,
       quickShare: storedShare({role: Role.PROJECT_ADMIN}),
     });
-    openShareDialog();
+    await openShareDialog(user);
     expect(
       screen.getByTestId('app-quick-share-above-access').textContent
     ).toMatch(/above your current access/);
@@ -655,12 +696,13 @@ describe('NotebookQuickShare', () => {
   });
 
   it("hides another user's redemption code after a user switch, including an admin code", async () => {
+    const user = userEvent.setup();
     harness.resourceRoles = [
       {role: Role.PROJECT_MANAGER, resourceId: 'survey-1'},
     ];
     const quickShare = storedShare({role: Role.PROJECT_ADMIN});
     const {rerender, client} = renderShare({...project, quickShare});
-    openShareDialog();
+    await openShareDialog(user);
     await waitForQr();
     expect(
       (screen.getByTestId('app-quick-share-revoke') as HTMLButtonElement)

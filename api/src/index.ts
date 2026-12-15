@@ -15,7 +15,12 @@ PouchDB.plugin(require('pouchdb-security-helper'));
 import {registerClient} from '@faims3/data-model';
 import type {Express} from 'express';
 import {startBugsnag} from './bugsnag';
-import {assertLocalStartupConfig, config} from './buildconfig';
+import {
+  assertLocalStartupConfig,
+  config,
+  serverIdSlugDriftMessage,
+} from './buildconfig';
+import {notifyBugsnag} from './logging';
 import {getDataDb} from './couchdb';
 import {startOriginalStoreSweep} from './couchdb/mapAssets/originalStoreSweep';
 import {runStartupMigrations} from './couchdb/startupMigrations';
@@ -65,6 +70,9 @@ const startup = async () => {
 
   // Notify migration failures; expressSetup reuses this client.
   startBugsnag();
+  if (serverIdSlugDriftMessage) {
+    notifyBugsnag(new Error(serverIdSlugDriftMessage), 'identity.serverId');
+  }
   await runStartupMigrations();
 
   const {attachFullApi} = await import('./expressSetup.js');
