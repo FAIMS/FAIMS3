@@ -8,6 +8,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {config} from '@/constants';
 import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
+import {useGetProject} from '@/hooks/queries';
 import {
   invalidateMapAssets,
   linkMapAsset,
@@ -38,9 +39,10 @@ function MapLayerLinkAction({
   const user = useRequiredUser();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
+  const {data: project} = useGetProject({user, projectId});
   const canEdit = useIsAuthorisedTo({
     action: Action.UPDATE_PROJECT_DETAILS,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
   const label =
     mode === 'link' ? 'Link this map layer' : 'Unlink this map layer';
@@ -137,9 +139,10 @@ function mapLayerColumns({
 export default function ProjectMapLayers({projectId}: ProjectMapLayersProps) {
   const user = useRequiredUser();
   const navigate = useNavigate();
+  const {data: project} = useGetProject({user, projectId});
   const canLink = useIsAuthorisedTo({
     action: Action.UPDATE_PROJECT_DETAILS,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
   const linked = usePagedMapAssets({user, projectId});
   // Ready library layers not already linked to this survey. The API applies

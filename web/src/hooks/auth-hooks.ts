@@ -2,10 +2,9 @@
 import {isUserExpired, useAuth, User} from '@/context/auth-provider';
 import {
   Action,
-  getUserResourcesForAction,
-  globalRolesGrantAction,
-  isAuthorized,
+  resourceCanDo,
   Role,
+  roleGrantsAction,
 } from '@faims3/data-model';
 import {useMemo} from 'react';
 
@@ -14,10 +13,7 @@ import {useMemo} from 'react';
  *
  * Every route under `_protected` renders `SessionExpiredOverlay` instead of
  * the `<Outlet />` when the user is null or expired, so components below that
- * layout can never render without a user. This hook exists so those
- * components can take a non-null `User` directly instead of each hand-rolling
- * an `if (!user)` guard (dead code that also forces hooks-ordering gymnastics
- * under `react/rules-of-hooks`).
+ * layout can never render without a user.
  *
  * @throws If called outside an authenticated route — a programming error, not
  *   a reachable user state.
@@ -33,27 +29,27 @@ export const useRequiredUser = (): User => {
 };
 
 /**
- * helper to map our user to the isAuthorized user
+ * Permission check against global roles (from `GET /api/users/current`) or a
+ * resource's server-computed `effectiveRoles`.
  */
 export const userCanDo = ({
   user,
   action,
-  resourceId,
+  effectiveRoles,
 }: {
   user: User;
   action: Action;
-  resourceId?: string;
+  effectiveRoles?: Role[];
 }): boolean => {
-  return isAuthorized({
-    decodedToken: user.decodedToken!,
+  if (effectiveRoles !== undefined) {
+    return resourceCanDo({effectiveRoles, action});
+  }
+  return roleGrantsAction({
+    roles: user.user.globalRoles ?? [],
     action,
-    resourceId,
   });
 };
 
-/**
- * helper to map our user to the isAuthorized user
- */
 export const webUserHasGlobalRole = ({
   user,
   role,
@@ -61,29 +57,34 @@ export const webUserHasGlobalRole = ({
   user: User;
   role: Role;
 }): boolean => {
-  return (user.decodedToken?.globalRoles ?? []).includes(role);
+  return (user.user.globalRoles ?? []).includes(role);
+};
+
+/**
+ * True when the user may create a project either globally (`CREATE_PROJECT`)
+ * or in at least one team (`CREATE_PROJECT_IN_TEAM`).
+ */
+export const userCanCreateProject = (user: User | null): boolean => {
+  if (!user || !user.decodedToken) {
+    return false;
+  }
+  return (
+    userCanDo({user, action: Action.CREATE_PROJECT}) ||
+    Boolean(user.user.capabilities?.canCreateProjectInAnyTeam)
+  );
 };
 
 /**
  * True when the user may create a template either globally (`CREATE_TEMPLATE`)
  * or in at least one team (`CREATE_TEMPLATE_IN_TEAM`).
- *
- * Does not require team membership — global creators with zero teams still
- * return true, matching the API permission model.
  */
 export const userCanCreateTemplate = (user: User | null): boolean => {
-  if (!user?.decodedToken) {
+  if (!user || !user.decodedToken) {
     return false;
   }
   return (
-    isAuthorized({
-      decodedToken: user.decodedToken,
-      action: Action.CREATE_TEMPLATE,
-    }) ||
-    getUserResourcesForAction({
-      decodedToken: user.decodedToken,
-      action: Action.CREATE_TEMPLATE_IN_TEAM,
-    }).length > 0
+    userCanDo({user, action: Action.CREATE_TEMPLATE}) ||
+    Boolean(user.user.capabilities?.canCreateTemplateInAnyTeam)
   );
 };
 
@@ -93,103 +94,87 @@ export const userCanCreateTemplate = (user: User | null): boolean => {
  * (`CREATE_MAP_ASSET_IN_TEAM`).
  */
 export const userCanUploadMapLayer = (user: User | null): boolean => {
-  if (!user?.decodedToken) {
+  if (!user || !user.decodedToken) {
     return false;
   }
   return (
-    isAuthorized({
-      decodedToken: user.decodedToken,
-      action: Action.CREATE_MAP_ASSET_OUTSIDE_TEAM,
-    }) ||
-    getUserResourcesForAction({
-      decodedToken: user.decodedToken,
-      action: Action.CREATE_MAP_ASSET_IN_TEAM,
-    }).length > 0
+    userCanDo({user, action: Action.CREATE_MAP_ASSET_OUTSIDE_TEAM}) ||
+    Boolean(user.user.capabilities?.canUploadMapLayerInAnyTeam)
   );
 };
 
 /**
  * True when the user can change details of at least one survey — the grant
  * needed to link or unlink a map layer.
- *
- * `UPDATE_PROJECT_DETAILS` is resource-specific: `isAuthorized` without a
- * survey id is always false, including for Super Users. Super Users are
- * granted it via global roles; project managers have it on listed surveys;
- * team managers/admins virtually manage their team's surveys even when those
- * survey ids are not all in the JWT.
  */
 export const userCanUpdateSomeProject = (user: User | null): boolean => {
-  if (!user?.decodedToken) {
+  if (!user || !user.decodedToken) {
     return false;
   }
-  if (
-    globalRolesGrantAction(user.decodedToken, Action.UPDATE_PROJECT_DETAILS)
-  ) {
-    return true;
-  }
-  if (
-    getUserResourcesForAction({
-      decodedToken: user.decodedToken,
-      action: Action.UPDATE_PROJECT_DETAILS,
-    }).length > 0
-  ) {
-    return true;
-  }
-  return user.decodedToken.resourceRoles.some(
-    resourceRole =>
-      resourceRole.role === Role.TEAM_MANAGER ||
-      resourceRole.role === Role.TEAM_ADMIN
-  );
+  return Boolean(user.user.capabilities?.canUpdateSomeProject);
+};
+
+/** Hook wrapper for {@link userCanCreateProject}. */
+export const useCanCreateProject = (): boolean => {
+  const {user, isExpired} = useAuth();
+  const expired = isExpired();
+
+  return useMemo(() => {
+    if (!user || expired) {
+      return false;
+    }
+    return userCanCreateProject(user);
+  }, [user, expired]);
 };
 
 /** Hook wrapper for {@link userCanUploadMapLayer}. */
 export const useCanUploadMapLayer = (): boolean => {
   const {user, isExpired} = useAuth();
+  const expired = isExpired();
 
   return useMemo(() => {
-    if (!user || isExpired()) {
+    if (!user || expired) {
       return false;
     }
     return userCanUploadMapLayer(user);
-  }, [user, user?.token, isExpired()]);
+  }, [user, expired]);
 };
 
-/**
- * Hook wrapper for {@link userCanCreateTemplate}. Re-renders when the auth
- * token changes.
- */
+/** Hook wrapper for {@link userCanCreateTemplate}. */
 export const useCanCreateTemplate = (): boolean => {
   const {user, isExpired} = useAuth();
+  const expired = isExpired();
 
   return useMemo(() => {
-    if (!user || isExpired()) {
+    if (!user || expired) {
       return false;
     }
     return userCanCreateTemplate(user);
-  }, [user, user?.token, isExpired()]);
+  }, [user, expired]);
 };
 
 /**
- * A simple custom hook which returns whether the user can do the thing, and
- * re-renders if token changes. Applies to the active user.
+ * Checks whether the active user can perform `action`, either globally (from
+ * `user.user.globalRoles`) or on a specific resource via its API-returned
+ * `effectiveRoles`.
  */
 export const useIsAuthorisedTo = ({
   action,
-  resourceId,
+  effectiveRoles,
 }: {
   action: Action;
-  resourceId?: string;
+  effectiveRoles?: Role[];
 }): boolean => {
   const {user} = useAuth();
 
   return useMemo(() => {
-    if (!user || isUserExpired(user) || user.decodedToken == null) {
+    if (!user || isUserExpired(user)) {
       return false;
     }
     return userCanDo({
       user,
       action,
-      resourceId,
+      effectiveRoles,
     });
-  }, [action, resourceId, user?.token, user?.decodedToken]);
+  }, [action, effectiveRoles, user]);
 };

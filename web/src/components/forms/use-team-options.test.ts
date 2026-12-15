@@ -1,24 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, renderHook, waitFor} from '@testing-library/react';
-import {Action, Role} from '@faims3/data-model';
+import {Action, resourceCanDo, Role} from '@faims3/data-model';
 import {createElement, type ReactNode} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import type {User} from '@/context/auth-provider';
 import {PICKER_PAGE_SIZE} from '@/hooks/paged-list';
 import {usePossibleTeamsForAction, useTeamOptions} from './use-team-options';
 
-type Team = {_id: string; name: string; archived?: boolean};
+type Team = {
+  _id: string;
+  name: string;
+  archived?: boolean;
+  effectiveRoles?: Role[];
+};
 
-function userWith(
-  resourceRoles: {resourceId: string; role: Role}[] = []
-): User {
+function userWith(): User {
   return {
-    user: {id: 'u', name: 'U', emails: [], globalRoles: []},
+    user: {
+      id: 'u',
+      name: 'U',
+      email: 'u@example.com',
+      isVerified: true,
+      globalRoles: [Role.GENERAL_USER],
+      capabilities: {
+        canCreateProjectInAnyTeam: false,
+        canCreateTemplateInAnyTeam: false,
+        canUploadMapLayerInAnyTeam: false,
+        canUpdateSomeProject: false,
+      },
+    },
     token: 'token',
     refreshToken: 'refresh',
-    decodedToken: {globalRoles: [], resourceRoles},
-  } as unknown as User;
+    decodedToken: {
+      username: 'u',
+      server: 'http://localhost',
+      exp: 9e9,
+    },
+  };
 }
 
 function createWrapper() {
@@ -32,8 +51,8 @@ function createWrapper() {
 
 /**
  * Serves GET /api/teams/ (paged, in `teams` order, active only; with `q`,
- * only teams with a word starting with it) and GET /api/teams/:id (404 for
- * an unknown id).
+ * only teams with a word starting with it; with `action`, only teams whose
+ * effectiveRoles grant `action`) and GET /api/teams/:id (404 for unknown id).
  */
 function stubTeamsApi(teams: Team[]) {
   const fetchMock = vi.fn(async (input: unknown) => {
@@ -51,9 +70,12 @@ function stubTeamsApi(teams: Team[]) {
           };
     }
     const q = url.searchParams.get('q')?.toLowerCase();
+    const action = url.searchParams.get('action') as Action | null;
     const active = teams.filter(
       t =>
         !t.archived &&
+        (!action ||
+          resourceCanDo({effectiveRoles: t.effectiveRoles, action})) &&
         (!q ||
           t.name
             .toLowerCase()
@@ -78,15 +100,17 @@ function stubTeamsApi(teams: Team[]) {
   return fetchMock;
 }
 
-const paths = (fetchMock: ReturnType<typeof stubTeamsApi>) =>
-  fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname);
-
 /** The `q` of each team-list request that had one, in order. */
 const searches = (fetchMock: ReturnType<typeof stubTeamsApi>) =>
   fetchMock.mock.calls.flatMap(([input]) => {
     const q = new URL(String(input)).searchParams.get('q');
     return q === null ? [] : [q];
   });
+
+const actionParams = (fetchMock: ReturnType<typeof stubTeamsApi>) =>
+  fetchMock.mock.calls.map(([input]) =>
+    new URL(String(input)).searchParams.get('action')
+  );
 
 const manyTeams = (count: number): Team[] =>
   Array.from({length: count}, (_, i) => ({
@@ -100,47 +124,31 @@ afterEach(() => {
 });
 
 describe('useTeamOptions', () => {
-  it('fetches exactly the eligible teams by id, however many teams exist', async () => {
+  it('filters teams server-side via ?action= when action is provided', async () => {
     const fetchMock = stubTeamsApi([
       ...manyTeams(200),
-      {_id: 'zebra', name: 'Zebra'},
-      {_id: 'apple', name: 'Apple'},
-      {_id: 'gone', name: 'Gone', archived: true},
+      {_id: 'zebra', name: 'Zebra', effectiveRoles: [Role.TEAM_MANAGER]},
+      {_id: 'apple', name: 'Apple', effectiveRoles: [Role.TEAM_ADMIN]},
+      {
+        _id: 'gone',
+        name: 'Gone',
+        archived: true,
+        effectiveRoles: [Role.TEAM_ADMIN],
+      },
     ]);
     const {result} = renderHook(
       () =>
         useTeamOptions({
           user: userWith(),
-          eligibleTeamIds: ['zebra', 'apple', 'gone', 'deleted', 'zebra'],
+          action: Action.CREATE_PROJECT_IN_TEAM,
         }),
       {wrapper: createWrapper()}
     );
 
     expect(result.current.isLoading).toBe(true);
     await waitFor(() => expect(result.current.isLoading).toBe(false));
-    // Archived and missing teams are dropped; the rest are in name order.
-    expect(result.current.teams).toEqual([
-      {_id: 'apple', name: 'Apple'},
-      {_id: 'zebra', name: 'Zebra'},
-    ]);
-    expect(result.current.more).toBeUndefined();
-    // The team list itself is never requested.
-    expect(paths(fetchMock).sort()).toEqual([
-      '/api/teams/apple',
-      '/api/teams/deleted',
-      '/api/teams/gone',
-      '/api/teams/zebra',
-    ]);
-  });
-
-  it('is ready at once when no team is eligible', () => {
-    const fetchMock = stubTeamsApi(manyTeams(3));
-    const {result} = renderHook(
-      () => useTeamOptions({user: userWith(), eligibleTeamIds: []}),
-      {wrapper: createWrapper()}
-    );
-    expect(result.current).toEqual({teams: [], isLoading: false});
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.current.teams.map(t => t._id)).toEqual(['zebra', 'apple']);
+    expect(actionParams(fetchMock)).toEqual([Action.CREATE_PROJECT_IN_TEAM]);
   });
 
   it('pages every visible team and reports when more remain', async () => {
@@ -335,29 +343,16 @@ describe('useTeamOptions search', () => {
     expect(result.current.isLoading).toBe(false);
     expect(result.current.teams).toHaveLength(PICKER_PAGE_SIZE);
   });
-
-  it('has no search when the teams are fetched by id', async () => {
-    stubTeamsApi([zebra]);
-    const {result} = renderHook(
-      () => useTeamOptions({user: userWith(), eligibleTeamIds: ['zebra']}),
-      {wrapper: createWrapper()}
-    );
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.more).toBeUndefined();
-  });
 });
 
 describe('usePossibleTeamsForAction', () => {
-  it('gives a team-scoped creator the teams their token allows, beyond the first page', async () => {
-    // The user's only team is the oldest of 200, far past any first page.
+  it('gives a team-scoped creator only the teams returned by GET /api/teams?action=..., beyond the first page', async () => {
+    // The user's only eligible team is the oldest of 200, far past any first page.
     const fetchMock = stubTeamsApi([
       ...manyTeams(200),
-      {_id: 'mine', name: 'Mine'},
+      {_id: 'mine', name: 'Mine', effectiveRoles: [Role.TEAM_MANAGER]},
     ]);
-    const user = userWith([
-      {resourceId: 'mine', role: Role.TEAM_MANAGER},
-      {resourceId: 'team-1', role: Role.TEAM_MEMBER},
-    ]);
+    const user = userWith();
     const {result} = renderHook(
       () =>
         usePossibleTeamsForAction({
@@ -369,14 +364,15 @@ describe('usePossibleTeamsForAction', () => {
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.possibleTeams).toEqual([{_id: 'mine', name: 'Mine'}]);
-    expect(result.current.more).toBeUndefined();
-    expect(paths(fetchMock)).toEqual(['/api/teams/mine']);
+    expect(result.current.possibleTeams).toEqual([
+      {_id: 'mine', name: 'Mine', effectiveRoles: [Role.TEAM_MANAGER]},
+    ]);
+    expect(actionParams(fetchMock)).toEqual([Action.CREATE_PROJECT_IN_TEAM]);
   });
 
-  it('gives a global creator every visible team, a page at a time', async () => {
+  it('gives a global creator every visible team, a page at a time, without ?action=', async () => {
     const total = PICKER_PAGE_SIZE + 1;
-    stubTeamsApi(manyTeams(total));
+    const fetchMock = stubTeamsApi(manyTeams(total));
     const {result} = renderHook(
       () =>
         usePossibleTeamsForAction({
@@ -390,5 +386,6 @@ describe('usePossibleTeamsForAction', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.possibleTeams).toHaveLength(PICKER_PAGE_SIZE);
     expect(result.current.more?.hasNextPage).toBe(true);
+    expect(actionParams(fetchMock)).toEqual([null]);
   });
 });

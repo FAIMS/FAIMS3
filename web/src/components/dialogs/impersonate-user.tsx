@@ -35,7 +35,6 @@ export function ImpersonateUserDialog({
   const impersonate = useImpersonateUser();
   const canImpersonate = useIsAuthorisedTo({
     action: Action.IMPERSONATE_USER,
-    resourceId: rowUser._id,
   });
 
   const blocked =

@@ -93,7 +93,7 @@ export const DB_SETUP_VERSIONS: Record<DbSetupType, DbSetupVersions> = {
   DATA: {design: 1, security: 1},
   INVITES: {design: 1, security: 1},
   PEOPLE: {design: 1, security: 1},
-  PROJECTS: {design: 1, security: 1},
+  PROJECTS: {design: 2, security: 1},
   TEMPLATES: {design: 1, security: 1},
   TEAMS: {design: 1, security: 1},
   MAP_ASSETS: {design: 1, security: 1},

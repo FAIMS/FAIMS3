@@ -44,12 +44,12 @@ export function AddProjectToTeamForm({
   // can we add a user to the team?
   const canAddProjectToTeam = useIsAuthorisedTo({
     action: Action.CHANGE_PROJECT_TEAM,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
 
   const canRemoveFromTeam = useIsAuthorisedTo({
     action: Action.REMOVE_PROJECT_FROM_TEAM,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
 
   const possibleTeams = teams.teams;

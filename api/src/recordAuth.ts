@@ -6,17 +6,11 @@
  */
 
 import {
-  canDeleteProjectRecord,
-  canEditProjectRecord,
-  canReadProjectRecord,
+  effectiveRolesForProject,
+  rolesCanDeleteProjectRecord,
+  rolesCanEditProjectRecord,
+  rolesCanReadProjectRecord,
 } from '@faims3/data-model';
-
-function decodedTokenFromUser(user: globalThis.Express.User) {
-  return {
-    globalRoles: user.globalRoles,
-    resourceRoles: user.resourceRoles,
-  };
-}
 
 /**
  * Returns true if the user can read the record.
@@ -26,15 +20,21 @@ function decodedTokenFromUser(user: globalThis.Express.User) {
 export function canReadRecord({
   user,
   projectId,
+  ownedByTeamId,
   createdBy,
 }: {
   user: globalThis.Express.User;
   projectId: string;
+  ownedByTeamId?: string;
   createdBy: string;
 }): boolean {
-  return canReadProjectRecord({
-    decodedToken: decodedTokenFromUser(user),
+  const effectiveRoles = effectiveRolesForProject({
+    user,
     projectId,
+    ownedByTeamId,
+  });
+  return rolesCanReadProjectRecord({
+    effectiveRoles,
     recordCreatedBy: createdBy,
     actingUserId: user.user_id,
   });
@@ -47,15 +47,21 @@ export function canReadRecord({
 export function canEditRecord({
   user,
   projectId,
+  ownedByTeamId,
   createdBy,
 }: {
   user: globalThis.Express.User;
   projectId: string;
+  ownedByTeamId?: string;
   createdBy: string;
 }): boolean {
-  return canEditProjectRecord({
-    decodedToken: decodedTokenFromUser(user),
+  const effectiveRoles = effectiveRolesForProject({
+    user,
     projectId,
+    ownedByTeamId,
+  });
+  return rolesCanEditProjectRecord({
+    effectiveRoles,
     recordCreatedBy: createdBy,
     actingUserId: user.user_id,
   });
@@ -68,15 +74,21 @@ export function canEditRecord({
 export function canDeleteRecord({
   user,
   projectId,
+  ownedByTeamId,
   createdBy,
 }: {
   user: globalThis.Express.User;
   projectId: string;
+  ownedByTeamId?: string;
   createdBy: string;
 }): boolean {
-  return canDeleteProjectRecord({
-    decodedToken: decodedTokenFromUser(user),
+  const effectiveRoles = effectiveRolesForProject({
+    user,
     projectId,
+    ownedByTeamId,
+  });
+  return rolesCanDeleteProjectRecord({
+    effectiveRoles,
     recordCreatedBy: createdBy,
     actingUserId: user.user_id,
   });

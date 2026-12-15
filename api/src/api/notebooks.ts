@@ -11,6 +11,7 @@ import {
   addProjectRole,
   CreateNotebookFromScratch,
   CreateNotebookFromTemplate,
+  effectiveRolesForProject,
   GetNotebookListQuerySchema,
   GetNotebookListResponse,
   GetNotebookResponse,
@@ -41,7 +42,7 @@ import {
   resolveNotebookListStatus,
   Role,
   toPaginatedList,
-  userCanReadTemplateDocument,
+  userCanReadTemplateWithOwnership,
 } from '@faims3/data-model';
 import express, {Response} from 'express';
 import {z} from 'zod';
@@ -80,6 +81,7 @@ import {
   isAllowedToMiddleware,
   requireAuthenticationAPI,
   userCanDo,
+  userCanDoAsync,
 } from '../middleware';
 import patch from '../utils/patchExpressAsync';
 import {notebookExportRouter} from './notebooks/export';
@@ -233,11 +235,8 @@ api.post(
       const template = await getTemplate(req.body.template_id);
 
       if (
-        !userCanReadTemplateDocument({
-          decodedToken: {
-            globalRoles: req.user.globalRoles,
-            resourceRoles: req.user.resourceRoles,
-          },
+        !userCanReadTemplateWithOwnership({
+          user: req.user,
           template,
         })
       ) {
@@ -321,6 +320,11 @@ api.get(
         ...project,
         recordCount: await countRecordsInNotebook(projectId),
         byteCount: await getByteCount(projectId),
+        effectiveRoles: effectiveRolesForProject({
+          user: req.user,
+          projectId,
+          ownedByTeamId: project.ownedByTeamId,
+        }),
       },
     ]);
     res.json(payload satisfies GetNotebookResponse);
@@ -430,6 +434,7 @@ api.put(
         user: req.user,
         action: requiredAction,
         resourceId: id,
+        ownedByTeamId: project.ownedByTeamId,
       })
     ) {
       throw new Exceptions.UnauthorizedException(
@@ -466,11 +471,11 @@ api.put(
     const {projectId} = req.params;
     if (
       !teamId &&
-      !userCanDo({
+      !(await userCanDoAsync({
         user: req.user,
         action: Action.REMOVE_PROJECT_FROM_TEAM,
         resourceId: projectId,
-      })
+      }))
     ) {
       throw new Exceptions.UnauthorizedException(
         'You are not authorized to remove team ownership from this project.'
@@ -592,11 +597,11 @@ api.post(
     });
 
     if (
-      !userCanDo({
+      !(await userCanDoAsync({
         action: actionNeeded,
         user: req.user,
         resourceId: req.params.id,
-      })
+      }))
     ) {
       throw new Exceptions.UnauthorizedException(
         'You are not authorised to perform this role change.'
@@ -729,11 +734,11 @@ api.delete(
       .map(role => projectRoleToAction({add: false, role: role.role}));
     for (const required of requiredActions) {
       if (
-        !userCanDo({
+        !(await userCanDoAsync({
           action: required,
           user: req.user,
           resourceId: req.params.notebook_id,
-        })
+        }))
       ) {
         throw new Exceptions.UnauthorizedException(
           'You are not authorised to remove the user from this notebook.'

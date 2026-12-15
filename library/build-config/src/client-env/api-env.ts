@@ -146,6 +146,9 @@ export const ApiEnvSchema = z
     ACCESS_TOKEN_EXPIRY_MINUTES: intWithDefault(
       SHARED_DEFAULTS.accessTokenExpiryMinutes
     ),
+    DB_TOKEN_EXPIRY_MINUTES: intWithDefault(
+      SHARED_DEFAULTS.dbTokenExpiryMinutes
+    ),
     REFRESH_TOKEN_EXPIRY_MINUTES: intWithDefault(
       SHARED_DEFAULTS.refreshTokenExpiryMinutes
     ),
@@ -543,6 +546,7 @@ export function parseApiEnv(
     cookieSecret: env.FAIMS_COOKIE_SECRET ?? crypto.randomUUID(),
     authProviderConfig: readAuthProviderConfigFromEnv(raw),
     accessTokenExpiryMinutes: env.ACCESS_TOKEN_EXPIRY_MINUTES,
+    dbTokenExpiryMinutes: env.DB_TOKEN_EXPIRY_MINUTES,
     refreshTokenExpiryMinutes: env.REFRESH_TOKEN_EXPIRY_MINUTES,
     impersonationSessionExpiryMinutes: env.IMPERSONATION_SESSION_EXPIRY_MINUTES,
     emailCodeExpiryMinutes: env.EMAIL_CODE_EXPIRY_MINUTES,

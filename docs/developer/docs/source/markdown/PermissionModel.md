@@ -26,17 +26,30 @@ Each resource has a set of associated actions. Actions can be:
 
 Roles can inherit actions from other roles. For example, `PROJECT_CONTRIBUTOR` inherits all actions from `PROJECT_GUEST`.
 
-### Token-Based Authorization
+### Two-Mode Token Architecture & Authorization
 
-Authorization is managed through tokens that encode:
+FAIMS3 uses a two-mode JWT architecture so JWT sizes stay constant (~600 bytes) regardless of how many surveys, teams, or templates a user can access:
 
-- Global roles
-- Resource-specific roles with resource IDs
-- `_couchdb.roles` which is a flattened representation of a) global roles e.g. `GENERAL_ADMIN` b) resource specific roles applied globally as granted from global roles e.g. `PROJECT_ADMIN` c) resource specific roles e.g. `survey123||PROJECT_GUEST`
+1. **Mode 1 — Application Tokens (`typ: "faims-app+jwt"`, `aud: "faims:api"`)**:
+   - Identity-only tokens carrying `sub`, `iss`, `aud`, `server`, `iat`, `exp`, and optional `impersonatingUserId`.
+   - Carry **no** roles, no `_couchdb.roles`, and no profile fields.
+   - Validated by Conductor API (`typ: "faims-app+jwt"`, `aud: "faims:api"`); rejected by CouchDB (`required_claims = exp, typ` enforces `typ: "JWT"`, and Mode 1 tokens also omit `_couchdb.roles`).
+   - Used for all Conductor HTTP API requests. Conductor evaluates permissions lazily in O(1) at request time from the user document and the target resource's ownership/team metadata (`userCanDoAsync`, `effectiveRolesForProject`, `effectiveRolesForTemplate`, `effectiveRolesForTeam`, `effectiveRolesForMapAsset`).
 
-CouchDB uses these roles in the `validate_doc_update` design document function and `member` array of the security document to enforce permissions.
+2. **Mode 2 — Per-DB Scoped CouchDB Tokens (`typ: "JWT"`, `aud: "faims:couchdb"`)**:
+   - Short-lived (default 5 minutes, configured via `DB_TOKEN_EXPIRY_MINUTES`) per-survey tokens minted in batch by `POST /api/auth/db-tokens` (`{ projectIds: string[] }`, up to 100 per call).
+   - Carry only the target survey's `_couchdb.roles` (e.g. `["<projectId>||PROJECT_CONTRIBUTOR"]`). For `GENERAL_ADMIN`, Conductor emits `["<projectId>||PROJECT_ADMIN"]` rather than a wildcard global role, so a leaked DB token grants access only to that single survey database.
+   - Rejected by Conductor API endpoints (which require `typ: "faims-app+jwt"` and `aud: "faims:api"`).
+   - Held strictly in memory in the field app (`DbTokenService`) and attached dynamically via PouchDB's `fetch` option without restarting active replications.
 
-Map-layer (`MAP_ASSET`) roles are **not** written into the JWT or `_couchdb.roles`. The map-assets database is API-only; Conductor always has database access, so team proxy and `createdBy` ownership are applied at request time (`isAuthorizedForMapAsset`) instead of exploding every layer id into the token.
+### UI Permission Gating
+
+- `GET /api/users/current` returns `globalRoles` and coarse `capabilities` (`canCreateProjectInAnyTeam`, `canCreateTemplateInAnyTeam`, `canUploadMapLayerInAnyTeam`, `canUpdateSomeProject`) for top-level navigation and button gating.
+- Resource endpoints (projects, templates, teams, map layers) attach `effectiveRoles: Role[]` computed for the calling user.
+- Team pickers query `GET /api/teams?action=<Action>` so the server filters teams by action rather than relying on client-side role enumeration.
+- In the field app (`@faims3/app`), `profile` (`GET /api/users/current`) and per-survey `effectiveRoles` are persisted in Redux so offline UI gating works without network access.
+
+Map-layer (`MAP_ASSET`) roles are also evaluated lazily at request time via `effectiveRolesForMapAsset` and never encoded in JWTs.
 
 ## Usage Examples
 
@@ -58,11 +71,17 @@ const isAdmin = userHasResourceRole({
 });
 ```
 
-The `app` code also provides a custom hook `useIsAuthorisedTo` which can be used to check the active user's right to perform a specific action:
+The `app` code also provides a custom hook `useIsAuthorisedTo` which checks global roles from the persisted user profile or per-survey `effectiveRoles`:
 
 ```typescript
-// Check user has the right role
+// Check global permission
 const canCreateProject = useIsAuthorisedTo({action: Action.CREATE_PROJECT});
+
+// Check per-survey permission (offline-safe via persisted effectiveRoles)
+const canAddRecords = useIsAuthorisedTo({
+  action: Action.CREATE_PROJECT_RECORD,
+  effectiveRoles: project.effectiveRoles,
+});
 ```
 
 ### Managing User Roles
@@ -82,14 +101,13 @@ removeGlobalRole({
 });
 ```
 
-### Token Authorization
+### Resource Permission Evaluation
 
 ```typescript
-// Check if a token authorizes an action
-const isAuthorized = isTokenAuthorized({
-  token,
+// Check whether effectiveRoles returned by the API authorize an action
+const canEdit = resourceCanDo({
+  effectiveRoles: project.effectiveRoles,
   action: Action.UPDATE_PROJECT_DETAILS,
-  resourceId: 'project-123',
 });
 ```
 

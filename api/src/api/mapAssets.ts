@@ -6,7 +6,7 @@
 
 import {
   Action,
-  DecodedTokenPermissions,
+  effectiveRolesForMapAsset,
   ExistingMapAssetLink,
   ExistingMapAsset,
   GetMapAssetDownloadUrlResponse,
@@ -14,21 +14,18 @@ import {
   GetMapAssetListResponse,
   GetMapAssetResponse,
   INPUT_LIMITS,
-  globalRolesGrantAction,
-  isAuthorizedToDeleteMapAsset,
-  isAuthorizedToReadMapAsset,
-  isAuthorizedToReplaceMapAssetFiles,
-  isAuthorizedToUpdateMapAssetDetails,
-  teamGrantsMapAssetAction,
   mapAssetUploadTooLargeMessage,
-  type MapAssetAuthorizationInput,
   MapAssetDetailsSchema,
   ListingPage,
   ListingSearch,
   PostMapAssetLinkInputSchema,
   resolveListLimit,
   resolveListStartKey,
+  Resource,
+  roleGrantsAction,
   toPaginatedList,
+  userCanDoMapAssetAction,
+  virtualRolesGrantedBy,
 } from '@faims3/data-model';
 import {randomUUID} from 'crypto';
 import express, {NextFunction, Request, Response} from 'express';
@@ -61,6 +58,10 @@ import {
   safeUploadFilename,
   UploadedMapFile,
 } from '../couchdb/mapAssets/uploadRules';
+import {
+  getProjectOwnedByTeamId,
+  getProjectsAuthMetaByIds,
+} from '../couchdb/notebooks';
 import {assertTeamIdNotArchived} from '../couchdb/teams';
 import * as Exceptions from '../exceptions';
 import {
@@ -68,7 +69,11 @@ import {
   logMapAssetProcessing,
   withMapAssetProcessingWait,
 } from '../logging';
-import {requireAuthenticationAPI, userCanDo} from '../middleware';
+import {
+  requireAuthenticationAPI,
+  userCanDo,
+  userCanDoAsync,
+} from '../middleware';
 import validate from '../middleware/validate';
 import {resolveListSearch} from './listSearch';
 import patch from '../utils/patchExpressAsync';
@@ -230,14 +235,6 @@ function requireUser(req: express.Request) {
   return req.user;
 }
 
-/** Roles from the Express user, shaped for `@faims3/data-model` auth checks. */
-function tokenOf(user: Express.User): DecodedTokenPermissions {
-  return {
-    globalRoles: user.globalRoles,
-    resourceRoles: user.resourceRoles,
-  };
-}
-
 /**
  * True when the user may create a layer. A `teamId` requires
  * {@link Action.CREATE_MAP_ASSET_IN_TEAM} on that team. Creating outside a
@@ -254,36 +251,67 @@ function canUpload(user: Express.User, teamId?: string): boolean {
   return userCanDo({user, action: Action.CREATE_MAP_ASSET_OUTSIDE_TEAM});
 }
 
+type LinkedProjectRef = {projectId: string; ownedByTeamId?: string};
+
+async function resolveLinkedProjects(
+  user: Express.User,
+  linkedProjectIds?: string[]
+): Promise<LinkedProjectRef[] | undefined> {
+  if (!linkedProjectIds || linkedProjectIds.length === 0) {
+    return undefined;
+  }
+  if (user.teamRoles.length === 0) {
+    return linkedProjectIds.map(projectId => ({projectId}));
+  }
+  const metaById = await getProjectsAuthMetaByIds(linkedProjectIds);
+  return linkedProjectIds.map(projectId => ({
+    projectId,
+    ownedByTeamId: metaById.get(projectId)?.ownedByTeamId,
+  }));
+}
+
 /**
- * Run a map-asset auth helper against this user, the asset, and optional
- * survey links that grant read access.
+ * Run a lazy map-asset auth check against this user, the asset, and optional
+ * linked surveys that grant read access.
  */
 function authorizeAsset(
   user: Express.User,
   asset: {createdBy: string; ownedByTeamId?: string; _id: string},
-  check: (input: MapAssetAuthorizationInput) => boolean,
-  linkedProjectIds?: string[]
+  action: Action,
+  linkedProjects?: LinkedProjectRef[]
 ): boolean {
-  return check({
-    decodedToken: tokenOf(user),
+  return userCanDoMapAssetAction({
+    user,
+    action,
     asset,
-    actingUserId: user.user_id,
-    linkedProjectIds,
+    linkedProjects,
   });
+}
+
+function teamRoleGrantsMapAssetAction(
+  user: Express.User,
+  teamId: string,
+  action: Action
+): boolean {
+  if (roleGrantsAction({roles: user.globalRoles, action})) {
+    return true;
+  }
+  return user.teamRoles.some(
+    tr =>
+      tr.resourceId === teamId &&
+      roleGrantsAction({
+        roles: virtualRolesGrantedBy({
+          role: tr.role,
+          resourceType: Resource.MAP_ASSET,
+        }),
+        action,
+      })
+  );
 }
 
 /**
  * One page of team-owned layers from the Couch `assetsByTeam` view, newest
  * `updatedAt` first.
- *
- * Used by GET /api/teams/:id/map-assets and GET /api/map-assets?teamId=.
- * The view is the team filter — this does not scan the library and drop
- * other teams. When the caller's team role (or a global role) grants
- * READ_MAP_ASSET, the view rows are returned as-is. Otherwise each asset is
- * checked for creator / explicit read access (e.g. TEAM_MEMBER_CREATOR).
- *
- * With `search`, the page holds the team's layers whose name matches, in
- * word order.
  */
 export async function listReadableTeamMapAssetsPage(
   user: Express.User,
@@ -294,12 +322,13 @@ export async function listReadableTeamMapAssetsPage(
     startKey,
   }: {search?: ListingSearch; limit: number; startKey?: string}
 ): Promise<GetMapAssetListResponse> {
-  const teamGrantsRead = teamGrantsMapAssetAction({
-    decodedToken: tokenOf(user),
+  const teamGrantsRead = teamRoleGrantsMapAssetAction(
+    user,
     teamId,
-    action: Action.READ_MAP_ASSET,
-  });
+    Action.READ_MAP_ASSET
+  );
   return mapAssetListResponse(
+    user,
     await getMapAssetsPage({
       teamId,
       search,
@@ -307,17 +336,30 @@ export async function listReadableTeamMapAssetsPage(
       startKey,
       canRead: teamGrantsRead
         ? undefined
-        : asset => authorizeAsset(user, asset, isAuthorizedToReadMapAsset),
+        : asset => authorizeAsset(user, asset, Action.READ_MAP_ASSET),
     })
   );
 }
 
-/** Page of assets as the list response body, with linked-survey counts. */
+/** Page of assets as the list response body, with linked-survey counts and effectiveRoles. */
 async function mapAssetListResponse(
-  page: ListingPage<ExistingMapAsset>
+  user: Express.User,
+  page: ListingPage<ExistingMapAsset>,
+  linkedProjects?: LinkedProjectRef[]
 ): Promise<GetMapAssetListResponse> {
+  const withCounts = await attachLinkCounts(page.items);
   return toPaginatedList(
-    {...page, items: await attachLinkCounts(page.items)},
+    {
+      ...page,
+      items: withCounts.map(asset => ({
+        ...asset,
+        effectiveRoles: effectiveRolesForMapAsset({
+          user,
+          asset,
+          linkedProjects,
+        }),
+      })),
+    },
     'assets'
   );
 }
@@ -327,18 +369,20 @@ async function canReadAsset(
   user: Express.User,
   asset: {createdBy: string; ownedByTeamId?: string; _id: string}
 ): Promise<boolean> {
+  if (authorizeAsset(user, asset, Action.READ_MAP_ASSET)) {
+    return true;
+  }
   const linkedProjectIds = await listLinkProjectIds(asset._id);
-  return authorizeAsset(
-    user,
-    asset,
-    isAuthorizedToReadMapAsset,
-    linkedProjectIds
-  );
+  const linkedProjects = await resolveLinkedProjects(user, linkedProjectIds);
+  return authorizeAsset(user, asset, Action.READ_MAP_ASSET, linkedProjects);
 }
 
 /** True when the user may change survey details (used to link/unlink layers). */
-function canAdministerProject(user: Express.User, projectId: string): boolean {
-  return userCanDo({
+async function canAdministerProject(
+  user: Express.User,
+  projectId: string
+): Promise<boolean> {
+  return await userCanDoAsync({
     user,
     action: Action.UPDATE_PROJECT_DETAILS,
     resourceId: projectId,
@@ -447,26 +491,37 @@ api.get(
     });
 
     if (projectId) {
+      const ownedByTeamId =
+        user.teamRoles.length > 0
+          ? await getProjectOwnedByTeamId(projectId)
+          : undefined;
       if (
         !userCanDo({
           user,
           action: Action.READ_PROJECT_METADATA,
           resourceId: projectId,
+          ownedByTeamId,
         })
       ) {
         throw new Exceptions.UnauthorizedException();
       }
+      const linkedProjects: LinkedProjectRef[] = [{projectId, ownedByTeamId}];
       res.json(
         await mapAssetListResponse(
+          user,
           await getProjectMapAssetsPage({
             projectId,
             limit,
             startKey,
             canRead: asset =>
-              authorizeAsset(user, asset, isAuthorizedToReadMapAsset, [
-                projectId,
-              ]),
-          })
+              authorizeAsset(
+                user,
+                asset,
+                Action.READ_MAP_ASSET,
+                linkedProjects
+              ),
+          }),
+          linkedProjects
         )
       );
       return;
@@ -498,11 +553,11 @@ api.get(
     let alreadyLinked: Set<string> | undefined;
     if (linkableToProjectId) {
       if (
-        !userCanDo({
+        !(await userCanDoAsync({
           user,
           action: Action.READ_PROJECT_METADATA,
           resourceId: linkableToProjectId,
-        })
+        }))
       ) {
         throw new Exceptions.UnauthorizedException();
       }
@@ -512,15 +567,16 @@ api.get(
     // Library: walk every layer newest first and keep the ones this caller
     // can read. A global reader keeps every row; anyone else fills the page
     // with their own and their teams' layers inside the scan cap.
-    const readsAll = globalRolesGrantAction(
-      tokenOf(user),
-      Action.READ_MAP_ASSET
-    );
+    const readsAll = roleGrantsAction({
+      roles: user.globalRoles,
+      action: Action.READ_MAP_ASSET,
+    });
     const canRead = (asset: ExistingMapAsset) =>
-      readsAll || authorizeAsset(user, asset, isAuthorizedToReadMapAsset);
+      readsAll || authorizeAsset(user, asset, Action.READ_MAP_ASSET);
     const linked = alreadyLinked;
     res.json(
       await mapAssetListResponse(
+        user,
         await getMapAssetsPage({
           search,
           limit,
@@ -606,7 +662,11 @@ api.post(
         byteSize: summary.byteSize,
         ...inviteAuditFromRequest(req),
       });
-      res.status(201).json({...asset, linkCount: 0});
+      res.status(201).json({
+        ...asset,
+        linkCount: 0,
+        effectiveRoles: effectiveRolesForMapAsset({user, asset}),
+      });
       scheduleStoreOriginals(asset._id);
     } catch (error) {
       logMapAssetProcessing({
@@ -646,12 +706,15 @@ api.get(
     const user = requireUser(req);
     const asset = await getMapAsset(req.params.id);
     const linkedProjectIds = await listLinkProjectIds(asset._id);
-    if (
-      !authorizeAsset(user, asset, isAuthorizedToReadMapAsset, linkedProjectIds)
-    ) {
+    const linkedProjects = await resolveLinkedProjects(user, linkedProjectIds);
+    if (!authorizeAsset(user, asset, Action.READ_MAP_ASSET, linkedProjects)) {
       throw new Exceptions.UnauthorizedException();
     }
-    res.json({...asset, linkCount: linkedProjectIds.length});
+    res.json({
+      ...asset,
+      linkCount: linkedProjectIds.length,
+      effectiveRoles: effectiveRolesForMapAsset({user, asset, linkedProjects}),
+    });
   }
 );
 
@@ -665,7 +728,7 @@ api.patch(
   async (req, res: Response<GetMapAssetResponse>) => {
     const user = requireUser(req);
     const asset = await getMapAsset(req.params.id);
-    if (!authorizeAsset(user, asset, isAuthorizedToUpdateMapAssetDetails)) {
+    if (!authorizeAsset(user, asset, Action.UPDATE_MAP_ASSET_DETAILS)) {
       throw new Exceptions.UnauthorizedException();
     }
     const updated = await updateMapAssetDetails({
@@ -673,7 +736,11 @@ api.patch(
       name: req.body.name,
       description: req.body.description,
     });
-    res.json(await attachLinkCount(updated));
+    const withCount = await attachLinkCount(updated);
+    res.json({
+      ...withCount,
+      effectiveRoles: effectiveRolesForMapAsset({user, asset: updated}),
+    });
   }
 );
 
@@ -685,7 +752,7 @@ api.put(
     try {
       const user = requireUser(req);
       const asset = await getMapAsset(req.params.id);
-      if (!authorizeAsset(user, asset, isAuthorizedToReplaceMapAssetFiles)) {
+      if (!authorizeAsset(user, asset, Action.UPDATE_MAP_ASSET_FILES)) {
         throw new Exceptions.UnauthorizedException();
       }
       const files = assertFiles(filesFromRequest(req));
@@ -723,7 +790,11 @@ api.put(
         byteSize: summary.byteSize,
         ...inviteAuditFromRequest(req),
       });
-      res.json(await attachLinkCount(replaced));
+      const withCount = await attachLinkCount(replaced);
+      res.json({
+        ...withCount,
+        effectiveRoles: effectiveRolesForMapAsset({user, asset: replaced}),
+      });
       scheduleStoreOriginals(replaced._id);
     } catch (error) {
       logMapAssetProcessing({
@@ -749,7 +820,7 @@ api.delete(
   async (req, res) => {
     const user = requireUser(req);
     const asset = await getMapAsset(req.params.id);
-    if (!authorizeAsset(user, asset, isAuthorizedToDeleteMapAsset)) {
+    if (!authorizeAsset(user, asset, Action.DELETE_MAP_ASSET)) {
       throw new Exceptions.UnauthorizedException();
     }
     await deleteMapAsset(asset._id);
@@ -766,7 +837,7 @@ api.get(
     const asset = await getMapAsset(req.params.id);
     // Survey-link read is download-only. The full link list is library
     // access (owner, team, or global), not a layer seen on one survey.
-    if (!authorizeAsset(user, asset, isAuthorizedToReadMapAsset)) {
+    if (!authorizeAsset(user, asset, Action.READ_MAP_ASSET)) {
       throw new Exceptions.UnauthorizedException();
     }
     const projectIds = await listLinkProjectIds(asset._id);
@@ -786,12 +857,12 @@ api.post(
     const asset = await getMapAsset(req.params.id);
     // Survey-link read is download-only. Linking is from the caller's library
     // (owner, team, or global), not a layer they only see on another survey.
-    if (!authorizeAsset(user, asset, isAuthorizedToReadMapAsset)) {
+    if (!authorizeAsset(user, asset, Action.READ_MAP_ASSET)) {
       throw new Exceptions.UnauthorizedException(
         'You can only link layers from your library.'
       );
     }
-    if (!canAdministerProject(user, req.body.projectId)) {
+    if (!(await canAdministerProject(user, req.body.projectId))) {
       throw new Exceptions.UnauthorizedException(
         'You do not have permission to add layers to this survey.'
       );
@@ -811,7 +882,7 @@ api.delete(
   validate({params: z.object({id: z.string(), projectId: z.string()})}),
   async (req, res) => {
     const user = requireUser(req);
-    if (!canAdministerProject(user, req.params.projectId)) {
+    if (!(await canAdministerProject(user, req.params.projectId))) {
       throw new Exceptions.UnauthorizedException();
     }
     await unlinkMapAsset({

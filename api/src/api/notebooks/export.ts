@@ -26,7 +26,6 @@ import {
 } from '@faims3/data-model';
 import express, {Request, Response} from 'express';
 import {z} from 'zod';
-import {upgradeCouchUserToExpressUser} from '../../auth/keySigning/create';
 import {validateToken} from '../../auth/keySigning/read';
 import {config} from '../../buildconfig';
 import {getDataDb} from '../../couchdb';
@@ -72,7 +71,7 @@ import {
   extractBearerToken,
   isAllowedToMiddleware,
   requireAuthenticationAPI,
-  userCanDo,
+  userCanDoAsync,
 } from '../../middleware';
 import validate from '../../middleware/validate';
 import {mockTokenContentsForUser} from '../../utils';
@@ -572,13 +571,12 @@ notebookExportRouter.get(
       });
     }
 
-    const expressUser = await upgradeCouchUserToExpressUser({dbUser});
     if (
-      !userCanDo({
-        user: expressUser,
+      !(await userCanDoAsync({
+        user: dbUser,
         action: Action.EXPORT_PROJECT_DATA,
         resourceId: grant.projectID,
-      })
+      }))
     ) {
       return denyDownload(req, 'permission_revoked', {
         grantId,

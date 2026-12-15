@@ -5,11 +5,7 @@ import {CreateTemplateDialog} from '@/components/dialogs/create-template-dialog'
 import {getTemplatesTableColumns} from '@/components/tables/templates';
 import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
 import {useGetTeam, usePagedTemplates} from '@/hooks/queries';
-import {
-  Action,
-  globalRolesGrantAction,
-  type GetListTemplatesResponse,
-} from '@faims3/data-model';
+import {Action, type GetListTemplatesResponse} from '@faims3/data-model';
 import {useNavigate} from '@tanstack/react-router';
 import {useMemo, useState} from 'react';
 import {
@@ -36,8 +32,11 @@ const TeamTemplates = ({teamId}: {teamId: string}) => {
   // can the user see the add button?
   const canAddTemplateInTeam = useIsAuthorisedTo({
     action: Action.CREATE_TEMPLATE_IN_TEAM,
-    // resource is the team
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
+  });
+
+  const canChangeVisibility = useIsAuthorisedTo({
+    action: Action.CHANGE_TEMPLATE_VISIBILITY,
   });
 
   const navigate = useNavigate();
@@ -46,15 +45,9 @@ const TeamTemplates = ({teamId}: {teamId: string}) => {
     () =>
       getTemplatesTableColumns({
         hideTeamColumn: true,
-        includeVisibility: globalRolesGrantAction(
-          user.decodedToken ?? {
-            globalRoles: [],
-            resourceRoles: [],
-          },
-          Action.CHANGE_TEMPLATE_VISIBILITY
-        ),
+        includeVisibility: canChangeVisibility,
       }),
-    [user.decodedToken]
+    [canChangeVisibility]
   );
 
   return (

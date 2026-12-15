@@ -13,10 +13,7 @@ PouchDB.plugin(PouchDBFind);
 import {addGlobalRole, Role} from '@faims3/data-model';
 import {expect} from 'vitest';
 import {addLocalPasswordForUser} from '../src/auth/helpers';
-import {
-  generateJwtFromUser,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {keyService} from '../src/buildconfig';
 import {
   createUser,
@@ -86,9 +83,7 @@ export const beforeApiTests = async () => {
   // save user and create password
   await saveCouchUser(localUser);
   await addLocalPasswordForUser(localUser, localUserPassword); // saves the user
-  // Upgrade
-  const upgraded = await upgradeCouchUserToExpressUser({dbUser: localUser});
-  localUserToken = await generateJwtFromUser({user: upgraded, signingKey});
+  localUserToken = await generateJwtFromUser({user: localUser, signingKey});
 
   // create the nb user
   const [possibleNbUser] = await createUser({
@@ -107,8 +102,7 @@ export const beforeApiTests = async () => {
   await saveCouchUser(nbUser);
   addGlobalRole({user: nbUser, role: Role.GENERAL_CREATOR});
   await addLocalPasswordForUser(nbUser, notebookPassword);
-  const upgradedNb = await upgradeCouchUserToExpressUser({dbUser: nbUser});
-  notebookUserToken = await generateJwtFromUser({user: upgradedNb, signingKey});
+  notebookUserToken = await generateJwtFromUser({user: nbUser, signingKey});
 };
 
 /**

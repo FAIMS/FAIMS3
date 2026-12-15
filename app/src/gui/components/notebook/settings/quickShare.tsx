@@ -41,7 +41,11 @@ import {
 } from '@mui/material';
 import {useTheme, type SxProps, type Theme} from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import {Role, projectRolesUserCanInvite, roleDetails} from '@faims3/data-model';
+import {
+  Role,
+  projectRolesGrantingInvite,
+  roleDetails,
+} from '@faims3/data-model';
 import {PhotoLightbox} from '@faims3/forms';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import QRCode from 'qrcode';
@@ -230,11 +234,8 @@ export default function NotebookQuickShare({
   );
   const allowedRoles = useMemo(() => {
     if (!activeUser) return [];
-    return projectRolesUserCanInvite({
-      decodedToken: activeUser.parsedToken,
-      resourceId: project.projectId,
-    });
-  }, [activeUser, project.projectId]);
+    return projectRolesGrantingInvite(project.effectiveRoles);
+  }, [activeUser, project.effectiveRoles]);
 
   const titleId = useId();
   const [role, setRole] = useState<Role | ''>('');

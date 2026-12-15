@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {
-  canDeleteProjectRecord,
-  canEditProjectRecord,
   HydratedRecord,
   relatedLinkWrites,
   relatedRecordAvpEntries,
+  rolesCanDeleteProjectRecord,
+  rolesCanEditProjectRecord,
 } from '@faims3/data-model';
 import AddIcon from '@mui/icons-material/Add';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
@@ -714,9 +714,8 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
       config: {conflictBehaviour: 'pickLast'},
     });
     if (
-      !canEditProjectRecord({
-        decodedToken: props.config.decodedToken,
-        projectId: props.config.projectId,
+      !rolesCanEditProjectRecord({
+        effectiveRoles: props.config.effectiveRoles,
         recordCreatedBy: peer.record.createdBy,
         actingUserId: props.config.user,
       })
@@ -770,9 +769,8 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
         config: {conflictBehaviour: 'pickLast'},
       });
       if (
-        !canDeleteProjectRecord({
-          decodedToken: props.config.decodedToken,
-          projectId: props.config.projectId,
+        !rolesCanDeleteProjectRecord({
+          effectiveRoles: props.config.effectiveRoles,
           recordCreatedBy: peer.record.createdBy,
           actingUserId: props.config.user,
         })
@@ -835,17 +833,15 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
     if (!d || d.record.deleted || d.revision.deleted) {
       return false;
     }
-    const {decodedToken, projectId, user} = props.config;
+    const {effectiveRoles, user} = props.config;
     const createdBy = d.record.createdBy;
-    const canDel = canDeleteProjectRecord({
-      decodedToken,
-      projectId,
+    const canDel = rolesCanDeleteProjectRecord({
+      effectiveRoles,
       recordCreatedBy: createdBy,
       actingUserId: user,
     });
-    const canEditPeer = canEditProjectRecord({
-      decodedToken,
-      projectId,
+    const canEditPeer = rolesCanEditProjectRecord({
+      effectiveRoles,
       recordCreatedBy: createdBy,
       actingUserId: user,
     });
@@ -964,9 +960,8 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
       >
         {props.relation_type === 'faims-core::Linked' &&
           menuPeerRecord &&
-          canEditProjectRecord({
-            decodedToken: props.config.decodedToken,
-            projectId: props.config.projectId,
+          rolesCanEditProjectRecord({
+            effectiveRoles: props.config.effectiveRoles,
             recordCreatedBy: menuPeerRecord.record.createdBy,
             actingUserId: props.config.user,
           }) && (
@@ -981,9 +976,8 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
             </MenuItem>
           )}
         {menuPeerRecord &&
-          canDeleteProjectRecord({
-            decodedToken: props.config.decodedToken,
-            projectId: props.config.projectId,
+          rolesCanDeleteProjectRecord({
+            effectiveRoles: props.config.effectiveRoles,
             recordCreatedBy: menuPeerRecord.record.createdBy,
             actingUserId: props.config.user,
           }) && (

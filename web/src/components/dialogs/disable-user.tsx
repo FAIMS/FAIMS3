@@ -26,7 +26,6 @@ export function DisableUserDialog({rowUser}: {rowUser: GetListAllUsersItem}) {
   const disableUser = useDisableUserAccount();
   const canDisable = useIsAuthorisedTo({
     action: Action.DISABLE_USER_ACCOUNT,
-    resourceId: rowUser._id,
   });
 
   const blocked =

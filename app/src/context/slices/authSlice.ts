@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import {PutLogoutInput, TokenContents} from '@faims3/data-model';
+import {
+  AppTokenContents,
+  GetCurrentUserResponse,
+  PutLogoutInput,
+} from '@faims3/data-model';
 import {
   createAsyncThunk,
   createSelector,
@@ -9,17 +13,23 @@ import {
 import {config} from '../../buildconfig';
 import {parseToken} from '../../users';
 import {requestTokenRefresh} from '../../utils/apiOperations/auth';
-import {impersonateUser} from '../../utils/apiOperations/users';
+import {
+  fetchCurrentUser,
+  impersonateUser,
+} from '../../utils/apiOperations/users';
 import {AppDispatch, RootState} from '../store';
-import {initialiseProjects, updateDatabaseCredentials} from './projectSlice';
 import {addAlert} from './alertSlice';
+import {dbTokenService} from './helpers/dbTokenService';
+import {initialiseProjects, updateDatabaseCredentials} from './projectSlice';
 
 // Types
 export interface TokenInfo {
   token: string;
   refreshToken?: string;
-  parsedToken: TokenContents;
+  parsedToken: AppTokenContents;
   expiresAt: number;
+  /** Persisted profile from `GET /api/users/current` (used offline for display name, globalRoles, capabilities, hasLocalProfile). */
+  profile?: GetCurrentUserResponse;
   // Present only for impersonation sessions: the username of the admin who
   // initiated the impersonation (i.e. the connection to return to). Stored in
   // state so it survives token refreshes (the JWT audit claim is dropped on
@@ -41,8 +51,10 @@ export interface ActiveUser {
   serverId: string;
   username: string;
   token: string;
-  parsedToken: TokenContents;
+  parsedToken: AppTokenContents;
   expiresAt: number;
+  /** Persisted profile from `GET /api/users/current`. */
+  profile?: GetCurrentUserResponse;
   // Present only for impersonation sessions - the admin username to return to.
   impersonatingUser?: string;
 }
@@ -59,7 +71,8 @@ export interface SetServerConnectionInput {
   username: string;
   token: string;
   refreshToken?: string;
-  parsedToken: TokenContents;
+  parsedToken: AppTokenContents;
+  profile?: GetCurrentUserResponse;
   promptRefresh?: boolean; // default false
   // When set, marks this connection as an impersonation session initiated by
   // the given admin username. Omitted on refresh - the existing marker is
@@ -149,17 +162,20 @@ const authSlice = createSlice({
         state.servers[serverId] = {users: {}};
       }
 
-      // Preserve any existing impersonation marker across refreshes (refresh
-      // does not pass impersonatingUser), or set it when explicitly provided.
+      const existing = state.servers[serverId].users[username];
+
+      // Preserve any existing impersonation marker and profile across refreshes
+      // unless explicitly provided.
       const impersonatingUser =
-        action.payload.impersonatingUser ??
-        state.servers[serverId].users[username]?.impersonatingUser;
+        action.payload.impersonatingUser ?? existing?.impersonatingUser;
+      const profile = action.payload.profile ?? existing?.profile;
 
       state.servers[serverId].users[username] = {
         token,
         refreshToken,
         parsedToken,
         expiresAt,
+        profile,
         impersonatingUser,
       };
 
@@ -171,10 +187,34 @@ const authSlice = createSlice({
       ) {
         state.activeUser.token = token;
         state.activeUser.parsedToken = parsedToken;
+        state.activeUser.expiresAt = expiresAt;
+        state.activeUser.profile = profile;
         state.activeUser.impersonatingUser = impersonatingUser;
       }
 
       state.isAuthenticated = checkAuthenticationStatus(state);
+    },
+
+    setUserProfile: (
+      state,
+      action: PayloadAction<{
+        serverId: string;
+        username: string;
+        profile: GetCurrentUserResponse;
+      }>
+    ) => {
+      const {serverId, username, profile} = action.payload;
+      const existing = state.servers[serverId]?.users[username];
+      if (existing) {
+        existing.profile = profile;
+      }
+      if (
+        state.activeUser &&
+        state.activeUser.serverId === serverId &&
+        state.activeUser.username === username
+      ) {
+        state.activeUser.profile = profile;
+      }
     },
 
     setActiveUser: (state, action: PayloadAction<ServerUserIdentity>) => {
@@ -193,12 +233,11 @@ const authSlice = createSlice({
         token: connection.token,
         parsedToken: connection.parsedToken,
         expiresAt: connection.expiresAt,
+        profile: connection.profile,
         impersonatingUser: connection.impersonatingUser,
       };
 
       state.isAuthenticated = checkAuthenticationStatus(state);
-
-      // Schedule a refresh too
     },
 
     removeServerConnection: (
@@ -206,6 +245,9 @@ const authSlice = createSlice({
       action: PayloadAction<ServerUserIdentity>
     ) => {
       const {serverId, username} = action.payload;
+
+      // Clear any transient Mode 2 DB tokens held for this user.
+      dbTokenService.clearTokensForUser(serverId, username);
 
       if (state.servers[serverId]?.users) {
         delete state.servers[serverId]?.users[username];
@@ -244,6 +286,7 @@ const authSlice = createSlice({
               token: details.token,
               parsedToken: details.parsedToken,
               expiresAt: details.expiresAt,
+              profile: details.profile,
               impersonatingUser: details.impersonatingUser,
             };
             state.isAuthenticated = checkAuthenticationStatus(state);
@@ -259,6 +302,12 @@ const authSlice = createSlice({
     },
 
     clearActiveConnection: state => {
+      if (state.activeUser) {
+        dbTokenService.clearTokensForUser(
+          state.activeUser.serverId,
+          state.activeUser.username
+        );
+      }
       state.activeUser = undefined;
       state.isAuthenticated = false;
     },
@@ -314,7 +363,6 @@ export const selectActiveServerId = createSelector(
 // STATE HELPER FUNCTIONS
 // ======================
 
-// Helper functions (which use the store state)
 export const getServerConnection = ({
   state,
   serverId,
@@ -344,40 +392,49 @@ export const listAllConnections = ({state}: {state: AuthState}) => {
 // THUNKS
 // ======
 
-// These are actions which can be dispatched which can dispatch other store
-// actions safely and run asynchronous operations.
+/**
+ * Best-effort fetch of `GET /api/users/current` to refresh the persisted
+ * user profile (`name`, `globalRoles`, `capabilities`, `hasLocalProfile`).
+ * Offline-safe: silently keeps the previously persisted profile on failure.
+ */
+export const fetchAndStoreUserProfile = createAsyncThunk<
+  void,
+  {serverId: string; username: string}
+>('auth/fetchAndStoreUserProfile', async ({serverId, username}, {dispatch}) => {
+  try {
+    const profile = await fetchCurrentUser(serverId, username);
+    dispatch(setUserProfile({serverId, username, profile}));
+  } catch (error) {
+    console.warn('Could not refresh current user profile:', error);
+  }
+});
 
+/**
+ * Stores a Mode 1 App Token connection for `(serverId, username)`.
+ *
+ * Unlike legacy static-JWT sync, rotating the same user's App Token does NOT
+ * tear down or recreate PouchDB replications: the dynamic fetch hook in
+ * `databaseHelpers.ts` resolves Mode 2 DB tokens via `dbTokenService` on
+ * demand.
+ */
 export const setServerConnection = createAsyncThunk<
   void,
   SetServerConnectionInput
->('auth/setAndRefreshActiveConnection', async (args, {dispatch, getState}) => {
-  // cast and get state
-  const state = (getState() as RootState).auth;
+>('auth/setServerConnection', async (args, {dispatch}) => {
   const appDispatch = dispatch as AppDispatch;
 
-  const {serverId, username, token} = args;
-
-  // Run the usual store operation
+  // Store the new Mode 1 App Token
   appDispatch(assignServerConnection(args));
 
-  // track if we've changed the token so as to know when to prompt the pouch
-  // DB to update it's remote connection token
-  let tokenIsChanged = true;
-
-  // Check if we've changed the token
-  const existingState = state.servers[serverId]?.users[username];
-
-  if (existingState) {
-    if (existingState.token === token) {
-      tokenIsChanged = false;
-    }
-  }
-
-  // If the new token has changed, update!
-  if (tokenIsChanged) {
-    // Here we should update the all remote synced DBs for listing/server with
-    // id `serverId` to the new token `token`
-    await appDispatch(updateDatabaseCredentials({serverId, token}));
+  // Best-effort refresh of profile metadata (`GET /api/users/current`) when not
+  // already supplied by the caller.
+  if (!args.profile) {
+    await appDispatch(
+      fetchAndStoreUserProfile({
+        serverId: args.serverId,
+        username: args.username,
+      })
+    );
   }
 });
 
@@ -387,7 +444,6 @@ export const setAndRefreshActiveConnection = createAsyncThunk<
 >(
   'auth/setAndRefreshActiveConnection',
   async (args, {dispatch: rawDispatch}) => {
-    // cast and get state
     const dispatch = rawDispatch as AppDispatch;
 
     // dispatch the job to set active user
@@ -399,9 +455,10 @@ export const setAndRefreshActiveConnection = createAsyncThunk<
 );
 
 /**
- * Switches the active user, refreshes activated database credentials when the
- * token changes, and re-fetches the notebook directory for that server so the
- * listing reflects the new user's access.
+ * Switches the active user, clears cached Mode 2 DB tokens for the previous
+ * user, restarts active replications for that server when the user identity
+ * changed, and re-fetches the notebook directory so the listing reflects the
+ * new user's access.
  */
 export const setActiveUserAndRefreshProjects = createAsyncThunk<
   void,
@@ -411,16 +468,22 @@ export const setActiveUserAndRefreshProjects = createAsyncThunk<
   async (args, {dispatch: rawDispatch, getState}) => {
     const dispatch = rawDispatch as AppDispatch;
     const stateBefore = (getState() as RootState).auth;
-    const previousToken = stateBefore.activeUser?.token;
-    const newToken =
-      stateBefore.servers[args.serverId]?.users[args.username]?.token;
+    const previousActive = stateBefore.activeUser;
+    const identityChanged =
+      previousActive?.serverId !== args.serverId ||
+      previousActive?.username !== args.username;
+
+    if (identityChanged && previousActive) {
+      dbTokenService.clearTokensForUser(
+        previousActive.serverId,
+        previousActive.username
+      );
+    }
 
     dispatch(setActiveUser(args));
 
-    if (newToken && newToken !== previousToken) {
-      await dispatch(
-        updateDatabaseCredentials({serverId: args.serverId, token: newToken})
-      );
+    if (identityChanged) {
+      await dispatch(updateDatabaseCredentials({serverId: args.serverId}));
     }
 
     await dispatch(initialiseProjects({serverId: args.serverId}));
@@ -434,11 +497,9 @@ export const refreshToken = createAsyncThunk<
   void,
   {serverId: string; username: string}
 >('auth/refreshToken', async ({serverId, username}, {dispatch, getState}) => {
-  // cast and get state
   const state = getState() as RootState;
   const appDispatch = dispatch as AppDispatch;
 
-  // Try to refresh token
   const connection = state.auth.servers[serverId]?.users[username];
 
   if (!connection) {
@@ -448,6 +509,7 @@ export const refreshToken = createAsyncThunk<
         severity: 'warning',
       })
     );
+    return;
   }
 
   if (!isTokenRefreshable(connection)) {
@@ -457,6 +519,7 @@ export const refreshToken = createAsyncThunk<
         severity: 'warning',
       })
     );
+    return;
   }
 
   try {
@@ -465,8 +528,7 @@ export const refreshToken = createAsyncThunk<
     });
     const parsedToken = parseToken(token);
 
-    // Update this connection with newest token
-    // This will also prompt an isAuthenticated check
+    // Update this connection with newest Mode 1 App Token (and refresh profile).
     await appDispatch(
       setServerConnection({
         parsedToken,
@@ -486,14 +548,10 @@ export const refreshToken = createAsyncThunk<
  */
 export const refreshActiveUser = createAsyncThunk<void, void>(
   'auth/refreshActive',
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async (_, {dispatch, getState}) => {
-    // cast and get state
     const state = getState() as RootState;
     const appDispatch = dispatch as AppDispatch;
 
-    // Get the active user
     const activeUser = state.auth.activeUser;
 
     if (!activeUser) {
@@ -503,7 +561,6 @@ export const refreshActiveUser = createAsyncThunk<void, void>(
       return;
     }
 
-    // Dispatch a refresh of the active user
     appDispatch(
       refreshToken({
         serverId: activeUser.serverId,
@@ -518,21 +575,25 @@ export const refreshActiveUser = createAsyncThunk<void, void>(
  */
 export const refreshAllUsers = createAsyncThunk<void, void>(
   'auth/refreshAll',
-  // eslint-disable-next-line no-unused-vars
   async (_, {dispatch, getState}) => {
-    // cast and get state
     const state = getState() as RootState;
     const appDispatch = dispatch as AppDispatch;
 
-    // get all identities
     const connections = listAllConnections({state: state.auth});
 
-    // refresh all of them
     for (const conn of connections) {
       // Only dispatch a refresh operation if the token is going to expire soon
       if (shouldTokenRefresh(conn, config.tokenRefreshWindowMs)) {
         appDispatch(
           refreshToken({
+            serverId: conn.serverId,
+            username: conn.parsedToken.username,
+          })
+        );
+      } else if (!conn.profile && isTokenValid(conn)) {
+        // Backfill persisted profile after upgrading from pre-two-mode state
+        appDispatch(
+          fetchAndStoreUserProfile({
             serverId: conn.serverId,
             username: conn.parsedToken.username,
           })
@@ -680,6 +741,7 @@ export const {
   clearActiveConnection,
   refreshIsAuthenticated,
   assignServerConnection,
+  setUserProfile,
 } = authSlice.actions;
 
 export default authSlice.reducer;

@@ -291,7 +291,7 @@ export default function ClusterCard(props: ClusterCardProps) {
                   </Stack>
 
                   {/* User Name Display */}
-                  {tokenInfo?.parsedToken?.name && (
+                  {tokenInfo?.profile?.name && (
                     <Typography
                       variant="body2"
                       color="text.secondary"
@@ -301,7 +301,7 @@ export default function ClusterCard(props: ClusterCardProps) {
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {tokenInfo.parsedToken.name}
+                      {tokenInfo.profile.name}
                     </Typography>
                   )}
 
@@ -333,7 +333,7 @@ export default function ClusterCard(props: ClusterCardProps) {
                           email={localReauthIdentifier({
                             username,
                             hasLocalProfile:
-                              tokenInfo?.parsedToken.hasLocalProfile,
+                              tokenInfo?.profile?.hasLocalProfile,
                           })}
                           label="Renew"
                           size="small"

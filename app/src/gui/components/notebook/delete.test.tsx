@@ -8,13 +8,13 @@
 
 import {expect, test, vi} from 'vitest';
 
-// Stub permission check so we exercise dialog UX; TestWrapper’s token/setup
-// does not yield canDeleteProjectRecord === true with the real permission code.
+// Stub permission check so we exercise dialog UX; TestWrapper’s setup
+// does not yield rolesCanDeleteProjectRecord === true with the real permission code.
 vi.mock('@faims3/data-model', async importOriginal => {
   const mod = await importOriginal<typeof import('@faims3/data-model')>();
   return {
     ...mod,
-    canDeleteProjectRecord: vi.fn(() => true),
+    rolesCanDeleteProjectRecord: vi.fn(() => true),
   };
 });
 

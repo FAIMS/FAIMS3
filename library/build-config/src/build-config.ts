@@ -578,6 +578,11 @@ const AuthTokensBuildConfigSchema = z
       .int()
       .positive()
       .default(SHARED_DEFAULTS.tokenRefreshWindowMs),
+    dbTokenRefreshWindowMs: z
+      .number()
+      .int()
+      .positive()
+      .default(SHARED_DEFAULTS.dbTokenRefreshWindowMs),
     loginBannerGraceMs: z
       .number()
       .int()
@@ -598,6 +603,11 @@ const AuthTokensBuildConfigSchema = z
       .int()
       .positive()
       .default(SHARED_DEFAULTS.accessTokenExpiryMinutes),
+    dbTokenExpiryMinutes: z
+      .number()
+      .int()
+      .positive()
+      .default(SHARED_DEFAULTS.dbTokenExpiryMinutes),
     impersonationSessionExpiryMinutes: z
       .number()
       .int()

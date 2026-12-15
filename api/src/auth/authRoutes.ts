@@ -66,7 +66,6 @@ import {
   validatePasswordOrThrow,
   validateRedirect,
 } from './helpers';
-import {upgradeCouchUserToExpressUser} from './keySigning/create';
 import {RegisteredAuthProviders} from './strategies/applyStrategies';
 import {verifyUserCredentials} from './strategies/localStrategy';
 import {injectSpSsoDescriptorErrorUrl} from './strategies/samlMetadataXml';
@@ -458,14 +457,9 @@ export function addAuthRoutes(
 
           req.flash('message', 'Registration successful');
 
-          // Upgrade to express.User by drilling permissions/associations
-          const expressUser = await upgradeCouchUserToExpressUser({
-            dbUser: createdDbUser,
-          });
-
           return redirectWithToken({
             res,
-            user: expressUser,
+            user: createdDbUser,
             redirect,
           });
         }

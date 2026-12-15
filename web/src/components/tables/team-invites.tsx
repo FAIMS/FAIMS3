@@ -19,6 +19,7 @@ import {
   userCanDo,
   useRequiredUser,
 } from '@/hooks/auth-hooks';
+import {useGetTeam} from '@/hooks/queries';
 import {Trash} from 'lucide-react';
 import {
   Tooltip,
@@ -40,18 +41,19 @@ export const useGetTeamInviteColumns = ({
 >[] => {
   const user = useRequiredUser();
   const queryClient = useQueryClient();
+  const {data: team} = useGetTeam({user, teamId});
 
   const canDeleteAdminInvite = useIsAuthorisedTo({
     action: Action.DELETE_ADMIN_TEAM_INVITE,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canDeleteManagerInvite = useIsAuthorisedTo({
     action: Action.DELETE_MANAGER_TEAM_INVITE,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canDeleteMemberInvite = useIsAuthorisedTo({
     action: Action.DELETE_MEMBER_TEAM_INVITE,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
 
   const canRemoveSomeInvite =
@@ -61,7 +63,7 @@ export const useGetTeamInviteColumns = ({
     userCanDo({
       user,
       action: teamInviteToAction({action: 'delete', role}),
-      resourceId: teamId,
+      effectiveRoles: team?.effectiveRoles,
     });
 
   const baseColumns: ColumnDef<

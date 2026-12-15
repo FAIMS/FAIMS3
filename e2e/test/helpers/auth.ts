@@ -136,6 +136,13 @@ export async function seedExpiredWebSession(user: {
             email: payload.email,
             isVerified: true,
             hasLocalProfile: payload.hasLocalProfile,
+            globalRoles: [],
+            capabilities: {
+              canCreateProjectInAnyTeam: false,
+              canCreateTemplateInAnyTeam: false,
+              canUploadMapLayerInAnyTeam: false,
+              canUpdateSomeProject: false,
+            },
           },
           token: 'expired.invalid.token',
           refreshToken: '',

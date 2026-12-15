@@ -55,16 +55,20 @@ function adminUser(): User {
       name: 'Admin',
       email: 'admin@example.com',
       isVerified: true,
+      globalRoles: [Role.GENERAL_ADMIN],
+      capabilities: {
+        canCreateProjectInAnyTeam: true,
+        canCreateTemplateInAnyTeam: true,
+        canUploadMapLayerInAnyTeam: true,
+        canUpdateSomeProject: true,
+      },
     },
     decodedToken: {
       username: 'admin',
-      name: 'Admin',
       server: 'http://localhost',
       exp: 9e9,
-      globalRoles: [Role.GENERAL_ADMIN],
-      resourceRoles: [],
     },
-  } as User;
+  };
 }
 
 function guestUser(): User {
@@ -76,16 +80,20 @@ function guestUser(): User {
       name: 'Guest',
       email: 'guest@example.com',
       isVerified: true,
+      globalRoles: [Role.GENERAL_USER],
+      capabilities: {
+        canCreateProjectInAnyTeam: false,
+        canCreateTemplateInAnyTeam: false,
+        canUploadMapLayerInAnyTeam: false,
+        canUpdateSomeProject: false,
+      },
     },
     decodedToken: {
       username: 'guest',
-      name: 'Guest',
       server: 'http://localhost',
       exp: 9e9,
-      globalRoles: [Role.GENERAL_USER],
-      resourceRoles: [{resourceId: 'survey-1', role: Role.PROJECT_GUEST}],
     },
-  } as User;
+  };
 }
 
 const survey = {
@@ -96,6 +104,7 @@ const survey = {
   createdAt: '2025-04-02T05:30:00.000Z',
   updatedAt: '2026-01-15T14:45:00.000Z',
   status: ProjectStatus.OPEN,
+  effectiveRoles: [Role.GENERAL_ADMIN],
 };
 
 const paged = {

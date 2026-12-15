@@ -1,64 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {User} from '@/context/auth-provider';
 import {
-  isAuthorizedToDeleteMapAsset,
-  isAuthorizedToMutateMapAsset,
-  isAuthorizedToReplaceMapAssetFiles,
-  isAuthorizedToUpdateMapAssetDetails,
+  Action,
+  resourceCanDo,
   type ExistingMapAsset,
-  type MapAssetAuthorizationInput,
+  type Role,
 } from '@faims3/data-model';
 
-/** Username from the decoded token, used as `actingUserId` in auth checks. */
-function actingUserId(user: User): string | undefined {
-  return user.decodedToken?.username;
-}
+type MapAssetWithEffectiveRoles = ExistingMapAsset & {
+  effectiveRoles?: Role[];
+};
 
-/** Run a data-model map-asset auth helper against the signed-in user. */
 function authorizeMapAsset(
   user: User,
-  asset: ExistingMapAsset,
-  check: (input: MapAssetAuthorizationInput) => boolean
+  asset: MapAssetWithEffectiveRoles,
+  action: Action
 ): boolean {
-  const userId = actingUserId(user);
-  if (!user.decodedToken || !userId) {
+  if (!user.decodedToken || !user.decodedToken.username) {
     return false;
   }
-  return check({
-    decodedToken: user.decodedToken,
-    asset,
-    actingUserId: userId,
+  return resourceCanDo({
+    effectiveRoles: asset.effectiveRoles,
+    action,
   });
 }
 
 /** Rename: creator, team manager+, or super user. */
 export function canUpdateMapAssetDetails(
   user: User,
-  asset: ExistingMapAsset
+  asset: MapAssetWithEffectiveRoles
 ): boolean {
-  return authorizeMapAsset(user, asset, isAuthorizedToUpdateMapAssetDetails);
+  return authorizeMapAsset(user, asset, Action.UPDATE_MAP_ASSET_DETAILS);
 }
 
 /** Delete: creator, team admin+, or super user. */
 export function canDeleteMapAsset(
   user: User,
-  asset: ExistingMapAsset
+  asset: MapAssetWithEffectiveRoles
 ): boolean {
-  return authorizeMapAsset(user, asset, isAuthorizedToDeleteMapAsset);
+  return authorizeMapAsset(user, asset, Action.DELETE_MAP_ASSET);
 }
 
 /** Replace the file: creator, team manager+, or super user. */
 export function canReplaceMapAsset(
   user: User,
-  asset: ExistingMapAsset
+  asset: MapAssetWithEffectiveRoles
 ): boolean {
-  return authorizeMapAsset(user, asset, isAuthorizedToReplaceMapAssetFiles);
+  return authorizeMapAsset(user, asset, Action.UPDATE_MAP_ASSET_FILES);
 }
 
 /** True when any library mutate action should be shown for this layer. */
 export function canMutateMapAsset(
   user: User,
-  asset: ExistingMapAsset
+  asset: MapAssetWithEffectiveRoles
 ): boolean {
-  return authorizeMapAsset(user, asset, isAuthorizedToMutateMapAsset);
+  return (
+    canUpdateMapAssetDetails(user, asset) ||
+    canReplaceMapAsset(user, asset) ||
+    canDeleteMapAsset(user, asset)
+  );
 }

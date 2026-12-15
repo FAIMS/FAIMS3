@@ -8,7 +8,7 @@
 
 import {RecordDeleteConfirmDialog} from '@faims3/forms';
 import {
-  canDeleteProjectRecord,
+  rolesCanDeleteProjectRecord,
   ProjectID,
   RecordID,
   RevisionID,
@@ -21,6 +21,7 @@ import {useNavigate} from 'react-router-dom';
 import {useNotebookRoute} from '../../../context/notebookRoute';
 import {addAlert} from '../../../context/slices/alertSlice';
 import {selectActiveUser} from '../../../context/slices/authSlice';
+import {selectProjectById} from '../../../context/slices/projectSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
 import {localGetDataDb} from '../../../utils/database';
 import {theme} from '../../themes';
@@ -66,12 +67,12 @@ export default function RecordDelete(props: RecordDeleteProps) {
     setOpen(true);
   };
   const activeUser = useAppSelector(selectActiveUser)!;
+  const project = useAppSelector(state => selectProjectById(state, projectId));
 
   const allowedToDelete =
     activeUser &&
-    canDeleteProjectRecord({
-      decodedToken: activeUser.parsedToken,
-      projectId,
+    rolesCanDeleteProjectRecord({
+      effectiveRoles: project?.effectiveRoles,
       recordCreatedBy,
       actingUserId: activeUser.username,
     });

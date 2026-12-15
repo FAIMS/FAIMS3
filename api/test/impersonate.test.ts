@@ -20,10 +20,7 @@ import {
 } from '@faims3/data-model';
 import {beforeEach, describe, expect, it} from 'vitest';
 import request from 'supertest';
-import {
-  generateJwtFromUser,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {validateToken} from '../src/auth/keySigning/read';
 import {keyService} from '../src/buildconfig';
 import {
@@ -62,8 +59,7 @@ const createUserWithRolesAndToken = async ({
     addGlobalRole({user: dbUser!, role});
   }
   await saveCouchUser(dbUser!);
-  const expressUser = await upgradeCouchUserToExpressUser({dbUser: dbUser!});
-  return await generateJwtFromUser({user: expressUser, signingKey});
+  return await generateJwtFromUser({user: dbUser!, signingKey});
 };
 
 describe('user impersonation', () => {

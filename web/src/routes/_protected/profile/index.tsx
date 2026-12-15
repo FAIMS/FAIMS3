@@ -3,7 +3,6 @@ import {Button} from '@/components/ui/button';
 import {Card} from '@/components/ui/card';
 import {List, ListDescription, ListItem, ListLabel} from '@/components/ui/list';
 import {config} from '@/constants';
-import {User} from '@/context/auth-provider';
 import {useRequiredUser} from '@/hooks/auth-hooks';
 import {useBreadcrumbUpdate} from '@/hooks/use-breadcrumbs';
 import {createFileRoute, Link} from '@tanstack/react-router';
@@ -15,7 +14,7 @@ export const Route = createFileRoute('/_protected/profile/')({
 });
 
 const userFields: {
-  field: keyof User['user'];
+  field: 'id' | 'name' | 'isVerified';
   label: string;
   render?: (data: any) => React.ReactNode;
 }[] = [

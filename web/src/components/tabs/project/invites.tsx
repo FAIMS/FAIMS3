@@ -5,7 +5,7 @@ import {useGetInviteColumns} from '@/components/tables/project-invites';
 import {config} from '@/constants';
 import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
 import {removeInviteForProject} from '@/hooks/project-hooks';
-import {usePagedProjectInvites} from '@/hooks/queries';
+import {useGetProject, usePagedProjectInvites} from '@/hooks/queries';
 import {Action} from '@faims3/data-model';
 
 /**
@@ -34,22 +34,24 @@ const ProjectInvites = ({projectId}: {projectId: string}) => {
     },
   });
 
+  const {data: project} = useGetProject({user, projectId});
+
   // can we create project invites?
   const canInviteGuestToTeam = useIsAuthorisedTo({
     action: Action.CREATE_GUEST_PROJECT_INVITE,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
   const canInviteContributorToTeam = useIsAuthorisedTo({
     action: Action.CREATE_CONTRIBUTOR_PROJECT_INVITE,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
   const canInviteManagerToTeam = useIsAuthorisedTo({
     action: Action.CREATE_MANAGER_PROJECT_INVITE,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
   const canInviteAdminToTeam = useIsAuthorisedTo({
     action: Action.CREATE_ADMIN_PROJECT_INVITE,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
 
   const canInviteSomeUser =

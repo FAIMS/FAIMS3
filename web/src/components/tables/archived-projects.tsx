@@ -39,7 +39,7 @@ function ArchivedProjectRestoreCell({row}: {row: ArchivedProjectRow}) {
     userCanDo({
       user,
       action: Action.CHANGE_PROJECT_ARCHIVE_STATUS,
-      resourceId: row._id,
+      effectiveRoles: row.effectiveRoles,
     });
 
   const tooltip = canRestore
@@ -106,7 +106,7 @@ function ArchivedProjectDeleteCell({row}: {row: ArchivedProjectRow}) {
     userCanDo({
       user,
       action: Action.DELETE_PROJECT,
-      resourceId: row._id,
+      effectiveRoles: row.effectiveRoles,
     });
 
   const tooltip = canDelete

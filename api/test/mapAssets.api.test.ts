@@ -12,10 +12,7 @@ import {
 } from '@faims3/data-model';
 import request from 'supertest';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {
-  generateJwtFromUser,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {attachmentStorageService, keyService} from '../src/buildconfig';
 import {getMapAssetsDB} from '../src/couchdb';
 import {
@@ -117,8 +114,7 @@ async function createTeam(name = 'Map Team') {
 
 async function tokenFor(dbUser: PeopleDBDocument) {
   const signingKey = await keyService.getSigningKey();
-  const upgraded = await upgradeCouchUserToExpressUser({dbUser});
-  return generateJwtFromUser({user: upgraded, signingKey});
+  return generateJwtFromUser({user: dbUser, signingKey});
 }
 
 async function createRoleUser({

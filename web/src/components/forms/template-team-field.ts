@@ -12,17 +12,17 @@
 import type {Field} from '@/components/form';
 import {
   Action,
-  getUserResourcesForAction,
   listingSearchTokens,
   parseListingSearch,
-  type DecodedTokenPermissions,
+  resourceCanDo,
+  type Role,
 } from '@faims3/data-model';
 import {createElement} from 'react';
 import {z} from 'zod';
 import {PagedPickerSelect} from './paged-picker-select';
 
 /** Minimal team shape from GET /api/teams. */
-export type TeamOption = {_id: string; name: string};
+export type TeamOption = {_id: string; name: string; effectiveRoles?: Role[]};
 
 /**
  * Search box of a paged team picker (see `useTeamOptions`). `results` is
@@ -82,13 +82,13 @@ export const TEAM_FIELD_TEST_ID = 'web-create-team';
  * Teams the user may assign when creating a resource.
  *
  * Global creators see every visible team; team-scoped creators only see teams
- * where their token grants the relevant `CREATE_*_IN_TEAM` action.
+ * whose server-computed `effectiveRoles` grant `createInTeamAction` (or teams
+ * already filtered by `GET /api/teams?action=...`).
  */
 export function getPossibleTeamsForAction({
   teams,
   canCreateGlobally,
   createInTeamAction,
-  decodedToken,
 }: {
   teams?: TeamOption[];
   canCreateGlobally: boolean;
@@ -96,20 +96,21 @@ export function getPossibleTeamsForAction({
     | Action.CREATE_TEMPLATE_IN_TEAM
     | Action.CREATE_PROJECT_IN_TEAM
     | Action.CREATE_MAP_ASSET_IN_TEAM;
-  decodedToken?: DecodedTokenPermissions | null;
 }): TeamOption[] {
-  const teamsAvailable =
-    (canCreateGlobally
-      ? teams?.map(t => t._id)
-      : getUserResourcesForAction({
-          decodedToken: decodedToken ?? {
-            globalRoles: [],
-            resourceRoles: [],
-          },
+  if (!teams) {
+    return [];
+  }
+  if (canCreateGlobally) {
+    return teams;
+  }
+  return teams.filter(team =>
+    team.effectiveRoles !== undefined
+      ? resourceCanDo({
+          effectiveRoles: team.effectiveRoles,
           action: createInTeamAction,
-        })) || [];
-
-  return teams?.filter(team => teamsAvailable.includes(team._id)) ?? [];
+        })
+      : true
+  );
 }
 
 /**

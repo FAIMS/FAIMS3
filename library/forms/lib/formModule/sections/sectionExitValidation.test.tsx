@@ -177,7 +177,7 @@ function renderNewRecordForm(minItems?: number) {
             mapConfig: () => ({}),
             recordId: 'rec-1',
             projectId: 'project-1',
-            decodedToken: {globalRoles: [], resourceRoles: []},
+            effectiveRoles: [],
             dataEngine: () => dataEngine,
             attachmentEngine: () => ({
               storeAttachmentFromBlob: vi.fn(),

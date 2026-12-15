@@ -3,10 +3,9 @@ import {DataTable} from '@/components/data-table/data-table';
 import {CreateProjectDialog} from '@/components/dialogs/create-project-dialog';
 import {columns} from '@/components/tables/projects';
 import {config} from '@/constants';
-import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
+import {useCanCreateProject, useRequiredUser} from '@/hooks/auth-hooks';
 import {usePagedProjects} from '@/hooks/queries';
 import {useBreadcrumbUpdate} from '@/hooks/use-breadcrumbs';
-import {Action, getUserResourcesForAction} from '@faims3/data-model';
 import {createFileRoute, useNavigate, useRouter} from '@tanstack/react-router';
 import {useMemo} from 'react';
 
@@ -32,12 +31,7 @@ function ProjectsRouteComponent() {
     serverSearch,
   } = usePagedProjects({user});
   const pathname = useRouter().state.location.pathname;
-  const canCreateGlobally = useIsAuthorisedTo({action: Action.CREATE_PROJECT});
-  const canCreateInSomeTeam =
-    getUserResourcesForAction({
-      decodedToken: user.decodedToken,
-      action: Action.CREATE_PROJECT_IN_TEAM,
-    }).length > 0;
+  const canCreateProject = useCanCreateProject();
 
   // breadcrumbs addition
   const paths = useMemo(
@@ -74,9 +68,7 @@ function ProjectsRouteComponent() {
         serverPagination={serverPagination}
         serverSearch={serverSearch}
         onRowClick={({_id}) => navigate({to: `/projects/${_id}`})}
-        button={
-          (canCreateGlobally || canCreateInSomeTeam) && <CreateProjectDialog />
-        }
+        button={canCreateProject && <CreateProjectDialog />}
       />
     </div>
   );

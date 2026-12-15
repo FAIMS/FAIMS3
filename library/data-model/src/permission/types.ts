@@ -4,10 +4,47 @@
 // =======================================
 
 import {z} from 'zod';
-import {COUCHDB_ROLES_PATH} from '../constants';
+import {
+  APP_TOKEN_AUDIENCE,
+  COUCHDB_ROLES_PATH,
+  DB_TOKEN_AUDIENCE,
+} from '../constants';
 import {Role} from './model';
 
-// Input schema for the raw TokenStructure
+/** Coarse capability flags returned by GET /api/users/current. */
+export const UserCapabilitiesSchema = z.object({
+  canCreateProjectInAnyTeam: z.boolean(),
+  canCreateTemplateInAnyTeam: z.boolean(),
+  canUploadMapLayerInAnyTeam: z.boolean(),
+  canUpdateSomeProject: z.boolean(),
+});
+export type UserCapabilities = z.infer<typeof UserCapabilitiesSchema>;
+
+/** Mode 1 Application Token (API-only, identity-only JWT payload). */
+export const appTokenPayloadSchema = z.object({
+  server: z.string().min(1),
+  aud: z.literal(APP_TOKEN_AUDIENCE).optional(),
+  impersonatingUserId: z.string().optional(),
+});
+export type AppTokenPayload = z.infer<typeof appTokenPayloadSchema>;
+
+/** Decoded Mode 1 Application Token held by `web` and `app`. */
+export interface AppTokenContents {
+  username: string;
+  server: string;
+  exp: number;
+  impersonatingUserId?: string;
+}
+
+/** Mode 2 Per-DB Scoped Token (CouchDB-only JWT payload). */
+export const dbTokenPayloadSchema = z.object({
+  [COUCHDB_ROLES_PATH]: z.array(z.string()),
+  aud: z.literal(DB_TOKEN_AUDIENCE).optional(),
+  impersonatingUserId: z.string().optional(),
+});
+export type DbTokenPayload = z.infer<typeof dbTokenPayloadSchema>;
+
+// Input schema for the raw TokenStructure (legacy full-permissions JWT)
 export const tokenPermissionsSchema = z.object({
   // Encoded resource roles OR global roles available to couch
   // functions. Here we include roles that CouchDB needs for authorization.

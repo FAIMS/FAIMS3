@@ -3,61 +3,112 @@
 /*
  * Filename: src/middleware.ts
  * Description:
- *   This module exports the configuration of the build, including things like
- *   which server to use and whether to include test data
+ *   Authentication and lazy O(1) authorization middlewares for Conductor API.
  */
 
-import {Action, isAuthorized} from '@faims3/data-model';
+import {
+  Action,
+  actionDetails,
+  Resource,
+  userCanDoAction,
+} from '@faims3/data-model';
 import Express from 'express';
 import {decodeJwt} from 'jose';
 import {validateToken} from './auth/keySigning/read';
+import {getProjectOwnedByTeamId} from './couchdb/notebooks';
+import {getTemplateOwnedByTeamId} from './couchdb/templates';
 import * as Exceptions from './exceptions';
 import {logImpersonatedRequest} from './logging';
 
 /**
- * Middleware helper which maps the express user object -> the isAuthorised
- * permission model function - answering the question of "Can the user do X"
+ * Synchronous lazy O(1) authorization check against a user's stored roles.
+ *
+ * For project or template actions where team-proxy access may apply, pass
+ * `ownedByTeamId` from the loaded document (or use {@link userCanDoAsync}
+ * when the owning team has not yet been loaded).
  */
 export const userCanDo = ({
   user,
   action,
   resourceId,
+  ownedByTeamId,
 }: {
-  // NOTE: cannot use Express.User here for some reason - globalThis works??
   user: globalThis.Express.User;
   action: Action;
   resourceId?: string;
-}) => {
-  return isAuthorized({
-    decodedToken: {
-      globalRoles: user.globalRoles,
-      resourceRoles: user.resourceRoles,
-    },
+  ownedByTeamId?: string;
+}): boolean => {
+  return userCanDoAction({
+    user,
     action,
     resourceId,
+    ownedByTeamId,
+  });
+};
+
+/**
+ * Lazy O(1) authorization check that resolves `ownedByTeamId` on demand ONLY
+ * when direct/global roles do not already grant `action` and the user holds at
+ * least one team role.
+ */
+export const userCanDoAsync = async ({
+  user,
+  action,
+  resourceId,
+  ownedByTeamId,
+}: {
+  user: globalThis.Express.User;
+  action: Action;
+  resourceId?: string;
+  ownedByTeamId?: string;
+}): Promise<boolean> => {
+  if (userCanDoAction({user, action, resourceId, ownedByTeamId})) {
+    return true;
+  }
+
+  if (
+    ownedByTeamId !== undefined ||
+    resourceId === undefined ||
+    user.teamRoles.length === 0
+  ) {
+    return false;
+  }
+
+  const actionInfo = actionDetails[action];
+  if (!actionInfo.resourceSpecific) {
+    return false;
+  }
+
+  let resolvedTeamId: string | undefined;
+  if (actionInfo.resource === Resource.PROJECT) {
+    resolvedTeamId = await getProjectOwnedByTeamId(resourceId);
+  } else if (actionInfo.resource === Resource.TEMPLATE) {
+    resolvedTeamId = await getTemplateOwnedByTeamId(resourceId);
+  } else {
+    return false;
+  }
+
+  if (!resolvedTeamId) {
+    return false;
+  }
+
+  return userCanDoAction({
+    user,
+    action,
+    resourceId,
+    ownedByTeamId: resolvedTeamId,
   });
 };
 
 /**
  * Extracts the Bearer token from the Authorization header of an Express
  * request.
- *
- * @param req - The Express request object
- * @returns The Bearer token without the 'Bearer ' prefix if present, otherwise
- * undefined
  */
 export function extractBearerToken(req: Express.Request): string | undefined {
-  // Get the Authorization header from the request
   const authHeader = req.headers.authorization;
-
-  // Check if the Authorization header exists and starts with 'Bearer '
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    // Extract the token by removing the 'Bearer ' prefix
-    const token = authHeader.substring(7);
-    return token;
+    return authHeader.substring(7);
   }
-
-  // Return undefined if no valid Bearer token is found
   return undefined;
 }
 
@@ -71,10 +122,6 @@ function verifiedAccessTokenExpiresAt(token: string): number | undefined {
   return typeof exp === 'number' && Number.isFinite(exp) ? exp : undefined;
 }
 
-/*
- * Similar but for use in the API, just return an unuthorised repsonse
- * should check for an Authentication header...see passport-http-bearer
- */
 export async function requireAuthenticationAPI(
   req: Express.Request,
   res: Express.Response,
@@ -94,7 +141,6 @@ export async function requireAuthenticationAPI(
     return;
   }
 
-  // insert user into the request
   req.user = user;
   req.accessTokenExpiresAt = verifiedAccessTokenExpiresAt(token);
   logImpersonatedRequest(req);
@@ -115,18 +161,11 @@ export function logImpersonatedRequestMiddleware(
 }
 
 /**
- * A middleware which checks if the user (use the requireAuthenticationAPI above
- * first) can perform an action.
+ * Middleware checking if the authenticated user can perform an action,
+ * resolving project/template team ownership lazily when needed.
  *
  * By default a denied caller gets 401. Pass `forbiddenOnDeny: true` for
- * authenticated-but-unauthorized 403 (admin stats uses this so the UI can
- * tell "log in" from "you cannot see this").
- *
- * @param action The action to do (or provide a generator function)
- * @param getAction the function which generates the action (or known action above)
- * @param getResourceId the function which generates the resource ID
- * @param forbiddenOnDeny When true, deny is 403 instead of 401
- * @returns
+ * authenticated-but-unauthorized 403.
  */
 export const isAllowedToMiddleware = ({
   action,
@@ -140,73 +179,58 @@ export const isAllowedToMiddleware = ({
   /** When true, an authenticated but unauthorized caller gets 403 instead of 401. */
   forbiddenOnDeny?: boolean;
 }) => {
-  return (
+  return async (
     req: Express.Request,
     res: Express.Response,
     next: Express.NextFunction
   ) => {
-    if (!action && !getAction) {
-      throw new Exceptions.InternalSystemError(
-        'Invalid use of isAllowedToMiddleware - must provide either an action or getAction'
-      );
-    }
-    if (action && getAction) {
-      throw new Exceptions.InternalSystemError(
-        'Ambiguous usage of isAllowedToMiddleware - must provide either an action or getAction, not both!'
-      );
-    }
+    try {
+      if (!action && !getAction) {
+        throw new Exceptions.InternalSystemError(
+          'Invalid use of isAllowedToMiddleware - must provide either an action or getAction'
+        );
+      }
+      if (action && getAction) {
+        throw new Exceptions.InternalSystemError(
+          'Ambiguous usage of isAllowedToMiddleware - must provide either an action or getAction, not both!'
+        );
+      }
 
-    // ascertain relevant action by either direct provision or function from req object
-    let relevantAction: Action;
-    if (action) {
-      relevantAction = action;
-    } else {
-      relevantAction = getAction!(req);
-    }
+      const relevantAction: Action = action ? action : getAction!(req);
 
-    const user = req.user;
-    if (!user) {
-      throw new Exceptions.UnauthorizedException('Authentication required.');
-    }
+      const user = req.user;
+      if (!user) {
+        throw new Exceptions.UnauthorizedException('Authentication required.');
+      }
 
-    const resourceId = getResourceId ? getResourceId(req) : undefined;
+      const resourceId = getResourceId ? getResourceId(req) : undefined;
 
-    const isAllowed = isAuthorized({
-      decodedToken: {
-        globalRoles: user.globalRoles,
-        resourceRoles: user.resourceRoles,
-      },
-      action: relevantAction,
-      resourceId,
-    });
+      const isAllowed = await userCanDoAsync({
+        user,
+        action: relevantAction,
+        resourceId,
+      });
 
-    if (isAllowed) {
-      next();
-    } else if (forbiddenOnDeny) {
-      throw new Exceptions.ForbiddenException(
-        'You are not authorized to perform this action.'
-      );
-    } else {
-      throw new Exceptions.UnauthorizedException(
-        'You are not authorized to perform this action.'
-      );
+      if (isAllowed) {
+        next();
+      } else if (forbiddenOnDeny) {
+        throw new Exceptions.ForbiddenException(
+          'You are not authorized to perform this action.'
+        );
+      } else {
+        throw new Exceptions.UnauthorizedException(
+          'You are not authorized to perform this action.'
+        );
+      }
+    } catch (err) {
+      next(err);
     }
   };
 };
+
 /**
  * Opportunistically parses the user and populates req.user from DB if JWT is
  * valid. If not, then passes through with no-op.
- *
- * NOTE not to be used for endpoint which **requires** JWT auth - intended to be
- * used to enhance open endpoints with user information where available, or
- * where authorisation logic is more complex and must be handled within the
- * route.
- *
- * @param req The express request
- * @param res The express response - not necessary here
- * @param next The next function to pass through
- * @returns A req.user which is populated iff the JWT is valid and relevant for
- * user in DB
  */
 export async function optionalAuthenticationJWT(
   req: Express.Request,
@@ -216,26 +240,22 @@ export async function optionalAuthenticationJWT(
   if (req.user) {
     next();
     return;
-  } else {
-    const token = extractBearerToken(req);
-
-    // just pass through if no token - no op
-    if (!token) {
-      next();
-      return;
-    }
-
-    const user = await validateToken(token);
-
-    if (!user) {
-      next();
-      return;
-    }
-
-    // insert user into the request
-    req.user = user;
-    req.accessTokenExpiresAt = verifiedAccessTokenExpiresAt(token);
-    logImpersonatedRequest(req);
-    next();
   }
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    next();
+    return;
+  }
+
+  const user = await validateToken(token);
+  if (!user) {
+    next();
+    return;
+  }
+
+  req.user = user;
+  req.accessTokenExpiresAt = verifiedAccessTokenExpiresAt(token);
+  logImpersonatedRequest(req);
+  next();
 }

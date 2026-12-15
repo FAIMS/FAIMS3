@@ -19,8 +19,7 @@ const TeamProjects = ({teamId}: {teamId: string}) => {
   // can the user see the add button?
   const canAddProjectInTeam = useIsAuthorisedTo({
     action: Action.CREATE_PROJECT_IN_TEAM,
-    // resource is the team
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
 
   const navigate = useNavigate();

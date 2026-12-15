@@ -12,8 +12,31 @@ import App from './App';
 import {config} from './buildconfig';
 import './index.css';
 import * as serviceWorkerRegistration from './serviceWorkerRegistration';
-import {shouldDisplayRecord} from './users';
+import {registerProjectRolesResolver, shouldDisplayRecord} from './users';
+import {store} from './context/store';
+import {projectByIdentity} from './context/slices/projectSlice';
 import {localGetDataDb} from './utils/database';
+
+registerProjectRolesResolver(projectId => {
+  const state = store.getState();
+  const activeServerId = state.auth.activeUser?.serverId;
+  if (activeServerId) {
+    const project = projectByIdentity(state.projects, {
+      serverId: activeServerId,
+      projectId,
+    });
+    if (project) {
+      return project.effectiveRoles;
+    }
+  }
+  for (const server of Object.values(state.projects.servers)) {
+    const found = server.activated[projectId] ?? server.listed[projectId];
+    if (found) {
+      return found.effectiveRoles;
+    }
+  }
+  return undefined;
+});
 
 // set up the database module @faims3/data-model with our callbacks to get databases
 registerClient({

@@ -90,6 +90,9 @@ const baseContract: Record<string, EnvResolver> = {
   VITE_TOKEN_REFRESH_WINDOW_MS: runtime =>
     runtime.authTokens.tokenRefreshWindowMs ??
     SHARED_DEFAULTS.tokenRefreshWindowMs,
+  VITE_DB_TOKEN_REFRESH_WINDOW_MS: runtime =>
+    runtime.authTokens.dbTokenRefreshWindowMs ??
+    SHARED_DEFAULTS.dbTokenRefreshWindowMs,
   VITE_LOGIN_BANNER_GRACE_MS: runtime =>
     runtime.authTokens.loginBannerGraceMs ?? SHARED_DEFAULTS.loginBannerGraceMs,
   VITE_IGNORE_TOKEN_EXP: runtime => runtime.authTokens.ignoreTokenExp ?? false,
@@ -241,6 +244,9 @@ const apiContract: Record<string, EnvResolver> = {
   ACCESS_TOKEN_EXPIRY_MINUTES: runtime =>
     runtime.authTokens.accessTokenExpiryMinutes ??
     SHARED_DEFAULTS.accessTokenExpiryMinutes,
+  DB_TOKEN_EXPIRY_MINUTES: runtime =>
+    runtime.authTokens.dbTokenExpiryMinutes ??
+    SHARED_DEFAULTS.dbTokenExpiryMinutes,
   IMPERSONATION_SESSION_EXPIRY_MINUTES: runtime =>
     runtime.authTokens.impersonationSessionExpiryMinutes ??
     SHARED_DEFAULTS.impersonationSessionExpiryMinutes,

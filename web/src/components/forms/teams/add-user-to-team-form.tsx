@@ -2,6 +2,7 @@
 import {Field, Form} from '@/components/form';
 import {config, brandNotebook} from '@/constants';
 import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
+import {useGetTeam} from '@/hooks/queries';
 import {modifyMemberForTeam} from '@/hooks/teams-hooks';
 import {Action, INPUT_LIMITS, Role, roleDetails} from '@faims3/data-model';
 import {useQueryClient} from '@tanstack/react-query';
@@ -21,18 +22,20 @@ export function AddUserToTeamForm({
   const user = useRequiredUser();
   const QueryClient = useQueryClient();
 
+  const {data: team} = useGetTeam({user, teamId});
+
   // can we add a user to the team?
   const canAddMemberToTeam = useIsAuthorisedTo({
     action: Action.ADD_MEMBER_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddManagerToTeam = useIsAuthorisedTo({
     action: Action.ADD_MANAGER_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddAdminToTeam = useIsAuthorisedTo({
     action: Action.ADD_ADMIN_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
 
   const rolesAvailable: Role[] = [];

@@ -3,6 +3,7 @@ import {ExpirySelector} from '@/components/expiry-selector';
 import {Field, Form} from '@/components/form';
 import {config, brandNotebook} from '@/constants';
 import {userCanDo, useRequiredUser} from '@/hooks/auth-hooks';
+import {useGetTeam} from '@/hooks/queries';
 import {dateDaysFromNow, dateToIso} from '@/lib/time';
 import {
   DEFAULT_INVITE_EXPIRY_DAYS,
@@ -40,6 +41,8 @@ export function CreateTeamInviteForm({
     () => dateToIso(dateDaysFromNow(DEFAULT_INVITE_EXPIRY_DAYS))
   );
 
+  const {data: team} = useGetTeam({user, teamId});
+
   // Memoize the role options to prevent re-computation on each render.
   // Hides brand-excluded roles (e.g. DASS hides TEAM_MEMBER_CREATOR) and
   // passes the description so the dropdown shows the new role copy.
@@ -52,7 +55,7 @@ export function CreateTeamInviteForm({
           !config.excludedTeamRoles.has(role) &&
           userCanDo({
             user,
-            resourceId: teamId,
+            effectiveRoles: team?.effectiveRoles,
             action: teamInviteToAction({
               action: 'create',
               role: role as Role,
@@ -64,7 +67,7 @@ export function CreateTeamInviteForm({
         value,
         description: brandNotebook(description),
       }));
-  }, [user, teamId]);
+  }, [user, team?.effectiveRoles]);
 
   const fields: Field[] = [
     {

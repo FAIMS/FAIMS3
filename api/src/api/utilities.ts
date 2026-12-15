@@ -7,29 +7,42 @@
 
 import {
   Action,
+  effectiveRolesForProject,
   ErrorResponse,
+  PostDbTokensInputSchema,
+  PostDbTokensResponse,
   PostExchangeTokenInputSchema,
   PostExchangeTokenResponse,
   PostLongLivedTokenExchangeInputSchema,
   PostLongLivedTokenExchangeResponse,
   PostRefreshTokenInputSchema,
   PostRefreshTokenResponse,
+  ProjectStatus,
   PublicServerInfo,
   GetDirectoryResponse,
+  resourceCanDo,
 } from '@faims3/data-model';
 import express, {Response} from 'express';
 import multer from 'multer';
 import validate from '../middleware/validate';
 import {z} from 'zod';
 import {
+  generateDbJwtForProject,
   generateUserToken,
-  upgradeCouchUserToExpressUser,
 } from '../auth/keySigning/create';
-import {config, emailService, attachmentStorageService} from '../buildconfig';
+import {
+  config,
+  emailService,
+  attachmentStorageService,
+  keyService,
+} from '../buildconfig';
 import {collectAttachmentBody} from '../services/attachmentStorageService';
 import {initialiseDbAndKeys} from '../couchdb';
 import {restoreFromBackup} from '../couchdb/backupRestore';
-import {getUserProjectsListing} from '../couchdb/notebooks';
+import {
+  getProjectsAuthMetaByIds,
+  getUserProjectsListing,
+} from '../couchdb/notebooks';
 import {
   consumeExchangeTokenForRefreshToken,
   validateRefreshToken,
@@ -161,13 +174,9 @@ api.post(
       );
     }
 
-    // We know the refresh is valid, generate a JWT (no refresh) for this
-    // existing user.
-    // From the db user, drill and generate permissions
-    const expressUser = await upgradeCouchUserToExpressUser({
-      dbUser: resultingUser,
-    });
-    const {token} = await generateUserToken(expressUser, false, {
+    // We know the refresh is valid, generate a Mode 1 App JWT (no refresh) for
+    // this existing user.
+    const {token} = await generateUserToken(resultingUser, false, {
       impersonatingUserId: refreshDocument.impersonatingUserId,
     });
 
@@ -209,17 +218,70 @@ api.post(
       return;
     }
 
-    // We know the refresh is valid, generate a JWT (no refresh) for this
-    // existing user.
-    // From the db user, drill and generate permissions
-    const expressUser = await upgradeCouchUserToExpressUser({dbUser: user!});
-
-    const {token} = await generateUserToken(expressUser, false, {
+    // We know the refresh is valid, generate a Mode 1 App JWT (no refresh).
+    const {token} = await generateUserToken(user!, false, {
       impersonatingUserId: impersonatingUserId ?? req.user?.impersonatingUserId,
     });
 
     // return the token
     res.json({token});
+  }
+);
+
+/**
+ * Mode 2 DB token minting - batch-issue short-lived, per-survey CouchDB JWTs
+ * (`aud: 'faims:couchdb'`) for up to 100 active surveys in one round trip.
+ */
+api.post(
+  '/auth/db-tokens',
+  requireAuthenticationAPI,
+  validate({body: PostDbTokensInputSchema}),
+  async (req, res: Response<PostDbTokensResponse>) => {
+    if (!req.user) {
+      throw new Exceptions.UnauthorizedException();
+    }
+    const user = req.user;
+    const uniqueProjectIds = [...new Set(req.body.projectIds)];
+    const metaById = await getProjectsAuthMetaByIds(uniqueProjectIds);
+    const signingKey = await keyService.getSigningKey();
+
+    const tokens: PostDbTokensResponse['tokens'] = {};
+    const denied: PostDbTokensResponse['denied'] = {};
+
+    for (const projectId of uniqueProjectIds) {
+      const meta = metaById.get(projectId);
+      if (!meta) {
+        denied[projectId] = 'not_found';
+        continue;
+      }
+      const effectiveRoles = effectiveRolesForProject({
+        user,
+        projectId,
+        ownedByTeamId: meta.ownedByTeamId,
+      });
+      if (
+        !resourceCanDo({
+          effectiveRoles,
+          action: Action.READ_PROJECT_METADATA,
+        })
+      ) {
+        denied[projectId] = 'forbidden';
+        continue;
+      }
+      if (meta.status === ProjectStatus.ARCHIVED) {
+        denied[projectId] = 'archived';
+        continue;
+      }
+      tokens[projectId] = await generateDbJwtForProject({
+        user,
+        projectId,
+        ownedByTeamId: meta.ownedByTeamId,
+        signingKey,
+        impersonatingUserId: user.impersonatingUserId,
+      });
+    }
+
+    res.json({tokens, denied});
   }
 );
 
@@ -258,9 +320,8 @@ api.post(
       );
     }
 
-    // Generate a JWT (no refresh) for this user
-    const expressUser = await upgradeCouchUserToExpressUser({dbUser: user});
-    const {token: accessToken} = await generateUserToken(expressUser, false);
+    // Generate a Mode 1 App JWT (no refresh) for this user
+    const {token: accessToken} = await generateUserToken(user, false);
 
     // Log the token usage for security auditing
     if (!config.runningUnderTest) {

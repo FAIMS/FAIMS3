@@ -1,50 +1,59 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {User} from '@/context/auth-provider';
-import {Role} from '@faims3/data-model';
+import {Role, type UserCapabilities} from '@faims3/data-model';
 import {describe, expect, it} from 'vitest';
 import {userCanUpdateSomeProject} from './auth-hooks';
 
+const EMPTY_CAPABILITIES: UserCapabilities = {
+  canCreateProjectInAnyTeam: false,
+  canCreateTemplateInAnyTeam: false,
+  canUploadMapLayerInAnyTeam: false,
+  canUpdateSomeProject: false,
+};
+
 function user(
-  overrides: Partial<NonNullable<User['decodedToken']>> = {}
+  overrides: {
+    globalRoles?: Role[];
+    capabilities?: Partial<UserCapabilities>;
+  } = {}
 ): User {
   return {
     token: 'token',
     refreshToken: 'refresh',
-    user: {id: 'u', name: 'User', email: 'u@example.com', isVerified: true},
+    user: {
+      id: 'u',
+      name: 'User',
+      email: 'u@example.com',
+      isVerified: true,
+      globalRoles: overrides.globalRoles ?? [],
+      capabilities: {
+        ...EMPTY_CAPABILITIES,
+        ...overrides.capabilities,
+      },
+    },
     decodedToken: {
       username: 'u',
-      name: 'User',
       server: 'http://localhost',
       exp: 9e9,
-      globalRoles: [],
-      resourceRoles: [],
-      ...overrides,
     },
-  } as User;
+  };
 }
 
 describe('userCanUpdateSomeProject', () => {
-  it('is true for Super Users whose grant is global, not a survey id', () => {
-    expect(
-      userCanUpdateSomeProject(user({globalRoles: [Role.GENERAL_ADMIN]}))
-    ).toBe(true);
-  });
-
-  it('is true for a manager of a specific survey', () => {
+  it('is true when /api/users/current reports canUpdateSomeProject (e.g. Super User or manager)', () => {
     expect(
       userCanUpdateSomeProject(
         user({
-          resourceRoles: [{resourceId: 'survey-1', role: Role.PROJECT_MANAGER}],
+          globalRoles: [Role.GENERAL_ADMIN],
+          capabilities: {canUpdateSomeProject: true},
         })
       )
     ).toBe(true);
-  });
 
-  it('is true for a team manager whose surveys may not all be in the JWT', () => {
     expect(
       userCanUpdateSomeProject(
         user({
-          resourceRoles: [{resourceId: 'team-1', role: Role.TEAM_MANAGER}],
+          capabilities: {canUpdateSomeProject: true},
         })
       )
     ).toBe(true);
@@ -55,9 +64,13 @@ describe('userCanUpdateSomeProject', () => {
       userCanUpdateSomeProject(
         user({
           globalRoles: [Role.GENERAL_USER],
-          resourceRoles: [{resourceId: 'survey-1', role: Role.PROJECT_GUEST}],
+          capabilities: {canUpdateSomeProject: false},
         })
       )
     ).toBe(false);
+  });
+
+  it('is false when signed out', () => {
+    expect(userCanUpdateSomeProject(null)).toBe(false);
   });
 });

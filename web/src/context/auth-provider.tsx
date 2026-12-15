@@ -2,11 +2,11 @@
 import {config} from '@/constants';
 import {getCurrentUser} from '@/hooks/queries';
 import {
-  decodeAndValidateToken,
+  APP_TOKEN_AUDIENCE,
+  AppTokenContents,
+  appTokenPayloadSchema,
   GetCurrentUserResponse,
   PutLogoutInput,
-  TokenContents,
-  TokenPayload,
 } from '@faims3/data-model';
 import {
   clearReloginEmail,
@@ -25,7 +25,7 @@ export interface User {
   user: GetCurrentUserResponse;
   token: string;
   refreshToken: string;
-  decodedToken: TokenContents | null;
+  decodedToken: AppTokenContents | null;
 }
 
 export interface AuthContext {
@@ -65,23 +65,42 @@ const key = 'user';
 const impersonatorKey = 'impersonator';
 
 /**
- * Decodes a JWT token string into TokenContents.
+ * Decodes a Mode 1 Application JWT string into AppTokenContents.
  * @param {string} token - The JWT token to decode.
- * @returns {TokenContents | null} The decoded token or null if decoding fails.
+ * @returns {AppTokenContents | null} The decoded token or null if decoding fails.
  */
-function decodeToken(token: string): TokenContents | null {
+function decodeToken(token: string): AppTokenContents | null {
   try {
-    // TODO clarify the typing for payload vs contents -this is confusing!
-    const payload = jwtDecode<TokenPayload & {exp: number}>(token);
+    const raw = jwtDecode<Record<string, unknown>>(token);
+    const payload = appTokenPayloadSchema.parse(raw);
+
+    if (payload.aud !== APP_TOKEN_AUDIENCE) {
+      console.error('Unexpected token audience.');
+      return null;
+    }
+
+    if (typeof raw.sub !== 'string' || !raw.sub) {
+      console.error('Access token missing sub claim.');
+      return null;
+    }
+
+    if (typeof raw.exp !== 'number') {
+      console.error('Access token missing exp claim.');
+      return null;
+    }
 
     // Minute buffer is considered expired
-    if (payload.exp * 1000 < nowMs() - 60 * 1000) {
+    if (raw.exp * 1000 < nowMs() - 60 * 1000) {
       console.error('Access token has expired.');
       return null;
     }
 
-    // Combine the permissions part with the base payload to construct a complete version
-    return {...payload, ...decodeAndValidateToken(payload)};
+    return {
+      username: raw.sub,
+      server: payload.server,
+      exp: raw.exp,
+      impersonatingUserId: payload.impersonatingUserId,
+    };
   } catch (e) {
     console.error('Failed to decode token:', e);
     return null;
@@ -137,8 +156,16 @@ export function parseUserJSON(storedUser: any): User | null {
 
   try {
     const parsedUser = JSON.parse(storedUser);
+    if (
+      !parsedUser ||
+      !parsedUser.user ||
+      !Array.isArray(parsedUser.user.globalRoles) ||
+      !parsedUser.user.capabilities
+    ) {
+      return null;
+    }
     // Add decoded token to stored user if it exists
-    if (parsedUser && parsedUser.token) {
+    if (parsedUser.token) {
       parsedUser.decodedToken = decodeToken(parsedUser.token);
     }
     return parsedUser;

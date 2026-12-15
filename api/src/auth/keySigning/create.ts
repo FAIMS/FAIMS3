@@ -1,132 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /*
- * Filename: src/authkeys/create.ts
+ * Filename: src/auth/keySigning/create.ts
  * Description:
- *   This module exports the configuration of the build, including things like
- *   which server to use and whether to include test data
+ *   Signs Mode 1 (Application) and Mode 2 (Per-DB Scoped) JWTs.
  */
 
 import {
-  couchUserToResourceRoles,
-  expressUserToTokenPermissions,
+  APP_TOKEN_AUDIENCE,
+  APP_TOKEN_TYPE,
+  couchDbRolesForProject,
+  DB_TOKEN_AUDIENCE,
+  effectiveRolesForProject,
   PeopleDBDocument,
-  Resource,
-  ResourceAssociation,
-  TokenPayload,
+  Role,
 } from '@faims3/data-model';
 import {SignJWT} from 'jose';
 import {config, keyService} from '../../buildconfig';
-import {getProjectIdsByTeamId} from '../../couchdb/notebooks';
 import {createNewRefreshToken} from '../../couchdb/refreshTokens';
-import {getTemplateIdsByTeamId} from '../../couchdb/templates';
 import type {SigningKey} from '../../services/keyService';
 
-/** Resources whose team-owned ids are exploded into the JWT as virtual roles.
- * Map layers are intentionally omitted: CouchDB does not enforce map-asset
- * permissions, so per-asset ids stay out of the token. Team proxy is applied
- * at request time from team roles already in the token. */
-const ASSOCIATIVE_RESOURCES = [Resource.TEMPLATE, Resource.PROJECT];
-
 /**
- * Given a db user, looks at their team roles, then for each team, looks up
- * projects and templates owned by that team. This then produces a
- * ResourceAssociation array which is a collection of associations from
- * Resources to other resources. This allows virtual role propagation where a
- * role in a Team, for example, grants roles in resources owned by the team.
+ * Signs a Mode 1 Application JWT (`typ: 'faims-app+jwt'`, `aud: 'faims:api'`).
+ *
+ * Identity-only: carries NO `_couchdb.roles`, `resourceRoles`, or `globalRoles`,
+ * keeping token size constant (~350-450 bytes) regardless of survey count.
+ * Conductor API resolves current permissions lazily from CouchDB per request.
  */
-export async function getRelevantUserAssociations({
-  dbUser,
-}: {
-  dbUser: PeopleDBDocument;
-}): Promise<ResourceAssociation[]> {
-  // To determine relevant associations we need to for each team the user is on,
-  // find what resources (projects, templates (currently!)) the team owns, then
-  // include that
-  const relevantAssociations: ResourceAssociation[] = [];
-  for (const teamRole of dbUser.teamRoles) {
-    const teamId = teamRole.resourceId;
-    for (const targetResource of ASSOCIATIVE_RESOURCES) {
-      if (targetResource === Resource.PROJECT) {
-        // Get all projects owned by the team and add this association
-        const projectsForTeam = await getProjectIdsByTeamId({teamId});
-        relevantAssociations.push({
-          resource: {resourceId: teamId, resourceType: Resource.TEAM},
-          associatedResources: projectsForTeam.map(projectId => ({
-            resourceId: projectId,
-            resourceType: Resource.PROJECT,
-          })),
-        });
-      } else if (targetResource === Resource.TEMPLATE) {
-        // Get all templates owned by the team and add this association
-        const templatesForTeam = await getTemplateIdsByTeamId({teamId});
-        relevantAssociations.push({
-          resource: {resourceId: teamId, resourceType: Resource.TEAM},
-          associatedResources: templatesForTeam.map(templateId => ({
-            resourceId: templateId,
-            resourceType: Resource.TEMPLATE,
-          })),
-        });
-      } else {
-        throw new Error(
-          'No method registered to find associations for resource: ' +
-            targetResource
-        );
-      }
-    }
-  }
-  return relevantAssociations;
-}
-
-/**
- * Adds in the resource roles by querying for associative relationships.
- *
- * This converts a database user to an active Express.User for which we can
- * assert permissions against their global and resourceRoles.
- *
- * The reason for this additional step is such that we can reuse the associative
- * logic throughout any authorisation context, including for signing tokens. It
- * also means we can directly decode from a token into an express user (saving
- * time to recompute this on server side).
- *
- * @warning - this should not be used casually - as it requires some db queries.
- *
- * @param dbUser - The database people entry for this user
- * @return The Express.User with the drilled/properly encoded resource roles
- */
-export async function upgradeCouchUserToExpressUser({
-  dbUser,
-}: {
-  dbUser: PeopleDBDocument;
-}): Promise<Express.User> {
-  // Work out relevant connected entities
-  const relevantAssociations = await getRelevantUserAssociations({dbUser});
-
-  // Use the data model method to encode virtual roles -> resourceRoles
-  const resourceRoles = couchUserToResourceRoles({
-    user: dbUser,
-    relevantAssociations,
-  });
-
-  return {...dbUser, resourceRoles};
-}
-
-/**
- * Given an express user and signing key, will produce a JWT which encodes the
- * users permissions according to the data model encoding protocol.
- *
- * Note that only the global and resource roles are included in the token -
- * along with the _couchdb.roles.
- *
- * @returns JWT signed with public key
- */
-export async function generateJwtFromUser({
+export async function generateAppJwtFromUser({
   user,
   signingKey,
   impersonatingUserId,
   expiresAtSeconds,
 }: {
-  user: Express.User;
+  user: PeopleDBDocument;
   signingKey: SigningKey;
   // When present, this token is an impersonation token issued by the given
   // admin user id. Recorded in the payload for auditing.
@@ -136,65 +43,106 @@ export async function generateJwtFromUser({
   // reissue an access token must pass the verified source token's `exp` so
   // redemption cannot extend the session.
   expiresAtSeconds?: number;
-}) {
-  // The data model provides this encoding method - it takes the couch user
-  // details and determines how to put that into the token
-  try {
-    const permissionsComponent = expressUserToTokenPermissions({
-      user,
-    });
+}): Promise<string> {
+  const payload: Record<string, unknown> = {
+    server: config.conductorPublicUrl,
+    ...(impersonatingUserId ? {impersonatingUserId} : {}),
+  };
 
-    // We then augment this with extra details to help identify the origin of the
-    // token + user details
-    const completePayload: TokenPayload = {
-      ...permissionsComponent,
-      name: user.name,
-      server: config.conductorPublicUrl,
-      username: user.user_id,
-      hasLocalProfile: !!user.profiles?.local,
-      ...(impersonatingUserId ? {impersonatingUserId} : {}),
-    };
+  const jwtBuilder = new SignJWT(payload)
+    .setProtectedHeader({
+      alg: signingKey.alg,
+      kid: signingKey.kid,
+      typ: APP_TOKEN_TYPE,
+    })
+    .setSubject(user.user_id)
+    .setAudience(APP_TOKEN_AUDIENCE)
+    .setIssuedAt()
+    .setIssuer(signingKey.instanceName);
 
-    // Then there are other parts we wish to include
-    const jwtBuilder = new SignJWT(completePayload)
-      .setProtectedHeader({
-        alg: signingKey.alg,
-        kid: signingKey.kid,
-      })
-      .setSubject(user.user_id)
-      .setIssuedAt()
-      .setIssuer(signingKey.instanceName);
-
-    if (expiresAtSeconds !== undefined) {
-      if (!Number.isFinite(expiresAtSeconds)) {
-        throw new Error('Access token expiry must be a finite unix timestamp');
-      }
-      // NumericDate: jose uses a number argument as the `exp` claim directly.
-      jwtBuilder.setExpirationTime(expiresAtSeconds);
-    } else {
-      jwtBuilder.setExpirationTime(
-        config.accessTokenExpiryMinutes.toString() + 'm'
-      );
+  if (expiresAtSeconds !== undefined) {
+    if (!Number.isFinite(expiresAtSeconds)) {
+      throw new Error('Access token expiry must be a finite unix timestamp');
     }
-
-    const jwt = await jwtBuilder.sign(signingKey.privateKey);
-
-    return jwt;
-  } catch (e) {
-    console.error('ERROR: ' + e);
-    throw e;
+    jwtBuilder.setExpirationTime(expiresAtSeconds);
+  } else {
+    jwtBuilder.setExpirationTime(
+      config.accessTokenExpiryMinutes.toString() + 'm'
+    );
   }
+
+  return await jwtBuilder.sign(signingKey.privateKey);
+}
+
+/** Alias kept for existing internal callers and tests. Always mints a Mode 1 App JWT. */
+export const generateJwtFromUser = generateAppJwtFromUser;
+
+/**
+ * Signs a Mode 2 Per-DB Scoped JWT (`aud: 'faims:couchdb'`) for a single
+ * survey's CouchDB data database.
+ *
+ * Uses `typ: 'JWT'` for CouchDB 3 `jwtf` compatibility while enforcing strict
+ * audience separation (`aud: 'faims:couchdb'`, rejected by Conductor API).
+ * `_couchdb.roles` is always scoped to `projectId` (`GENERAL_ADMIN` is
+ * downgraded to `<projectId>||PROJECT_ADMIN`).
+ */
+export async function generateDbJwtForProject({
+  user,
+  projectId,
+  ownedByTeamId,
+  signingKey,
+  impersonatingUserId,
+  expiryMinutes,
+}: {
+  user: PeopleDBDocument;
+  projectId: string;
+  ownedByTeamId?: string;
+  signingKey: SigningKey;
+  impersonatingUserId?: string;
+  expiryMinutes?: number;
+}): Promise<{token: string; exp: number; effectiveRoles: Role[]}> {
+  const effectiveRoles = effectiveRolesForProject({
+    user,
+    projectId,
+    ownedByTeamId,
+  });
+  const couchRoles = couchDbRolesForProject({
+    user,
+    projectId,
+    ownedByTeamId,
+  });
+
+  const ttlMinutes = expiryMinutes ?? config.dbTokenExpiryMinutes;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const exp = nowSeconds + Math.max(1, Math.round(ttlMinutes * 60));
+
+  const payload: Record<string, unknown> = {
+    '_couchdb.roles': couchRoles,
+    ...(impersonatingUserId ? {impersonatingUserId} : {}),
+  };
+
+  const token = await new SignJWT(payload)
+    .setProtectedHeader({
+      alg: signingKey.alg,
+      kid: signingKey.kid,
+      typ: 'JWT',
+    })
+    .setSubject(user.user_id)
+    .setAudience(DB_TOKEN_AUDIENCE)
+    .setIssuedAt(nowSeconds)
+    .setIssuer(signingKey.instanceName)
+    .setExpirationTime(exp)
+    .sign(signingKey.privateKey);
+
+  return {token, exp, effectiveRoles};
 }
 
 /**
- * Generates a token for an express user. Also generates a reusable refresh
- * token.
- * @param user The passport user
- * @returns The generated token which is a payload containing the actual JWT +
- * refresh token + other information
+ * Generates a Mode 1 Application JWT for a user, and optionally a reusable
+ * refresh token.
  */
 export async function generateUserToken(
-  user: Express.User,
+  user: PeopleDBDocument,
   refresh = false,
   options: {
     // When present, tags the access token as an impersonation token issued by
@@ -212,28 +160,27 @@ export async function generateUserToken(
 
   if (signingKey === null || signingKey === undefined) {
     throw new Error('No signing key is available, check configuration');
-  } else {
-    const token = await generateJwtFromUser({
-      user,
-      signingKey,
-      impersonatingUserId,
-      expiresAtSeconds,
-    });
-
-    return {
-      token: token,
-      // Provide a refresh token if necessary
-      refreshToken: refresh
-        ? (
-            await createNewRefreshToken({
-              userId: user._id!,
-              ...(refreshExpiryMs !== undefined ? {refreshExpiryMs} : {}),
-              ...(impersonatingUserId ? {impersonatingUserId} : {}),
-            })
-          ).refresh.token
-        : undefined,
-      pubkey: signingKey.publicKeyString,
-      pubalg: signingKey.alg,
-    };
   }
+
+  const token = await generateAppJwtFromUser({
+    user,
+    signingKey,
+    impersonatingUserId,
+    expiresAtSeconds,
+  });
+
+  return {
+    token,
+    refreshToken: refresh
+      ? (
+          await createNewRefreshToken({
+            userId: user._id!,
+            ...(refreshExpiryMs !== undefined ? {refreshExpiryMs} : {}),
+            ...(impersonatingUserId ? {impersonatingUserId} : {}),
+          })
+        ).refresh.token
+      : undefined,
+    pubkey: signingKey.publicKeyString,
+    pubalg: signingKey.alg,
+  };
 }

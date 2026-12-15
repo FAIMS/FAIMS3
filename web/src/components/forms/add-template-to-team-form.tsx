@@ -46,12 +46,12 @@ export function AddTemplateToTeamForm({
 
   const canAddTemplateToTeam = useIsAuthorisedTo({
     action: Action.CHANGE_TEMPLATE_TEAM,
-    resourceId: templateId,
+    effectiveRoles: template?.effectiveRoles,
   });
 
   const canRemoveFromTeam = useIsAuthorisedTo({
     action: Action.REMOVE_TEMPLATE_FROM_TEAM,
-    resourceId: templateId,
+    effectiveRoles: template?.effectiveRoles,
   });
 
   if (!canAddTemplateToTeam) {

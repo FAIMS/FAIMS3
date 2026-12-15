@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  GetCurrentUserResponse,
   GetListAllUsersItem,
   GetListAllUsersResponse,
   LIST_LIMIT_MAX,
   PostImpersonateUserResponse,
 } from '@faims3/data-model';
 import FetchManager from './client';
+
+/**
+ * Fetches the authenticated user's profile, global roles, and coarse
+ * capabilities from `GET /api/users/current`.
+ */
+export const fetchCurrentUser = async (
+  serverId: string,
+  username: string
+): Promise<GetCurrentUserResponse> => {
+  return await FetchManager.get<GetCurrentUserResponse>(
+    serverId,
+    username,
+    '/api/users/current'
+  );
+};
 
 /**
  * One page of the active users on the given server, in name order (requires

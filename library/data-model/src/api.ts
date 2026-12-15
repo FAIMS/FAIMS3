@@ -45,8 +45,16 @@ import {
   listSearchQueryField,
   paginatedListSchema,
 } from './listing';
+import {MAX_DB_TOKENS_PER_REQUEST} from './constants';
 import {projectInviteRoles} from './permission/functions';
-import {Resource, Role, roleDetails, RoleScope} from './permission/model';
+import {
+  Action,
+  Resource,
+  Role,
+  roleDetails,
+  RoleScope,
+} from './permission/model';
+import {UserCapabilitiesSchema} from './permission/types';
 import {
   isInviteExpiryValidForCreate,
   MAX_INVITE_EXPIRY_DAYS,
@@ -142,6 +150,8 @@ export const GetCurrentUserResponseSchema = z.object({
   isVerified: z.boolean(),
   // Optional this release (absent → false). Flip to required later.
   hasLocalProfile: z.boolean().optional(),
+  globalRoles: z.array(z.nativeEnum(Role)),
+  capabilities: UserCapabilitiesSchema,
 });
 
 export type GetCurrentUserResponse = z.infer<
@@ -327,6 +337,8 @@ export const APINotebookListSchema = ProjectListItemSchema.extend({
   /** Ready linked layers. Omitted on attach failure; empty means none are ready. */
   contextualLayers: z.array(ContextualLayerListingSchema).optional(),
   contextualLayersHash: z.string().optional(),
+  /** Caller's effective roles on this survey, computed lazily by the API. */
+  effectiveRoles: z.array(z.nativeEnum(Role)).optional(),
 });
 export type APINotebookList = z.infer<typeof APINotebookListSchema>;
 
@@ -345,6 +357,8 @@ export const GetNotebookResponseSchema = ExistingProjectDocumentSchema.extend({
   /** Ready linked layers. Omitted on attach failure; empty means none are ready. */
   contextualLayers: z.array(ContextualLayerListingSchema).optional(),
   contextualLayersHash: z.string().optional(),
+  /** Caller's effective roles on this survey, computed lazily by the API. */
+  effectiveRoles: z.array(z.nativeEnum(Role)).optional(),
 });
 export type GetNotebookResponse = z.infer<typeof GetNotebookResponseSchema>;
 
@@ -691,6 +705,8 @@ export type PutTemplateSetVisibilityInput = z.infer<
 export const TemplateApiDocumentSchema = ExistingTemplateDocumentSchema.extend({
   /** Owning team's display name, looked up by the API when ownedByTeamId is set. */
   ownedByTeamDisplayName: z.string().optional(),
+  /** Caller's effective roles on this template, computed lazily by the API. */
+  effectiveRoles: z.array(z.nativeEnum(Role)).optional(),
 });
 export type TemplateApiDocument = z.infer<typeof TemplateApiDocumentSchema>;
 
@@ -700,6 +716,8 @@ export type TemplateApiDocument = z.infer<typeof TemplateApiDocumentSchema>;
  */
 export const TemplateApiListItemSchema = TemplateListItemSchema.extend({
   ownedByTeamDisplayName: z.string().optional(),
+  /** Caller's effective roles on this template, computed lazily by the API. */
+  effectiveRoles: z.array(z.nativeEnum(Role)).optional(),
 });
 export type TemplateApiListItem = z.infer<typeof TemplateApiListItemSchema>;
 
@@ -865,10 +883,19 @@ export const PutArchiveTeamRequestSchema = z.object({
 export type PutArchiveTeamRequest = z.infer<typeof PutArchiveTeamRequestSchema>;
 
 /**
+ * Team document as returned by GET /api/teams and GET /api/teams/:id,
+ * extended with the caller's lazily computed effective roles.
+ */
+export const TeamApiDocumentSchema = TeamDocumentSchema.extend({
+  effectiveRoles: z.array(z.nativeEnum(Role)).optional(),
+});
+export type TeamApiDocument = z.infer<typeof TeamApiDocumentSchema>;
+
+/**
  * GET /api/teams page, newest `updatedAt` first.
  */
 export const GetListTeamsResponseSchema = paginatedListSchema(
-  TeamDocumentSchema,
+  TeamApiDocumentSchema,
   'teams'
 );
 
@@ -876,6 +903,11 @@ export const GetListTeamsResponseSchema = paginatedListSchema(
 export const GetListTeamsQuerySchema = z.object({
   /** XOR: `true` lists archived teams only; default lists active only. */
   includeArchived: z.enum(['true', 'false']).optional(),
+  /**
+   * Optional team-scoped action filter (e.g. `CREATE_PROJECT_IN_TEAM`).
+   * Restricts results to teams where the caller is authorized for this action.
+   */
+  action: z.nativeEnum(Action).optional(),
   /**
    * Search: non-archived teams where a word of the name starts with each
    * word given, in word order. Not allowed with `includeArchived=true`.
@@ -888,7 +920,7 @@ export type GetListTeamsQuery = z.infer<typeof GetListTeamsQuerySchema>;
 /**
  * GET /api/teams/:id response
  */
-export const GetTeamByIdResponseSchema = TeamDocumentSchema;
+export const GetTeamByIdResponseSchema = TeamApiDocumentSchema;
 
 const TeamNotebookStorageBucketSchema = z.object({
   /** Surveys the caller can read. */
@@ -1891,3 +1923,34 @@ export const GetAdminStatsListQuerySchema = z
 export type GetAdminStatsListQuery = z.infer<
   typeof GetAdminStatsListQuerySchema
 >;
+
+// ====================================
+// POST /api/auth/db-tokens (Mode 2)
+// ====================================
+
+export const DbTokenDeniedReasonSchema = z.enum([
+  'forbidden',
+  'not_found',
+  'archived',
+]);
+export type DbTokenDeniedReason = z.infer<typeof DbTokenDeniedReasonSchema>;
+
+export const DbTokenEntrySchema = z.object({
+  token: z.string(),
+  /** Token expiration as Unix timestamp in seconds. */
+  exp: z.number().int().positive(),
+  /** Caller's effective roles on this survey at mint time. */
+  effectiveRoles: z.array(z.nativeEnum(Role)),
+});
+export type DbTokenEntry = z.infer<typeof DbTokenEntrySchema>;
+
+export const PostDbTokensInputSchema = z.object({
+  projectIds: z.array(IdInputSchema).min(1).max(MAX_DB_TOKENS_PER_REQUEST),
+});
+export type PostDbTokensInput = z.infer<typeof PostDbTokensInputSchema>;
+
+export const PostDbTokensResponseSchema = z.object({
+  tokens: z.record(z.string(), DbTokenEntrySchema),
+  denied: z.record(z.string(), DbTokenDeniedReasonSchema),
+});
+export type PostDbTokensResponse = z.infer<typeof PostDbTokensResponseSchema>;

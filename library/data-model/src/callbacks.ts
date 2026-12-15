@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import {logError} from './logging';
-import {TokenContents} from './permission/types';
+import {AppTokenContents, TokenContents} from './permission/types';
 import {RecordMetadata, ProjectID} from './types';
 
 export type DBCallbackObject = {
   getDataDB: (projectId: string) => Promise<any>;
   shouldDisplayRecord: (params: {
-    contents: TokenContents;
+    contents: AppTokenContents | TokenContents;
     projectId: string;
     recordMetadata: RecordMetadata;
   }) => Promise<boolean>;
@@ -28,7 +28,7 @@ export const getDataDB = (project_id: ProjectID) => {
 };
 
 export const shouldDisplayRecord = (
-  contents: TokenContents,
+  contents: AppTokenContents | TokenContents,
   project_id: ProjectID,
   record_metadata: RecordMetadata
 ) => {

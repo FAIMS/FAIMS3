@@ -44,6 +44,7 @@ import {
   SyncEventHandlers,
 } from './helpers/databaseHelpers';
 import {databaseService} from './helpers/databaseService';
+import {dbTokenService} from './helpers/dbTokenService';
 import {PouchDBWrapper} from './helpers/pouchDBWrapper';
 import {replaceProjectReplication} from './helpers/replicationLifecycle';
 import {syncStateService} from './helpers/syncStateService';
@@ -119,12 +120,17 @@ export interface ApiServerInfo {
 
 // Database types
 export interface DatabaseAuth {
-  // The access token required to talk to this database - this is refreshed
-  // when the token is refreshed
-  jwtToken: string;
+  // Optional Mode 1 App Token passed when activating a project so the
+  // activation thunk can fetch GET /api/notebooks/:id. Never persisted in
+  // DatabaseConnectionConfig; CouchDB auth uses transient Mode 2 DB tokens.
+  jwtToken?: string;
 }
 
-export interface DatabaseConnectionConfig extends DatabaseAuth {
+export interface DatabaseConnectionConfig {
+  /** Server ID in Redux state (used by dynamic DB token fetch hook). */
+  serverId?: string;
+  /** Project ID (used by dynamic DB token fetch hook). */
+  projectId?: string;
   // The complete couch DB URL minus the database name (includes port)
   couchUrl: string;
   // The name of the database
@@ -203,6 +209,8 @@ export interface ProjectListingInformation {
   contextualLayers?: ContextualLayerListing[];
   /** SHA-256 of the ready listing's asset id and content hash pairs. */
   contextualLayersHash?: string;
+  /** Server-computed effective roles for the signed-in user on this survey. */
+  effectiveRoles?: Role[];
 }
 
 interface ProjectIdentityFields {
@@ -449,6 +457,7 @@ function retainedActivatedFields(project: ActivatedProject) {
     disableQuickShare: project.disableQuickShare,
     contextualLayers: project.contextualLayers,
     contextualLayersHash: project.contextualLayersHash,
+    effectiveRoles: project.effectiveRoles,
     quickShare: project.quickShare,
   };
 }
@@ -819,6 +828,10 @@ const projectsSlice = createSlice({
         contextualLayersHash: keepExistingLayers
           ? existingListing.contextualLayersHash
           : payload.contextualLayersHash,
+        effectiveRoles:
+          payload.effectiveRoles !== undefined
+            ? payload.effectiveRoles
+            : existingListing.effectiveRoles,
         uiSpecProperties: payload.uiSpecProperties,
       };
 
@@ -1043,6 +1056,7 @@ const projectsSlice = createSlice({
       // Cleanup sync state
       syncStateService.removeSyncState(payload.serverId, payload.projectId);
       clearPushOnlyBannerDismissal(payload);
+      dbTokenService.clearTokenForProject(payload.serverId, payload.projectId);
 
       compiledSpecService.removeSpec(project.uiSpecificationId);
       delete server.activated[payload.projectId];
@@ -1060,10 +1074,34 @@ const projectsSlice = createSlice({
         disableQuickShare: project.disableQuickShare,
         contextualLayers: project.contextualLayers,
         contextualLayersHash: project.contextualLayersHash,
+        effectiveRoles: project.effectiveRoles,
         uiSpecProperties: project.uiSpecProperties,
         isActivated: false,
         ...(project.quickShare ? {quickShare: project.quickShare} : {}),
       };
+    },
+
+    /**
+     * Updates cached `effectiveRoles` on listed and/or activated projects when
+     * `POST /api/auth/db-tokens` mints fresh per-DB tokens.
+     */
+    updateProjectEffectiveRoles: (
+      state,
+      action: PayloadAction<{
+        serverId: string;
+        updates: Record<string, Role[]>;
+      }>
+    ) => {
+      const server = state.servers[action.payload.serverId];
+      if (!server) return;
+      for (const [projectId, roles] of Object.entries(action.payload.updates)) {
+        if (server.activated[projectId]) {
+          server.activated[projectId].effectiveRoles = roles;
+        }
+        if (server.listed[projectId]) {
+          server.listed[projectId].effectiveRoles = roles;
+        }
+      }
     },
 
     /**
@@ -1679,12 +1717,12 @@ export const selectActiveServerProjects = createSelector(
  */
 export const updateDatabaseCredentials = createAsyncThunk<
   void,
-  {token: string; serverId: string}
+  {serverId: string; token?: string}
 >('projects/updateDatabaseCredentials', async (args, {dispatch, getState}) => {
   // cast and get state
   const state = (getState() as RootState).projects;
   const appDispatch = dispatch as AppDispatch;
-  const {token, serverId} = args;
+  const {serverId} = args;
 
   // Check the server exists
   const server = serverById(state, serverId);
@@ -1742,11 +1780,11 @@ export const updateDatabaseCredentials = createAsyncThunk<
           );
         }
 
-        // Step 3: Create new connection configuration
+        // Step 3: Create new connection configuration (auth is resolved
+        // dynamically via dbTokenService — never persisted in Redux)
         const connectionConfiguration: DatabaseConnectionConfig = {
-          // push in the specified jwt
-          jwtToken: token,
-          // these are not configurable from this thunk
+          serverId,
+          projectId: project.projectId,
           couchUrl: server.couchDbUrl || '',
           databaseName: getRemoteDatabaseNameFromId({
             projectId: project.projectId,
@@ -1856,10 +1894,13 @@ async function runActivateProject(
     );
   }
 
+  const appToken =
+    payload.jwtToken ?? (getState() as RootState).auth.activeUser?.token ?? '';
+
   const activationSync = await resolveActivationSyncMode({
     serverUrl: server.serverUrl,
     projectId: payload.projectId,
-    token: payload.jwtToken,
+    token: appToken,
   });
   if (!activationSync.details) {
     throw new Error(
@@ -1876,10 +1917,10 @@ async function runActivateProject(
     details.uiDefinition.uiSpec
   );
 
-  // build the connection info
+  // build the connection info (DB tokens are fetched dynamically per request)
   const connectionConfiguration: DatabaseConnectionConfig = {
-    // push in the specified jwt
-    jwtToken: payload.jwtToken,
+    serverId: payload.serverId,
+    projectId: project.projectId,
     couchUrl: server.couchDbUrl,
     databaseName: getRemoteDatabaseNameFromId({
       projectId: project.projectId,
@@ -2157,6 +2198,7 @@ function updatePayloadFromNotebookDetails({
     disableQuickShare: meta.disableQuickShare,
     contextualLayers: meta.contextualLayers,
     contextualLayersHash: meta.contextualLayersHash,
+    effectiveRoles: meta.effectiveRoles ?? existing.effectiveRoles,
   };
 
   if (!isActivatedProject(existing)) {
@@ -3060,9 +3102,15 @@ export const rebuildDbs = async (
         if (dbInfo.remote) {
           // creates the remote database (pouch remote)
           const {db: remoteDb, id: remoteDbId} =
-            createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
-              dbInfo.remote.connectionConfiguration
-            );
+            createRemotePouchDbFromConnectionInfo<ProjectDataObject>({
+              ...dbInfo.remote.connectionConfiguration,
+              serverId:
+                dbInfo.remote.connectionConfiguration.serverId ??
+                project.serverId,
+              projectId:
+                dbInfo.remote.connectionConfiguration.projectId ??
+                project.projectId,
+            });
           databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
             tolerant: true,
           });
@@ -3174,6 +3222,7 @@ export const {
   removeProject,
   detachProjectRetainLocalData,
   updateDatabaseAuthSuccess,
+  updateProjectEffectiveRoles,
   updateProjectDetails,
   updateServerDetails,
   markInitialised,

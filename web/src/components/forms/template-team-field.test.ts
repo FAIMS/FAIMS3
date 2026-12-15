@@ -316,17 +316,15 @@ describe('buildTeamField (map-layer optional blank)', () => {
 });
 
 describe('getPossibleTeamsForAction', () => {
-  it('lists only teams the user can create in', () => {
+  it('lists only teams whose effectiveRoles allow creating in them', () => {
+    const blueWithRole = {...blue, effectiveRoles: [Role.TEAM_MANAGER]};
+    const redWithRole = {...red, effectiveRoles: [Role.TEAM_MEMBER]};
     const teams = getPossibleTeamsForAction({
-      teams: [blue, red],
+      teams: [blueWithRole, redWithRole],
       canCreateGlobally: false,
       createInTeamAction: Action.CREATE_PROJECT_IN_TEAM,
-      decodedToken: {
-        globalRoles: [Role.GENERAL_USER],
-        resourceRoles: [{resourceId: blue._id, role: Role.TEAM_MANAGER}],
-      },
     });
-    expect(teams).toEqual([blue]);
+    expect(teams).toEqual([blueWithRole]);
   });
 
   it('lists every visible team for a global creator', () => {
@@ -334,25 +332,19 @@ describe('getPossibleTeamsForAction', () => {
       teams: [blue, red],
       canCreateGlobally: true,
       createInTeamAction: Action.CREATE_PROJECT_IN_TEAM,
-      decodedToken: {
-        globalRoles: [Role.GENERAL_CREATOR],
-        resourceRoles: [],
-      },
     });
     expect(teams).toEqual([blue, red]);
   });
 
-  it('lists only teams the user can upload a map layer into', () => {
+  it('lists only teams whose effectiveRoles allow uploading a map layer into them', () => {
+    const blueWithRole = {...blue, effectiveRoles: [Role.TEAM_MANAGER]};
+    const redWithRole = {...red, effectiveRoles: [Role.TEAM_MEMBER]};
     const teams = getPossibleTeamsForAction({
-      teams: [blue, red],
+      teams: [blueWithRole, redWithRole],
       canCreateGlobally: false,
       createInTeamAction: Action.CREATE_MAP_ASSET_IN_TEAM,
-      decodedToken: {
-        globalRoles: [Role.GENERAL_USER],
-        resourceRoles: [{resourceId: blue._id, role: Role.TEAM_MANAGER}],
-      },
     });
-    expect(teams).toEqual([blue]);
+    expect(teams).toEqual([blueWithRole]);
   });
 });
 

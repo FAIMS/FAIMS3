@@ -32,7 +32,7 @@ export default function ImpersonationBanner() {
   }
 
   const impersonatedName =
-    activeUser.parsedToken.name || activeUser.parsedToken.username;
+    activeUser.profile?.name || activeUser.parsedToken.username;
 
   const handleReturn = async () => {
     await dispatch(stopImpersonation());

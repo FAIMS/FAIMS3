@@ -33,7 +33,7 @@ function ArchivedTeamRestoreCell({row}: {row: ArchivedTeamRow}) {
     userCanDo({
       user,
       action: Action.CHANGE_TEAM_STATUS,
-      resourceId: row._id,
+      effectiveRoles: row.effectiveRoles,
     });
 
   const tooltip = canRestore
@@ -101,7 +101,7 @@ function ArchivedTeamDeleteCell({row}: {row: ArchivedTeamRow}) {
     userCanDo({
       user,
       action: Action.DELETE_TEAM,
-      resourceId: row._id,
+      effectiveRoles: row.effectiveRoles,
     });
 
   const tooltip = canDelete

@@ -12,6 +12,7 @@ import {
   paginatedListSchema,
 } from '../../listing';
 import {DatabaseInterface} from '../../types';
+import {Role} from '../../permission/model';
 import {RootDescriptionInputSchema} from '../rootMetadata';
 import {CouchExistingDocumentSchema} from '../utils';
 
@@ -516,11 +517,12 @@ export type ContextualLayerListing = z.infer<
 >;
 
 /**
- * Couch asset plus how many surveys it is linked to. `linkCount` is computed
- * at read time and is not stored on the asset document.
+ * Couch asset plus how many surveys it is linked to. `linkCount` and
+ * `effectiveRoles` are computed at read time and are not stored on the asset document.
  */
 export const MapAssetWithLinkCountSchema = ExistingMapAssetSchema.extend({
   linkCount: z.number().int().nonnegative(),
+  effectiveRoles: z.array(z.nativeEnum(Role)).optional(),
 });
 export type MapAssetWithLinkCount = z.infer<typeof MapAssetWithLinkCountSchema>;
 

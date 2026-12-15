@@ -61,31 +61,31 @@ function RouteComponent() {
   // Access checks
   const canSeeTeamDetails = useIsAuthorisedTo({
     action: Action.VIEW_TEAM_DETAILS,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canSeeTeamInvites = useIsAuthorisedTo({
     action: Action.VIEW_TEAM_INVITES,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canEditTeamDetails = useIsAuthorisedTo({
     action: Action.UPDATE_TEAM_DETAILS,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canViewTeamMembers = useIsAuthorisedTo({
     action: Action.VIEW_TEAM_MEMBERS,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canViewTeamProjects = useIsAuthorisedTo({
     action: Action.LIST_PROJECTS,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canViewTeamTemplates = useIsAuthorisedTo({
     action: Action.LIST_TEMPLATES,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canChangeTeamStatus = useIsAuthorisedTo({
     action: Action.CHANGE_TEAM_STATUS,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const teamIsArchived = team?.archived === true;
   const canSeeTeamActions = canEditTeamDetails || canChangeTeamStatus;
@@ -158,21 +158,23 @@ function RouteComponent() {
           </AlertDescription>
         </Alert>
       ) : null}
-      <Tabs defaultValue={tabs[0].id}>
-        <TabsList>
-          {tabs.map(({id, label, testId}) => (
-            <TabsTrigger key={id} value={id} data-testid={testId}>
-              {label ?? id}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+      {tabs.length > 0 ? (
+        <Tabs defaultValue={tabs[0].id}>
+          <TabsList>
+            {tabs.map(({id, label, testId}) => (
+              <TabsTrigger key={id} value={id} data-testid={testId}>
+                {label ?? id}
+              </TabsTrigger>
+            ))}
+          </TabsList>
 
-        {tabs.map(({id, Component}) => (
-          <TabsContent key={id} value={id}>
-            <Component teamId={teamId} />
-          </TabsContent>
-        ))}
-      </Tabs>
+          {tabs.map(({id, Component}) => (
+            <TabsContent key={id} value={id}>
+              <Component teamId={teamId} />
+            </TabsContent>
+          ))}
+        </Tabs>
+      ) : null}
     </>
   );
 }

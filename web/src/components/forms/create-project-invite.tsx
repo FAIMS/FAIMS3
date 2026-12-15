@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import {Field, Form} from '@/components/form';
 import {useRequiredUser} from '@/hooks/auth-hooks';
+import {useGetProject} from '@/hooks/queries';
 import {Route} from '@/routes/_protected/projects/$projectId';
 import {
   INPUT_LIMITS,
   MAX_INVITE_EXPIRY_DAYS,
   DEFAULT_INVITE_EXPIRY_DAYS,
   PostCreateInviteInput,
-  projectRolesUserCanInvite,
+  projectRolesGrantingInvite,
   Role,
   roleDetails,
 } from '@faims3/data-model';
@@ -38,14 +39,9 @@ export function CreateProjectInviteForm({
     () => dateToIso(dateDaysFromNow(DEFAULT_INVITE_EXPIRY_DAYS))
   );
 
+  const {data: project} = useGetProject({user, projectId});
   const roleOptions = useMemo(() => {
-    if (!user.decodedToken) {
-      return [];
-    }
-    return projectRolesUserCanInvite({
-      decodedToken: user.decodedToken,
-      resourceId: projectId,
-    }).map(role => {
+    return projectRolesGrantingInvite(project?.effectiveRoles).map(role => {
       const {name: label, description} = roleDetails[role];
       return {
         label,
@@ -53,7 +49,7 @@ export function CreateProjectInviteForm({
         description: brandNotebook(description),
       };
     });
-  }, [user.decodedToken, projectId]);
+  }, [project?.effectiveRoles]);
 
   const fields: Field[] = [
     {

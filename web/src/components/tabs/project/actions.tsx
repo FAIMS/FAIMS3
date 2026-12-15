@@ -57,23 +57,23 @@ const ProjectActions = (): JSX.Element => {
 
   const canUpdateProjectDetails = useIsAuthorisedTo({
     action: Action.UPDATE_PROJECT_DETAILS,
-    resourceId: projectId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canEditProject = useIsAuthorisedTo({
     action: Action.UPDATE_PROJECT_UISPEC,
-    resourceId: projectId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canChangeProjectStatus = useIsAuthorisedTo({
     action: Action.CHANGE_PROJECT_STATUS,
-    resourceId: projectId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   // can we change the project team?
   const canAddProjectToTeam = useIsAuthorisedTo({
     action: Action.CHANGE_PROJECT_TEAM,
-    resourceId: projectId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   /** Matches create-from-project form: global create or team-scoped create on any team. */
@@ -81,19 +81,19 @@ const ProjectActions = (): JSX.Element => {
 
   const canReadProjectMetadata = useIsAuthorisedTo({
     action: Action.READ_PROJECT_METADATA,
-    resourceId: projectId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canGenerateTestRecords = useIsAuthorisedTo({
     action: Action.GENERATE_RANDOM_PROJECT_RECORDS,
-    resourceId: projectId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const projectIsClosed = data?.status === ProjectStatus.CLOSED;
 
   const canChangeArchive = useIsAuthorisedTo({
     action: Action.CHANGE_PROJECT_ARCHIVE_STATUS,
-    resourceId: projectId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   // Prevent reopening the editor while the latest design is still saving.

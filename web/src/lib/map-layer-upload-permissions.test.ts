@@ -1,24 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {User} from '@/context/auth-provider';
 import {userCanUploadMapLayer} from '@/hooks/auth-hooks';
-import {Role, type TokenContents} from '@faims3/data-model';
+import {Role, type UserCapabilities} from '@faims3/data-model';
 import {describe, expect, it} from 'vitest';
 
-const teamId = 'team-1';
+const EMPTY_CAPABILITIES: UserCapabilities = {
+  canCreateProjectInAnyTeam: false,
+  canCreateTemplateInAnyTeam: false,
+  canUploadMapLayerInAnyTeam: false,
+  canUpdateSomeProject: false,
+};
 
-function user(username: string, extras: Partial<TokenContents> = {}): User {
+function user(
+  username: string,
+  extras: {
+    globalRoles?: Role[];
+    capabilities?: Partial<UserCapabilities>;
+  } = {}
+): User {
   return {
-    user: {} as User['user'],
+    user: {
+      id: username,
+      name: username,
+      email: `${username}@example.com`,
+      isVerified: true,
+      globalRoles: extras.globalRoles ?? [Role.GENERAL_USER],
+      capabilities: {
+        ...EMPTY_CAPABILITIES,
+        ...extras.capabilities,
+      },
+    },
     token: 't',
     refreshToken: 'r',
     decodedToken: {
       username,
-      name: username,
       server: 'http://localhost',
       exp: 9e9,
-      globalRoles: [Role.GENERAL_USER],
-      resourceRoles: [],
-      ...extras,
     },
   };
 }
@@ -56,11 +73,11 @@ describe('userCanUploadMapLayer', () => {
     ).toBe(false);
   });
 
-  it('allows a team-only CREATE_MAP_ASSET_IN_TEAM role', () => {
+  it('allows a team-only CREATE_MAP_ASSET_IN_TEAM capability', () => {
     expect(
       userCanUploadMapLayer(
         user('team-creator', {
-          resourceRoles: [{resourceId: teamId, role: Role.TEAM_MEMBER_CREATOR}],
+          capabilities: {canUploadMapLayerInAnyTeam: true},
         })
       )
     ).toBe(true);
@@ -68,12 +85,5 @@ describe('userCanUploadMapLayer', () => {
 
   it('denies a user with neither create action', () => {
     expect(userCanUploadMapLayer(user('member'))).toBe(false);
-    expect(
-      userCanUploadMapLayer(
-        user('member', {
-          resourceRoles: [{resourceId: teamId, role: Role.TEAM_MEMBER}],
-        })
-      )
-    ).toBe(false);
   });
 });

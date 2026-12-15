@@ -38,8 +38,6 @@ vi.mock('../../../../context/store', () => ({
             username: harness.username,
             server: harness.serverUrl,
             exp: 9_999_999_999,
-            globalRoles: [],
-            resourceRoles: harness.resourceRoles,
           },
         },
       },
@@ -129,10 +127,18 @@ function shareTree(
     client,
   }: {layout?: 'button' | 'settings'; client: QueryClient}
 ) {
+  const effectiveRoles =
+    next.effectiveRoles ??
+    harness.resourceRoles
+      .filter(r => r.resourceId === next.projectId)
+      .map(r => r.role);
   return (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
-        <NotebookQuickShare project={next} layout={layout} />
+        <NotebookQuickShare
+          project={{...next, effectiveRoles}}
+          layout={layout}
+        />
       </ThemeProvider>
     </QueryClientProvider>
   );

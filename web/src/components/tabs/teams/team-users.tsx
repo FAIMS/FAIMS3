@@ -20,15 +20,15 @@ const TeamUsers = ({teamId}: {teamId: string}) => {
   // can we add a user to the team?
   const canAddMemberToTeam = useIsAuthorisedTo({
     action: Action.ADD_MEMBER_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddManagerToTeam = useIsAuthorisedTo({
     action: Action.ADD_MANAGER_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddAdminToTeam = useIsAuthorisedTo({
     action: Action.ADD_ADMIN_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddSomeUser =
     canAddAdminToTeam || canAddManagerToTeam || canAddMemberToTeam;
