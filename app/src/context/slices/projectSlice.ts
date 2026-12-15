@@ -1,12 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
+  ContextualLayerListing,
   couchInitialiser,
   initDataDB,
   NotebookDefinition,
+  NotebookSchemaCompatibility,
   OfflineMapRegion,
   ProjectDataObject,
-  ProjectListItem,
+  APINotebookList,
   ProjectStatus,
   PublicServerInfo,
+  Role,
+  UiSpecProperties,
+  assessNotebookSchemaCompatibility,
 } from '@faims3/data-model';
 import {
   createAsyncThunk,
@@ -19,6 +25,12 @@ import {AppDispatch, RootState} from '../store';
 import {AuthState, isTokenValid, selectActiveServerId} from './authSlice';
 import {compiledSpecService} from './helpers/compiledSpecService';
 import {
+  isPlaceholderNotebookDefinition,
+  listingInformationFromDirectoryItem,
+  listedProjectFromDirectoryItem,
+  reassessPersistedNotebookDefinition,
+} from './helpers/notebookDefinition';
+import {
   buildCompiledSpecId,
   buildPouchIdentifier,
   buildSyncId,
@@ -28,6 +40,7 @@ import {
   fetchNotebookDetails,
   getRemoteDatabaseNameFromId,
   probeNotebookServerLifecycle,
+  probeProjectTombstone,
   SyncEventHandlers,
 } from './helpers/databaseHelpers';
 import {databaseService} from './helpers/databaseService';
@@ -37,13 +50,27 @@ import {syncStateService} from './helpers/syncStateService';
 import {addAlert} from './alertSlice';
 import {resolveActivationSyncMode} from '../../sync/syncModeDefaults';
 import {
+  activatedSurveysFromServers,
+  collectActivatedLayerKeepSet,
+} from '../../gui/components/maps/contextualLayerIndex';
+import {
+  areContextualLayersOnDevice,
+  getSeenContextualLayersHash,
+  markContextualLayersSeen,
+  notifyContextualLayersChanged,
+  releaseContextualLayersForProject,
+  retainListedContextualLayers,
+} from '../../gui/components/maps/contextualLayerStore';
+import {
   reconcileOfflineMapRegionPlanChange,
   shouldSkipOfflineMapActivationPrompt,
 } from '../../gui/components/maps/projectOfflineMap';
 import {offlineMapRegionsEqual} from '@faims3/forms';
 import type {SyncMode} from '../../sync/syncMode';
 import {isReplicating, syncModeIncludesPull} from '../../sync/syncMode';
+import {createAsyncMutex} from '../../utils/asyncMutex';
 import {clearPushOnlyBannerDismissal} from '../../utils/pushOnlyBannerDismissal';
+import {reportNotebookSchemaCompatibility} from '../../logging';
 import {
   cancelProjectQueries,
   handleRemoteProjectRemoved,
@@ -51,54 +78,16 @@ import {
 
 export type {SyncMode};
 
-/**
- * Per server+project: consecutive directory polls where an id is absent from the
- * active listing **and** GET `/api/notebooks/:id` reports missing (deleted / no access).
- */
-const directoryAbsentStreak = new Map<string, number>();
-
-/**
- * Successful directory polls where a local id is missing from the active listing
- * and the individual notebook probe returns `missing`. Require this many before
- * local cleanup — transient failures must not wipe local data (see
- * {@link scheduleAbsentDirectoryRetry}).
- */
-const DIRECTORY_ABSENT_STREAK_THRESHOLD = 3;
-
-/** Delay before the next directory poll while confirming a missing id. */
-const DIRECTORY_ABSENT_RETRY_DELAY_MS = 900;
-
-/**
- * Promise-queue mutex: each `runExclusive` waits for the previous job to finish
- * before running `fn`, so overlapping async work is serialized. A rejected
- * predecessor must not block the queue, hence `await prev.catch(() => {})`.
- */
-function createAsyncMutex() {
-  let mutex = Promise.resolve();
-  return async function runExclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const prev = mutex;
-    let resolveNext!: () => void;
-    mutex = new Promise<void>(r => {
-      resolveNext = r;
-    });
-    await prev.catch(() => {});
-    try {
-      return await fn();
-    } finally {
-      resolveNext();
-    }
-  };
-}
-
 // `initialiseProjects` does many awaits (directory, metadata, dispatches). Without
-// a per-server lock, a user refresh, token refresh, and the timed retry below
-// could interleave: duplicate streak increments, double removal, or stale
-// `getState()` vs directory results. One flight per server keeps that linear.
+// a per-server lock, a user refresh and token refresh could interleave: double
+// removal or stale `getState()` vs directory results. One flight per server
+// keeps that linear.
 const initialiseProjectsMutexByServer = new Map<
   string,
   ReturnType<typeof createAsyncMutex>
 >();
 
+/** Run `fn` under the per-server initialise lock so refreshes cannot interleave. */
 function withInitialiseProjectsLock<T>(
   serverId: string,
   fn: () => Promise<T>
@@ -109,22 +98,6 @@ function withInitialiseProjectsLock<T>(
     initialiseProjectsMutexByServer.set(serverId, m);
   }
   return m(fn);
-}
-
-// At most one pending "poll again soon" timer per server. Retries call
-// `initialiseProjects` again (which re-enters the mutex), so we replace any
-// existing timer when scheduling to avoid stacking duplicate polls.
-const pendingAbsentDirectoryRetryTimer = new Map<
-  string,
-  ReturnType<typeof setTimeout>
->();
-
-function clearAbsentDirectoryRetry(serverId: string) {
-  const t = pendingAbsentDirectoryRetryTimer.get(serverId);
-  if (t !== undefined) {
-    clearTimeout(t);
-    pendingAbsentDirectoryRetryTimer.delete(serverId);
-  }
 }
 
 // TYPES
@@ -140,7 +113,7 @@ export interface ApiServerInfo {
   conductor_url: string;
   // A description of the server
   description: string;
-  // The short-code prefix used/expected by this server
+  // The invite-code prefix used/expected by this server
   prefix: string;
 }
 
@@ -188,19 +161,23 @@ export interface DatabaseConnection {
   remote: RemoteCouchConnection;
 }
 
-// Maps a project ID -> project
+// Maps a project ID -> project (either map on {@link Server})
 export type ProjectIdToProjectMap = {[projectId: string]: Project};
 
-/** Superficial notebook details synced from the API (design bundle is typed). */
-export interface ProjectInformation {
+/** Superficial notebook details synced from the lean directory / list. */
+export interface ProjectListingInformation {
   /** Display title (project document root). */
   name: string;
   /** Operational description (project document root). */
   description?: string;
   /** Source template when created from a template. */
   templateId?: string;
-  /** Inlined uiSpecification from GET /api/notebooks/:id (current notebook schema). */
-  uiDefinition: NotebookDefinition;
+  /**
+   * How the server's notebook schema version relates to this build
+   * (`compatible` / `degraded` / `incompatible`) with a human readable reason.
+   * Absent on state persisted before compatibility tracking; treat as compatible.
+   */
+  schemaCompatibility?: NotebookSchemaCompatibility;
   /** Survey lifecycle. */
   status: ProjectStatus;
   /** Last update from the server, when known. */
@@ -209,31 +186,104 @@ export interface ProjectInformation {
   recordCount?: number;
   /** Recommended offline map download region (EPSG:4326 polygon). */
   offlineMapRegion?: OfflineMapRegion;
+  /**
+   * When true, Quick Share is hidden on this device. Omitted or false keeps
+   * it available.
+   */
+  disableQuickShare?: boolean;
+  /** Digest of the server's uiSpecification (hash + schemaVersion). */
+  uiSpecProperties: UiSpecProperties;
+  /**
+   * Ready contextual layers linked to this survey. Directory sync unions this
+   * with other activated surveys as the device keep-set: ids that are pending,
+   * replacing, or failed are omitted, and the device drops a file only when no
+   * activated survey still lists it. A stored file is available to every
+   * survey that lists that asset.
+   */
+  contextualLayers?: ContextualLayerListing[];
+  /** SHA-256 of the ready listing's asset id and content hash pairs. */
+  contextualLayersHash?: string;
 }
 
-// A project is a notebook (configurable label via config.notebookName) — it is relevant to a server, can be
-// inactive or active, and was activated by someone. This extends with
-// non-trivial or side-effecting elements like database connections and
-// activated status
-export interface Project extends ProjectInformation {
-  // the unique project ID (unique within the server)
+interface ProjectIdentityFields {
   projectId: string;
-
-  // the non-unique name of the project
-  name: string;
-
-  // Which server is this in? (including here too since it's helpful)
   serverId: string;
+  name: string;
+}
 
-  // Is the project activated? (Use active/deactive to change)
-  isActivated: boolean;
+/**
+ * One Quick Share stored on the device so its creator can show it again.
+ * The invite is a bearer secret. It stays on this shared survey record, so the
+ * creator has to be recorded and the code must not be shown to anyone else.
+ * The QR PNG is rebuilt when the share dialog opens; only this metadata is
+ * persisted.
+ */
+export interface ProjectQuickShare {
+  inviteId: string;
+  role: Role;
+  /** Expiry timestamp in milliseconds. */
+  expiry: number;
+  /**
+   * Username of the signed-in user who generated this code.
+   * Only they are shown the QR.
+   */
+  createdBy: string;
+}
 
-  // Data database (if activated is false -> this is undefined)
-  database?: DatabaseConnection;
+/**
+ * The Quick Share code this device is showing for the survey.
+ * Kept on listed and activated rows until its creator revokes it or it
+ * expires, including across deactivation, reloads, and user switches.
+ * Only {@link ProjectQuickShare.createdBy} is shown the QR.
+ */
+interface ProjectQuickShareFields {
+  quickShare?: ProjectQuickShare;
+}
 
-  // [Compiled] Key to get the compiled UI Spec from storage - this should not
-  // be persisted/serialised as it has live JS functions in it
+/** Directory-only notebook: no form graph, never compiled. */
+export interface ListedProject
+  extends
+    ProjectListingInformation,
+    ProjectIdentityFields,
+    ProjectQuickShareFields {
+  isActivated: false;
+}
+
+/** Activated notebook: required design graph, compiled spec, and database. */
+export interface ActivatedProject
+  extends
+    ProjectListingInformation,
+    ProjectIdentityFields,
+    ProjectQuickShareFields {
+  isActivated: true;
+  uiDefinition: NotebookDefinition;
   uiSpecificationId: string;
+  database: DatabaseConnection;
+}
+
+export type Project = ListedProject | ActivatedProject;
+
+/** Type guard: project is activated and has a form graph plus database. */
+export function isActivatedProject(
+  project: Project
+): project is ActivatedProject {
+  return project.isActivated;
+}
+
+/** Form graph when the project is activated; otherwise undefined. */
+export function projectUiDefinition(
+  project: Project | undefined
+): NotebookDefinition | undefined {
+  return project && isActivatedProject(project)
+    ? project.uiDefinition
+    : undefined;
+}
+
+/** Database connection when the project is activated; otherwise undefined. */
+export function projectDatabase(
+  project: Project | undefined
+): DatabaseConnection | undefined {
+  return project && isActivatedProject(project) ? project.database : undefined;
 }
 
 export interface Server {
@@ -252,14 +302,19 @@ export interface Server {
   // What is the URL of the couch database for this server?
   couchDbUrl?: string;
 
-  // Short code prefix
+  // Invite code prefix (e.g. FAIMS in FAIMS-…)
   shortCodePrefix: string;
 
   // server description
   description: string;
 
-  // Map from project ID -> Project details
-  projects: ProjectIdToProjectMap;
+  listed: Record<string, ListedProject>;
+  activated: Record<string, ActivatedProject>;
+}
+
+/** Union of a server's activated and listed notebooks. */
+export function allProjectsOnServer(server: Server): Project[] {
+  return [...Object.values(server.activated), ...Object.values(server.listed)];
 }
 
 // The unique key for a project
@@ -274,12 +329,50 @@ export interface PendingOfflineMapDownloadPrompt extends ProjectIdentity {
   isRegionUpdate?: boolean;
 }
 
-/** Dedupe key for the offline map prompt FIFO queue. */
-function offlineMapDownloadPromptKey({
+/** Stable `${serverId}:${projectId}` key for maps, queues, and activation. */
+export function projectIdentityKey({
   projectId,
   serverId,
 }: ProjectIdentity): string {
   return `${serverId}:${projectId}`;
+}
+
+/** Dedupe key for the offline map prompt FIFO queue. */
+function offlineMapDownloadPromptKey(identity: ProjectIdentity): string {
+  return projectIdentityKey(identity);
+}
+
+/** The in-flight activation list, creating it on older persisted state. */
+function ensureActivatingProjects(state: ProjectsState): string[] {
+  if (!state.activatingProjects) {
+    state.activatingProjects = [];
+  }
+  return state.activatingProjects;
+}
+
+/** Record that this survey is mid-activation (prompt / overlay). */
+function addActivatingProject(
+  state: ProjectsState,
+  identity: ProjectIdentity
+): void {
+  const keys = ensureActivatingProjects(state);
+  const key = projectIdentityKey(identity);
+  if (!keys.includes(key)) {
+    keys.push(key);
+  }
+}
+
+/** Clear the mid-activation flag once activation finishes or fails. */
+function removeActivatingProject(
+  state: ProjectsState,
+  identity: ProjectIdentity
+): void {
+  const keys = ensureActivatingProjects(state);
+  const key = projectIdentityKey(identity);
+  const index = keys.indexOf(key);
+  if (index !== -1) {
+    keys.splice(index, 1);
+  }
 }
 
 /** Migrate legacy persisted state that predates the prompt queue field. */
@@ -302,6 +395,13 @@ export interface ProjectsState {
   selectedServerId?: string;
   /** FIFO queue of offline map download dialogs to show one at a time. */
   pendingOfflineMapDownloadPrompts?: PendingOfflineMapDownloadPrompt[];
+  /** FIFO queue of contextual layer download dialogs. */
+  pendingContextualLayerPrompts?: ProjectIdentity[];
+  /**
+   * Notebooks currently running {@link activateProject}. Not persisted — a
+   * reload must not leave a stuck spinner after the thunk is gone.
+   */
+  activatingProjects?: string[];
 }
 
 // UTILITY FUNCTIONS
@@ -316,6 +416,8 @@ export const initialProjectState: ProjectsState = {
   // start out uninitialised
   isInitialised: false,
   pendingOfflineMapDownloadPrompts: [],
+  pendingContextualLayerPrompts: [],
+  activatingProjects: [],
 };
 
 /**
@@ -329,11 +431,13 @@ function mergeRecordCount(
 }
 
 /** Superficial project fields that must survive database/sync-only updates. */
-function retainedProjectFields(project: Project) {
+function retainedActivatedFields(project: ActivatedProject) {
   return {
     projectId: project.projectId,
     uiDefinition: project.uiDefinition,
+    schemaCompatibility: project.schemaCompatibility,
     uiSpecificationId: project.uiSpecificationId,
+    uiSpecProperties: project.uiSpecProperties,
     description: project.description,
     templateId: project.templateId,
     updatedAt: project.updatedAt,
@@ -342,8 +446,56 @@ function retainedProjectFields(project: Project) {
     name: project.name,
     recordCount: project.recordCount,
     offlineMapRegion: project.offlineMapRegion,
+    disableQuickShare: project.disableQuickShare,
+    contextualLayers: project.contextualLayers,
+    contextualLayersHash: project.contextualLayersHash,
+    quickShare: project.quickShare,
   };
 }
+
+/**
+ * Activates an existing project
+ *
+ * This involves
+ *
+ * - creating local pouch DB which stores the data synced from the remote
+ *   (and new records)
+ * - creating the remote pouch DB which is a connection point to the remote
+ *   data-database
+ * - creating the sync object which performs the synchronisation between the
+ *   two databases
+ * - registering the above non-serialisable objects into databaseService
+ * - marking the project as activated and updating store state
+ * - inclusion of design documents
+ *
+ * Declared before the slice so extraReducers can use typed pending/rejected
+ * matchers.
+ */
+export const activateProject = createAsyncThunk<
+  void,
+  ProjectIdentity & DatabaseAuth
+>('projects/activateProject', async (payload, {dispatch, getState}) => {
+  try {
+    await runActivateProject(payload, dispatch as AppDispatch, getState);
+  } catch (err) {
+    const project = projectByIdentity(
+      (getState() as RootState).projects,
+      payload
+    );
+    if (!project?.isActivated) {
+      dispatch(
+        addAlert({
+          severity: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : `Failed to activate this ${config.notebookName}.`,
+        })
+      );
+    }
+    throw err;
+  }
+});
 
 const projectsSlice = createSlice({
   name: 'projects',
@@ -397,7 +549,8 @@ const projectsSlice = createSlice({
       } = action.payload;
       // Create a new server with no projects
       state.servers[serverId] = {
-        projects: {},
+        listed: {},
+        activated: {},
         serverVersion,
         couchDbUrl,
         serverId,
@@ -440,8 +593,8 @@ const projectsSlice = createSlice({
 
       // Create a new server with no projects
       state.servers[serverId] = {
-        // don't update projects
-        projects: state.servers[serverId].projects,
+        listed: state.servers[serverId].listed,
+        activated: state.servers[serverId].activated,
 
         // We don't update the couch DB url as this would require re-creating local connections
         // TODO do we want to enable this kind of update?
@@ -458,21 +611,13 @@ const projectsSlice = createSlice({
     },
 
     /**
-     * Add a new project for an existing server - you must specify the couchDB
-     * URL to be used for all databases within this project at this point
+     * Add a listed (not activated) project. Does not compile a uiSpec.
      */
     addProject: (
       state,
-      action: PayloadAction<
-        ProjectInformation &
-          ProjectIdentity & {
-            couchDbUrl: string;
-          }
-      >
+      action: PayloadAction<ListedProject & {couchDbUrl: string}>
     ) => {
       const payload = action.payload;
-
-      // Identify the server
       const server = serverById(state, payload.serverId);
 
       if (!server) {
@@ -481,48 +626,20 @@ const projectsSlice = createSlice({
         );
       }
 
-      // Check if already have project with this ID
-      if (server.projects[payload.projectId]) {
+      if (
+        server.listed[payload.projectId] ||
+        server.activated[payload.projectId]
+      ) {
         throw new Error(
           `Cannot add project since this server already has project with ID ${payload.projectId}.`
         );
       }
 
-      const compiledSpecId = buildCompiledSpecId({
-        projectId: payload.projectId,
-        serverId: server.serverId,
-      });
-      compiledSpecService.compileAndRegisterSpec(
-        compiledSpecId,
-        payload.uiDefinition.uiSpec
-      );
-
-      // Update the couch DB URL (since we presume this to be an
-      // update/accurate)
-      // TODO handle couch DB URLs on a per project basis
       server.couchDbUrl = payload.couchDbUrl;
-
-      // Now we can add one
-      server.projects[payload.projectId] = {
-        // Project ID and server ID
-        projectId: payload.projectId,
-        serverId: payload.serverId,
-
-        // Superficial details
-        name: payload.name,
-        description: payload.description,
-        templateId: payload.templateId,
-        updatedAt: payload.updatedAt,
-        uiDefinition: payload.uiDefinition,
-
-        uiSpecificationId: compiledSpecId,
-
-        // Default not activated with no database
+      const {couchDbUrl: _couchDbUrl, ...listed} = payload;
+      server.listed[payload.projectId] = {
+        ...listed,
         isActivated: false,
-        database: undefined,
-        status: payload.status,
-        recordCount: payload.recordCount,
-        offlineMapRegion: payload.offlineMapRegion,
       };
     },
 
@@ -582,15 +699,15 @@ const projectsSlice = createSlice({
         }
       }
 
-      if (project.uiSpecificationId) {
+      if (isActivatedProject(project)) {
         compiledSpecService.removeSpec(project.uiSpecificationId);
       }
 
       // Cleanup sync state
       syncStateService.removeSyncState(payload.serverId, payload.projectId);
 
-      // Remove the project from the server's projects map
-      delete server.projects[payload.projectId];
+      delete server.listed[payload.projectId];
+      delete server.activated[payload.projectId];
     },
 
     /**
@@ -635,31 +752,30 @@ const projectsSlice = createSlice({
         }
       }
 
-      if (project.uiSpecificationId) {
+      if (isActivatedProject(project)) {
         compiledSpecService.removeSpec(project.uiSpecificationId);
       }
 
       syncStateService.removeSyncState(payload.serverId, payload.projectId);
-      delete server.projects[payload.projectId];
+      delete server.listed[payload.projectId];
+      delete server.activated[payload.projectId];
     },
 
     /**
-     * Update superficial details of a project (e.g. name, description etc)
-     *
-     * Will recompile uiSpec
+     * Update listing fields. Listed rows stay listed (no compile). Activated
+     * rows keep their graph unless `uiDefinition` is provided (hash change).
      */
     updateProjectDetails: (
       state,
       action: PayloadAction<
-        ProjectInformation &
+        ProjectListingInformation &
           ProjectIdentity & {
             couchDbUrl: string;
+            uiDefinition?: NotebookDefinition;
           }
       >
     ) => {
       const payload = action.payload;
-
-      // Identify the server
       const server = serverById(state, payload.serverId);
 
       if (!server) {
@@ -668,57 +784,149 @@ const projectsSlice = createSlice({
         );
       }
 
-      // Check if already have project with this ID
-      if (!server.projects[payload.projectId]) {
+      const existingActivated = server.activated[payload.projectId];
+      const existingListed = server.listed[payload.projectId];
+      if (!existingActivated && !existingListed) {
         throw new Error(
           `Cannot update project since it does not exist! Server ID ${payload.serverId}, project ID ${payload.projectId}.`
         );
       }
 
-      const compiledSpecId = buildCompiledSpecId({
-        projectId: payload.projectId,
-        serverId: server.serverId,
-      });
-      compiledSpecService.compileAndRegisterSpec(
-        compiledSpecId,
-        payload.uiDefinition.uiSpec
-      );
-
       server.couchDbUrl = payload.couchDbUrl;
 
-      const existingProject = server.projects[payload.projectId];
+      const existingListing = (existingActivated ?? existingListed)!;
+      // Omitted contextualLayers means attach failed (API contract). Keep the
+      // last-known listing so maps and settings still show downloaded layers.
+      // A present array, including empty, is the new ready list.
+      const keepExistingLayers = !Array.isArray(payload.contextualLayers);
 
       // Keep remote connection config in sync with Conductor's advertised
       // public URL so rebuildDbs / credential refresh do not prefer a stale
       // couchUrl after COUCHDB_PUBLIC_URL flips (e.g. Couch → proxy).
-      if (existingProject.database?.remote) {
-        existingProject.database.remote.connectionConfiguration = {
-          ...existingProject.database.remote.connectionConfiguration,
+      if (existingActivated?.database?.remote) {
+        existingActivated.database.remote.connectionConfiguration = {
+          ...existingActivated.database.remote.connectionConfiguration,
           couchUrl: payload.couchDbUrl,
         };
       }
 
-      // Now we can update it
-      server.projects[payload.projectId] = {
-        ...existingProject,
-
-        // Superficial details updated only! You cannot change activated/sync
-        // status here - these are controlled actions
+      const listing: ProjectListingInformation = {
         name: payload.name,
         description: payload.description,
         templateId: payload.templateId,
         updatedAt: payload.updatedAt,
-        uiDefinition: payload.uiDefinition,
-        uiSpecificationId: compiledSpecId,
+        schemaCompatibility: payload.schemaCompatibility,
         status: payload.status,
         recordCount: mergeRecordCount(
           payload.recordCount,
-          existingProject.recordCount
+          existingListing.recordCount
         ),
-        // Successful GET /api/notebooks/:id (200) may omit cleared regions entirely;
-        // treat a missing payload field the same as explicit undefined.
         offlineMapRegion: payload.offlineMapRegion,
+        disableQuickShare: payload.disableQuickShare,
+        contextualLayers: keepExistingLayers
+          ? existingListing.contextualLayers
+          : payload.contextualLayers,
+        contextualLayersHash: keepExistingLayers
+          ? existingListing.contextualLayersHash
+          : payload.contextualLayersHash,
+        uiSpecProperties: payload.uiSpecProperties,
       };
+
+      if (existingActivated) {
+        let uiDefinition = existingActivated.uiDefinition;
+        let uiSpecificationId = existingActivated.uiSpecificationId;
+        if (payload.uiDefinition) {
+          uiDefinition = payload.uiDefinition;
+          const compiledSpecId = buildCompiledSpecId({
+            id: {projectId: payload.projectId, serverId: server.serverId},
+            uiSpec: payload.uiDefinition.uiSpec,
+          });
+          if (
+            existingActivated.uiSpecificationId &&
+            existingActivated.uiSpecificationId !== compiledSpecId
+          ) {
+            compiledSpecService.removeSpec(existingActivated.uiSpecificationId);
+          }
+          compiledSpecService.compileAndRegisterSpec(
+            compiledSpecId,
+            payload.uiDefinition.uiSpec
+          );
+          uiSpecificationId = compiledSpecId;
+        }
+        server.activated[payload.projectId] = {
+          ...existingActivated,
+          ...listing,
+          isActivated: true,
+          uiDefinition,
+          uiSpecificationId,
+        };
+        return;
+      }
+
+      server.listed[payload.projectId] = {
+        ...existingListed!,
+        ...listing,
+        isActivated: false,
+      };
+    },
+
+    /**
+     * Re-evaluate every persisted project's `schemaCompatibility` against this
+     * build's `CURRENT_NOTEBOOK_UI_SCHEMA_VERSION`.
+     *
+     * The stored tier was computed by whichever app version last fetched the
+     * notebook; after an upgrade or downgrade (especially offline) it may be
+     * stale. Run on startup before `compileSpecs`. See
+     * {@link reassessPersistedNotebookDefinition} for the rules.
+     */
+    reassessSchemaCompatibility: state => {
+      for (const server of Object.values(state.servers)) {
+        for (const project of Object.values(server.listed)) {
+          const next = assessNotebookSchemaCompatibility(
+            project.uiSpecProperties.schemaVersion
+          );
+          if (
+            project.schemaCompatibility?.appSchemaVersion ===
+              next.appSchemaVersion &&
+            project.schemaCompatibility.tier === next.tier
+          ) {
+            continue;
+          }
+          project.schemaCompatibility = next;
+          if (next.tier !== 'compatible') {
+            reportNotebookSchemaCompatibility({
+              compatibility: next,
+              projectId: project.projectId,
+              serverId: server.serverId,
+              serverVersion: server.serverVersion,
+              notebookName: project.name,
+              source: 'persisted-reassess',
+            });
+          }
+        }
+        for (const project of Object.values(server.activated)) {
+          const next = reassessPersistedNotebookDefinition(project);
+          if (!next.changed) continue;
+          project.schemaCompatibility = next.schemaCompatibility;
+          if (next.uiDefinition !== project.uiDefinition) {
+            project.uiDefinition = next.uiDefinition;
+            project.uiSpecificationId = buildCompiledSpecId({
+              id: {projectId: project.projectId, serverId: server.serverId},
+              uiSpec: next.uiDefinition.uiSpec,
+            });
+          }
+          if (next.schemaCompatibility.tier !== 'compatible') {
+            reportNotebookSchemaCompatibility({
+              compatibility: next.schemaCompatibility,
+              projectId: project.projectId,
+              serverId: server.serverId,
+              serverVersion: server.serverVersion,
+              notebookName: project.name,
+              source: 'persisted-reassess',
+            });
+          }
+        }
+      }
     },
 
     /**
@@ -748,9 +956,14 @@ const projectsSlice = createSlice({
           ? action.payload.offlineMapRegion
           : project.offlineMapRegion;
 
-      // updates the state with all of this new information
-      state.servers[serverId].projects[project.projectId] = {
-        ...retainedProjectFields(project),
+      const server = state.servers[serverId];
+      delete server.listed[project.projectId];
+      removeActivatingProject(state, {
+        serverId,
+        projectId: project.projectId,
+      });
+      server.activated[project.projectId] = {
+        ...retainedActivatedFields(project),
         offlineMapRegion: mergedOfflineMapRegion,
         isActivated: true,
         database: {
@@ -841,11 +1054,25 @@ const projectsSlice = createSlice({
       syncStateService.removeSyncState(payload.serverId, payload.projectId);
       clearPushOnlyBannerDismissal(payload);
 
-      // updates the state with all of this new information
-      state.servers[payload.serverId].projects[payload.projectId] = {
-        ...retainedProjectFields(project),
+      compiledSpecService.removeSpec(project.uiSpecificationId);
+      delete server.activated[payload.projectId];
+      server.listed[payload.projectId] = {
+        projectId: project.projectId,
+        serverId: project.serverId,
+        name: project.name,
+        description: project.description,
+        templateId: project.templateId,
+        updatedAt: project.updatedAt,
+        schemaCompatibility: project.schemaCompatibility,
+        status: project.status,
+        recordCount: project.recordCount,
+        offlineMapRegion: project.offlineMapRegion,
+        disableQuickShare: project.disableQuickShare,
+        contextualLayers: project.contextualLayers,
+        contextualLayersHash: project.contextualLayersHash,
+        uiSpecProperties: project.uiSpecProperties,
         isActivated: false,
-        database: undefined,
+        ...(project.quickShare ? {quickShare: project.quickShare} : {}),
       };
     },
 
@@ -874,6 +1101,26 @@ const projectsSlice = createSlice({
      */
     clearPendingOfflineMapDownloadPrompt: state => {
       ensureOfflineMapPromptQueue(state).shift();
+    },
+
+    setPendingContextualLayerPrompt: (
+      state,
+      action: PayloadAction<ProjectIdentity>
+    ) => {
+      if (!state.pendingContextualLayerPrompts) {
+        state.pendingContextualLayerPrompts = [];
+      }
+      const key = offlineMapDownloadPromptKey(action.payload);
+      const alreadyQueued = state.pendingContextualLayerPrompts.some(
+        prompt => offlineMapDownloadPromptKey(prompt) === key
+      );
+      if (!alreadyQueued) {
+        state.pendingContextualLayerPrompts.push(action.payload);
+      }
+    },
+
+    clearPendingContextualLayerPrompt: state => {
+      state.pendingContextualLayerPrompts?.shift();
     },
 
     /**
@@ -906,14 +1153,14 @@ const projectsSlice = createSlice({
       } = action.payload;
 
       const project = projectByIdentity(state, {projectId, serverId});
-      if (!project) {
+      if (!project || !isActivatedProject(project)) {
         console.error(`Project not found: ${projectId} on server ${serverId}`);
         return;
       }
 
       // updates the state with all of this new information
-      state.servers[serverId].projects[projectId] = {
-        ...retainedProjectFields(project),
+      state.servers[serverId].activated[projectId] = {
+        ...retainedActivatedFields(project),
         isActivated: true,
         database: {
           syncMode,
@@ -928,13 +1175,13 @@ const projectsSlice = createSlice({
       };
     },
 
-    setSyncModeSuccess: (state, action: PayloadAction<Project>) => {
+    setSyncModeSuccess: (state, action: PayloadAction<ActivatedProject>) => {
       const project = action.payload;
       if (!project.database) {
         throw new Error('Project database not properly initialised');
       }
-      state.servers[project.serverId].projects[project.projectId] = {
-        ...retainedProjectFields(project),
+      state.servers[project.serverId].activated[project.projectId] = {
+        ...retainedActivatedFields(project),
         isActivated: true,
         database: {
           syncMode: project.database.syncMode,
@@ -1039,8 +1286,8 @@ const projectsSlice = createSlice({
       }
 
       // updates the state with all of this new information
-      state.servers[payload.serverId].projects[payload.projectId] = {
-        ...retainedProjectFields(project),
+      state.servers[payload.serverId].activated[payload.projectId] = {
+        ...retainedActivatedFields(project),
         isActivated: true,
         database: {
           syncMode: project.database.syncMode,
@@ -1152,8 +1399,8 @@ const projectsSlice = createSlice({
       }
 
       // updates the state with all of this new information
-      state.servers[payload.serverId].projects[payload.projectId] = {
-        ...retainedProjectFields(project),
+      state.servers[payload.serverId].activated[payload.projectId] = {
+        ...retainedActivatedFields(project),
         isActivated: true,
         database: {
           syncMode: project.database.syncMode,
@@ -1168,6 +1415,35 @@ const projectsSlice = createSlice({
         },
       };
     },
+
+    /** Remember the Quick Share this device is showing for a survey. */
+    setProjectQuickShare: (
+      state,
+      action: PayloadAction<ProjectIdentity & {quickShare: ProjectQuickShare}>
+    ) => {
+      const project = projectByIdentity(state, action.payload);
+      if (!project) {
+        return;
+      }
+      project.quickShare = action.payload.quickShare;
+    },
+
+    /** Drop the stored Quick Share after it has been revoked or has expired. */
+    clearProjectQuickShare: (state, action: PayloadAction<ProjectIdentity>) => {
+      const project = projectByIdentity(state, action.payload);
+      if (!project) {
+        return;
+      }
+      delete project.quickShare;
+    },
+  },
+  extraReducers: builder => {
+    builder.addCase(activateProject.pending, (state, action) => {
+      addActivatingProject(state, action.meta.arg);
+    });
+    builder.addCase(activateProject.rejected, (state, action) => {
+      removeActivatingProject(state, action.meta.arg);
+    });
   },
 });
 
@@ -1194,8 +1470,15 @@ export const serverById = (
 export const projectByIdentity = (
   state: ProjectsState,
   identity: ProjectIdentity
-): Project | undefined =>
-  state.servers[identity.serverId]?.projects[identity.projectId] ?? undefined;
+): Project | undefined => {
+  const server = state.servers[identity.serverId];
+  if (!server) return undefined;
+  return (
+    server.activated[identity.projectId] ??
+    server.listed[identity.projectId] ??
+    undefined
+  );
+};
 
 /**
  * Gets all active data DBs
@@ -1205,8 +1488,8 @@ export function getAllDataDbs(
 ): PouchDBWrapper<ProjectDataObject>[] {
   const databases: PouchDBWrapper<ProjectDataObject>[] = [];
   for (const server of Object.values(state.projects.servers)) {
-    for (const project of Object.values(server.projects)) {
-      if (project.isActivated && project.database?.localDbId) {
+    for (const project of Object.values(server.activated)) {
+      if (project.database?.localDbId) {
         const db = databaseService.getLocalDatabase(project.database.localDbId);
         if (db) {
           databases.push(db);
@@ -1237,7 +1520,7 @@ export const selectAllProjects = createSelector(
   servers => {
     let allProjects: Project[] = [];
     for (const server of Object.values(servers)) {
-      allProjects = allProjects.concat(Object.values(server.projects));
+      allProjects = allProjects.concat(allProjectsOnServer(server));
     }
     return allProjects;
   }
@@ -1308,7 +1591,7 @@ export const selectProjectById = createSelector(
     // Loop through all servers
     for (const server of Object.values(servers)) {
       // Check if this server has the project
-      const project = server.projects[projectId];
+      const project = server.activated[projectId] ?? server.listed[projectId];
       if (project) {
         return project;
       }
@@ -1329,6 +1612,14 @@ export const selectProjectById = createSelector(
 export const selectPendingOfflineMapDownloadPrompt = (state: RootState) =>
   state.projects.pendingOfflineMapDownloadPrompts?.[0];
 
+/** Next survey whose linked-layer download prompt has not been shown. */
+export const selectPendingContextualLayerPrompt = (state: RootState) =>
+  state.projects.pendingContextualLayerPrompts?.[0];
+
+/** Keys of notebooks whose `activateProject` thunk is still in flight. */
+export const selectActivatingProjects = (state: RootState): string[] =>
+  state.projects.activatingProjects ?? [];
+
 /**
  * Finds a project by server and project ID.
  * Memoized to prevent unnecessary re-renders.
@@ -1343,7 +1634,8 @@ export const selectProjectByIdentity = createSelector(
     (_: RootState, identity: ProjectIdentity) => identity,
   ],
   (servers, identity): Project | undefined =>
-    servers[identity.serverId]?.projects[identity.projectId]
+    servers[identity.serverId]?.activated[identity.projectId] ??
+    servers[identity.serverId]?.listed[identity.projectId]
 );
 
 /**
@@ -1364,7 +1656,7 @@ export const selectProjectsByServerId = createSelector(
     if (!server) {
       return [];
     }
-    return Object.values(server.projects);
+    return allProjectsOnServer(server);
   }
 );
 
@@ -1381,7 +1673,7 @@ export const selectActiveServerProjects = createSelector(
     if (!activeServerId || !servers[activeServerId]) {
       return [];
     }
-    return Object.values(servers[activeServerId].projects);
+    return allProjectsOnServer(servers[activeServerId]);
   }
 );
 
@@ -1414,8 +1706,8 @@ export const updateDatabaseCredentials = createAsyncThunk<
   }
 
   // For each project in this server, if it is active, update it's token
-  for (const project of Object.values(server.projects)) {
-    if (project.isActivated && project.database) {
+  for (const project of Object.values(server.activated)) {
+    if (project.database) {
       try {
         // Check the couch DB url has been populated
         if (!server.couchDbUrl) {
@@ -1525,25 +1817,14 @@ export const updateDatabaseCredentials = createAsyncThunk<
 });
 
 /**
- * Activates an existing project
- *
- * This involves
- *
- * - creating local pouch DB which stores the data synced from the remote
- *   (and new records)
- * - creating the remote pouch DB which is a connection point to the remote
- *   data-database
- * - creating the sync object which performs the synchronisation between the
- *   two databases
- * - registering the above non-serialisable objects into databaseService
- * - marking the project as activated and updating store state
- * - inclusion of design documents
- *
+ * Open local DBs, attach listing metadata, and queue the offline-map and
+ * contextual-layer prompts when this activation has new files to download.
  */
-export const activateProject = createAsyncThunk<
-  void,
-  ProjectIdentity & DatabaseAuth
->('projects/activateProject', async (payload, {dispatch, getState}) => {
+async function runActivateProject(
+  payload: ProjectIdentity & DatabaseAuth,
+  dispatch: AppDispatch,
+  getState: () => unknown
+): Promise<void> {
   // First, activate the project, then add the design docs (synchronous)
   //dispatch(activateProjectSync(payload));
 
@@ -1585,6 +1866,26 @@ export const activateProject = createAsyncThunk<
     );
   }
 
+  const activationSync = await resolveActivationSyncMode({
+    serverUrl: server.serverUrl,
+    projectId: payload.projectId,
+    token: payload.jwtToken,
+  });
+  if (!activationSync.details) {
+    throw new Error(
+      `Cannot activate this ${config.notebookName} without downloading its design. Go online and try again.`
+    );
+  }
+  const details = activationSync.details;
+  const compiledSpecId = buildCompiledSpecId({
+    id: {projectId: payload.projectId, serverId: payload.serverId},
+    uiSpec: details.uiDefinition.uiSpec,
+  });
+  compiledSpecService.compileAndRegisterSpec(
+    compiledSpecId,
+    details.uiDefinition.uiSpec
+  );
+
   // build the connection info
   const connectionConfiguration: DatabaseConnectionConfig = {
     // push in the specified jwt
@@ -1612,11 +1913,6 @@ export const activateProject = createAsyncThunk<
     );
   await databaseService.registerRemoteDatabase(remoteDbId, remoteDb);
 
-  const activationSync = await resolveActivationSyncMode({
-    serverUrl: server.serverUrl,
-    projectId: payload.projectId,
-    token: payload.jwtToken,
-  });
   const initialSyncMode = activationSync.syncMode;
   const handlers = createSyncStateHandlers(payload.projectId, payload.serverId);
   let syncId: string | undefined;
@@ -1635,9 +1931,30 @@ export const activateProject = createAsyncThunk<
     await databaseService.registerSync(syncId, replication);
   }
 
+  const activating: ActivatedProject = {
+    ...project,
+    ...details,
+    isActivated: true,
+    uiDefinition: details.uiDefinition,
+    uiSpecificationId: compiledSpecId,
+    uiSpecProperties: details.uiSpecProperties,
+    schemaCompatibility: details.schemaCompatibility,
+    ...(project.quickShare ? {quickShare: project.quickShare} : {}),
+    database: {
+      syncMode: initialSyncMode,
+      isSyncingAttachments: false,
+      localDbId: localDatabaseId,
+      remote: {
+        connectionConfiguration,
+        remoteDbId,
+        syncId: undefined,
+      },
+    },
+  };
+
   dispatch(
     activateProjectSuccess({
-      project,
+      project: activating,
       serverId: server.serverId,
       localDatabaseId,
       connectionConfiguration,
@@ -1687,10 +2004,28 @@ export const activateProject = createAsyncThunk<
       );
     }
   }
-});
+
+  const layerHash = activating.contextualLayersHash;
+  const layers = activating.contextualLayers ?? [];
+  if (layers.length > 0 && layerHash) {
+    const seen = await getSeenContextualLayersHash(payload.projectId);
+    if (seen !== layerHash) {
+      if (areContextualLayersOnDevice(layers)) {
+        await markContextualLayersSeen(payload.projectId, layerHash);
+      } else {
+        dispatch(
+          setPendingContextualLayerPrompt({
+            projectId: payload.projectId,
+            serverId: payload.serverId,
+          })
+        );
+      }
+    }
+  }
+}
 
 interface ActivateProjectSuccessPayload {
-  project: Project;
+  project: ActivatedProject;
   serverId: string;
   localDatabaseId: string;
   connectionConfiguration: DatabaseConnectionConfig;
@@ -1764,6 +2099,227 @@ export const initialiseServers = createAsyncThunk<void>(
 );
 
 /**
+ * Whether {@link initialiseProjects} must GET `/api/notebooks/:id` for an
+ * already-activated notebook. Hash change is the usual trigger. Also refetch
+ * when the stored tier is `incompatible` but this build now reads the listed
+ * `schemaVersion` — otherwise an app upgrade would never download the graph
+ * (`reassessPersistedNotebookDefinition` stays incompatible until ingest).
+ */
+function activatedProjectNeedsSpecFetch({
+  existing,
+  directoryProperties,
+}: {
+  existing: Project | undefined;
+  directoryProperties: UiSpecProperties;
+}): boolean {
+  if (!existing || !isActivatedProject(existing)) {
+    return false;
+  }
+  if (existing.uiSpecProperties?.hash !== directoryProperties.hash) {
+    return true;
+  }
+  if (existing.schemaCompatibility?.tier !== 'incompatible') {
+    return false;
+  }
+  return (
+    assessNotebookSchemaCompatibility(directoryProperties.schemaVersion)
+      .tier !== 'incompatible'
+  );
+}
+
+/** GET /api/notebooks/:id body after {@link fetchNotebookDetails}. */
+type NotebookDetails = Awaited<ReturnType<typeof fetchNotebookDetails>>;
+
+/** Store update produced from a notebooks GET (hash-change or explicit refresh). */
+type NotebookDetailsUpdate = ProjectListingInformation &
+  ProjectIdentity & {
+    couchDbUrl: string;
+    uiDefinition?: NotebookDefinition;
+  };
+
+/**
+ * Build the {@link updateProjectDetails} payload from GET /api/notebooks/:id.
+ * Activated surveys keep the last-good graph when the incoming spec is
+ * incompatible. Listed surveys receive listing fields only.
+ */
+function updatePayloadFromNotebookDetails({
+  existing,
+  meta,
+  couchDbUrl,
+}: {
+  existing: Project;
+  meta: NotebookDetails;
+  couchDbUrl: string;
+}): NotebookDetailsUpdate {
+  const listing: NotebookDetailsUpdate = {
+    name: meta.name ?? existing.name,
+    description: meta.description ?? existing.description,
+    templateId: meta.templateId ?? existing.templateId,
+    updatedAt: meta.updatedAt ?? existing.updatedAt,
+    schemaCompatibility: meta.schemaCompatibility,
+    uiSpecProperties: meta.uiSpecProperties,
+    projectId: existing.projectId,
+    serverId: existing.serverId,
+    couchDbUrl,
+    status: meta.status ?? existing.status,
+    recordCount: mergeRecordCount(meta.recordCount, existing.recordCount),
+    offlineMapRegion: meta.offlineMapRegion,
+    disableQuickShare: meta.disableQuickShare,
+    contextualLayers: meta.contextualLayers,
+    contextualLayersHash: meta.contextualLayersHash,
+  };
+
+  if (!isActivatedProject(existing)) {
+    return listing;
+  }
+
+  const incomingIncompatible =
+    meta.schemaCompatibility?.tier === 'incompatible';
+  const existingHasUsableGraph = !isPlaceholderNotebookDefinition(
+    existing.uiDefinition
+  );
+  return {
+    ...listing,
+    uiDefinition:
+      incomingIncompatible && existingHasUsableGraph
+        ? existing.uiDefinition
+        : meta.uiDefinition,
+  };
+}
+
+/** Report schema compatibility for a fetched notebooks GET body. */
+function reportFetchedNotebookCompatibility({
+  meta,
+  projectId,
+  serverId,
+  serverVersion,
+}: {
+  meta: NotebookDetails;
+  projectId: string;
+  serverId: string;
+  serverVersion?: string;
+}): void {
+  if (!meta.schemaCompatibility) {
+    return;
+  }
+  reportNotebookSchemaCompatibility({
+    compatibility: meta.schemaCompatibility,
+    projectId,
+    serverId,
+    serverVersion,
+    notebookName: meta.name,
+    source: 'app-ingest',
+  });
+}
+
+/**
+ * Offer the contextual-layer download prompt for one survey when its listing
+ * hash is new relative to the seen hash. Empty or already-on-device listings
+ * are recorded as seen instead.
+ */
+async function maybePromptContextualLayersForSurvey({
+  dispatch,
+  projectId,
+  serverId,
+  isActivated,
+  hash,
+  layers,
+}: {
+  dispatch: AppDispatch;
+  projectId: string;
+  serverId: string;
+  isActivated: boolean;
+  hash: string | undefined;
+  layers: ContextualLayerListing[] | undefined;
+}): Promise<void> {
+  if (!isActivated || !hash || !Array.isArray(layers)) {
+    return;
+  }
+  const seen = await getSeenContextualLayersHash(projectId);
+  if (seen === hash) {
+    return;
+  }
+  if (layers.length === 0 || areContextualLayersOnDevice(layers)) {
+    await markContextualLayersSeen(projectId, hash);
+    return;
+  }
+  dispatch(setPendingContextualLayerPrompt({projectId, serverId}));
+}
+
+/**
+ * Reconcile this survey's recommended offline map region after a successful
+ * notebooks GET. No-ops when offline maps are disabled, the survey is not
+ * activated, or the region is unchanged.
+ */
+async function maybePromptOfflineMapForSurvey({
+  dispatch,
+  projectId,
+  serverId,
+  isActivated,
+  previousRegion,
+  nextRegion,
+}: {
+  dispatch: AppDispatch;
+  projectId: string;
+  serverId: string;
+  isActivated: boolean;
+  previousRegion: OfflineMapRegion | undefined;
+  nextRegion: OfflineMapRegion | undefined;
+}): Promise<void> {
+  if (
+    !config.offlineMaps ||
+    !isActivated ||
+    offlineMapRegionsEqual(previousRegion, nextRegion)
+  ) {
+    return;
+  }
+  const result = await reconcileOfflineMapRegionPlanChange({
+    projectId,
+    previousRegion,
+    nextRegion,
+  });
+  if (result.action !== 'prompt') {
+    return;
+  }
+  if (
+    nextRegion &&
+    (await shouldSkipOfflineMapActivationPrompt(projectId, nextRegion))
+  ) {
+    return;
+  }
+  dispatch(
+    setPendingOfflineMapDownloadPrompt({
+      projectId,
+      serverId,
+      isRegionUpdate: result.isRegionUpdate,
+    })
+  );
+}
+
+/**
+ * Drop on-device contextual layers that no activated survey still lists.
+ * Call after this survey's listing has been written to the store.
+ */
+async function retainActivatedLayersFromStore(
+  servers: ProjectsState['servers']
+): Promise<void> {
+  const {keepIds, uncertain} = collectActivatedLayerKeepSet(
+    activatedSurveysFromServers(servers)
+  );
+  if (uncertain) {
+    return;
+  }
+  try {
+    const dropped = await retainListedContextualLayers(keepIds);
+    if (dropped) {
+      notifyContextualLayersChanged();
+    }
+  } catch (error) {
+    console.error('[map-assets] failed to drop unlinked layers', error);
+  }
+}
+
+/**
  * Initialises projects for the specified server. Merges superficial details for
  * existing projects, creates new ones for new.
  *
@@ -1774,9 +2330,15 @@ export const initialiseServers = createAsyncThunk<void>(
  * Also updates the couchDBUrl - warning if there is a difference between
  * discovered project couchDB urls.
  *
+ * Activated notebooks download the design only when
+ * {@link activatedProjectNeedsSpecFetch} is true. A failed or skipped GET
+ * must not stamp the directory hash or version-only compatibility — that
+ * would skip the next retry and can unlock a last-good / placeholder graph.
+ *
  * When a local notebook is absent from the active directory listing, the app probes
- * GET `/api/notebooks/:id`: archived → immediate removal; missing → absent streak
- * then local teardown and {@link handleRemoteProjectRemoved} (no global snackbar).
+ * GET `/api/notebooks/:id`: archived → immediate removal; missing → confirm via
+ * GET `/api/tombstones/:id` before local teardown and {@link handleRemoteProjectRemoved}
+ * (no global snackbar). No tombstone / probe error → keep local data.
  */
 export const initialiseProjects = createAsyncThunk<void, {serverId: string}>(
   'projects/initialiseProjects',
@@ -1821,61 +2383,52 @@ export const initialiseProjects = createAsyncThunk<void, {serverId: string}>(
         );
       }
 
-      const directoryResults = (await response.json()) as ProjectListItem[];
+      const directoryResults = (await response.json()) as APINotebookList[];
 
       const stateBeforeSync = getState() as RootState;
-      // Snapshot local ids now — used later to decide whether removal warrants a user alert.
-      const localProjectIdsAtStart = new Set(
-        Object.keys(stateBeforeSync.projects.servers[serverId]?.projects ?? {})
+      const serverBefore = stateBeforeSync.projects.servers[serverId];
+      const localProjectIdsAtStart = new Set([
+        ...Object.keys(serverBefore?.listed ?? {}),
+        ...Object.keys(serverBefore?.activated ?? {}),
+      ]);
+
+      const specFetchesNeeded = directoryResults.filter(details => {
+        if (!details.dataDb?.base_url || !details.uiSpecProperties) {
+          return false;
+        }
+        return activatedProjectNeedsSpecFetch({
+          existing: projectByIdentity(stateBeforeSync.projects, {
+            projectId: details._id,
+            serverId,
+          }),
+          directoryProperties: details.uiSpecProperties,
+        });
+      });
+
+      const specByProjectId = new Map(
+        await Promise.all(
+          specFetchesNeeded.map(async details => {
+            try {
+              const meta = await fetchNotebookDetails({
+                projectId: details._id,
+                serverUrl: server.serverUrl,
+                token,
+              });
+              return [details._id, meta] as const;
+            } catch (e) {
+              console.warn(
+                `Failed to get metadata from API for project ${details._id}.`
+              );
+              console.error(e);
+              return [details._id, undefined] as const;
+            }
+          })
+        )
       );
 
-      // Fetch all project metadata in parallel
-      const metadataResults = await Promise.allSettled(
-        directoryResults.map(async details => {
-          const projectId = details._id;
-
-          if (!details.dataDb?.base_url) {
-            return {
-              status: 'error' as const,
-              projectId,
-              error: 'Missing dataDb.base_url',
-            };
-          }
-
-          try {
-            const meta = await fetchNotebookDetails({
-              projectId,
-              serverUrl: server.serverUrl,
-              token,
-            });
-
-            return {
-              status: 'success' as const,
-              projectId,
-              details,
-              meta,
-            };
-          } catch (e) {
-            console.warn(
-              `Failed to get metadata from API for project ${projectId}.`
-            );
-            console.error(e);
-            return {
-              status: 'error' as const,
-              projectId,
-              details,
-              error: e,
-            };
-          }
-        })
-      );
-
-      // Re-read state before building add/update actions — metadata fetch is async and
-      // other thunks may have modified the store during that window.
       const freshState = getState() as RootState;
       const freshProjectState = freshState.projects;
 
-      // Collect all actions to dispatch
       const actions: Array<
         ReturnType<typeof addProject | typeof updateProjectDetails>
       > = [];
@@ -1885,115 +2438,113 @@ export const initialiseProjects = createAsyncThunk<void, {serverId: string}>(
         nextRegion: OfflineMapRegion | undefined;
       }> = [];
 
-      for (const result of metadataResults) {
-        if (result.status === 'rejected') {
-          // Promise itself rejected (shouldn't happen with our structure, but safety first)
+      for (const details of directoryResults) {
+        const projectId = details._id;
+        if (!details.dataDb?.base_url) {
+          console.warn(
+            `Skipping project ${projectId}: Missing dataDb.base_url`
+          );
+          continue;
+        }
+        if (!details.uiSpecProperties) {
+          console.warn(
+            `Skipping project ${projectId}: Missing uiSpecProperties`
+          );
           continue;
         }
 
-        const value = result.value;
-
-        if (value.status === 'error') {
-          // Check if this is a missing base_url error (no details available)
-          if (!value.details) {
-            console.warn(`Skipping project ${value.projectId}: ${value.error}`);
-            continue;
-          }
-
-          // We have details but no metadata - check if project exists
-          const existingProject = projectByIdentity(freshProjectState, {
-            projectId: value.projectId,
-            serverId,
-          });
-
-          if (!existingProject) {
-            // Can't create without metadata
-            console.warn(
-              `Failed to get metadata from API for project ${value.projectId} which doesn't exist yet - minimum sufficient information not known so we won't show this record.`
-            );
-            continue;
-          }
-
-          // Update existing with just the couchDbUrl if we have details
-          if (value.details?.dataDb?.base_url) {
-            actions.push(
-              updateProjectDetails({
-                ...existingProject,
-                projectId: value.projectId,
-                serverId,
-                couchDbUrl: value.details.dataDb.base_url,
-                status: value.details.status ?? existingProject.status,
-                name: value.details.name ?? existingProject.name,
-                description:
-                  value.details.description ?? existingProject.description,
-                templateId:
-                  value.details.templateId ?? existingProject.templateId,
-                updatedAt: value.details.updatedAt ?? existingProject.updatedAt,
-              })
-            );
-          }
-          continue;
-        }
-
-        // Success case
-        const {projectId, details, meta} = value;
+        const listing = listingInformationFromDirectoryItem(details);
         const existingProject = projectByIdentity(freshProjectState, {
           projectId,
           serverId,
         });
 
+        const reportListingCompatibility = () => {
+          if (!listing.schemaCompatibility) {
+            return;
+          }
+          reportNotebookSchemaCompatibility({
+            compatibility: listing.schemaCompatibility,
+            projectId,
+            serverId,
+            serverVersion: server.serverVersion,
+            notebookName: listing.name,
+            source: 'app-ingest',
+          });
+        };
+
         if (!existingProject) {
+          reportListingCompatibility();
           actions.push(
             addProject({
-              name: meta.name,
-              description: meta.description,
-              templateId: meta.templateId,
-              updatedAt: meta.updatedAt,
-              uiDefinition: meta.uiDefinition,
-              projectId,
-              serverId,
-              couchDbUrl: details.dataDb.base_url!,
-              status: meta.status,
-              offlineMapRegion: meta.offlineMapRegion,
+              ...listedProjectFromDirectoryItem({item: details, serverId}),
+              couchDbUrl: details.dataDb.base_url,
             })
           );
-        } else {
-          const nextOfflineMapRegion = meta.offlineMapRegion;
-          if (
-            config.offlineMaps &&
-            existingProject.isActivated &&
-            !offlineMapRegionsEqual(
-              existingProject.offlineMapRegion,
-              nextOfflineMapRegion
-            )
-          ) {
-            // Defer side effects until after redux updates so reconciliation
-            // reads the new plan region from the store.
-            offlineMapRegionUpdates.push({
-              projectId,
-              previousRegion: existingProject.offlineMapRegion,
-              nextRegion: nextOfflineMapRegion,
-            });
-          }
+          continue;
+        }
+
+        const nextOfflineMapRegion = listing.offlineMapRegion;
+        if (
+          config.offlineMaps &&
+          existingProject.isActivated &&
+          !offlineMapRegionsEqual(
+            existingProject.offlineMapRegion,
+            nextOfflineMapRegion
+          )
+        ) {
+          offlineMapRegionUpdates.push({
+            projectId,
+            previousRegion: existingProject.offlineMapRegion,
+            nextRegion: nextOfflineMapRegion,
+          });
+        }
+
+        if (!existingProject.isActivated) {
+          reportListingCompatibility();
           actions.push(
             updateProjectDetails({
-              name: meta.name ?? existingProject.name,
-              description: meta.description ?? existingProject.description,
-              templateId: meta.templateId ?? existingProject.templateId,
-              updatedAt: meta.updatedAt ?? existingProject.updatedAt,
-              uiDefinition: meta.uiDefinition,
+              ...listing,
               projectId,
               serverId,
-              couchDbUrl: details.dataDb.base_url!,
-              status: meta.status ?? existingProject.status,
-              recordCount: mergeRecordCount(
-                meta.recordCount,
-                existingProject.recordCount
-              ),
-              offlineMapRegion: nextOfflineMapRegion,
+              couchDbUrl: details.dataDb.base_url,
             })
           );
+          continue;
         }
+
+        const meta = specByProjectId.get(projectId);
+        if (!meta) {
+          actions.push(
+            updateProjectDetails({
+              ...listing,
+              uiSpecProperties: existingProject.uiSpecProperties,
+              schemaCompatibility: existingProject.schemaCompatibility,
+              projectId,
+              serverId,
+              couchDbUrl: details.dataDb.base_url,
+              recordCount: existingProject.recordCount,
+            })
+          );
+          continue;
+        }
+
+        reportFetchedNotebookCompatibility({
+          meta,
+          projectId,
+          serverId,
+          serverVersion: server.serverVersion,
+        });
+
+        actions.push(
+          updateProjectDetails(
+            updatePayloadFromNotebookDetails({
+              existing: existingProject,
+              meta,
+              couchDbUrl: details.dataDb.base_url,
+            })
+          )
+        );
       }
 
       // Dispatch all actions
@@ -2034,18 +2585,77 @@ export const initialiseProjects = createAsyncThunk<void, {serverId: string}>(
         }
       }
 
-      // Streak / cleanup decisions must see the same project list the user would
-      // after the dispatches above (add/update), not pre-dispatch state.
-      // Streak / cleanup decisions must see the same project list the user would
-      // after the dispatches above (add/update), not pre-dispatch state.
+      // Cleanup decisions must see the same project list the user would after
+      // the dispatches above (add/update), not pre-dispatch state.
       const stateAfterDirectory = getState() as RootState;
-      const streakKey = (projectId: string) => `${serverId}:${projectId}`;
+
+      const listingByProjectId = new Map<
+        string,
+        readonly string[] | undefined
+      >();
+      for (const details of directoryResults) {
+        if (Array.isArray(details.contextualLayers)) {
+          listingByProjectId.set(
+            details._id,
+            details.contextualLayers.map(layer => layer.id)
+          );
+        }
+      }
+      const {keepIds, uncertain} = collectActivatedLayerKeepSet(
+        activatedSurveysFromServers(stateAfterDirectory.projects.servers),
+        listingByProjectId
+      );
+      // Present arrays (including empty) are the ready keep-set. Replace
+      // withdraws the old overlay immediately. Omitted fields mean attach
+      // failed — skip GC so a glitch is not treated as unlink.
+      if (!uncertain) {
+        try {
+          const dropped = await retainListedContextualLayers(keepIds);
+          if (dropped) {
+            notifyContextualLayersChanged();
+          }
+        } catch (error) {
+          console.error('[map-assets] failed to drop unlinked layers', error);
+        }
+      }
+
+      for (const details of directoryResults) {
+        const local = projectByIdentity(stateAfterDirectory.projects, {
+          projectId: details._id,
+          serverId,
+        });
+        const hash = details.contextualLayersHash;
+        const layers = details.contextualLayers;
+        // Omitted field is attach-failed, not unlink — leave the seen hash.
+        // A present empty array is unlink: still record that hash so a later
+        // relink of the same set is not skipped as already-seen.
+        if (!local?.isActivated || !hash || !Array.isArray(layers)) {
+          continue;
+        }
+        const seen = await getSeenContextualLayersHash(details._id);
+        if (seen === hash) {
+          continue;
+        }
+        if (layers.length === 0 || areContextualLayersOnDevice(layers)) {
+          await markContextualLayersSeen(details._id, hash);
+          continue;
+        }
+        appDispatch(
+          setPendingContextualLayerPrompt({
+            projectId: details._id,
+            serverId,
+          })
+        );
+      }
+
       const directoryByProjectId = new Map(
         directoryResults.map(d => [d._id, d])
       );
-      const localProjectIds = Object.keys(
-        stateAfterDirectory.projects.servers[serverId]?.projects ?? {}
-      );
+      const serverAfter = stateAfterDirectory.projects.servers[serverId];
+      const localProjectIds = [
+        ...Object.keys(serverAfter?.listed ?? {}),
+        ...Object.keys(serverAfter?.activated ?? {}),
+      ];
 
       const missingFromActiveDirectory = localProjectIds.filter(
         projectId => !directoryByProjectId.has(projectId)
@@ -2066,13 +2676,52 @@ export const initialiseProjects = createAsyncThunk<void, {serverId: string}>(
         ).map(({projectId, lifecycle}) => [projectId, lifecycle])
       );
 
-      const removeLocalProjectAfterRemoteLifecycle = (projectId: string) => {
+      // For surveys that look deleted (missing notebook), require tombstone proof
+      // before wiping local data — avoids data loss on server glitches.
+      const missingLifecycleIds = missingFromActiveDirectory.filter(
+        projectId => lifecycleByMissingId.get(projectId) === 'missing'
+      );
+      const tombstoneByMissingId = new Map(
+        (
+          await Promise.all(
+            missingLifecycleIds.map(async projectId => {
+              const tombstone = await probeProjectTombstone({
+                projectId,
+                serverUrl: server.serverUrl,
+                token,
+              });
+              return {projectId, tombstone};
+            })
+          )
+        ).map(({projectId, tombstone}) => [projectId, tombstone])
+      );
+
+      const removeLocalProjectAfterRemoteLifecycle = async (
+        projectId: string
+      ) => {
         const proj = projectByIdentity(stateAfterDirectory.projects, {
           serverId,
           projectId,
         });
         if (!proj) {
           return;
+        }
+
+        try {
+          const {keepIds, uncertain} = collectActivatedLayerKeepSet(
+            activatedSurveysFromServers(
+              stateAfterDirectory.projects.servers
+            ).filter(survey => survey.projectId !== projectId)
+          );
+          await releaseContextualLayersForProject(
+            projectId,
+            uncertain ? undefined : keepIds
+          );
+        } catch (error) {
+          console.error(
+            '[map-assets] failed to remove layers for a deleted survey',
+            error
+          );
         }
 
         if (config.forceRemoteDeletion === 'allow') {
@@ -2089,84 +2738,140 @@ export const initialiseProjects = createAsyncThunk<void, {serverId: string}>(
       };
 
       // Local notebooks missing from the active directory: probe individually.
-      // Archived → remove immediately. Missing → absent streak + retry poll.
-      let needsAbsentConfirmationRetry = false;
-
+      // Archived → remove immediately. Missing → tombstone confirmation only.
       for (const projectId of localProjectIds) {
         if (directoryByProjectId.has(projectId)) {
-          directoryAbsentStreak.delete(streakKey(projectId));
           continue;
         }
 
         const lifecycle = lifecycleByMissingId.get(projectId) ?? 'unreachable';
 
-        if (lifecycle === 'unreachable') {
-          // Do not advance absent streak on probe/network failure.
-          continue;
-        }
-
-        if (lifecycle === 'active') {
-          directoryAbsentStreak.delete(streakKey(projectId));
+        if (lifecycle === 'unreachable' || lifecycle === 'active') {
+          // Keep local data: probe failed, or survey still exists server-side.
           continue;
         }
 
         if (lifecycle === 'archived') {
-          directoryAbsentStreak.delete(streakKey(projectId));
-          removeLocalProjectAfterRemoteLifecycle(projectId);
+          await removeLocalProjectAfterRemoteLifecycle(projectId);
           continue;
         }
 
-        // lifecycle === 'missing' — deleted or access revoked; confirm with streak.
-        const streakMapKey = streakKey(projectId);
-        const streakCount = (directoryAbsentStreak.get(streakMapKey) ?? 0) + 1;
-        directoryAbsentStreak.set(streakMapKey, streakCount);
-        if (streakCount < DIRECTORY_ABSENT_STREAK_THRESHOLD) {
-          needsAbsentConfirmationRetry = true;
-          continue;
+        // lifecycle === 'missing' — only remove when tombstone proves deletion.
+        const tombstone = tombstoneByMissingId.get(projectId) ?? 'unreachable';
+        if (tombstone === 'tombstoned') {
+          await removeLocalProjectAfterRemoteLifecycle(projectId);
         }
-
-        directoryAbsentStreak.delete(streakMapKey);
-        removeLocalProjectAfterRemoteLifecycle(projectId);
-      }
-
-      // Fire at most one delayed `initialiseProjects` to bump absent streaks, or
-      // clear the timer when every absent id has either been confirmed or gone away.
-      if (needsAbsentConfirmationRetry) {
-        scheduleAbsentDirectoryRetry(serverId, appDispatch);
-      } else {
-        clearAbsentDirectoryRetry(serverId);
       }
     });
   }
 );
 
 /**
- * After a directory poll where a local id is still missing and probes report
- * `missing`, schedule another poll so the absent streak can reach
- * {@link DIRECTORY_ABSENT_STREAK_THRESHOLD} without requiring the user to refresh manually.
+ * Reloads one survey from GET `/api/notebooks/:id`, bypassing the directory
+ * hash skip used by {@link initialiseProjects}. A matching stored
+ * `uiSpecProperties.hash` must not prevent the GET. Sibling surveys are not
+ * requested. A failed GET does not stamp a new hash or drop the last-good
+ * definition.
  *
- * Clears any prior timer first so back-to-back runs collapse to a single
- * pending retry; when the streak is satisfied or the id reappears in the active
- * directory, `clearAbsentDirectoryRetry` stops the loop.
+ * Callers must gate on online status before dispatch. Ingest reuses
+ * {@link fetchNotebookDetails} and {@link updateProjectDetails} (last-good
+ * graph kept when the incoming spec is incompatible, compiled-spec register,
+ * contextual-layer / offline-map prompts for this survey).
  */
-function scheduleAbsentDirectoryRetry(
-  serverId: string,
-  appDispatch: AppDispatch
-) {
-  clearAbsentDirectoryRetry(serverId);
-  const t = setTimeout(() => {
-    pendingAbsentDirectoryRetryTimer.delete(serverId);
-    void appDispatch(initialiseProjects({serverId}))
-      .unwrap()
-      .catch(err => {
-        console.warn(
-          `Directory retry (absent id confirmation) failed for ${serverId}:`,
-          err
+export const refreshProjectDetails = createAsyncThunk<void, ProjectIdentity>(
+  'projects/refreshProjectDetails',
+  async (args, {dispatch, getState}) => {
+    const {serverId, projectId} = args;
+    const state = getState() as RootState;
+    const server = serverById(state.projects, serverId);
+    if (!server) {
+      throw new Error(
+        `Cannot refresh project for missing server: ${serverId}.`
+      );
+    }
+    const existing = projectByIdentity(state.projects, args);
+    if (!existing) {
+      throw new Error(
+        `Cannot refresh missing project ${projectId} on server ${serverId}.`
+      );
+    }
+    const token = findValidToken(state.auth, serverId, server);
+    if (!token) {
+      throw new Error(
+        `Could not find a suitable token to refresh project ${projectId}.`
+      );
+    }
+
+    const appDispatch = dispatch as AppDispatch;
+
+    await withInitialiseProjectsLock(serverId, async () => {
+      const lockedState = getState() as RootState;
+      const lockedServer = serverById(lockedState.projects, serverId);
+      const lockedExisting = projectByIdentity(lockedState.projects, args);
+      if (!lockedServer || !lockedExisting) {
+        throw new Error(
+          `Cannot refresh missing project ${projectId} on server ${serverId}.`
         );
+      }
+
+      // Always GET this survey. Do not consult activatedProjectNeedsSpecFetch.
+      const meta = await fetchNotebookDetails({
+        projectId,
+        serverUrl: lockedServer.serverUrl,
+        token,
       });
-  }, DIRECTORY_ABSENT_RETRY_DELAY_MS);
-  pendingAbsentDirectoryRetryTimer.set(serverId, t);
-}
+
+      const couchDbUrl = meta.dataDb?.base_url ?? lockedServer.couchDbUrl;
+      if (!couchDbUrl) {
+        throw new Error(
+          `Missing CouchDB URL while refreshing project ${projectId}.`
+        );
+      }
+
+      reportFetchedNotebookCompatibility({
+        meta,
+        projectId,
+        serverId,
+        serverVersion: lockedServer.serverVersion,
+      });
+
+      const previousRegion = lockedExisting.offlineMapRegion;
+
+      appDispatch(
+        updateProjectDetails(
+          updatePayloadFromNotebookDetails({
+            existing: lockedExisting,
+            meta,
+            couchDbUrl,
+          })
+        )
+      );
+
+      await maybePromptOfflineMapForSurvey({
+        dispatch: appDispatch,
+        projectId,
+        serverId,
+        isActivated: lockedExisting.isActivated,
+        previousRegion,
+        nextRegion: meta.offlineMapRegion,
+      });
+
+      if (Array.isArray(meta.contextualLayers)) {
+        const stateAfter = getState() as RootState;
+        await retainActivatedLayersFromStore(stateAfter.projects.servers);
+      }
+
+      await maybePromptContextualLayersForSurvey({
+        dispatch: appDispatch,
+        projectId,
+        serverId,
+        isActivated: lockedExisting.isActivated,
+        hash: meta.contextualLayersHash,
+        layers: meta.contextualLayers,
+      });
+    });
+  }
+);
 
 /**
  * Helper to find a valid token for a server
@@ -2314,7 +3019,7 @@ export const setSyncMode = createAsyncThunk<
     newSyncId = result.syncId;
   }
 
-  const updatedProject: Project = {
+  const updatedProject: ActivatedProject = {
     ...project,
     database: {
       ...project.database,
@@ -2349,8 +3054,8 @@ export const reconcileRemoteCouchUrlAfterListing = createAsyncThunk<void, void>(
     for (const server of Object.values(state.servers)) {
       if (!server.couchDbUrl) continue;
 
-      for (const project of Object.values(server.projects)) {
-        if (!project.isActivated || !project.database?.remote) continue;
+      for (const project of Object.values(server.activated)) {
+        if (!project.database?.remote) continue;
         const dbInfo = project.database;
         const remote = dbInfo.remote!;
         const connectionConfiguration: DatabaseConnectionConfig = {
@@ -2432,72 +3137,71 @@ export const rebuildDbs = async (
 ): Promise<void> => {
   // For all DBs in the project, create local, sync and remote as configured
   for (const server of Object.values(state.servers)) {
-    for (const project of Object.values(server.projects)) {
+    for (const project of Object.values(server.activated)) {
       // We have a server/project
       // Now determine what we need to build
-      if (project.isActivated) {
-        if (project.database) {
-          // here we already have stuff ready to go (config etc)
-          const dbInfo = project.database;
+      if (project.database) {
+        // here we already have stuff ready to go (config etc)
+        const dbInfo = project.database;
 
-          const localDb = createLocalPouchDatabase<ProjectDataObject>({
-            id: dbInfo.localDbId,
-          });
-          // Setup design documents and permissions for local data DB
-          await couchInitialiser({
-            content: initDataDB({projectId: project.projectId}),
-            db: localDb,
-            config: {applyPermissions: false, forceWrite: true},
-          });
-          databaseService.registerLocalDatabase(dbInfo.localDbId, localDb, {
+        // First - build the local DB
+        const localDb = createLocalPouchDatabase<ProjectDataObject>({
+          id: dbInfo.localDbId,
+        });
+        // Setup design documents and permissions for local data DB
+        await couchInitialiser({
+          content: initDataDB({projectId: project.projectId}),
+          db: localDb,
+          config: {applyPermissions: false, forceWrite: true},
+        });
+        databaseService.registerLocalDatabase(dbInfo.localDbId, localDb, {
+          tolerant: true,
+        });
+
+        // Next - setup the remote if we need it
+        if (dbInfo.remote) {
+          // Prefer Conductor's advertised public URL over a possibly stale
+          // persisted remote connection config (listing refresh updates
+          // server.couchDbUrl). Fall back when listing has not run yet.
+          const connectionConfiguration: DatabaseConnectionConfig = {
+            ...dbInfo.remote.connectionConfiguration,
+            ...(server.couchDbUrl ? {couchUrl: server.couchDbUrl} : {}),
+          };
+          // creates the remote database (pouch remote)
+          const {db: remoteDb, id: remoteDbId} =
+            createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
+              connectionConfiguration
+            );
+          databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
             tolerant: true,
           });
 
-          // Next - setup the remote if we need it
-          if (dbInfo.remote) {
-            // Prefer Conductor's advertised public URL over a possibly stale
-            // persisted remote connection config (listing refresh updates
-            // server.couchDbUrl). Fall back when listing has not run yet.
-            const connectionConfiguration: DatabaseConnectionConfig = {
-              ...dbInfo.remote.connectionConfiguration,
-              ...(server.couchDbUrl ? {couchUrl: server.couchDbUrl} : {}),
-            };
-            // creates the remote database (pouch remote)
-            const {db: remoteDb, id: remoteDbId} =
-              createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
-                connectionConfiguration
-              );
-            databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
-              tolerant: true,
+          // and the sync (if needed)
+          if (isReplicating(dbInfo.syncMode) && dbInfo.remote.syncId) {
+            const handlers = createSyncStateHandlers(
+              project.projectId,
+              project.serverId
+            );
+            const replication = createPouchDbReplication({
+              syncMode: dbInfo.syncMode,
+              attachmentDownload: dbInfo.isSyncingAttachments,
+              localDb,
+              remoteDb,
+              eventHandlers: handlers,
             });
-
-            // and the sync (if needed)
-            if (isReplicating(dbInfo.syncMode) && dbInfo.remote.syncId) {
-              const handlers = createSyncStateHandlers(
-                project.projectId,
-                project.serverId
-              );
-              const replication = createPouchDbReplication({
-                syncMode: dbInfo.syncMode,
-                attachmentDownload: dbInfo.isSyncingAttachments,
-                localDb,
-                remoteDb,
-                eventHandlers: handlers,
-              });
-              await databaseService.registerSync(
-                dbInfo.remote.syncId,
-                replication,
-                {
-                  tolerant: true,
-                }
-              );
-            }
+            await databaseService.registerSync(
+              dbInfo.remote.syncId,
+              replication,
+              {
+                tolerant: true,
+              }
+            );
           }
-          // otherwise we are all good - just local db needed
-        } else {
-          // This is weird - we have an activated notebook but the database
-          // object is missing TODO determine behaviour
         }
+        // otherwise we are all good - just local db needed
+      } else {
+        // This is weird - we have an activated notebook but the database
+        // object is missing TODO determine behaviour
       }
     }
   }
@@ -2512,7 +3216,7 @@ export const rebuildDbs = async (
 export const compileSpecs = (state: Readonly<ProjectsState>): void => {
   // For all specs in the project - compile and store
   for (const server of Object.values(state.servers)) {
-    for (const project of Object.values(server.projects)) {
+    for (const project of Object.values(server.activated)) {
       compiledSpecService.compileAndRegisterSpec(
         project.uiSpecificationId,
         project.uiDefinition.uiSpec
@@ -2543,7 +3247,9 @@ export function createSyncStateHandlers(
     change: info => {
       const change = info.change;
       syncStateService.recordChange(serverId, projectId, {
-        pending: change.pending ?? 0,
+        // Passed through undefined-and-all: the service needs "unknown" to
+        // stay distinct from "nothing pending".
+        pending: change.pending,
         docsRead: change.docs_read ?? 0,
         docsWritten: change.docs_written ?? 0,
         direction: info.direction,
@@ -2551,6 +3257,9 @@ export function createSyncStateHandlers(
     },
     paused: err => {
       syncStateService.setPaused(serverId, projectId, err);
+    },
+    pullPaused: err => {
+      syncStateService.recordPullPause(serverId, projectId, err);
     },
     denied: err => {
       syncStateService.setDenied(serverId, projectId, err);
@@ -2578,8 +3287,13 @@ export const {
   updateServerDetails,
   markInitialised,
   deactivateProject,
+  setProjectQuickShare,
+  clearProjectQuickShare,
+  reassessSchemaCompatibility,
   setPendingOfflineMapDownloadPrompt,
   clearPendingOfflineMapDownloadPrompt,
+  setPendingContextualLayerPrompt,
+  clearPendingContextualLayerPrompt,
 } = projectsSlice.actions;
 
 export default projectsSlice.reducer;

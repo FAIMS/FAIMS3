@@ -1,20 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Onboarding component presents the login options for the
  * selected server and if multiple servers are configured,
  * allows the user to select which server they want to authenticate with.
  */
 
-import {Browser} from '@capacitor/browser';
-import LockOpenIcon from '@mui/icons-material/LockOpen';
 import LoginOutlinedIcon from '@mui/icons-material/LoginOutlined';
 import {Box, Button, Paper, Stack, Typography, useTheme} from '@mui/material';
 import {useState} from 'react';
-import {config, IS_WEB_PLATFORM} from '../../../buildconfig';
+import {config} from '../../../buildconfig';
+import {selectActiveUser} from '../../../context/slices/authSlice';
 import {getSelectedServer, Server} from '../../../context/slices/projectSlice';
-import {useIsOnline} from '../../../utils/customHooks';
-import {QRCodeButtonOnly, ShortCodeOnlyComponent} from './shortCodeOnly';
-import {MultiServerSelector} from './multiServerSelector';
 import {useAppSelector} from '../../../context/store';
+import {useIsOnline} from '../../../utils/customHooks';
+import {localReauthIdentifier, openConductorLogin} from './conductorLoginUrl';
+import {InviteCodeEntry, InviteQRScanner} from './inviteCodeEntry';
+import {MultiServerSelector} from './multiServerSelector';
 
 const OnboardingComponent = ({
   scanQr,
@@ -27,6 +28,23 @@ const OnboardingComponent = ({
   const [showCodeInput, setShowCodeInput] = useState(false);
   const theme = useTheme();
   const selectedServer = useAppSelector(getSelectedServer);
+  const activeUser = useAppSelector(selectActiveUser);
+  const storedUsers = useAppSelector(state =>
+    selectedServer
+      ? state.auth.servers[selectedServer.serverId]?.users
+      : undefined
+  );
+  const storedOnServer =
+    (activeUser &&
+    selectedServer &&
+    activeUser.serverId === selectedServer.serverId
+      ? storedUsers?.[activeUser.username]
+      : undefined) ?? Object.values(storedUsers ?? {})[0];
+  const reauthEmail = localReauthIdentifier({
+    username:
+      storedOnServer?.parsedToken.username ?? activeUser?.parsedToken.username,
+    hasLocalProfile: storedOnServer?.parsedToken.hasLocalProfile,
+  });
 
   if (!isOnline) {
     return <>{fallback}</>;
@@ -95,7 +113,7 @@ const OnboardingComponent = ({
               marginBottom: 1,
             }}
           >
-            {config.appName}
+            {config.signInTitle}
           </Typography>
 
           {/* Sign In Section */}
@@ -117,17 +135,12 @@ const OnboardingComponent = ({
               startIcon={
                 <LoginOutlinedIcon sx={{color: theme.palette.primary.main}} />
               }
-              onClick={async () => {
-                if (IS_WEB_PLATFORM) {
-                  const redirect = `${window.location.protocol}//${window.location.host}/auth-return`;
-                  window.location.href =
-                    selectedServer.serverUrl + '/login?redirect=' + redirect;
-                } else {
-                  await Browser.open({
-                    url: `${selectedServer.serverUrl}/login?redirect=${config.appId}://auth-return`,
-                  });
-                }
-              }}
+              onClick={() =>
+                openConductorLogin({
+                  conductorUrl: selectedServer.serverUrl,
+                  email: reauthEmail,
+                })
+              }
               sx={{
                 borderRadius: '12px',
                 padding: '12px 20px',
@@ -158,12 +171,8 @@ const OnboardingComponent = ({
             - or -
           </Typography>
 
-          {/* Access Code Section */}
-          {showCodeInput ? (
-            <Box sx={{display: 'flex', flexDirection: 'column', gap: 2}}>
-              <ShortCodeOnlyComponent servers={servers} />
-            </Box>
-          ) : (
+          {/* Preferred: scan invite QR */}
+          {scanQr && (
             <Box sx={{display: 'flex', flexDirection: 'column', gap: 1}}>
               <Typography
                 variant="subtitle1"
@@ -173,38 +182,57 @@ const OnboardingComponent = ({
                   fontSize: '0.95rem',
                 }}
               >
-                Enter access code to register
+                Have an invite? Scan the QR code
               </Typography>
-              <Button
-                variant="outlined"
-                fullWidth
-                data-testid="app-signin-enter-code-button"
-                onClick={() => setShowCodeInput(true)}
-                startIcon={
-                  <LockOpenIcon sx={{color: theme.palette.primary.main}} />
-                }
-                sx={{
-                  borderRadius: '12px',
-                  padding: '12px 20px',
-                  textTransform: 'none',
-                  fontSize: '1rem',
-                  color: theme.palette.primary.main,
-                  borderColor: theme.palette.primary.main,
-                  borderWidth: '1.5px',
-                  '&:hover': {
-                    borderColor: theme.palette.primary.dark,
-                    borderWidth: '1.5px',
-                    backgroundColor: theme.palette.primary.light[50],
-                  },
-                }}
-              >
-                Enter code
-              </Button>
+              <InviteQRScanner servers={servers} />
             </Box>
           )}
 
-          {/* QR Code Scanner Button (if enabled) */}
-          {scanQr && <QRCodeButtonOnly servers={servers} />}
+          {/* Advanced fallback: type/paste invite code */}
+          {showCodeInput ? (
+            <Box sx={{display: 'flex', flexDirection: 'column', gap: 1}}>
+              <InviteCodeEntry servers={servers} />
+              <Button
+                size="small"
+                onClick={() => setShowCodeInput(false)}
+                sx={{
+                  alignSelf: 'center',
+                  textTransform: 'none',
+                  color: theme.palette.text.secondary,
+                  minHeight: 28,
+                  py: 0,
+                }}
+              >
+                Hide
+              </Button>
+            </Box>
+          ) : (
+            <Button
+              variant="outlined"
+              fullWidth
+              data-testid="app-signin-enter-code-button"
+              onClick={() => setShowCodeInput(true)}
+              sx={{
+                textTransform: 'none',
+                fontSize: '0.9rem',
+                borderRadius: '12px',
+                padding: '10px 16px',
+                color: theme.palette.text.secondary,
+                borderColor: theme.palette.divider,
+                backgroundColor: theme.palette.background.paper,
+                justifyContent: 'center',
+                '&:hover': {
+                  borderColor: theme.palette.text.secondary,
+                  backgroundColor: theme.palette.action.hover,
+                  color: theme.palette.text.primary,
+                },
+              }}
+            >
+              {scanQr
+                ? 'Advanced: enter invite code instead'
+                : 'Enter invite code to register'}
+            </Button>
+          )}
         </Paper>
       </Stack>
     </Box>

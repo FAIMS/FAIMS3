@@ -1,31 +1,36 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
+import {
+  ConditionalExpressionSchema,
+  type ConditionFn,
+} from '@faims3/data-model';
 import {z} from 'zod';
 
 /**
  * A single selectable option in an options-based choice field (RadioGroup,
  * Select, MultiSelect). `RadioProps` carries the radio-button identity used by
  * the legacy radio-group rendering.
+ *
+ * `condition` is the same visibility AST used on fields and sections. Absence,
+ * `undefined`, or `null` means the option is always listed.
+ *
+ * `conditionFn` is not part of stored notebook JSON: this schema strips it.
+ * `compileUiSpecConditionals` attaches it in memory on compiled specs
+ * ({@link ChoiceOption.conditionFn}) so `visibleChoiceOptions` can reuse it.
  */
 export const ChoiceOptionSchema = z.object({
+  // Stored option value used in answers, exports, and conditions.
   value: z.string(),
+  // Human-readable label displayed to users. Supports Markdown.
   label: z.string(),
   key: z.string().optional(),
   RadioProps: z.object({id: z.string()}).passthrough().optional(),
+  condition: ConditionalExpressionSchema.nullable().optional(),
 });
-export type ChoiceOption = z.infer<typeof ChoiceOptionSchema>;
+export type ChoiceOption = z.infer<typeof ChoiceOptionSchema> & {
+  /** Present only after `compileUiSpecConditionals`, when `condition` is set. */
+  conditionFn?: ConditionFn;
+};
 
 /**
  * The `ElementProps` shape shared by the options-based choice fields. This is

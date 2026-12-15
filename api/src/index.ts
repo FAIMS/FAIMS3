@@ -1,22 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: index.ts
  * Description:
- *   This module exports the configuration of the build, including things like
- *   which server to use and whether to include test data
+ *   Staged API boot: validate local config, bind /up, migrate, then attach
+ *   the full Express API on the same listener so ALB can probe during migrate.
  */
 
 import PouchDB from 'pouchdb';
@@ -25,10 +13,18 @@ PouchDB.plugin(PouchDBFind);
 PouchDB.plugin(require('pouchdb-security-helper'));
 
 import {registerClient} from '@faims3/data-model';
-import {config} from './buildconfig';
+import type {Express} from 'express';
+import {startBugsnag} from './bugsnag';
+import {
+  assertLocalStartupConfig,
+  config,
+  serverIdSlugDriftMessage,
+} from './buildconfig';
+import {notifyBugsnag} from './logging';
 import {getDataDb} from './couchdb';
-import {validateDatabases} from './couchdb/notebooks';
-import {app} from './expressSetup';
+import {startOriginalStoreSweep} from './couchdb/mapAssets/originalStoreSweep';
+import {runStartupMigrations} from './couchdb/startupMigrations';
+import {createHealthApp} from './healthApp';
 
 // set up the database module @faims3/data-model with our callbacks to get databases
 registerClient({
@@ -42,19 +38,54 @@ process.on('unhandledRejection', error => {
   // don't re-throw the error since we don't want to crash the server
 });
 
-// on startup, run a validation of the databases that can perform
-// any required migrations
+/** Node 18+ defaults `requestTimeout` to 5 minutes and would abort a 2 GB upload. */
+const MAP_ASSET_HTTP_REQUEST_TIMEOUT_MS = 60 * 60 * 1000;
 
-const startup = async () => {
-  await validateDatabases().then(() => {
-    app.listen(config.conductorInternalPort, '0.0.0.0', () => {
-      console.log('COUCHDB_INTERNAL_URL', config.couchdbInternalUrl);
-      console.log('CONDUCTOR_PUBLIC_URL', config.conductorPublicUrl);
+function listenHealth(app: Express): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const server = app.listen(config.conductorInternalPort, '0.0.0.0', () => {
       console.log(
-        `Conductor is listening on port http://0.0.0.0:${config.conductorInternalPort}/`
+        `Conductor health is listening on port http://0.0.0.0:${config.conductorInternalPort}/up`
       );
+      resolve();
     });
+    server.requestTimeout = MAP_ASSET_HTTP_REQUEST_TIMEOUT_MS;
+    // headersTimeout must stay above requestTimeout or Node closes the socket.
+    server.headersTimeout = MAP_ASSET_HTTP_REQUEST_TIMEOUT_MS + 5 * 1000;
+    server.once('error', reject);
   });
+}
+
+// a) local config  b) /up only  c) migrate  d) attach full API (same server)
+const startup = async () => {
+  assertLocalStartupConfig();
+
+  if (config.memoryMonitorEnabled) {
+    const {startMemoryMonitor} = await import('./memoryMonitor.js');
+    startMemoryMonitor();
+  }
+
+  const app = createHealthApp();
+  await listenHealth(app);
+
+  // Notify migration failures; expressSetup reuses this client.
+  startBugsnag();
+  if (serverIdSlugDriftMessage) {
+    notifyBugsnag(new Error(serverIdSlugDriftMessage), 'identity.serverId');
+  }
+  await runStartupMigrations();
+
+  const {attachFullApi} = await import('./expressSetup.js');
+  attachFullApi(app);
+  startOriginalStoreSweep();
+  console.log('COUCHDB_INTERNAL_URL', config.couchdbInternalUrl);
+  console.log('CONDUCTOR_PUBLIC_URL', config.conductorPublicUrl);
+  console.log(
+    `Conductor API is attached on port http://0.0.0.0:${config.conductorInternalPort}/`
+  );
 };
 
-startup();
+startup().catch(error => {
+  console.error('startup failed', error);
+  process.exit(1);
+});

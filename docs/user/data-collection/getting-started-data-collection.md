@@ -36,26 +36,28 @@ that is configured.
 
 From here you can login if you already have an account, or refer to your {{notebook}} invitation and:
 
-- enter an **access code**, or
-- scan a **QR code**
+- scan an **invite QR code** (preferred), or
+- open an **invite link**, or
+- as a last resort, enter an **invite code**
 
 to **register** an account and get access to that {{Notebook}}.
 
 ```{note}
-If you already have an account on the {{FAIMS}} server, use the button to login instead of registering a new account.  Once you are logged in you will be given access to the {{Notebook}}. For more information, see [Login](login.md).
+If you already have an account on the {{FAIMS}} server, use **Already have an
+account? Sign in** at the top of the registration screen instead of registering
+a new account. Once you are logged in you will be given access to the
+{{Notebook}}. For more information, see [Login](login.md).
 ```
 
-### a) Invitation Codes
+### a) Invitations
 
-An **access code** contains a server prefix and six character code, eg _FMRK-ABC123_, and gives you access to a specific {{notebook}}. Enter the six character code (eg _ABC123_) on the **Login** screen:
+Prefer scanning the **QR code** or opening the **invite link** shared with you. Tap **Scan invite QR code**. If you are already signed in, the {{notebook}} is added straight away; if not, the scan opens the registration screen.
 
 ```{screenshot} getting-started/access-code-mobile.png
-:alt: Access Code Screen
+:alt: Invite screen
 ```
 
-Once you enter the code, you will see the **Registration** screen.
-
-If you have a **QR code**, click the QR Code button and scan the QR code with your device to get to the registration screen.
+If you cannot scan a QR code, use **Advanced: enter invite code instead** and paste the full invite code (server prefix plus random code).
 
 For more information see [Invitations](invitations.md).
 
@@ -95,7 +97,7 @@ To activate a {{notebook}} on your device:
 :align: left
 ```
 
-The sync process will now begin, linking your device to the server. You may able to see records from other users, depending on your role with respect to this {{notebook}}.
+The sync process will now begin, linking your device to the server. You may be able to see records from other users, depending on your role with respect to this {{notebook}}. If the {{notebook}} has map layers, the app may ask which ones to download for offline maps — see [Activating {{Notebook}}s](activating-notebooks.md).
 
 For more information see [Activating {{Notebook}}s](activating-notebooks.md).
 

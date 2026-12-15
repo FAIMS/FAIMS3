@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {Typography} from '@mui/material';
 import {useTheme} from '@mui/material/styles';
 import Obfuscate from 'react-obfuscate';
@@ -33,7 +34,7 @@ export default function SupportEmail() {
         className={'support-link'}
         email={config.supportEmail}
         headers={{
-          subject: `${config.appName} Support`,
+          subject: config.supportSubject,
           body: bodyContent,
         }}
       />

@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: api.test.ts
  * Description:
  *   Tests for the API
@@ -39,21 +27,27 @@ import {
   Role,
   userHasProjectRole,
 } from '@faims3/data-model';
-import {expect} from 'chai';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import request from 'supertest';
 import {
   generateJwtFromUser,
   upgradeCouchUserToExpressUser,
 } from '../src/auth/keySigning/create';
-import {config, keyService} from '../src/buildconfig';
+import {
+  attachmentStorageService,
+  config,
+  emailService,
+  keyService,
+} from '../src/buildconfig';
 import {getDataDb} from '../src/couchdb';
 import {restoreFromBackup} from '../src/couchdb/backupRestore';
 import {
   createNotebook,
   getProjectById,
-  getUserProjectsDetailed,
+  getUserProjectsListing,
 } from '../src/couchdb/notebooks';
 import {getExpressUserFromEmailOrUserId} from '../src/couchdb/users';
+import {buildCorsAllowlist} from '../src/corsAllowlist';
 import {app} from '../src/expressSetup';
 import {callbackObject, databaseList} from './mocks';
 import {
@@ -85,23 +79,54 @@ describe('API tests', () => {
       .get('/api/info')
       .expect(200)
       .expect(response => {
-        expect(response.body.name).to.equal(config.conductorInstanceName);
-        expect(response.body.description).to.equal(config.instanceDescription);
-        expect(response.body.conductor_url).to.equal(config.conductorPublicUrl);
-        expect(response.body.prefix).to.equal(config.shortCodePrefix);
+        expect(response.body.name).toBe(config.serverName);
+        expect(response.body.description).toBe(config.serverDescription);
+        expect(response.body.conductor_url).toBe(config.conductorPublicUrl);
+        expect(response.body.prefix).toBe(config.inviteCodePrefix);
       });
+  });
+
+  it('allows Capacitor origins on /info CORS', async () => {
+    const android = await request(app)
+      .get('/api/info')
+      .set('Origin', 'https://localhost')
+      .expect(200);
+    expect(android.headers['access-control-allow-origin']).toBe(
+      'https://localhost'
+    );
+
+    const iosOrigin = buildCorsAllowlist().find(
+      origin =>
+        origin !== 'https://localhost' && origin.endsWith('://localhost')
+    );
+    expect(iosOrigin).toBeDefined();
+    const ios = await request(app)
+      .get('/api/info')
+      .set('Origin', iosOrigin!)
+      .expect(200);
+    expect(ios.headers['access-control-allow-origin']).toBe(iosOrigin);
+
+    const webOrigin = new URL(config.webAppPublicUrl).origin;
+    const web = await request(app)
+      .get('/api/info')
+      .set('Origin', webOrigin)
+      .expect(200);
+    expect(web.headers['access-control-allow-origin']).toBe(webOrigin);
+
+    const noOrigin = await request(app).get('/api/info').expect(200);
+    expect(noOrigin.body.conductor_url).toBe(config.conductorPublicUrl);
   });
 
   it('check is up - not authenticated', async () => {
     const result = await request(app).get('/api/hello');
-    expect(result.statusCode).to.equal(401);
+    expect(result.statusCode).toBe(401);
   });
 
   it('check is up - authenticated', async () => {
     const result = await request(app)
       .get('/api/hello')
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(result.statusCode).to.equal(200);
+    expect(result.statusCode).toBe(200);
   });
 
   it('get notebooks', async () => {
@@ -112,8 +137,157 @@ describe('API tests', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .expect(200)
       .expect(response => {
-        expect(response.body).to.have.lengthOf(1);
+        const {notebooks, nextStartKey} = response.body;
+        expect(nextStartKey).toBeUndefined();
+        expect(notebooks).toHaveLength(1);
+        expect(notebooks[0]).not.toHaveProperty('uiSpecification');
+        expect(notebooks[0]).not.toHaveProperty('byteCount');
+        expect(notebooks[0]).not.toHaveProperty('is_admin');
+        expect(notebooks[0].uiSpecProperties.hash).toHaveLength(64);
+        expect(notebooks[0].uiSpecProperties.schemaVersion).toBeTruthy();
+        expect(notebooks[0].contextualLayers).toEqual([]);
+        expect(notebooks[0].contextualLayersHash).toHaveLength(64);
       });
+  });
+
+  it('GET /api/notebooks?includeByteCount=true attaches numeric byteCount', async () => {
+    await createNotebookFromSampleFile('stats-notebook');
+
+    const response = await request(app)
+      .get('/api/notebooks')
+      .query({includeByteCount: 'true'})
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+
+    expect(response.body.notebooks).toHaveLength(1);
+    expect(response.body.notebooks[0].byteCount).toBeTypeOf('number');
+    expect(response.body.notebooks[0]).not.toHaveProperty('is_admin');
+  });
+
+  it('GET /api/directory requires authentication', async () => {
+    await request(app).get('/api/directory').expect(401);
+  });
+
+  it('GET /api/directory is lean and includes uiSpecProperties', async () => {
+    const projectId = await createNotebookFromSampleFile('directory-notebook');
+
+    const response = await request(app)
+      .get('/api/directory')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+
+    const item = response.body.find(
+      (row: {_id: string}) => row._id === projectId
+    );
+    expect(item).toBeDefined();
+    expect(item).not.toHaveProperty('uiSpecification');
+    expect(item).not.toHaveProperty('byteCount');
+    expect(item).not.toHaveProperty('is_admin');
+    expect(item.uiSpecProperties.hash).toHaveLength(64);
+    expect(item.uiSpecProperties.schemaVersion).toBeTruthy();
+    expect(item.contextualLayers).toEqual([]);
+    expect(item.contextualLayersHash).toHaveLength(64);
+  });
+
+  it('writes uiSpecProperties on create/update uiSpec and not on metadata PUT', async () => {
+    const createRes = await request(app)
+      .post('/api/notebooks')
+      .send(sampleCreateNotebookPayload('hash notebook'))
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+
+    const projectId = createRes.body.notebook as string;
+    const created = await getProjectById(projectId);
+    expect(created.uiSpecProperties.hash).toHaveLength(64);
+    const originalHash = created.uiSpecProperties.hash;
+
+    await request(app)
+      .put(`/api/notebooks/${projectId}`)
+      .send({name: 'Renamed hash notebook'})
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+
+    const afterMetadata = await getProjectById(projectId);
+    expect(afterMetadata.uiSpecProperties.hash).toBe(originalHash);
+
+    const nextSpec = {
+      ...created.uiSpecification,
+      uiSpec: {
+        ...created.uiSpecification.uiSpec,
+        visible_types: [
+          ...created.uiSpecification.uiSpec.visible_types,
+          'extra-form',
+        ],
+      },
+    };
+    await request(app)
+      .put(`/api/notebooks/${projectId}/uiSpecification`)
+      .send(nextSpec)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+
+    const afterSpec = await getProjectById(projectId);
+    expect(afterSpec.uiSpecProperties.hash).not.toBe(originalHash);
+    expect(afterSpec.uiSpecProperties.hash).toHaveLength(64);
+  });
+
+  it('PUT uiSpecification If-Match refuses a stale hash and allows a matching hash', async () => {
+    const createRes = await request(app)
+      .post('/api/notebooks')
+      .send(sampleCreateNotebookPayload('if-match notebook'))
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+
+    const projectId = createRes.body.notebook as string;
+    const created = await getProjectById(projectId);
+    const originalHash = created.uiSpecProperties.hash;
+    const nextSpec = {
+      ...created.uiSpecification,
+      uiSpec: {
+        ...created.uiSpecification.uiSpec,
+        visible_types: [
+          ...created.uiSpecification.uiSpec.visible_types,
+          'if-match-form',
+        ],
+      },
+    };
+
+    const stale = await request(app)
+      .put(`/api/notebooks/${projectId}/uiSpecification`)
+      .send(nextSpec)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .set('If-Match', `"${'c'.repeat(64)}"`)
+      .expect(409);
+    expect(stale.body.error.message).toMatch(/live design has changed/i);
+    expect((await getProjectById(projectId)).uiSpecProperties.hash).toBe(
+      originalHash
+    );
+
+    await request(app)
+      .put(`/api/notebooks/${projectId}/uiSpecification`)
+      .send(nextSpec)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .set('If-Match', `"${originalHash}"`)
+      .expect(200);
+
+    const afterMatch = await getProjectById(projectId);
+    expect(afterMatch.uiSpecProperties.hash).not.toBe(originalHash);
+
+    await request(app)
+      .put(`/api/notebooks/${projectId}/uiSpecification`)
+      .send(created.uiSpecification)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+    expect((await getProjectById(projectId)).uiSpecProperties.hash).toBe(
+      originalHash
+    );
   });
 
   it('can create a notebook', () => {
@@ -124,7 +298,7 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(200)
       .expect(response => {
-        expect(response.body.notebook).to.include('-test-notebook');
+        expect(response.body.notebook).toContain('-test-notebook');
       });
   });
 
@@ -146,8 +320,8 @@ describe('API tests', () => {
       .expect(200);
 
     const project_id = response.body.notebook;
-    expect(project_id).not.to.be.undefined;
-    expect(project_id).to.include('-test-notebook');
+    expect(project_id).not.toBeUndefined();
+    expect(project_id).toContain('-test-notebook');
 
     const notebookUser =
       await getExpressUserFromEmailOrUserId(notebookUserName);
@@ -159,10 +333,10 @@ describe('API tests', () => {
           projectId: project_id,
           role: Role.PROJECT_ADMIN,
         })
-      ).to.be.true;
+      ).toBe(true);
     } else {
       console.log('notebookUser', notebookUser);
-      expect(notebookUser).not.to.be.null;
+      expect(notebookUser).not.toBeNull();
     }
   });
 
@@ -185,6 +359,7 @@ describe('API tests', () => {
       'component-namespace': 'faims-custom',
       'component-name': 'BasicAutoIncrementer',
       'type-returned': 'faims-core::String',
+      exportName: 'newincrementor',
       'component-parameters': {
         name: 'newincrementor',
         id: 'newincrementor',
@@ -222,10 +397,58 @@ describe('API tests', () => {
       .expect(200);
 
     const project = await getProjectById(projectID);
-    expect(project.name).to.equal('Updated Test Notebook');
-    expect(
-      project.uiSpecification.metadata.information.projectLeadLabel
-    ).to.equal('Bob Bobalooba');
+    expect(project.name).toBe('Updated Test Notebook');
+    expect(project.uiSpecification.metadata.information.projectLeadLabel).toBe(
+      'Bob Bobalooba'
+    );
+  });
+
+  it('PUT /notebooks/:id can set disableQuickShare without changing name', async () => {
+    const projectId = await createNotebook({
+      projectName: 'quick-share-flag-test',
+      uiSpecification: EMPTY_UI_SPECIFICATION,
+      description: 'initial',
+      createdBy: 'admin',
+    });
+    if (!projectId) {
+      throw new Error('could not create test notebook');
+    }
+
+    const before = await getProjectById(projectId);
+    expect(before.disableQuickShare).toBeUndefined();
+
+    await request(app)
+      .put(`/api/notebooks/${projectId}`)
+      .send({disableQuickShare: true})
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+
+    const disabled = await getProjectById(projectId);
+    expect(disabled.disableQuickShare).toBe(true);
+    expect(disabled.name).toBe(before.name);
+
+    await request(app)
+      .put(`/api/notebooks/${projectId}`)
+      .send({name: 'Renamed flag survey'})
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+
+    const renamed = await getProjectById(projectId);
+    expect(renamed.name).toBe('Renamed flag survey');
+    expect(renamed.disableQuickShare).toBe(true);
+
+    await request(app)
+      .put(`/api/notebooks/${projectId}`)
+      .send({disableQuickShare: false})
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200);
+
+    const enabled = await getProjectById(projectId);
+    expect(enabled.disableQuickShare).toBe(false);
+    expect(enabled.name).toBe('Renamed flag survey');
   });
 
   it('PUT /notebooks/:id requires UPDATE_PROJECT_DETAILS, not UISPEC alone', async () => {
@@ -296,7 +519,7 @@ describe('API tests', () => {
       .expect(200);
 
     const project = await getProjectById(projectId);
-    expect(project.name).to.equal('Manager rename');
+    expect(project.name).toBe('Manager rename');
   });
 
   it('creates a notebook without description', async () => {
@@ -310,7 +533,7 @@ describe('API tests', () => {
       .expect(200);
 
     const project = await getProjectById(response.body.notebook);
-    expect(project.description).to.equal(undefined);
+    expect(project.description).toBe(undefined);
   });
 
   it('rejects notebook create when description exceeds 250 characters', async () => {
@@ -339,14 +562,14 @@ describe('API tests', () => {
       .expect(200);
 
     const project = await getProjectById(response.body.notebook);
-    expect(project.uiSpecification.uiSpec.schemaVersion).to.equal(
+    expect(project.uiSpecification.uiSpec.schemaVersion).toBe(
       CURRENT_NOTEBOOK_UI_SCHEMA_VERSION
     );
-    expect(project.uiSpecification.uiSpec.views).to.be.ok;
-    expect(project.uiSpecification).to.not.have.property('ui-specification');
+    expect(project.uiSpecification.uiSpec.views).toBeTruthy();
+    expect(project.uiSpecification).not.toHaveProperty('ui-specification');
     expect(
       project.uiSpecification.metadata.information.purposeMarkdown
-    ).to.include('Nellies Glen');
+    ).toContain('Nellies Glen');
   });
 
   it('PUT uiSpecification migrates legacy wire JSON', async () => {
@@ -369,10 +592,10 @@ describe('API tests', () => {
       .expect(200);
 
     const project = await getProjectById(projectId);
-    expect(project.uiSpecification.uiSpec.schemaVersion).to.equal(
+    expect(project.uiSpecification.uiSpec.schemaVersion).toBe(
       CURRENT_NOTEBOOK_UI_SCHEMA_VERSION
     );
-    expect(project.uiSpecification.uiSpec.views).to.be.ok;
+    expect(project.uiSpecification.uiSpec.views).toBeTruthy();
   });
 
   it('update notebook status', async () => {
@@ -392,7 +615,7 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(content => {
         const body = content.body as GetNotebookResponse;
-        expect(body.status).to.eq(ProjectStatus.OPEN);
+        expect(body.status).toBe(ProjectStatus.OPEN);
       });
 
     response = await request(app)
@@ -411,7 +634,7 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(content => {
         const body = content.body as GetNotebookResponse;
-        expect(body.status).to.eq(ProjectStatus.OPEN);
+        expect(body.status).toBe(ProjectStatus.OPEN);
       });
 
     response = await request(app)
@@ -430,7 +653,7 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(content => {
         const body = content.body as GetNotebookResponse;
-        expect(body.status).to.eq(ProjectStatus.CLOSED);
+        expect(body.status).toBe(ProjectStatus.CLOSED);
       });
 
     response = await request(app)
@@ -449,7 +672,7 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(content => {
         const body = content.body as GetNotebookResponse;
-        expect(body.status).to.eq(ProjectStatus.OPEN);
+        expect(body.status).toBe(ProjectStatus.OPEN);
       });
 
     response = await request(app)
@@ -476,7 +699,7 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(content => {
         const body = content.body as GetNotebookResponse;
-        expect(body.status).to.eq(ProjectStatus.ARCHIVED);
+        expect(body.status).toBe(ProjectStatus.ARCHIVED);
       });
 
     await request(app)
@@ -512,22 +735,24 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(content => {
         const body = content.body as GetNotebookResponse;
-        expect(body.status).to.eq(ProjectStatus.OPEN);
+        expect(body.status).toBe(ProjectStatus.OPEN);
       });
   });
 
   it('get notebook', async () => {
     const project_id = await createNotebookFromSampleFile('test-notebook');
 
-    expect(project_id).not.to.be.undefined;
+    expect(project_id).not.toBeUndefined();
     return request(app)
       .get('/api/notebooks/' + project_id)
       .set('Authorization', `Bearer ${adminToken}`)
       .set('Content-Type', 'application/json')
       .expect(200)
       .expect(response => {
-        expect(response.body.name).to.equal('test-notebook');
-        expect(response.body.uiSpecification).to.be.ok;
+        expect(response.body.name).toBe('test-notebook');
+        expect(response.body.uiSpecification).toBeTruthy();
+        expect(response.body.contextualLayers).toEqual([]);
+        expect(response.body.contextualLayersHash).toHaveLength(64);
       });
   });
 
@@ -541,18 +766,18 @@ describe('API tests', () => {
     });
 
     const project_id = await createNotebookFromSampleFile('test-notebook');
-    let notebooks = await getUserProjectsDetailed(adminUser);
+    let notebooks = await getUserProjectsListing(adminUser);
     const dataDb = await getDataDB(project_id!);
-    expect(notebooks).to.have.lengthOf(1);
-    expect(project_id).not.to.be.undefined;
+    expect(notebooks).toHaveLength(1);
+    expect(project_id).not.toBeUndefined();
     await request(app)
       .post('/api/notebooks/' + project_id + '/delete')
       .set('Authorization', `Bearer ${adminToken}`)
       .set('Content-Type', 'application/json')
       .send({confirmName: 'test-notebook'})
       .expect(200);
-    notebooks = await getUserProjectsDetailed(adminUser);
-    expect(notebooks).to.be.empty;
+    notebooks = await getUserProjectsListing(adminUser);
+    expect(notebooks).toHaveLength(0);
 
     // Because of how mocks work with db list, we need to manually remove the
     // data db from the list TODO make the mock respect database deletion
@@ -578,14 +803,15 @@ describe('API tests', () => {
         const res = GetListAllUsersResponseSchema.parse(response.body);
 
         // there are a couple of users
-        expect(res.length).to.eq(3);
+        expect(res.users.length).toBe(3);
+        expect(res.nextStartKey).toBeUndefined();
 
         // ensure that profiles.local info is boolean only
-        for (const user of res) {
-          expect((user as any).profiles.local).to.be.a('boolean');
+        for (const user of res.users) {
+          expect((user as any).profiles.local).toBeTypeOf('boolean');
 
           // but other properties should be valid
-          expect(user.name).to.not.be.undefined;
+          expect(user.name).not.toBeUndefined();
         }
       });
   });
@@ -643,12 +869,12 @@ describe('API tests', () => {
       .set('Content-Type', 'application/json')
       .expect(200)
       .then(response => {
-        expect(response.body.roles).to.deep.equal(
+        expect(response.body.roles).toEqual(
           resourceRoles.PROJECT.map(r => r.role)
         );
         // only includes users who have at least one resource role on this
         // notebook
-        expect(response.body.users.length).to.equal(0);
+        expect(response.body.users.length).toBe(0);
       });
   });
 
@@ -784,7 +1010,7 @@ describe('API tests', () => {
       .expect(200)
       .then(response => {
         for (const recordId of recordIds) {
-          expect(response.body.status[recordId]).to.be.true;
+          expect(response.body.status[recordId]).toBe(true);
         }
       });
 
@@ -800,8 +1026,8 @@ describe('API tests', () => {
       })
       .expect(200)
       .then(response => {
-        expect(response.body.status[recordIds[0]]).to.be.false;
-        expect(response.body.status[recordIds[1]]).to.be.true;
+        expect(response.body.status[recordIds[0]]).toBe(false);
+        expect(response.body.status[recordIds[1]]).toBe(true);
       });
   });
 
@@ -814,8 +1040,8 @@ describe('API tests', () => {
       throw new Error('Admin gone missing');
     }
 
-    const notebooks = await getUserProjectsDetailed(admin);
-    expect(notebooks).to.have.lengthOf(2);
+    const notebooks = await getUserProjectsListing(admin);
+    expect(notebooks).toHaveLength(2);
 
     await request(app)
       .get('/api/notebooks/1693291182736-campus-survey-demo/records/')
@@ -845,8 +1071,8 @@ describe('API tests', () => {
     for (const testCase of testCases) {
       const adminUser = await getExpressUserFromEmailOrUserId('admin');
       if (adminUser) {
-        const notebooks = await getUserProjectsDetailed(adminUser);
-        expect(notebooks).to.have.lengthOf(2);
+        const notebooks = await getUserProjectsListing(adminUser);
+        expect(notebooks).toHaveLength(2);
 
         let redirectURL = '';
 
@@ -857,7 +1083,7 @@ describe('API tests', () => {
             .set('Content-Type', 'application/json')
             .expect(302)
             .expect(response => {
-              expect(response.headers.location).to.match(/\/download\/.*/);
+              expect(response.headers.location).toMatch(/\/download\/.*/);
               redirectURL = response.headers.location;
             });
         } else {
@@ -877,28 +1103,31 @@ describe('API tests', () => {
             ? new URL(redirectURL).pathname
             : redirectURL;
 
+          expect(urlPath.split('/').pop()!).not.toContain('.');
+
           await request(app)
             .get(urlPath)
+            .set('Authorization', `Bearer ${adminToken}`)
             .expect('Content-Type', 'text/csv')
             .expect(response => {
               // response body should be csv data
-              expect(response.text).to.contain('identifier');
-              expect(response.text).to.contain('take-photo');
+              expect(response.text).toContain('identifier');
+              expect(response.text).toContain('take-photo');
               // uncertainty label on asset number
-              expect(response.text).to.contain('asset-number_questionable');
+              expect(response.text).toContain('asset-number_questionable');
               // annotation label for asset number
-              expect(response.text).to.contain('asset-number_difficulties');
+              expect(response.text).toContain('asset-number_difficulties');
 
               const lines = response.text.split('\n');
               lines.forEach(line => {
                 if (line !== '' && !line.startsWith('identifier')) {
-                  expect(line).to.contain('rec');
-                  expect(line).to.contain('FORM2');
-                  expect(line).to.contain('frev');
+                  expect(line).toContain('rec');
+                  expect(line).toContain('FORM2');
+                  expect(line).toContain('frev');
                 }
               });
               // one more newline than the number of records + header
-              expect(lines).to.have.lengthOf(19);
+              expect(lines).toHaveLength(19);
             });
         }
       }
@@ -907,84 +1136,140 @@ describe('API tests', () => {
 
   it('test email route - not authenticated', async () => {
     const result = await request(app).post('/api/admin/test-email');
-    expect(result.statusCode).to.equal(401);
+    expect(result.statusCode).toBe(401);
   });
 
   it('test email route - not admin', async () => {
     const result = await request(app)
       .post('/api/admin/test-email')
       .set('Authorization', `Bearer ${localUserToken}`);
-    expect(result.statusCode).to.equal(401);
+    expect(result.statusCode).toBe(401);
   });
 
   it('test email route - admin user', async () => {
-    // Mock the email service
-    const originalEmailService = require('../src/buildconfig').emailService;
-    const mockSendEmail = async () => ({
+    // Stub the method on the shared service instance (tsx export getters are
+    // non-configurable, so the module export itself cannot be replaced).
+    const sendEmailSpy = vi.spyOn(emailService, 'sendEmail').mockResolvedValue({
       messageId: 'test-message-id-123',
       response: 'Test email sent successfully',
       envelope: {
         from: 'test@example.com',
         to: ['test-recipient@example.com'],
       },
-    });
-
-    // Replace with mock temporarily
-    require('../src/buildconfig').emailService = {
-      sendEmail: mockSendEmail,
-    };
+    } as any);
 
     try {
       const result = await request(app)
         .post('/api/admin/test-email')
         .set('Authorization', `Bearer ${adminToken}`);
 
-      expect(result.statusCode).to.equal(200);
-      expect(result.body.success).to.be.true;
-      expect(result.body.status).to.equal('sent');
-      expect(result.body.details.messageId).to.equal('test-message-id-123');
-      expect(result.body.timings).to.have.property('total');
+      expect(result.statusCode).toBe(200);
+      expect(result.body.success).toBe(true);
+      expect(result.body.status).toBe('sent');
+      expect(result.body.details.messageId).toBe('test-message-id-123');
+      expect(result.body.timings).toHaveProperty('total');
     } finally {
-      // Restore original email service
-      require('../src/buildconfig').emailService = originalEmailService;
+      sendEmailSpy.mockRestore();
+    }
+  });
+
+  it('test attachment storage route - not authenticated', async () => {
+    const result = await request(app).post(
+      '/api/admin/test-attachment-storage'
+    );
+    expect(result.statusCode).toBe(401);
+  });
+
+  it('test attachment storage route - not admin', async () => {
+    const result = await request(app)
+      .post('/api/admin/test-attachment-storage')
+      .set('Authorization', `Bearer ${localUserToken}`);
+    expect(result.statusCode).toBe(401);
+  });
+
+  it('test attachment storage route - admin user', async () => {
+    const uploadSpy = vi.spyOn(attachmentStorageService, 'upload');
+    const existsSpy = vi.spyOn(attachmentStorageService, 'exists');
+    const downloadSpy = vi.spyOn(attachmentStorageService, 'download');
+    const deleteSpy = vi.spyOn(attachmentStorageService, 'delete');
+
+    try {
+      const result = await request(app)
+        .post('/api/admin/test-attachment-storage')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(result.statusCode).toBe(200);
+      expect(result.body.success).toBe(true);
+      expect(result.body.status).toBe('ok');
+      expect(result.body.details.attachmentStorageType).toBe('MOCK');
+      expect(result.body.timings).toHaveProperty('total');
+      expect(uploadSpy).toHaveBeenCalled();
+      expect(existsSpy).toHaveBeenCalled();
+      expect(downloadSpy).toHaveBeenCalled();
+      expect(deleteSpy).toHaveBeenCalled();
+    } finally {
+      uploadSpy.mockRestore();
+      existsSpy.mockRestore();
+      downloadSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
+  });
+
+  it('test attachment storage route - handles errors', async () => {
+    const uploadSpy = vi
+      .spyOn(attachmentStorageService, 'upload')
+      .mockRejectedValue(new Error('S3 connection failed'));
+
+    try {
+      const result = await request(app)
+        .post('/api/admin/test-attachment-storage')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(result.statusCode).toBe(200);
+      expect(result.body.success).toBe(false);
+      expect(result.body.status).toBe('error');
+      expect(result.body.message).toContain(
+        'Attachment storage smoke test failed'
+      );
+      expect(result.body.details.error).toHaveProperty(
+        'message',
+        'S3 connection failed'
+      );
+      expect(result.body.details.error).toHaveProperty('suggestion');
+    } finally {
+      uploadSpy.mockRestore();
     }
   });
 
   it('test email route - handles errors', async () => {
-    // Mock the email service with an error
-    const originalEmailService = require('../src/buildconfig').emailService;
-    const mockSendEmail = async () => {
-      const error: any = new Error('SMTP connection failed');
-      error.code = 'ECONNREFUSED';
-      throw error;
-    };
-
-    // Replace with mock temporarily
-    require('../src/buildconfig').emailService = {
-      sendEmail: mockSendEmail,
-    };
+    const sendEmailSpy = vi
+      .spyOn(emailService, 'sendEmail')
+      .mockImplementation(async () => {
+        const error: any = new Error('SMTP connection failed');
+        error.code = 'ECONNREFUSED';
+        throw error;
+      });
 
     try {
       const result = await request(app)
         .post('/api/admin/test-email')
         .set('Authorization', `Bearer ${adminToken}`);
 
-      expect(result.statusCode).to.equal(200);
-      expect(result.body.success).to.be.false;
-      expect(result.body.status).to.equal('error');
-      expect(result.body.message).to.include('Failed to send test email');
-      expect(result.body.details.error).to.have.property('name', 'Error');
-      expect(result.body.details.error).to.have.property(
+      expect(result.statusCode).toBe(200);
+      expect(result.body.success).toBe(false);
+      expect(result.body.status).toBe('error');
+      expect(result.body.message).toContain('Failed to send test email');
+      expect(result.body.details.error).toHaveProperty('name', 'Error');
+      expect(result.body.details.error).toHaveProperty(
         'message',
         'SMTP connection failed'
       );
-      expect(result.body.details.error).to.have.property('suggestion');
-      expect(result.body.details.error.suggestion).to.include(
+      expect(result.body.details.error).toHaveProperty('suggestion');
+      expect(result.body.details.error.suggestion).toContain(
         'Check your SMTP host'
       );
     } finally {
-      // Restore original email service
-      require('../src/buildconfig').emailService = originalEmailService;
+      sendEmailSpy.mockRestore();
     }
   });
 

@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: index.ts
  * Description:
  *    Core functions to access the various databases used by the application
@@ -25,22 +13,30 @@ PouchDB.plugin(require('pouchdb-security-helper'));
 
 import {
   AuthDatabase,
-  couchInitialiser,
+  applyVersionedInitialisation,
   DATABASE_TYPE,
   DatabaseInterface,
   DatabaseType,
   initAuthDB,
   initDataDB,
-  initDirectoryDB,
   initInvitesDB,
   initMigrationsDB,
   initPeopleDB,
   initProjectsDB,
+  initMapAssetsDB,
   initTeamsDB,
   initTemplatesDB,
+  initTombstoneDB,
   InvitesDB,
   GetDbById,
+  collectProjectDataDbs,
+  dataDbNameForProject,
+  mapWithConcurrencyLimit,
   migrateDbs,
+  ProjectDataDbRef,
+  registerDbAtCurrentVersion,
+  unregisterDbMigrationDoc,
+  unregisterDbSetupDoc,
   MigrationsDB,
   PeopleDB,
   PeopleDBFields,
@@ -48,18 +44,25 @@ import {
   ProjectDataObject,
   ProjectDocument,
   ProjectID,
+  MapAssetsDB,
   TeamsDB,
   TemplateDB,
+  TombstoneDB,
+  type DbSetupDiagnostics,
+  type DbSetupEvent,
+  type DbSetupType,
+  type InitialisationContent,
 } from '@faims3/data-model';
 import Nano from 'nano';
 import {initialiseJWTKey} from '../auth/keySigning/initJWTKeys';
 import {config} from '../buildconfig';
 import * as Exceptions from '../exceptions';
 import {ensureProjectDataDbAcl} from './couchAuthProxyAcl';
-import {getAllProjectsDirectory} from './notebooks';
+import {createDbSetupRunLogger, handleDbSetupEvent} from './dbSetupLog';
+import {getAllProjectsListing} from './notebooks';
+import type {StartupMigrationLockStore} from './startupMigrationLock';
 import {registerAdminUser} from './users';
 
-const DIRECTORY_DB_NAME = 'directory';
 const PROJECTS_DB_NAME = 'projects';
 const TEMPLATES_DB_NAME = 'templates';
 const AUTH_DB_NAME = 'auth';
@@ -67,14 +70,17 @@ const PEOPLE_DB_NAME = 'people';
 const MIGRATIONS_DB_NAME = 'migrations';
 const INVITE_DB_NAME = 'invites';
 const TEAMS_DB_NAME = 'teams';
+const MAP_ASSETS_DB_NAME = 'mapassets';
+const TOMBSTONE_DB_NAME = 'tombstone';
 
-let _directoryDB: DatabaseInterface | undefined;
 let _projectsDB: DatabaseInterface<ProjectDocument> | undefined;
 let _templatesDb: TemplateDB | undefined;
 let _authDB: AuthDatabase | undefined;
 let _usersDB: PeopleDB | undefined;
 let _invitesDB: InvitesDB | undefined;
 let _teamsDB: TeamsDB | undefined;
+let _mapAssetsDB: MapAssetsDB | undefined;
+let _tombstoneDB: TombstoneDB | undefined;
 let _migrationsDB: MigrationsDB | undefined;
 
 const pouchOptions = () => {
@@ -92,6 +98,16 @@ const pouchOptions = () => {
 
 export type CouchDBConnectionResult = {
   valid: boolean;
+  /**
+   * HEAD to Couch succeeded. GET `/` uses this instead of interpolating
+   * {@link server_msg}, which may include the internal Couch URL.
+   */
+  canReachServer: boolean;
+  /** Required DB names that returned not_found. */
+  missingDatabases: string[];
+  /** Required DB names whose info() call threw. */
+  unreachableDatabases: string[];
+  /** Operator diagnostic; may include the internal Couch URL. */
   server_msg?: string;
   database_errors?: string[];
   validate_error?: string;
@@ -99,6 +115,9 @@ export type CouchDBConnectionResult = {
 
 export const databaseValidityReport: CouchDBConnectionResult = {
   valid: true,
+  canReachServer: true,
+  missingDatabases: [],
+  unreachableDatabases: [],
   server_msg: '',
   database_errors: [],
   validate_error: '',
@@ -106,6 +125,13 @@ export const databaseValidityReport: CouchDBConnectionResult = {
 
 export const verifyCouchDBConnection = async () => {
   const result = databaseValidityReport;
+  result.valid = true;
+  result.canReachServer = true;
+  result.missingDatabases = [];
+  result.unreachableDatabases = [];
+  result.server_msg = '';
+  result.database_errors = [];
+  result.validate_error = '';
   const url = config.couchdbInternalUrl;
 
   // can we reach the couchdb server?
@@ -114,19 +140,19 @@ export const verifyCouchDBConnection = async () => {
     headers: {
       'Content-Type': 'application/json',
     },
-  }).catch(() => {
-    console.log('Catching error');
+  }).catch((error: unknown) => {
+    result.server_msg = error instanceof Error ? error.message : String(error);
     return null;
   });
 
   if (!response) {
     result.valid = false;
-    result.server_msg = `Unable to connect to CouchDB server at ${url}`;
+    result.canReachServer = false;
+    result.server_msg =
+      `Unable to connect to CouchDB server at ${url}` +
+      (result.server_msg ? ` (${result.server_msg})` : '');
     return result;
   }
-
-  // reset valid to true here, will set to falsel below if something is missing
-  result.valid = true;
 
   // now we know we can connect to the server, but can we connect to the database?
   const pouch_options = pouchOptions();
@@ -144,12 +170,15 @@ export const verifyCouchDBConnection = async () => {
       const info = (await dbInstance.info()) as any; // type does not include error
       if (info.error === 'not_found') {
         result.valid = false;
+        result.missingDatabases.push(db);
         result.database_errors?.push(`Database ${db} not found`);
       }
-    } catch {
+    } catch (error: unknown) {
       result.valid = false;
+      result.unreachableDatabases.push(db);
+      const detail = error instanceof Error ? error.message : String(error);
       result.database_errors?.push(
-        `Unable to connect to CouchDB database ${db}`
+        `Unable to connect to CouchDB database ${db}: ${detail}`
       );
     }
   }
@@ -157,20 +186,35 @@ export const verifyCouchDBConnection = async () => {
   return result;
 };
 
-export const getDirectoryDB = (): DatabaseInterface => {
-  if (!_directoryDB) {
-    const pouch_options = pouchOptions();
+/** Resolve after `ms` milliseconds. */
+const sleep = (ms: number) =>
+  new Promise<void>(resolve => {
+    setTimeout(resolve, ms);
+  });
 
-    const directorydb = config.couchdbInternalUrl + '/' + DIRECTORY_DB_NAME;
-    try {
-      _directoryDB = new PouchDB(directorydb, pouch_options);
-    } catch (error) {
-      throw new Exceptions.InternalSystemError(
-        'Error occurred while getting directory database.'
-      );
-    }
+/**
+ * Retry {@link verifyCouchDBConnection} until Couch accepts traffic and the
+ * required databases exist. Compose `depends_on` only waits for the container
+ * to start, so workers can race Couch's HTTP listener.
+ */
+export const waitForCouchDBConnection = async (
+  attempts = 15,
+  delayMs = 2000
+): Promise<CouchDBConnectionResult> => {
+  let last = await verifyCouchDBConnection();
+  for (let attempt = 1; attempt < attempts && !last.valid; attempt++) {
+    const detail =
+      last.validate_error ||
+      last.server_msg ||
+      last.database_errors?.join('; ') ||
+      'unknown error';
+    console.warn(
+      `CouchDB not ready (attempt ${attempt}/${attempts}): ${detail}`
+    );
+    await sleep(delayMs);
+    last = await verifyCouchDBConnection();
   }
-  return _directoryDB;
+  return last;
 };
 
 export const getAuthDB = (): AuthDatabase => {
@@ -249,6 +293,26 @@ export const getMigrationDb = (): MigrationsDB => {
   return _migrationsDB;
 };
 
+/**
+ * The migrations DB holds the startup lock, the notebook schema marker and
+ * db-setup records as well as version records, while {@link MigrationsDB}
+ * types it as version records only. Structurally satisfies every store type
+ * that reads or writes those other kinds.
+ */
+export type MigrationsDbStore = StartupMigrationLockStore & {
+  get: (id: string) => Promise<unknown>;
+  put: (doc: unknown) => Promise<unknown>;
+  post: (doc: unknown) => Promise<{id: string}>;
+  remove: (doc: {_id: string; _rev: string}) => Promise<unknown>;
+  allDocs: (opts: {include_docs: boolean}) => Promise<{
+    rows: Array<{id: string; doc?: unknown}>;
+  }>;
+};
+
+/** {@link getMigrationDb} typed for every document kind it holds. */
+export const getMigrationDbStore = (): MigrationsDbStore =>
+  getMigrationDb() as unknown as MigrationsDbStore;
+
 export const getInvitesDB = (): DatabaseInterface => {
   if (!_invitesDB) {
     const pouch_options = pouchOptions();
@@ -279,6 +343,37 @@ export const getTeamsDB = (): TeamsDB => {
   return _teamsDB;
 };
 
+/** Lazy Pouch handle for the map-assets database (layers and survey links). */
+export const getMapAssetsDB = (): MapAssetsDB => {
+  if (!_mapAssetsDB) {
+    const pouch_options = pouchOptions();
+    const dbName = config.couchdbInternalUrl + '/' + MAP_ASSETS_DB_NAME;
+    try {
+      _mapAssetsDB = new PouchDB(dbName, pouch_options);
+    } catch (error) {
+      throw new Exceptions.InternalSystemError(
+        'Error occurred while getting map assets database.'
+      );
+    }
+  }
+  return _mapAssetsDB;
+};
+
+export const getTombstoneDB = (): TombstoneDB => {
+  if (!_tombstoneDB) {
+    const pouch_options = pouchOptions();
+    const dbName = config.couchdbInternalUrl + '/' + TOMBSTONE_DB_NAME;
+    try {
+      _tombstoneDB = new PouchDB(dbName, pouch_options);
+    } catch (error) {
+      throw new Exceptions.InternalSystemError(
+        'Error occurred while getting tombstone database.'
+      );
+    }
+  }
+  return _tombstoneDB;
+};
+
 /**
  * Returns the data DB for a given project - involves fetching the project
  * doc and then fetching the corresponding data db
@@ -304,18 +399,23 @@ export const getDataDb = async (
     );
   }
 
+  return openDataDbForProject(projectDoc);
+};
+
+/**
+ * Opens a project's data DB from a project document (or listing row) the
+ * caller already holds, without re-reading the projects DB.
+ */
+export const openDataDbForProject = (
+  project: ProjectDataDbRef
+): DatabaseInterface<ProjectDataObject> => {
   // Now get the metadata DB from the project document (and be backwards
   // compatible)
-  let db: PossibleConnectionInfo;
-  db = projectDoc.dataDb;
+  const db = project.dataDb ?? project.data_db;
   if (!db) {
-    const doc = projectDoc as any;
-    db = doc.data_db;
-    if (!db) {
-      throw new Exceptions.InternalSystemError(
-        "The given project document does not contain a mandatory reference to it's data database. Unsure how to fetch data DB. Aborting."
-      );
-    }
+    throw new Exceptions.InternalSystemError(
+      "The given project document does not contain a mandatory reference to it's data database. Unsure how to fetch data DB. Aborting."
+    );
   }
 
   // Build the pouch connection for this DB
@@ -354,8 +454,6 @@ export const getDbById: GetDbById = async ({dbType, id}) => {
       return getAuthDB();
     case DatabaseType.DATA:
       return getDataDb(id as ProjectID);
-    case DatabaseType.DIRECTORY:
-      return getDirectoryDB();
     case DatabaseType.INVITES:
       return getInvitesDB();
     case DatabaseType.PEOPLE:
@@ -366,6 +464,10 @@ export const getDbById: GetDbById = async ({dbType, id}) => {
       return getTemplatesDb();
     case DatabaseType.TEAMS:
       return getTeamsDB();
+    case DatabaseType.MAP_ASSETS:
+      return getMapAssetsDB();
+    case DatabaseType.TOMBSTONE:
+      return getTombstoneDB();
     default: {
       const _exhaustive: never = dbType;
       throw new Exceptions.InternalSystemError(
@@ -375,30 +477,84 @@ export const getDbById: GetDbById = async ({dbType, id}) => {
   }
 };
 
+const DB_INIT_LOG = '[db-initialisation]';
+
+/**
+ * How many projects or databases startup works on at once for its light
+ * per-item steps: checking design/security documents, opening data DB
+ * handles and the per-project uiSpec walk. The items are independent of each
+ * other there, so the only shared resource is CouchDB itself. Work for one
+ * item stays sequential, so this is also the cap on in-flight CouchDB
+ * requests from these steps.
+ */
+export const DB_INIT_CONCURRENCY = 8;
+
+/**
+ * How many project data DBs are migrated at once. Lower than
+ * {@link DB_INIT_CONCURRENCY} because a pending migration scans and rewrites
+ * every document in the database. Safe to run side by side only while every
+ * DATA migration step stays inside its own database (true of all current
+ * steps); drop this to 1 if a step ever reads or writes another data DB.
+ */
+const DATA_DB_MIGRATION_CONCURRENCY = 4;
+
 /**
  * Initialises the database level configuration for a project's data DB. Can
  * create the DB if it doesn't already exist.
  */
 export const initialiseDataDb = async ({
   projectId,
+  project,
   force = false,
+  forceSetup = false,
+  onSetupEvent,
+  setupDiagnostics,
 }: {
   projectId: string;
+  // Already-loaded project document or listing row; read from the projects
+  // DB when omitted
+  project?: ProjectDataDbRef;
   force?: boolean;
+  // Push design/security even when the db-setup record says up to date
+  forceSetup?: boolean;
+  onSetupEvent?: (event: DbSetupEvent) => void;
+  setupDiagnostics?: DbSetupDiagnostics;
 }): Promise<DatabaseInterface<ProjectDataObject>> => {
   // Are we in a testing environment?
   const isTesting = process.env.NODE_ENV === 'test';
 
+  console.log(
+    `${DB_INIT_LOG} Initialising data DB for project ${projectId} (force=${force})`
+  );
+
   // Get the metadata DB
-  const dataDb = await getDataDb(projectId);
+  const projectDoc = project ?? (await localGetProjectsDb().get(projectId));
+  const dataDb = openDataDbForProject(projectDoc);
+  const dbName = dataDbNameForProject({
+    project: projectDoc,
+    fallbackName: `data-${projectId}`,
+  });
 
   try {
-    await couchInitialiser({
+    // Writes the data DB's db-setup record (design + security) in the
+    // migrations DB. Survey create, restore, and seeds all come through here.
+    await applyVersionedInitialisation({
       db: dataDb,
       content: initDataDB({projectId}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
+      setupType: DatabaseType.DATA,
+      dbName,
+      setupStore: getMigrationDbStore(),
+      applyPermissions: !isTesting,
+      forceDefaultDoc: force,
+      forceSetup,
+      diagnostics: setupDiagnostics,
+      onEvent: onSetupEvent ?? handleDbSetupEvent,
     });
   } catch (e) {
+    console.error(
+      `${DB_INIT_LOG} Failed to initialise data DB for project ${projectId}`,
+      e
+    );
     throw new Exceptions.InternalSystemError(
       `An error occurred while initialising the data DB for project ${projectId}!... ${e}`
     );
@@ -430,6 +586,60 @@ export const initialiseDataDb = async ({
   return dataDb;
 };
 
+const dataDbNameForProjectRef = (project: ProjectDataDbRef): string =>
+  dataDbNameForProject({
+    project,
+    fallbackName: `data-${project._id}`,
+  });
+
+/**
+ * Records a newly created project data DB as already at the current schema
+ * version. Must only be called on true create paths — not restore or startup
+ * re-init, which may load legacy documents afterwards.
+ */
+export const registerDataDbAtCurrentVersion = async ({
+  project,
+  launchedBy = 'system',
+}: {
+  project: ProjectDataDbRef;
+  launchedBy?: string;
+}) =>
+  registerDbAtCurrentVersion({
+    dbType: DatabaseType.DATA,
+    dbName: dataDbNameForProjectRef(project),
+    migrationDb: getMigrationDb(),
+    launchedBy,
+  });
+
+/**
+ * Drops the migration document for a project data DB that has been deleted.
+ */
+export const unregisterDataDbMigration = async ({
+  project,
+}: {
+  project: ProjectDataDbRef;
+}) => {
+  const dbName = dataDbNameForProjectRef(project);
+  const removed = await unregisterDbMigrationDoc({
+    dbType: DatabaseType.DATA,
+    dbName,
+    migrationDb: getMigrationDb(),
+  });
+  try {
+    await unregisterDbSetupDoc({
+      setupType: DatabaseType.DATA,
+      dbName,
+      setupStore: getMigrationDbStore(),
+    });
+  } catch (error) {
+    console.error(
+      `${DB_INIT_LOG} Failed to remove db-setup document for ${dbName}`,
+      error
+    );
+  }
+  return removed;
+};
+
 /**
  * Critical method which initialises all databases, including remotely on the
  * configured couch instance.
@@ -447,207 +657,292 @@ export const initialiseDataDb = async ({
  *
  * If pushKeys = true, will update the public keys
  *
+ * If forceSetup = true, design and security documents are pushed (and their
+ * db-setup records rewritten) even when the record says they are up to date.
+ * Recorded versions ahead of this build are still left alone.
+ *
  * @param force Write on clash
  */
 export const initialiseDbAndKeys = async ({
   force = false,
+  forceSetup = false,
   pushKeys = true,
+  onSetupEvent,
+  setupDiagnostics,
 }: {
   force?: boolean;
+  forceSetup?: boolean;
   // Should we push the key configuration?
   pushKeys?: boolean;
+  onSetupEvent?: (event: DbSetupEvent) => void;
+  setupDiagnostics?: DbSetupDiagnostics;
 }) => {
   // Are we in a testing environment?
   const isTesting = process.env.NODE_ENV === 'test';
+  const ownedLog = onSetupEvent ? undefined : createDbSetupRunLogger();
+  const onEvent = onSetupEvent ?? ownedLog!.onEvent;
 
-  // Establish databases (this either fetches or creates)
-  // Auth
-  const authDB = getAuthDB();
+  console.log(
+    `${DB_INIT_LOG} Starting (force=${force}, forceSetup=${forceSetup}, pushKeys=${pushKeys})`
+  );
 
-  // Directory
-  const directoryDB = getDirectoryDB();
-
-  // Projects
-  const projectsDB = localGetProjectsDb();
-
-  // Invites
-  const invitesDB = getInvitesDB();
-
-  // Teams
-  const teamsDB = getTeamsDB();
-
-  // Templates
-  const templatesDb = getTemplatesDb();
-
-  // Users
-  const peopleDb = getUsersDB();
-
-  // Migrations DB
-  const migrationsDb = getMigrationDb();
-
-  // Now for each, generate their initialisation documents and apply
-
-  // Auth DB
-  try {
-    await couchInitialiser({
-      db: authDB,
+  const globalDbs: {
+    setupType: DbSetupType;
+    dbName: string;
+    db: DatabaseInterface;
+    content: InitialisationContent;
+  }[] = [
+    {
+      setupType: DatabaseType.AUTH,
+      dbName: AUTH_DB_NAME,
+      db: getAuthDB(),
       content: initAuthDB({}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the auth database!...' + e
-    );
-  }
-
-  // Directory DB (include default document which establishes identity of this
-  // conductor)
-  try {
-    await couchInitialiser({
-      db: directoryDB,
-      content: initDirectoryDB({
-        defaultConfig: {
-          conductorInstanceName: config.conductorInstanceName,
-          conductorUrl: config.conductorPublicUrl,
-          description: config.instanceDescription,
-          peopleDbName: PEOPLE_DB_NAME,
-          projectsDbName: PROJECTS_DB_NAME,
-        },
-      }),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the directory database!...' + e
-    );
-  }
-
-  // Projects DB
-  try {
-    await couchInitialiser({
-      db: projectsDB,
+    },
+    {
+      setupType: DatabaseType.PROJECTS,
+      dbName: PROJECTS_DB_NAME,
+      db: localGetProjectsDb(),
       content: initProjectsDB({}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the projects database!...' + e
-    );
-  }
-
-  // Templates DB
-  try {
-    await couchInitialiser({
-      db: templatesDb,
+    },
+    {
+      setupType: DatabaseType.TEMPLATES,
+      dbName: TEMPLATES_DB_NAME,
+      db: getTemplatesDb(),
       content: initTemplatesDB({}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the templates database!...' + e
-    );
-  }
-
-  // People DB
-  try {
-    await couchInitialiser({
-      db: peopleDb,
+    },
+    {
+      setupType: DatabaseType.PEOPLE,
+      dbName: PEOPLE_DB_NAME,
+      db: getUsersDB(),
       content: initPeopleDB({}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the people database!...' + e
-    );
-  }
-
-  // Invites DB
-  try {
-    await couchInitialiser({
-      db: invitesDB,
+    },
+    {
+      setupType: DatabaseType.INVITES,
+      dbName: INVITE_DB_NAME,
+      db: getInvitesDB(),
       content: initInvitesDB({}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the invites database!...' + e
-    );
-  }
-
-  // Teams DB
-  try {
-    await couchInitialiser({
-      db: teamsDB,
+    },
+    {
+      setupType: DatabaseType.TEAMS,
+      dbName: TEAMS_DB_NAME,
+      db: getTeamsDB(),
       content: initTeamsDB({}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the teams database!...' + e
-    );
-  }
-
-  // Migrations DB
-  try {
-    await couchInitialiser({
-      db: migrationsDb,
+    },
+    {
+      setupType: DatabaseType.MAP_ASSETS,
+      dbName: MAP_ASSETS_DB_NAME,
+      db: getMapAssetsDB(),
+      content: initMapAssetsDB({}),
+    },
+    {
+      setupType: DatabaseType.TOMBSTONE,
+      dbName: TOMBSTONE_DB_NAME,
+      db: getTombstoneDB(),
+      content: initTombstoneDB({}),
+    },
+    {
+      setupType: 'MIGRATIONS',
+      dbName: MIGRATIONS_DB_NAME,
+      db: getMigrationDb(),
       content: initMigrationsDB({}),
-      config: {applyPermissions: !isTesting, forceWrite: force},
-    });
-  } catch (e) {
-    throw new Exceptions.InternalSystemError(
-      'An error occurred while initialising the migrations database!...' + e
+    },
+  ];
+
+  console.log(
+    `${DB_INIT_LOG} Initialising ${globalDbs.length} global DB(s): ${globalDbs
+      .map(d => d.dbName)
+      .join(', ')}`
+  );
+
+  const initGlobal = async ({
+    setupType,
+    dbName,
+    db,
+    content,
+  }: (typeof globalDbs)[number]) => {
+    const designIds = content.designDocuments.map(doc => doc._id).join(', ');
+    console.log(
+      `${DB_INIT_LOG} Initialising global DB ${dbName} (${content.designDocuments.length} design doc(s)${
+        designIds ? `: ${designIds}` : ''
+      }${content.defaultDocument ? ', default document' : ''}, force=${force}, forceSetup=${forceSetup})`
     );
-  }
+    try {
+      await applyVersionedInitialisation({
+        db,
+        content,
+        setupType,
+        dbName,
+        setupStore: getMigrationDbStore(),
+        applyPermissions: !isTesting,
+        forceDefaultDoc: force,
+        forceSetup,
+        diagnostics: setupDiagnostics,
+        onEvent,
+      });
+    } catch (e) {
+      console.error(
+        `${DB_INIT_LOG} Failed to initialise global DB ${dbName}`,
+        e
+      );
+      throw new Exceptions.InternalSystemError(
+        `An error occurred while initialising the ${dbName} database!...` + e
+      );
+    }
+  };
 
-  // For each project, ensure the metadata and data DBs are also
-  // initialised/synced
-  const projects = await getAllProjectsDirectory();
+  // Migrations DB first so its design docs (kind-aware views) and its own
+  // db-setup record exist before other databases write setup docs into it.
+  const migrationsEntry = globalDbs.find(
+    entry => entry.setupType === 'MIGRATIONS'
+  );
+  const otherGlobalDbs = globalDbs.filter(
+    entry => entry.setupType !== 'MIGRATIONS'
+  );
+  try {
+    if (migrationsEntry) {
+      await initGlobal(migrationsEntry);
+    }
+    await mapWithConcurrencyLimit({
+      items: otherGlobalDbs,
+      concurrency: DB_INIT_CONCURRENCY,
+      mapper: initGlobal,
+    });
 
-  for (const project of projects) {
-    // Project ID
-    const projectId = project._id;
+    // For each project, ensure the data DBs are also initialised/synced
+    const projects = await getAllProjectsListing();
+    console.log(
+      `${DB_INIT_LOG} Found ${projects.length} project(s); initialising data DBs (up to ${DB_INIT_CONCURRENCY} at a time)`
+    );
 
-    // Now initialise the DBs (potentially updating security documents etc)
-    await initialiseDataDb({projectId, force});
+    // One data DB per project, each independent of the others. The first
+    // failure still aborts initialisation.
+    await mapWithConcurrencyLimit({
+      items: projects,
+      concurrency: DB_INIT_CONCURRENCY,
+      mapper: project =>
+        initialiseDataDb({
+          projectId: project._id,
+          project,
+          force,
+          forceSetup,
+          onSetupEvent: onEvent,
+          setupDiagnostics,
+        }),
+    });
+  } finally {
+    ownedLog?.flush();
   }
 
   if (pushKeys) {
-    // Setup keys
+    console.log(`${DB_INIT_LOG} Pushing JWT key configuration`);
     try {
       await initialiseJWTKey();
     } catch (error) {
-      console.log(
-        'something wrong PUTing jwt_keys into the db configuration...',
+      console.error(
+        `${DB_INIT_LOG} Failed to push JWT key configuration`,
         error
       );
       throw error;
     }
   } else {
-    console.log('Not pushing key configuration.');
+    console.log(
+      `${DB_INIT_LOG} Skipping JWT key configuration (pushKeys=false)`
+    );
   }
+
+  console.log(`${DB_INIT_LOG} Completed`);
 };
 
 /**
- * Initialises and then migrates all databases!
+ * Migrate every project's data DB to the current target version.
+ *
+ * Used after a full stack init and after backup restore (restored record
+ * documents may predate data v2 `updatedAt`).
+ */
+export const migrateAllProjectDataDbs = async () => {
+  const projects = await getAllProjectsListing();
+  console.log(
+    `[migrate] Found ${projects.length} project(s); opening data DBs`
+  );
+
+  const {queued: dataDbs, skipped: skippedDataDbs} =
+    await collectProjectDataDbs({
+      projects,
+      openDataDb: async (projectId: string) =>
+        (await getDataDb(projectId)) as DatabaseInterface,
+      // Each open is one project-document read
+      concurrency: DB_INIT_CONCURRENCY,
+    });
+
+  for (const {projectId, dbName} of dataDbs) {
+    console.log(
+      `[migrate] Queued data DB for project ${projectId} (${dbName})`
+    );
+  }
+  for (const {projectId, error} of skippedDataDbs) {
+    console.error(
+      `[migrate] Failed to open data DB for project ${projectId}; skipping`,
+      error
+    );
+  }
+
+  if (projects.length > 0 && dataDbs.length === 0) {
+    console.error(
+      `[migrate] ${projects.length} project(s) found but 0 data DBs queued — data migrations will not run`
+    );
+  } else {
+    console.log(
+      `[migrate] Migrating ${dataDbs.length} data DB(s): ${
+        dataDbs.map(d => d.dbName).join(', ') || '(none)'
+      }`
+    );
+  }
+
+  await migrateDbs({
+    dbs: dataDbs,
+    migrationDb: getMigrationDb(),
+    userId: 'system',
+    getDbById,
+    concurrency: DATA_DB_MIGRATION_CONCURRENCY,
+  });
+};
+
+/**
+ * Initialises and then migrates all databases.
+ *
+ * Used by `pnpm migrate-with-keys` and by API startup (the latter
+ * serialises this call behind the startup migration lock when
+ * `STARTUP_MIGRATION_LOCK_ENABLED` is on). The manual scripts pass
+ * `forceSetup`; startup does not, and trusts the db-setup records.
  */
 export const initialiseAndMigrateDBs = async ({
   force = false,
+  forceSetup = false,
   pushKeys = true,
+  setupDiagnostics,
 }: {
   force?: boolean;
+  // Push design/security even when db-setup records say up to date
+  forceSetup?: boolean;
   // Should we push the key configuration?
   pushKeys?: boolean;
+  setupDiagnostics?: DbSetupDiagnostics;
 }) => {
-  await initialiseDbAndKeys({force, pushKeys});
+  const setupLog = createDbSetupRunLogger();
+  try {
+    await initialiseDbAndKeys({
+      force,
+      forceSetup,
+      pushKeys,
+      onSetupEvent: setupLog.onEvent,
+      setupDiagnostics,
+    });
+  } finally {
+    setupLog.flush();
+  }
 
   let dbs: {dbType: DATABASE_TYPE; dbName: string; db: DatabaseInterface}[] = [
     {db: getAuthDB(), dbType: DatabaseType.AUTH, dbName: AUTH_DB_NAME},
-    {
-      db: getDirectoryDB(),
-      dbType: DatabaseType.DIRECTORY,
-      dbName: DIRECTORY_DB_NAME,
-    },
     {
       db: getInvitesDB(),
       dbType: DatabaseType.INVITES,
@@ -664,10 +959,31 @@ export const initialiseAndMigrateDBs = async ({
       dbType: DatabaseType.TEMPLATES,
       dbName: TEMPLATES_DB_NAME,
     },
+    {
+      db: getTeamsDB(),
+      dbType: DatabaseType.TEAMS,
+      dbName: TEAMS_DB_NAME,
+    },
+    {
+      db: getMapAssetsDB(),
+      dbType: DatabaseType.MAP_ASSETS,
+      dbName: MAP_ASSETS_DB_NAME,
+    },
+    {
+      db: getTombstoneDB(),
+      dbType: DatabaseType.TOMBSTONE,
+      dbName: TOMBSTONE_DB_NAME,
+    },
   ];
 
-  // Migrate these first
+  // Migrate these first. Deliberately one at a time, in this order: global
+  // migrations can read other databases, so they are not independent.
   const migrationsDb = getMigrationDb();
+  console.log(
+    `[migrate] Migrating ${dbs.length} global DB(s): ${dbs
+      .map(d => `${d.dbType}:${d.dbName}`)
+      .join(', ')}`
+  );
   await migrateDbs({
     dbs,
     migrationDb: migrationsDb,
@@ -675,34 +991,7 @@ export const initialiseAndMigrateDBs = async ({
     getDbById,
   });
 
-  // Now migrate all data/metadata DBs
-  const projects = await getAllProjectsDirectory();
-  dbs = [];
-
-  for (const project of projects) {
-    // Project ID
-    const projectId = project._id;
-    const dataDb = (await getDataDb(projectId)) as DatabaseInterface;
-    // Bug fix in feat/proxy-auth-integration: `dbs.concat([...])` was a no-op
-    // (concat returns a new
-    // array and the result was discarded), so project data DBs were never
-    // queued for migrate. Use `push` instead.
-    // Also use the logical Couch name (`data-{projectId}`), not `dataDb.name`.
-    // Remote Pouch handles expose a full URL as `db.name`, which would break
-    // migrations-doc indexing and DATA ACL projectId resolution.
-    const dataDbName = project.dataDb?.db_name ?? `data-${projectId}`;
-    dbs.push({
-      db: dataDb,
-      dbType: DatabaseType.DATA,
-      dbName: dataDbName,
-    });
-  }
-  await migrateDbs({
-    dbs,
-    migrationDb: migrationsDb,
-    userId: 'system',
-    getDbById,
-  });
+  await migrateAllProjectDataDbs();
 
   // For users, we also establish an admin user, if not already present
   // do this after all migrations so we know the db is up to date
@@ -733,6 +1022,14 @@ const getNanoInstance = async (): Promise<Nano.ServerScope> => {
   return _nanoInstance;
 };
 
+/** Nano document scope for the mapassets database (metadata only). */
+export const getMapAssetsNano = async (): Promise<
+  Nano.DocumentScope<unknown>
+> => {
+  const nano = await getNanoInstance();
+  return nano.use(MAP_ASSETS_DB_NAME);
+};
+
 /** Lists all database names on the configured CouchDB server. */
 export const listCouchDatabaseNames = async (): Promise<string[]> => {
   const nano = await getNanoInstance();
@@ -743,6 +1040,12 @@ export const listCouchDatabaseNames = async (): Promise<string[]> => {
 export const destroyCouchDatabase = async (dbName: string): Promise<void> => {
   const nano = await getNanoInstance();
   await nano.db.destroy(dbName);
+};
+
+/** Compacts a CouchDB database by name (reclaims revision bodies). */
+export const compactCouchDatabase = async (dbName: string): Promise<void> => {
+  const nano = await getNanoInstance();
+  await nano.db.compact(dbName);
 };
 
 /**

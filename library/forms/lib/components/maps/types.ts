@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import z from 'zod';
 import {MapStylesheetNameType} from './styles';
 
@@ -25,6 +26,7 @@ export const GeoJSONFeatureSchema = z.object({
   geometry: GeoJSONGeometrySchema,
   properties: z.any().nullable(),
 });
+export type GeoJSONFeature = z.infer<typeof GeoJSONFeatureSchema>;
 
 /**
  * Schema for the field value - a GeoJSON FeatureCollection.

@@ -5,18 +5,20 @@ duplicating env reads, waits, or screenshot logic in specs.
 
 ## Modules
 
-| Module          | Role                                                                       |
-| --------------- | -------------------------------------------------------------------------- |
-| `env.ts`        | Load `e2e/.env`, URLs, screenshot mode, `WDIO_LOG_LEVEL`, personas         |
-| `auth.ts`       | `loginWeb` / `loginApp` / `loginConductor` / logout                        |
-| `wait.ts`       | `waitForUrl`, `waitForTestId`, `waitForGone` (prefer over `browser.pause`) |
-| `selectors.ts`  | `byTestId('…')` → `$('[data-testid="…"]')`                                 |
-| `screenshot.ts` | `captureStep`, `captureDocs`, `captureRaw`, failure dumps                  |
-| `artifacts.ts`  | Run id (`{stamp}-{suite}-{hex}`), dirs, manifest + gallery                 |
-| `report.ts`     | Static `index.html` gallery (failure-first) from `manifest.json`           |
-| `hooks.ts`      | WDIO hooks wired from conf files                                           |
-| `seed.ts`       | Optional API helpers for invites / project ids                             |
-| `syncProbe.ts`  | Auth-proxy sync probes via `window.__FAIMS_E2E__` (local + public Couch)   |
+| Module          | Role                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `env.ts`        | Load `e2e/.env` only, URLs, screenshot mode, `WDIO_LOG_LEVEL`, personas. Rejects non-local `COUCHDB_*_URL` unless `E2E_ALLOW_REMOTE_COUCH` |
+| `auth.ts`       | `loginWeb` / `loginApp` / `loginConductor` / `seedExpiredWebSession` / logout                                                              |
+| `wait.ts`       | `waitForUrl`, `waitForTestId`, `waitForGone` (prefer over `browser.pause`)                                                                 |
+| `selectors.ts`  | `byTestId('…')` → `$('[data-testid="…"]')`                                                                                                 |
+| `table.ts`      | `findTableRow(text)` finds a data-table row, pressing Next through server pages until it appears                                           |
+| `screenshot.ts` | `captureStep`, `captureDocs`, `captureRaw`, failure dumps                                                                                  |
+| `artifacts.ts`  | Run id (`{stamp}-{suite}-{hex}`), dirs, manifest + gallery                                                                                 |
+| `report.ts`     | Static `index.html` gallery (failure-first) from `manifest.json`                                                                           |
+| `hooks.ts`      | WDIO hooks wired from conf files                                                                                                           |
+| `seed.ts`       | Optional API helpers: invites, notebooks, tombstones, project roles                                                                        |
+| `couch.ts`      | Node-side Couch writes the API will not accept (stamp `schemaVersion`)                                                                     |
+| `syncProbe.ts`  | Auth-proxy sync probes via `window.__FAIMS_E2E__` (local + public Couch)                                                                   |
 
 ## Screenshot modes (`SCREENSHOT_MODE`)
 

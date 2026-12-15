@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: types.ts
  * Description:
  *   Types and interfaces shared across the data model: identifiers, sync/storage
@@ -127,9 +115,11 @@ export type EncodedRecord = PouchDB.Core.Document<{
   record_format_version: number;
   created: string;
   created_by: string;
+  /** When the current head revision was last created or replaced. */
+  updatedAt: string;
   /**
    * couch-auth-proxy ACL owner (r/w/d). Always stamped on the clean write path
-   * and by DATA v1→v2; optional here so pre-migration / leftover local docs
+   * and by DATA v2→v3; optional here so pre-migration / leftover local docs
    * still type-check (no automatic IndexedDB wipe on cutover).
    */
   creator?: string;
@@ -151,6 +141,8 @@ export interface Revision {
   parents: RevisionID[];
   created: string;
   created_by: string;
+  /** When this revision document was last written. */
+  updatedAt: string;
   /**
    * couch-auth-proxy ACL creator. Stamped on write; optional for legacy /
    * leftover local docs (see EncodedRecord.creator).
@@ -345,6 +337,10 @@ export interface PublicServerInfo {
   name: string;
   conductor_url: string;
   description: string;
+  /**
+   * Invite-code prefix for this server (e.g. `FAIMS` in `FAIMS-…`).
+   * Used when users manually enter an invite code and for multi-server routing.
+   */
   prefix: string;
   /**
    * The version of the server, e.g. 1.3.2. Optional for backwards

@@ -1,9 +1,11 @@
-import {GetNotebookListResponse} from '@faims3/data-model';
+// SPDX-License-Identifier: Apache-2.0
+import type {GetNotebookListResponse} from '@faims3/data-model';
 import {ColumnDef} from '@tanstack/react-table';
 import {DataTableColumnHeader} from '../data-table/column-header';
-import {displayDateTime} from '@/lib/time';
+import {displayIsoTimestamp} from '@/lib/time';
 import {TeamCellComponent} from './cells/team-cell';
 import {TemplateCellComponent} from './cells/template-cell';
+import {ProjectStatusBadge, projectStatusDisplay} from './project-status';
 import {
   Tooltip,
   TooltipContent,
@@ -35,12 +37,27 @@ function truncatedDescriptionCell(description: string | undefined) {
   );
 }
 
-export const columns: ColumnDef<GetNotebookListResponse[number]>[] = [
+export const columns: ColumnDef<
+  GetNotebookListResponse['notebooks'][number]
+>[] = [
   {
     accessorKey: 'name',
     header: ({column}) => (
       <DataTableColumnHeader column={column} title="Name" />
     ),
+  },
+  {
+    id: 'status',
+    accessorFn: row => projectStatusDisplay(row.status).label,
+    header: ({column}) => (
+      <DataTableColumnHeader column={column} title="Status" />
+    ),
+    // class names passed into the header/cells - pins width max
+    meta: {
+      headerClassName: 'w-24 max-w-24',
+      cellClassName: 'w-24 max-w-24',
+    },
+    cell: ({row}) => <ProjectStatusBadge status={row.original.status} />,
   },
   {
     id: 'team',
@@ -87,7 +104,17 @@ export const columns: ColumnDef<GetNotebookListResponse[number]>[] = [
     ),
     cell: ({getValue}) => {
       const v = getValue<string | undefined>();
-      return v ? displayDateTime({timestamp: new Date(v).getTime()}) : null;
+      return v ? displayIsoTimestamp(v) : null;
+    },
+  },
+  {
+    accessorKey: 'updatedAt',
+    header: ({column}) => (
+      <DataTableColumnHeader column={column} title="Updated at" />
+    ),
+    cell: ({getValue}) => {
+      const v = getValue<string | undefined>();
+      return v ? displayIsoTimestamp(v) : null;
     },
   },
   {

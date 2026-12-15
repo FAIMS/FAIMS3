@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: src/auth_routes.ts
  * Description:
  *   This module exports the configuration of the build, including things like
@@ -23,6 +11,7 @@ import {
   AuthContext,
   CodeInputSchema,
   IdInputSchema,
+  INPUT_LIMITS,
   RedirectInputSchema,
 } from '@faims3/data-model';
 import {Router} from 'express';
@@ -41,6 +30,7 @@ import patch from '../utils/patchExpressAsync';
 import {validateEmailCode} from '../couchdb/emailReset';
 import {RegisteredAuthProviders} from './strategies/applyStrategies';
 import {config} from '../buildconfig';
+import {inviteAuditFromRequest, logInviteAudit} from '../logging';
 
 // This must occur before express app is used
 patch();
@@ -69,11 +59,19 @@ export function addAuthPages(
       query: z.object({
         redirect: RedirectInputSchema.optional(),
         inviteId: IdInputSchema.optional(),
+        // Prefill only — never 400 the login page on a bad identifier.
+        email: z
+          .string()
+          .trim()
+          .max(INPUT_LIMITS.EMAIL_MAX_LENGTH)
+          .optional()
+          .transform(value => (value && value.length > 0 ? value : undefined)),
       }),
     }),
     (req, res) => {
       // Pull out the invite ID
       const inviteId = req.query.inviteId;
+      const prefilledEmail = req.query.email;
 
       const {valid, redirect} = validateRedirect(
         req.query.redirect || DEFAULT_REDIRECT_URL
@@ -105,6 +103,7 @@ export function addAuthPages(
         } satisfies AuthContext,
         localAuth: config.localLoginEnabled,
         redirect,
+        prefilledEmail,
         messages: messages,
       });
     }
@@ -143,9 +142,29 @@ export function addAuthPages(
 
       // Validate the invite is okay
       const invite = await getInvite({inviteId});
+      const validityCheck = invite
+        ? isInviteValid({invite})
+        : {isValid: false, reason: 'Invite not found'};
+
+      logInviteAudit({
+        event: 'invite.lookup',
+        outcome: !invite
+          ? 'not_found'
+          : validityCheck.isValid
+            ? 'valid'
+            : 'invalid',
+        source: 'register_page',
+        inviteId,
+        reason: validityCheck.reason,
+        role: invite?.role,
+        inviteType: invite?.inviteType,
+        resourceType: invite?.resourceType,
+        resourceId: invite?.resourceId,
+        ...inviteAuditFromRequest(req),
+      });
 
       // If invite is not present or invalid
-      if (!invite || !isInviteValid({invite}).isValid) {
+      if (!invite || !validityCheck.isValid) {
         return res.render('invite-error', {redirect});
       }
 

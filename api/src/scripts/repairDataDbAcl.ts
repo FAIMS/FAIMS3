@@ -34,7 +34,7 @@ import {
   verifyCouchDBConnection,
 } from '../couchdb';
 import {ensureProjectDataDbAcl} from '../couchdb/couchAuthProxyAcl';
-import {getAllProjectsDirectory} from '../couchdb/notebooks';
+import {getAllProjectsListing} from '../couchdb/notebooks';
 
 type Mode = 'check' | 'write';
 
@@ -82,7 +82,7 @@ const discoverDataDatabases = async (): Promise<RepairCandidate[]> => {
   }
 
   try {
-    const projects = await getAllProjectsDirectory();
+    const projects = await getAllProjectsListing();
     for (const project of projects) {
       const projectId = project._id;
       if (!projectId) continue;

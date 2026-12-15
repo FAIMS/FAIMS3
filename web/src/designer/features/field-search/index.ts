@@ -1,8 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
 export {
   applyFieldFilters,
   buildFieldSearchEntries,
   buildFieldSearchEntry,
-  getViewsetFieldIds,
   resolveFieldIdsInScope,
   resolveFieldLocation,
 } from './fieldSearchUtils';

@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Description:
  *   This module contains utility routes at /api
  */
@@ -27,6 +15,7 @@ import {
   PostRefreshTokenInputSchema,
   PostRefreshTokenResponse,
   PublicServerInfo,
+  GetDirectoryResponse,
 } from '@faims3/data-model';
 import express, {Response} from 'express';
 import multer from 'multer';
@@ -36,10 +25,11 @@ import {
   generateUserToken,
   upgradeCouchUserToExpressUser,
 } from '../auth/keySigning/create';
-import {config, emailService} from '../buildconfig';
+import {config, emailService, attachmentStorageService} from '../buildconfig';
+import {collectAttachmentBody} from '../services/attachmentStorageService';
 import {initialiseDbAndKeys} from '../couchdb';
 import {restoreFromBackup} from '../couchdb/backupRestore';
-import {getUserProjectsDirectory} from '../couchdb/notebooks';
+import {getUserProjectsListing} from '../couchdb/notebooks';
 import {
   consumeExchangeTokenForRefreshToken,
   validateRefreshToken,
@@ -102,16 +92,23 @@ api.post(
 api.get('/info', async (req, res) => {
   const response: PublicServerInfo = {
     id: config.conductorServerId,
-    name: config.conductorInstanceName,
+    name: config.serverName,
     conductor_url: config.conductorPublicUrl,
-    description: config.instanceDescription,
-    prefix: config.shortCodePrefix,
+    description: config.serverDescription,
+    prefix: config.inviteCodePrefix,
     // Report the server version e.g. 1.3.1
     serverVersion: config.apiVersion,
   };
   res.json(response);
 });
 
+/**
+ * Complete lean catalogue of the surveys the caller can read (no `teamId`,
+ * no `byteCount`), as one array. Deliberately NOT paginated, unlike
+ * `GET /api/notebooks`: field-app Refresh treats absence from this URL as the
+ * lifecycle signal, so a capped list would make devices drop surveys.
+ * Do not add stats here — that would make every device refresh pay Couch `info()`.
+ */
 api.get(
   '/directory/',
   requireAuthenticationAPI,
@@ -122,12 +119,12 @@ api.get(
       includeArchived: z.enum(['true', 'false']).optional(),
     }),
   }),
-  async (req, res) => {
+  async (req, res: Response<GetDirectoryResponse>) => {
     if (!req.user) {
       throw new Exceptions.UnauthorizedException();
     }
     const includeArchived = req.query.includeArchived === 'true';
-    const projects = await getUserProjectsDirectory(req.user, includeArchived);
+    const projects = await getUserProjectsListing(req.user, {includeArchived});
     res.json(projects);
   }
 );
@@ -342,13 +339,13 @@ api.post(
       // Build the debug email content
       const emailOptions = {
         to: testEmailAddress,
-        subject: `Email Service Test from ${config.conductorInstanceName}`,
+        subject: `Email Service Test from ${config.emailDisplayName}`,
         html: `
           <h1>Email Service Test</h1>
-          <p>This is a test email from the ${config.conductorInstanceName} server.</p>
+          <p>This is a test email from the ${config.emailDisplayName} server.</p>
           <h2>Service Information</h2>
           <ul>
-            <li><strong>Server:</strong> ${config.conductorInstanceName}</li>
+            <li><strong>Server:</strong> ${config.emailDisplayName}</li>
             <li><strong>Conductor URL:</strong> ${config.conductorPublicUrl}</li>
             <li><strong>Email Service Type:</strong> ${config.emailServiceType}</li>
             <li><strong>From Address:</strong> ${config.email.fromEmail}</li>
@@ -362,10 +359,10 @@ api.post(
         text: `
 Email Service Test
 
-This is a test email from the ${config.conductorInstanceName} server.
+This is a test email from the ${config.emailDisplayName} server.
 
 Service Information:
-- Server: ${config.conductorInstanceName}
+- Server: ${config.emailDisplayName}
 - Conductor URL: ${config.conductorPublicUrl}
 - Email Service Type: ${config.emailServiceType}
 - From Address: ${config.email.fromEmail}
@@ -458,6 +455,196 @@ If you received this email, the email service is configured correctly.
       }
 
       // Return the result to the client
+      res.json(responseData);
+    }
+  }
+);
+
+/**
+ * Attachment-storage smoke test: upload, exists, download, presign, delete.
+ * Gated to operations / general admins. Uses a tiny payload so it is safe
+ * against a live S3 or local RustFS bucket.
+ */
+api.post(
+  '/admin/test-attachment-storage',
+  requireAuthenticationAPI,
+  isAllowedToMiddleware({action: Action.TEST_ATTACHMENT_STORAGE}),
+  async (req, res) => {
+    if (!req.user) {
+      throw new Exceptions.UnauthorizedException('Authentication required.');
+    }
+
+    const startTime = Date.now();
+    if (!config.runningUnderTest) {
+      console.log(
+        `[Attachment Storage Test] Starting smoke test requested by admin user ${req.user._id}`
+      );
+    }
+
+    const responseData: {
+      success: boolean;
+      status: string;
+      message: string;
+      details: Record<string, unknown>;
+      timings: {
+        total: number;
+        upload: number;
+        download: number;
+        presign: number;
+        delete: number;
+      };
+    } = {
+      success: false,
+      status: 'unknown',
+      message: '',
+      details: {},
+      timings: {
+        total: 0,
+        upload: 0,
+        download: 0,
+        presign: 0,
+        delete: 0,
+      },
+    };
+
+    const payload = Buffer.from(
+      `faims-attachment-smoke-test ${nowIso()} ${req.user._id}`
+    );
+    const key = attachmentStorageService.objectKey(
+      '_smoke-test',
+      `probe-${Date.now()}.txt`
+    );
+    let uploadedLocation: Awaited<
+      ReturnType<typeof attachmentStorageService.upload>
+    > | null = null;
+
+    try {
+      const uploadStart = Date.now();
+      uploadedLocation = await attachmentStorageService.upload({
+        key,
+        body: payload,
+        contentType: 'text/plain',
+        contentLength: payload.length,
+      });
+      const existsAfterUpload = await attachmentStorageService.exists({
+        location: uploadedLocation,
+      });
+      responseData.timings.upload = Date.now() - uploadStart;
+
+      const downloadStart = Date.now();
+      const downloaded = await attachmentStorageService.download({
+        location: uploadedLocation,
+      });
+      const downloadedBytes = await collectAttachmentBody(downloaded);
+      responseData.timings.download = Date.now() - downloadStart;
+
+      if (!downloadedBytes.equals(payload)) {
+        throw new Error(
+          'Downloaded bytes did not match the uploaded smoke-test payload.'
+        );
+      }
+      if (!existsAfterUpload) {
+        throw new Error('exists() returned false immediately after upload.');
+      }
+
+      const presignStart = Date.now();
+      const downloadUrl =
+        await attachmentStorageService.getPresignedDownloadURL({
+          location: uploadedLocation,
+          expiresInSeconds: 120,
+        });
+      const presignedUpload =
+        await attachmentStorageService.getPresignedUploadURL({
+          key: attachmentStorageService.objectKey(
+            '_smoke-test',
+            `presign-${Date.now()}.txt`
+          ),
+          contentType: 'text/plain',
+          expiresInSeconds: 120,
+        });
+      let presignedDownloadFetched = 'skipped';
+      if (
+        downloadUrl.startsWith('http://') ||
+        downloadUrl.startsWith('https://')
+      ) {
+        const presignedResponse = await fetch(downloadUrl);
+        if (!presignedResponse.ok) {
+          throw new Error(
+            `Presigned download URL returned HTTP ${presignedResponse.status}.`
+          );
+        }
+        const presignedBytes = Buffer.from(
+          await presignedResponse.arrayBuffer()
+        );
+        if (!presignedBytes.equals(payload)) {
+          throw new Error(
+            'Presigned download did not match the uploaded smoke-test payload.'
+          );
+        }
+        presignedDownloadFetched = 'fetched';
+      }
+      responseData.timings.presign = Date.now() - presignStart;
+
+      const deleteStart = Date.now();
+      const uploadedResourceUri = uploadedLocation.resourceUri;
+      await attachmentStorageService.delete({location: uploadedLocation});
+      const existsAfterDelete = await attachmentStorageService.exists({
+        location: uploadedLocation,
+      });
+      responseData.timings.delete = Date.now() - deleteStart;
+      uploadedLocation = null;
+
+      if (existsAfterDelete) {
+        throw new Error('exists() returned true after delete.');
+      }
+
+      responseData.success = true;
+      responseData.status = 'ok';
+      responseData.message =
+        'Attachment storage smoke test completed successfully.';
+      responseData.details = {
+        attachmentStorageType: config.attachmentStorageType,
+        bucket: config.attachmentStorage.bucket,
+        prefix: config.attachmentStorage.prefix,
+        region: config.attachmentStorage.region,
+        endpoint: config.attachmentStorage.endpoint,
+        resourceUri: uploadedResourceUri,
+        presignedDownloadFetched,
+        presignedUploadUrlReturned: Boolean(presignedUpload.url),
+        requestedBy: req.user._id,
+      };
+    } catch (error: unknown) {
+      const err = error as {name?: string; message?: string; stack?: string};
+      responseData.success = false;
+      responseData.status = 'error';
+      responseData.message = `Attachment storage smoke test failed: ${err.message ?? error}`;
+      responseData.details = {
+        attachmentStorageType: config.attachmentStorageType,
+        bucket: config.attachmentStorage.bucket,
+        prefix: config.attachmentStorage.prefix,
+        region: config.attachmentStorage.region,
+        endpoint: config.attachmentStorage.endpoint,
+        error: {
+          name: err.name,
+          message: err.message,
+          stack: err.stack,
+          suggestion:
+            'Check ATTACHMENT_S3_BUCKET / PREFIX / REGION, the endpoint (RustFS vs AWS), and credentials or the ECS task role.',
+        },
+      };
+      console.error('[Attachment Storage Test] Smoke test failed:', error);
+    } finally {
+      if (uploadedLocation) {
+        await attachmentStorageService
+          .delete({location: uploadedLocation})
+          .catch(() => undefined);
+      }
+      responseData.timings.total = Date.now() - startTime;
+      if (!config.runningUnderTest) {
+        console.log(
+          `[Attachment Storage Test] Complete. Status: ${responseData.status}. Duration: ${responseData.timings.total}ms`
+        );
+      }
       res.json(responseData);
     }
   }

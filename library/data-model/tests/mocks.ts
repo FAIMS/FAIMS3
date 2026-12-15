@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import PouchDB from 'pouchdb';
 import PouchDBFind from 'pouchdb-find';
 PouchDB.plugin(PouchDBFind);
@@ -72,6 +73,7 @@ export const sampleUiSpecForViewId = ({
   return {
     fields: {
       name: {
+        exportName: 'name',
         'component-namespace': 'formik-material-ui',
         'component-name': 'TextField',
         'type-returned': 'faims-core::String',
@@ -100,9 +102,9 @@ export const sampleUiSpecForViewId = ({
         },
         condition: null,
         persistent: false,
-        displayParent: false,
       },
       age: {
+        exportName: 'age',
         'component-namespace': 'formik-material-ui',
         'component-name': 'TextField',
         'type-returned': 'faims-core::Integer',
@@ -131,7 +133,6 @@ export const sampleUiSpecForViewId = ({
         },
         condition: null,
         persistent: false,
-        displayParent: false,
       },
     },
     views: {

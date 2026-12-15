@@ -1,8 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
 import {ColumnDef} from '@tanstack/react-table';
 import {DataTableColumnHeader} from '../data-table/column-header';
 import {RoleCard} from '../ui/role-card';
 import {cn} from '@/lib/utils';
-import {displayDateTime} from '@/lib/time';
+import {displayIsoTimestamp} from '@/lib/time';
 import {TeamCellComponent} from './cells/team-cell';
 import type {TemplateApiListItem} from '@faims3/data-model';
 import {
@@ -41,11 +42,11 @@ const teamColumn: ColumnDef<Column> = {
 const lastUpdatedColumn: ColumnDef<Column> = {
   accessorKey: 'updatedAt',
   header: ({column}) => (
-    <DataTableColumnHeader column={column} title="Last updated" />
+    <DataTableColumnHeader column={column} title="Updated at" />
   ),
   cell: ({getValue}) => {
     const v = getValue<string | undefined>();
-    return v ? displayDateTime({timestamp: new Date(v).getTime()}) : null;
+    return v ? displayIsoTimestamp(v) : null;
   },
 };
 
@@ -86,7 +87,7 @@ const createdAtColumn: ColumnDef<Column> = {
   ),
   cell: ({getValue}) => {
     const v = getValue<string | undefined>();
-    return v ? displayDateTime({timestamp: new Date(v).getTime()}) : null;
+    return v ? displayIsoTimestamp(v) : null;
   },
 };
 
@@ -136,10 +137,10 @@ export function getTemplatesTableColumns(options: {
   return [
     nameColumn,
     ...team,
-    lastUpdatedColumn,
     ...visibility,
     createdByColumn,
     createdAtColumn,
+    lastUpdatedColumn,
     descriptionColumn,
   ];
 }

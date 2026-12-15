@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {z} from 'zod';
 import {INPUT_LIMITS} from '../inputLimits';
 
@@ -25,9 +26,9 @@ export type NewPouchDocument = z.infer<typeof newPouchDBDocumentSchema>;
 // ============================================================================
 // Record Document
 // ============================================================================
-// Schema versions track the DATA ACL cutover (migrations target v2).
+// Schema versions track the DATA ACL cutover (migrations target v3).
 // On-disk `record_format_version` remains a numeric format marker; ACL fields
-// are added by DATA v1→v2 + clean write stamps (`faims_acl_shape` in that step).
+// are added by DATA v2→v3 + clean write stamps (`faims_acl_shape` in that step).
 //
 // `creator` / `parent` stay **optional on parse** even for the post-ACL shape.
 // Write paths always stamp via `stampRecordAcl` / `stampChildAcl`. With
@@ -42,11 +43,17 @@ export type NewPouchDocument = z.infer<typeof newPouchDBDocumentSchema>;
 export const v1RecordDBFieldsSchema = z
   .object({
     record_format_version: z.number(),
-    created: z.string().datetime(),
+    created: z.iso.datetime(),
     created_by: z.string(),
+    /** When the current head was last created, replaced, or finish/flush-stamped. */
+    updatedAt: z.iso.datetime(),
     revisions: z.array(z.string()),
     heads: z.array(z.string()),
     type: z.string(),
+    // Optional plan reference for records created as part of a plan execution (e.g., List of Records)
+    // Might need to be an array if a record can be part of multiple plans in the future but for
+    // now we'll keep it simple and allow only one plan reference per record.
+    planReference: z.string().optional(),
   })
   .strict();
 
@@ -94,13 +101,6 @@ export const relationshipInstanceSchema = z.object({
 });
 export type RelationshipInstance = z.infer<typeof relationshipInstanceSchema>;
 
-/** Relation kind for RelatedRecordSelector `component-parameters.relation_type`. */
-export const relatedTypeSchema = z.enum([
-  'faims-core::Child',
-  'faims-core::Linked',
-]);
-export type RelatedType = z.infer<typeof relatedTypeSchema>;
-
 /**
  * One RelatedRecordSelector link as stored in an AVP `data` value (revision field map).
  * Same shape as {@link relationshipInstanceSchema} except `field_id` is omitted (that
@@ -126,18 +126,12 @@ export type RelatedRecordFieldAvpValue = z.infer<
 >;
 
 /**
- * RelatedRecordSelector-specific `component-parameters` (excludes shared base field
- * props such as `label` and `name`, which are merged in by the forms package).
+ * Flattens a RelatedRecord AVP value ({@link relatedRecordFieldAvpValueSchema}:
+ * a single link or a list of links) into a list of entries.
  */
-export const relatedRecordSelectorComponentParamsSchema = z
-  .object({
-    related_type: z.string(),
-    relation_type: relatedTypeSchema,
-    multiple: z.boolean().optional().default(false),
-    allowLinkToExisting: z.boolean().optional().default(false),
-    hideCreateAnotherButton: z.boolean().optional().default(false),
-  })
-  .passthrough();
+export function relatedRecordAvpEntries<T>(value: T | T[]): T[] {
+  return Array.isArray(value) ? value : [value];
+}
 
 // Revision relationship field can be either a list or singleton entry
 export const relationshipSchema = z.object({
@@ -157,8 +151,10 @@ export const v1RevisionDBFieldsSchema = z
     avps: z.record(z.string(), z.string()),
     record_id: z.string(),
     parents: z.array(z.string()),
-    created: z.string().datetime(),
+    created: z.iso.datetime(),
     created_by: z.string(),
+    /** When this revision document was last written (AVP map or in-place bump). */
+    updatedAt: z.iso.datetime(),
     type: z.string(),
     ugc_comment: z.string().optional(),
     relationship: relationshipSchema.optional(),
@@ -230,7 +226,7 @@ export const v1AvpDBFieldsSchema = z
     revision_id: z.string(),
     record_id: z.string(),
     annotations: annotationsSchema.optional(),
-    created: z.string().datetime(),
+    created: z.iso.datetime(),
     created_by: z.string(),
     faims_attachments: z.array(attachmentSchema).optional(),
   })
@@ -302,7 +298,7 @@ const v1AttachmentDBFieldsBaseSchema = z.object({
   avp_id: z.string().optional(),
   revision_id: z.string(),
   record_id: z.string(),
-  created: z.string().datetime(),
+  created: z.iso.datetime(),
   created_by: z.string(),
   filename: z.string(),
 });
@@ -657,6 +653,18 @@ export type FormDataEntry = z.infer<typeof formDataEntrySchema>;
 export const formUpdateDataSchema = z.record(z.string(), formDataEntrySchema);
 export type FormUpdateData = z.infer<typeof formUpdateDataSchema>;
 
+/**
+ * Opt-in stamps when updating a revision or AVP. Defaults are false so callers
+ * (especially the form autosave path) can choose how often to rewrite the
+ * shared record document.
+ */
+export type TimestampBumpOptions = {
+  /** Set `updatedAt` on the parent record (get-by-id + put). */
+  bumpRecordUpdatedAt?: boolean;
+  /** Set `updatedAt` on the revision being written, or the AVP's revision. */
+  bumpRevisionUpdatedAt?: boolean;
+};
+
 // AVP update modes
 export type AvpUpdateMode = 'new' | 'parent';
 
@@ -694,6 +702,8 @@ const baseFormRecordSchema = z.object({
   createdBy: z.string().max(INPUT_LIMITS.ID_MAX_LENGTH),
   /** Optional relationship information if this is a related/child record */
   relationship: formRelationshipSchema.optional(),
+  /** Optional plan reference for records created as part of a plan execution (e.g., List of Records) */
+  planReference: z.string().optional(),
 });
 
 /**
@@ -720,7 +730,7 @@ export const hydratedDataFieldSchema = z.object({
   /** Optional annotations for this field value */
   annotations: formAnnotationSchema.optional(),
   /** ISO datetime when this AVP was created */
-  created: z.string().datetime(),
+  created: z.iso.datetime(),
   /** User who created this AVP */
   createdBy: z.string(),
   /** Optional array of file attachments associated with this field */
@@ -738,9 +748,11 @@ export const hydratedRecordDocumentSchema = z.object({
   /** Current revision string from PouchDB */
   _rev: z.string(),
   /** ISO 8601 datetime when the record was created */
-  created: z.string().datetime(),
+  created: z.iso.datetime(),
   /** User who created the record */
   createdBy: z.string(),
+  /** ISO 8601 datetime when the current head was last created or replaced */
+  updatedAt: z.iso.datetime(),
   /** Array of all revision IDs that make up this record's history */
   revisions: z.array(z.string()),
   /** Array of current head revision IDs (usually one, multiple if conflicted) */
@@ -770,7 +782,9 @@ export const hydratedRevisionDocumentSchema = z.object({
   /** Array of parent revision IDs (for tracking revision history) */
   parents: z.array(z.string()),
   /** ISO datetime when this revision was created */
-  created: z.string().datetime(),
+  created: z.iso.datetime(),
+  /** ISO datetime when this revision document was last written */
+  updatedAt: z.iso.datetime(),
   /** User who created this revision */
   createdBy: z.string(),
   /** Type identifier for this form */
@@ -845,14 +859,36 @@ export type InitialFormData = z.infer<typeof initialFormData>;
  */
 export const revisionHistoryEntry = z.object({
   revisionId: z.string(),
-  created: z.string().datetime(),
+  created: z.iso.datetime(),
   createdBy: z.string(),
-  // {parentId: [fieldIds]}
   changedFields: z.record(z.string(), z.array(z.string())),
   deleted: z.boolean().optional(),
 });
 
 export type RevisionHistoryEntry = z.infer<typeof revisionHistoryEntry>;
+
+/**
+ * A record's revision history together with the history of the records
+ * hanging off it, so the whole story of a parent can be read in one place.
+ * Children a reader cannot resolve are dropped rather than failing the tree,
+ * as in the recursive status report.
+ */
+export interface RecursiveRecordHistory {
+  recordId: string;
+  /** The record's own human-readable id, for labelling a child node. */
+  hrid: string;
+  formId: string;
+  /** This record's own revisions, newest handling left to the caller. */
+  entries: RevisionHistoryEntry[];
+  /** One entry per Child-type field that links to at least one included child. */
+  childFields: RecursiveRecordHistoryChildField[];
+}
+
+/** One Child-type field, and the histories of the records it links to. */
+export interface RecursiveRecordHistoryChildField {
+  fieldId: string;
+  children: RecursiveRecordHistory[];
+}
 
 /**
  * Query result for paginated record listing
@@ -894,7 +930,7 @@ export interface HydratedRecordQueryResult {
  */
 export const minimalRevisionMetadataInternalSchema = z.object({
   _id: z.string(),
-  created: z.string().datetime(),
+  created: z.iso.datetime(),
   created_by: z.string(),
   deleted: z.boolean().optional(),
   relationship: relationshipSchema.optional(),
@@ -908,7 +944,7 @@ export type MinimalRevisionMetadataInternal = z.infer<
  * External representation (camelCase) - for application use
  */
 export const minimalRevisionMetadataSchema = z.object({
-  created: z.string().datetime(),
+  created: z.iso.datetime(),
   createdBy: z.string(),
   deleted: z.boolean().optional(),
   relationship: formRelationshipSchema.optional(),
@@ -986,12 +1022,14 @@ export interface MinimalRecordMetadata {
   revisionId: string;
   created: Date;
   createdBy: string;
+  /** Record `updatedAt` (when the current head was last created, replaced, or finish/flush-stamped). */
   updated: Date;
   updatedBy: string;
   conflicts: boolean;
   deleted: boolean;
   type: string;
   relationship?: FormRelationship;
+  planReference?: string;
 }
 
 /**
@@ -1005,6 +1043,35 @@ export interface MinimalRecordMetadataResult {
   /** Count of records skipped due to errors */
   errorCount: number;
   /** When paginating, pass this as startKey for the next page (only set when more results exist) */
+  nextStartKey?: string;
+}
+
+/**
+ * One row of a paginated hydrated list: metadata stub plus hydrated form data.
+ * `data[fieldId]` is `{ data, annotation?, attachments? }`, not a raw value.
+ */
+export type HydratedListRecord = MinimalRecordMetadata & {
+  formId: string;
+  data: FormUpdateData;
+  context: InitialFormData['context'];
+};
+
+/** One row that listed as metadata but failed to hydrate. */
+export type HydratedListHydrationError = {
+  recordId: string;
+  revisionId: string;
+};
+
+/**
+ * Result from listing hydrated records. Failed hydrates are omitted (not a
+ * page-level error); `errorCount` includes those skips and `errors` lists
+ * `{recordId, revisionId}` for each failed hydrate.
+ */
+export interface HydratedListRecordResult {
+  records: HydratedListRecord[];
+  count: number;
+  errorCount: number;
+  errors?: HydratedListHydrationError[];
   nextStartKey?: string;
 }
 

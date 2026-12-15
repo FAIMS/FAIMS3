@@ -51,6 +51,9 @@ jobs:
             echo "TURBO_TEAM and/or TURBO_TOKEN not set. Remote caching may not be available."
           fi
 
+      - name: License check
+        run: pnpm run license-check
+
       - name: Format check
         run: pnpm run format:check
 
@@ -61,7 +64,11 @@ jobs:
         run: pnpm run typecheck
 
       - name: Build
-        run: pnpm run build
+        run: |
+          cp .env.dist .env
+          cp app/.env.dist app/.env
+          cp web/.env.dist web/.env
+          pnpm run build
 
       - name: API Unit tests
         run: |
@@ -71,4 +78,4 @@ jobs:
           cd ../app
           cp .env.dist .env
           cd ../
-          npx turbo run test --filter=@faims3/api --filter=@faims3/data-model --filter=@faims3/app --filter=@faims3/forms --filter=@faims3/infra-aws-cdk
+          npx turbo run test --filter=@faims3/api --filter=@faims3/data-model --filter=@faims3/app --filter=@faims3/forms --filter=@faims3/build-config --filter=@faims3/infra-aws-cdk

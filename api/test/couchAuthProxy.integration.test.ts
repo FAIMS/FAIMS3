@@ -20,7 +20,7 @@
  * without a one-off package script. Prefer e2e for guest isolation coverage
  * once that path is solid; keep this file as a local/manual proof until then.
  */
-import {expect} from 'chai';
+import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import PouchDB from 'pouchdb';
 import {
   couchInitialiser,
@@ -100,7 +100,7 @@ async function expectNotFound(p: Promise<unknown>): Promise<void> {
     const status = err?.status || err?.statusCode || err?.name;
     // Proxy may briefly return 503 while the ACL follower starts; treat other
     // denials as isolation success.
-    expect(status).to.be.oneOf([404, 403, 'not_found', 'forbidden']);
+    expect([404, 403, 'not_found', 'forbidden']).toContain(status);
   }
 }
 
@@ -110,7 +110,7 @@ async function expectForbidden(p: Promise<unknown>): Promise<void> {
     expect.fail('expected write to be forbidden');
   } catch (err: any) {
     const status = err?.status || err?.statusCode || err?.name;
-    expect(status).to.be.oneOf([403, 404, 'forbidden', 'not_found']);
+    expect([403, 404, 'forbidden', 'not_found']).toContain(status);
   }
 }
 
@@ -174,9 +174,7 @@ async function putWithRetry(
   throw lastErr;
 }
 
-describe('couch-auth-proxy data DB ACL', function () {
-  this.timeout(90000);
-
+describe('couch-auth-proxy data DB ACL', () => {
   let shouldRun = false;
   const guestA = `guest-a-${PROJECT_ID}`;
   const guestB = `guest-b-${PROJECT_ID}`;
@@ -196,7 +194,7 @@ describe('couch-auth-proxy data DB ACL', function () {
   const revId = `frev-${PROJECT_ID}-1`;
   const avpId = `avp-${PROJECT_ID}-1`;
 
-  before(async function () {
+  beforeAll(async () => {
     shouldRun = await proxyReady();
     if (!shouldRun) {
       const msg =
@@ -209,7 +207,7 @@ describe('couch-auth-proxy data DB ACL', function () {
       }
       // eslint-disable-next-line no-console
       console.warn(`Skipping couch-auth-proxy integration tests (${msg})`);
-      this.skip();
+      return;
     }
 
     // Fresh DB each run (ignore missing)
@@ -310,9 +308,9 @@ describe('couch-auth-proxy data DB ACL', function () {
       Buffer.from('private-bytes'),
       'text/plain'
     );
-  });
+  }, 90_000);
 
-  after(async function () {
+  afterAll(async () => {
     if (!shouldRun) return;
     try {
       const adminData = new PouchDB(adminDbUrl(DATA_DB));
@@ -322,7 +320,8 @@ describe('couch-auth-proxy data DB ACL', function () {
     }
   });
 
-  it('isolates guest records from another guest (get / allDocs / changes)', async function () {
+  it('isolates guest records from another guest (get / allDocs / changes)', async ctx => {
+    if (!shouldRun) ctx.skip();
     const dbB = userDb(guestB, password);
     await waitForAclReady(dbB);
 
@@ -332,9 +331,9 @@ describe('couch-auth-proxy data DB ACL', function () {
 
     const bAll = await dbB.allDocs({include_docs: true});
     const bIds = new Set(bAll.rows.map(r => r.id));
-    expect(bIds.has(recordId)).to.equal(false);
-    expect(bIds.has(revId)).to.equal(false);
-    expect(bIds.has(avpId)).to.equal(false);
+    expect(bIds.has(recordId)).toBe(false);
+    expect(bIds.has(revId)).toBe(false);
+    expect(bIds.has(avpId)).toBe(false);
 
     // Keyed lists may return placeholders — assert no document body leak
     const keyed = await dbB.allDocs({
@@ -347,9 +346,7 @@ describe('couch-auth-proxy data DB ACL', function () {
       error?: string;
       value?: {deleted?: boolean};
     }>) {
-      expect(row.doc == null || (row as {error?: string}).error).to.satisfy(
-        () => row.doc == null || Boolean(row.error)
-      );
+      expect(row.doc == null || Boolean(row.error)).toBe(true);
       if (row.doc) {
         expect.fail('keyed allDocs must not return denied document bodies');
       }
@@ -357,20 +354,21 @@ describe('couch-auth-proxy data DB ACL', function () {
 
     const changes = await dbB.changes({include_docs: true, since: 0});
     const changeIds = new Set(changes.results.map(r => r.id));
-    expect(changeIds.has(recordId)).to.equal(false);
-    expect(changeIds.has(revId)).to.equal(false);
-    expect(changeIds.has(avpId)).to.equal(false);
-  });
+    expect(changeIds.has(recordId)).toBe(false);
+    expect(changeIds.has(revId)).toBe(false);
+    expect(changeIds.has(avpId)).toBe(false);
+  }, 90_000);
 
-  it('denies guest B attachment GET and bulk_get body leak', async function () {
+  it('denies guest B attachment GET and bulk_get body leak', async ctx => {
+    if (!shouldRun) ctx.skip();
     const auth = Buffer.from(`${guestB}:${password}`).toString('base64');
     const attUrl = `${PUBLIC_URL.replace(/\/$/, '')}/${DATA_DB}/${revId}/photo.txt`;
     const attRes = await fetch(attUrl, {
       headers: {Authorization: `Basic ${auth}`},
     });
-    expect(attRes.status).to.be.oneOf([404, 403]);
+    expect([404, 403]).toContain(attRes.status);
     const attText = await attRes.text();
-    expect(attText).to.not.include('private-bytes');
+    expect(attText).not.toContain('private-bytes');
 
     const bulkUrl = `${PUBLIC_URL.replace(/\/$/, '')}/${DATA_DB}/_bulk_get`;
     const bulkRes = await fetch(bulkUrl, {
@@ -379,9 +377,11 @@ describe('couch-auth-proxy data DB ACL', function () {
         Authorization: `Basic ${auth}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({docs: [{id: recordId}, {id: revId}, {id: avpId}]}),
+      body: JSON.stringify({
+        docs: [{id: recordId}, {id: revId}, {id: avpId}],
+      }),
     });
-    expect(bulkRes.ok).to.equal(true);
+    expect(bulkRes.ok).toBe(true);
     const bulkJson = (await bulkRes.json()) as {
       results: Array<{
         id: string;
@@ -400,9 +400,10 @@ describe('couch-auth-proxy data DB ACL', function () {
         }
       }
     }
-  });
+  }, 90_000);
 
-  it('allows contributor read-all and parent inheritance after edit', async function () {
+  it('allows contributor read-all and parent inheritance after edit', async ctx => {
+    if (!shouldRun) ctx.skip();
     const dbA = userDb(guestA, password);
     const dbB = userDb(guestB, password);
     const dbC = userDb(contributor, password);
@@ -411,7 +412,7 @@ describe('couch-auth-proxy data DB ACL', function () {
     const cRec = (await dbC.get(recordId)) as unknown as {
       created_by: string;
     };
-    expect(cRec.created_by).to.equal(guestA);
+    expect(cRec.created_by).toBe(guestA);
 
     const contribRev = `frev-${PROJECT_ID}-contrib`;
     await dbC.put({
@@ -430,13 +431,14 @@ describe('couch-auth-proxy data DB ACL', function () {
       created_by: string;
       parent: string;
     };
-    expect(aSeesContrib.created_by).to.equal(contributor);
-    expect(aSeesContrib.parent).to.equal(recordId);
+    expect(aSeesContrib.created_by).toBe(contributor);
+    expect(aSeesContrib.parent).toBe(recordId);
 
     await expectNotFound(dbB.get(contribRev));
-  });
+  }, 90_000);
 
-  it('denies guest B updating guest A record', async function () {
+  it('denies guest B updating guest A record', async ctx => {
+    if (!shouldRun) ctx.skip();
     const dbB = userDb(guestB, password);
     await waitForAclReady(dbB);
     // Even with a guessed body, B must not update A's record
@@ -453,9 +455,10 @@ describe('couch-auth-proxy data DB ACL', function () {
         type: 'FormA',
       })
     );
-  });
+  }, 90_000);
 
-  it('denies creates without creator (proxy ACL_REQUIRE_CREATOR validate_doc_update)', async function () {
+  it('denies creates without creator (proxy ACL_REQUIRE_CREATOR validate_doc_update)', async ctx => {
+    if (!shouldRun) ctx.skip();
     const dbA = userDb(guestA, password);
     await waitForAclReady(dbA);
     await expectForbidden(
@@ -469,9 +472,10 @@ describe('couch-auth-proxy data DB ACL', function () {
         type: 'FormA',
       })
     );
-  });
+  }, 90_000);
 
-  it('denies forging creator on create (ACL validate_doc_update)', async function () {
+  it('denies forging creator on create (ACL validate_doc_update)', async ctx => {
+    if (!shouldRun) ctx.skip();
     const dbB = userDb(guestB, password);
     await waitForAclReady(dbB);
     await expectForbidden(
@@ -486,9 +490,10 @@ describe('couch-auth-proxy data DB ACL', function () {
         type: 'FormA',
       })
     );
-  });
+  }, 90_000);
 
-  it('denies child create when parent !== record_id (faims_acl_shape validate_doc_update)', async function () {
+  it('denies child create when parent !== record_id (faims_acl_shape validate_doc_update)', async ctx => {
+    if (!shouldRun) ctx.skip();
     const dbA = userDb(guestA, password);
     await waitForAclReady(dbA);
     await expectForbidden(
@@ -503,24 +508,26 @@ describe('couch-auth-proxy data DB ACL', function () {
         type: 'FormA',
       })
     );
-  });
+  }, 90_000);
 
-  it('allows guests to read sync design docs (attachment_filter)', async function () {
+  it('allows guests to read sync design docs (attachment_filter)', async ctx => {
+    if (!shouldRun) ctx.skip();
     const dbB = userDb(guestB, password);
     await waitForAclReady(dbB);
     const ddoc = await dbB.get('_design/attachment_filter');
-    expect(ddoc._id).to.equal('_design/attachment_filter');
-  });
+    expect(ddoc._id).toBe('_design/attachment_filter');
+  }, 90_000);
 
-  it('admin internal URL still sees all records (API bypass)', async function () {
+  it('admin internal URL still sees all records (API bypass)', async ctx => {
+    if (!shouldRun) ctx.skip();
     const adminData = new PouchDB(adminDbUrl(DATA_DB));
     const rec = await adminData.get(recordId);
-    expect((rec as {_id: string})._id).to.equal(recordId);
+    expect((rec as {_id: string})._id).toBe(recordId);
     const all = await adminData.allDocs({include_docs: false});
     const ids = new Set(all.rows.map(r => r.id));
-    expect(ids.has(recordId)).to.equal(true);
-    expect(ids.has(revId)).to.equal(true);
-  });
+    expect(ids.has(recordId)).toBe(true);
+    expect(ids.has(revId)).toBe(true);
+  }, 90_000);
 });
 
 /**
@@ -528,9 +535,8 @@ describe('couch-auth-proxy data DB ACL', function () {
  * at boot for matching DBs created only via admin (never warmed through the
  * proxy). Requires local docker compose for the proxy service.
  */
-describe('couch-auth-proxy COUCH_PRELOAD_DB_INCLUDE', function () {
-  this.timeout(120000);
-
+describe('couch-auth-proxy COUCH_PRELOAD_DB_INCLUDE', () => {
+  let shouldRun = false;
   const stamp = Date.now();
   const dataDbName = `data-preload-${stamp}`;
   const metaDbName = `meta-preload-${stamp}`;
@@ -581,7 +587,7 @@ describe('couch-auth-proxy COUCH_PRELOAD_DB_INCLUDE', function () {
     throw new Error('couch-auth-proxy did not become healthy after recreate');
   }
 
-  before(async function () {
+  beforeAll(async () => {
     if (!(await proxyReady())) {
       const msg = `couch-auth-proxy not reachable at ${PUBLIC_URL}/_couch-auth-proxy/health`;
       if (process.env.CI === 'true' || process.env.CI === '1') {
@@ -589,7 +595,7 @@ describe('couch-auth-proxy COUCH_PRELOAD_DB_INCLUDE', function () {
       }
       // eslint-disable-next-line no-console
       console.warn(`Skipping preload integration tests (${msg})`);
-      this.skip();
+      return;
     }
 
     await destroyDb(dataDbName);
@@ -599,14 +605,14 @@ describe('couch-auth-proxy COUCH_PRELOAD_DB_INCLUDE', function () {
     await new PouchDB(adminDbUrl(dataDbName)).info();
     await new PouchDB(adminDbUrl(metaDbName)).info();
 
-    expect(await designAclPresent(dataDbName)).to.equal(
-      false,
+    expect(
+      await designAclPresent(dataDbName),
       `${dataDbName} must not have _design/acl before preload`
-    );
-    expect(await designAclPresent(metaDbName)).to.equal(
-      false,
+    ).toBe(false);
+    expect(
+      await designAclPresent(metaDbName),
       `${metaDbName} must not have _design/acl before preload`
-    );
+    ).toBe(false);
 
     try {
       await recreateProxyFromCompose();
@@ -617,29 +623,32 @@ describe('couch-auth-proxy COUCH_PRELOAD_DB_INCLUDE', function () {
       }
       // eslint-disable-next-line no-console
       console.warn(`Skipping preload integration tests (${msg})`);
-      this.skip();
+      return;
     }
-  });
 
-  after(async function () {
+    shouldRun = true;
+  }, 120_000);
+
+  afterAll(async () => {
     await destroyDb(dataDbName);
     await destroyDb(metaDbName);
   });
 
-  it('boot-preloads _design/acl onto data-* but not meta-*', async function () {
+  it('boot-preloads _design/acl onto data-* but not meta-*', async ctx => {
+    if (!shouldRun) ctx.skip();
     let dataReady = false;
     for (let i = 0; i < 30; i++) {
       dataReady = await designAclPresent(dataDbName);
       if (dataReady) break;
       await new Promise(r => setTimeout(r, 500));
     }
-    expect(dataReady).to.equal(
-      true,
+    expect(
+      dataReady,
       `${dataDbName} should receive _design/acl from COUCH_PRELOAD_DB_INCLUDE at boot`
-    );
-    expect(await designAclPresent(metaDbName)).to.equal(
-      false,
+    ).toBe(true);
+    expect(
+      await designAclPresent(metaDbName),
       `${metaDbName} must stay outside ACL_DB_INCLUDE / preload regex`
-    );
-  });
+    ).toBe(false);
+  }, 120_000);
 });

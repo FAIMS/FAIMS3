@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sm from 'aws-cdk-lib/aws-secretsmanager';
 import {BackupConstruct} from './components/backups';
 import {Construct} from 'constructs';
@@ -10,6 +11,8 @@ import {FaimsFrontEnd} from './components/front-end';
 import {FaimsNetworking} from './components/networking';
 import {EC2CouchDB} from './components/couch-db';
 import {CouchAuthProxy} from './components/couch-auth-proxy';
+import {FaimsSpatialCapacity} from './components/spatial-capacity';
+import {FaimsTtlCleanup} from './components/ttl-cleanup';
 import {Config} from './config';
 
 /**
@@ -34,27 +37,27 @@ export class FaimsInfraStack extends cdk.Stack {
 
     // Setup the hosted zone for domain definitions
     const hz = route53.HostedZone.fromHostedZoneAttributes(this, 'hz', {
-      hostedZoneId: config.hostedZone.id,
-      zoneName: config.hostedZone.name,
+      hostedZoneId: config.aws.hostedZone.id,
+      zoneName: config.aws.hostedZone.name,
     });
 
     // Domain configurations
     const domains = {
-      couch: `${config.domains.couch}.${config.domains.baseDomain}`,
-      conductor: `${config.domains.conductor}.${config.domains.baseDomain}`,
-      faims: `${config.domains.faims}.${config.domains.baseDomain}`,
-      web: `${config.domains.web}.${config.domains.baseDomain}`,
-      docs: `${config.domains.docs}.${config.domains.baseDomain}`,
+      couch: `${config.aws.domains.couch}.${config.aws.domains.baseDomain}`,
+      conductor: `${config.aws.domains.conductor}.${config.aws.domains.baseDomain}`,
+      faims: `${config.aws.domains.faims}.${config.aws.domains.baseDomain}`,
+      web: `${config.aws.domains.web}.${config.aws.domains.baseDomain}`,
+      docs: `${config.aws.domains.docs}.${config.aws.domains.baseDomain}`,
     };
 
     // BACKUPS SETUP
     // =============
-    if (!(config.backup.vaultArn || config.backup.vaultName)) {
+    if (!(config.aws.backup.vaultArn || config.aws.backup.vaultName)) {
       throw Error(
         'Must provide either an existing Backup vault ARN or a vault name to create.'
       );
     }
-    const backups = new BackupConstruct(this, 'backup', config.backup);
+    const backups = new BackupConstruct(this, 'backup', config.aws.backup);
 
     // CERTIFICATES
     // ============
@@ -63,14 +66,14 @@ export class FaimsInfraStack extends cdk.Stack {
     const primaryCert = acm.Certificate.fromCertificateArn(
       this,
       'primary-cert',
-      config.certificates.primary
+      config.aws.certificates.primary
     );
 
     // CloudFront certificate
     const cfnCert = acm.Certificate.fromCertificateArn(
       this,
       'cfn-cert',
-      config.certificates.cloudfront
+      config.aws.certificates.cloudfront
     );
 
     // NETWORKING
@@ -102,19 +105,20 @@ export class FaimsInfraStack extends cdk.Stack {
     // couch.* terminates on the proxy. When disabled, ALB → Couch (legacy).
     // DNS alias to the shared ALB always stays here.
     // See CouchAuthProxyCutover.md.
-    const couchAuthProxyEnabled = config.couchAuthProxy.enabled;
+    const couchAuthProxyEnabled = config.aws.couchAuthProxy.enabled;
 
     const couchDb = new EC2CouchDB(this, 'couch-db', {
       vpc: networking.vpc,
-      instanceType: config.couch.instanceType,
+      instanceType: config.aws.couch.instanceType,
       certificate: primaryCert,
       domainName: domains.couch,
+      baseDomain: config.aws.domains.baseDomain,
       hz: hz,
       sharedBalancer: networking.sharedBalancer,
-      dataVolumeSize: config.couch.volumeSize,
-      dataVolumeSnapshotId: config.couch.ebsRecoverySnapshotId,
-      monitoring: config.couch.monitoring,
-      couchVersionTag: config.couch.couchVersionTag,
+      dataVolumeSize: config.aws.couch.volumeSize,
+      dataVolumeSnapshotId: config.aws.couch.ebsRecoverySnapshotId,
+      monitoring: config.aws.couch.monitoring,
+      couchVersionTag: config.aws.couch.couchVersionTag,
       cookieSecret: cookieSecret,
       attachToPublicAlb: !couchAuthProxyEnabled,
     });
@@ -145,17 +149,43 @@ export class FaimsInfraStack extends cdk.Stack {
           `https://${domains.web}`,
           'https://localhost',
           'capacitor://localhost',
-          `${config.uiConfiguration.appId}://localhost`,
+          `${config.core.android.appId}://localhost`,
         ],
-        image: config.couchAuthProxy.image,
-        imageTag: config.couchAuthProxy.imageTag,
-        cpu: config.couchAuthProxy.cpu,
-        memory: config.couchAuthProxy.memory,
-        desiredCount: config.couchAuthProxy.desiredCount,
-        couchInternalPort: couchDb.couchInternalPort,
+        image: config.aws.couchAuthProxy.image,
+        imageTag: config.aws.couchAuthProxy.imageTag,
+        cpu: config.aws.couchAuthProxy.cpu,
+        memory: config.aws.couchAuthProxy.memory,
+        desiredCount: config.aws.couchAuthProxy.desiredCount,
+        couchInternalPort: couchDb.internalPort,
       });
       couchPublicEndpoint = couchAuthProxy.publicEndpoint;
     }
+
+    // MAP-LAYER OBJECT STORAGE
+    // ========================
+    // Private bucket for original and normalized map-layer files. Couch
+    // stores only metadata (including an S3 resource URI). The
+    // Conductor task role is granted read/write; no static AWS keys.
+    const mapAssetBucket = new s3.Bucket(this, 'map-asset-attachments', {
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      // App and Control Centre GET presigned objects from the bucket.
+      cors: [
+        {
+          allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.HEAD],
+          allowedOrigins: ['*'],
+          allowedHeaders: ['*'],
+          exposedHeaders: [
+            'Content-Length',
+            'Content-Type',
+            'Content-Disposition',
+          ],
+          maxAge: 3600,
+        },
+      ],
+    });
 
     // CONDUCTOR
     // =========
@@ -165,48 +195,70 @@ export class FaimsInfraStack extends cdk.Stack {
       vpc: networking.vpc,
       certificate: primaryCert,
       domainName: domains.conductor,
-      privateKeySecretArn: config.secrets.privateKey,
+      privateKeySecretArn: config.aws.secrets.privateKey,
       hz: hz,
-      maximumLongLivedDurationDays:
-        config.security.maximumLongLivedTokenDurationDays,
-      rateLimiterEnabled: config.security.rateLimiterEnabled,
-      authAttemptLimiterEnabled: config.security.authAttemptLimiterEnabled,
       couchDbAdminSecret: couchDb.passwordSecret,
-      couchDBPublicEndpoint: couchPublicEndpoint,
+      couchDBEndpoint: couchPublicEndpoint,
       // Always VPC-internal for admin; proxy warm is gated by the enabled flag.
-      couchDBInternalEndpoint: couchDb.internalEndpoint,
+      couchDBInternalUrl: couchDb.internalEndpoint,
       couchAuthProxyEnabled,
       couchDBPort: couchDb.exposedPort,
       webAppPublicUrl: `https://${domains.faims}`,
-      androidAppPublicUrl: config.mobileApps.androidAppPublicUrl,
-      iosAppPublicUrl: config.mobileApps.iosAppPublicUrl,
-      appId: config.uiConfiguration.appId,
+      appId: config.core.android.appId,
       sharedBalancer: networking.sharedBalancer,
-      config: config.conductor,
+      config: config.aws.conductor,
+      coreConfig: config.core,
       cookieSecret: cookieSecret,
       webUrl: `https://${domains.web}`,
       // Add SMTP configuration
-      smtpCredsArn: config.smtp.credentialsSecretArn,
-      smtpConfig: {
-        emailServiceType: config.smtp.emailServiceType,
-        fromEmail: config.smtp.fromEmail,
-        fromName: config.smtp.fromName,
-        replyTo: config.smtp.replyTo,
-        testEmailAddress: config.smtp.testEmailAddress,
-        cacheExpirySeconds: config.smtp.cacheExpirySeconds,
-      },
-      authProviders: config.authProviders,
-      localhostWhitelist: config.conductor.localhostWhitelist,
-      bugsnagApiKey: config.bugMonitoring.bugsnagKey,
+      smtpCredsArn: config.aws.smtpCredentialsSecretArn,
+      mapAssetBucket,
+      mapAssetPrefix: config.core.attachmentStorage.prefix,
+      authProviders: config.aws.authProviders,
+      localhostWhitelist: config.aws.conductor.localhostWhitelist,
     });
 
-    // Conductor → Couch :5984 (VPC-internal admin path)
+    // Backend tasks share Conductor's security group; allow Couch :5984
+    // directly inside the VPC (ALB :5984 remains only when proxy is disabled).
     couchDb.securityGroup.connections.allowFrom(
       conductor.serviceSecurityGroup,
-      ec2.Port.tcp(couchDb.couchInternalPort),
-      'Allow Conductor to CouchDB (internal)'
+      ec2.Port.tcp(couchDb.internalPort),
+      'Allow traffic from Conductor tasks to CouchDB'
     );
 
+    // SPATIAL WORKERS
+    // ===============
+    // Tiny capacity manager (desired 1) plus a worker task definition.
+    // The manager RunTasks workers; they exit when idle. Not a worker service.
+    new FaimsSpatialCapacity(this, 'spatial-capacity', {
+      vpc: networking.vpc,
+      cluster: conductor.cluster,
+      securityGroups: [conductor.serviceSecurityGroup],
+      containerImage: conductor.containerImage,
+      environment: conductor.environment,
+      secrets: conductor.secrets,
+      privateKeySecretArn: config.aws.secrets.privateKey,
+      mapAssetBucket,
+      config: config.aws.spatialCapacity,
+    });
+
+    // TTL CLEANUP (scheduled one-shot; not in-process cron)
+    // =====================================================
+    // Deploy API image with ttlCleanup before enabling in an environment.
+    if (config.aws.ttlCleanup.enabled) {
+      new FaimsTtlCleanup(this, 'ttl-cleanup', {
+        vpc: networking.vpc,
+        cluster: conductor.cluster,
+        securityGroups: [conductor.serviceSecurityGroup],
+        containerImage: conductor.containerImage,
+        environment: conductor.environment,
+        secrets: conductor.secrets,
+        privateKeySecretArn: config.aws.secrets.privateKey,
+        config: config.aws.ttlCleanup,
+        // Same ops SNS/email as CouchDB monitoring alarms.
+        alarmTopic: couchDb.alarmSNSTopic,
+      });
+    }
     // FRONT-END
     // =========
 
@@ -220,30 +272,12 @@ export class FaimsInfraStack extends cdk.Stack {
       faimsHz: hz,
       faimsUsEast1Certificate: cfnCert,
       conductorUrl: conductor.conductorEndpoint,
-      uiTheme: config.uiConfiguration.uiTheme,
-      notebookListType: config.uiConfiguration.notebookListType,
-      notebookName: config.uiConfiguration.notebookName,
-      appName: config.uiConfiguration.appName,
-      appId: config.uiConfiguration.appId,
-      headingAppName: config.uiConfiguration.headingAppName,
+      mapAssetBucket,
+      coreConfig: config.core,
       webDomainName: domains.web,
       docsDomainName: domains.docs,
-      managementWebsiteTitle: config.web.title,
-      androidAppPublicUrl: config.mobileApps.androidAppPublicUrl,
-      iosAppPublicUrl: config.mobileApps.iosAppPublicUrl,
-      offlineMaps: config.uiConfiguration.offlineMaps,
-      addressAutosuggest: config.uiConfiguration.addressAutosuggest,
-      supportEmail: config.supportLinks.supportEmail,
-      privacyPolicyUrl: config.supportLinks.privacyPolicyUrl,
-      contactUrl: config.supportLinks.contactUrl,
-      docsUrl: config.supportLinks.docsUrl,
-      maximumLongLivedDurationDays:
-        config.security.maximumLongLivedTokenDurationDays,
-      bugsnagKey: config.bugMonitoring.bugsnagKey,
-      forceRemoteDeletion:
-        config.uiConfiguration.forceRemoteDeletion ?? 'never',
-      deleteOnDeactivation: config.uiConfiguration.deleteOnDeactivation,
-      excludedTeamRoles: config.uiConfiguration.excludedTeamRoles,
+      androidAppPublicUrl: config.core.endpoints.androidAppPublicUrl,
+      iosAppPublicUrl: config.core.endpoints.iosAppPublicUrl,
     });
 
     // Backup setup

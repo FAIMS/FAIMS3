@@ -147,18 +147,35 @@ const handleReject = useCallback(
 
 ### File Type Detection
 
+All attachment display decisions (thumbnail, full-size dialog, icon) go
+through the shared `isDisplayableImageType` predicate from `lib/utils.ts`. It
+is an exact, normalised (lower-cased, parameters stripped) match against the
+`IMAGE_TYPES` allowlist of raster formats and fails closed for anything else.
+`image/svg+xml` is deliberately **not** in the list: SVG can carry script, so
+an SVG attachment is always shown as a generic file and never rendered as an
+`<img>`.
+
 ```typescript
-function isImageFile(contentType: string): boolean {
-  return contentType.startsWith('image/');
-}
+import {isDisplayableImageType} from '../../../utils';
 
 function getFileIcon(contentType: string) {
-  if (isImageFile(contentType)) {
+  if (isDisplayableImageType(contentType)) {
     return <ImageIcon />;
   }
   return <InsertDriveFileIcon />;
 }
 ```
+
+### Blocked Uploads
+
+`handleDrop` rejects a whole batch (no `addAttachment` calls, lock released)
+if any file is SVG/HTML by declared type, file extension, or leading bytes
+(`isBlockedAttachmentContentType`, `isBlockedAttachmentFilename`,
+`isActiveContentBytes` in `lib/utils.ts`; only the first 512 bytes of a file
+are read). The form manager's `addAttachment` choke point re-checks declared
+type, filename/format, and leading bytes for every field, and the CouchDB
+`validate_doc_update` in `@faims3/data-model` rejects honestly-labelled
+active types at replication.
 
 ### File Size Formatting
 
@@ -202,34 +219,32 @@ For other files: Download prompt
 
 ## View Mode
 
-Currently uses default renderer:
+Uses the specialised `FileUploaderRender` (thumbnails for displayable raster types, icon cards otherwise):
 
 ```typescript
 view: {
-  component: DefaultRenderer,
+  component: FileUploaderRender,
   config: {},
 }
 ```
 
 ## Validation
 
+Attachment ids are a string array. A missing value is treated as `[]` so the required and maximum checks still run.
+
 ```typescript
 const fileUploaderSchemaFunction = (props: FileUploaderProps) => {
-  let base = z.array(z.string());
-
+  const maxFiles = props.maximum_number_of_files ?? 0;
+  let base = z.array(z.string(), {error: 'Add a valid file'});
   if (props.required) {
-    base = base.refine(val => (val ?? []).length > 0, {
-      message: 'At least one attachment is required',
+    base = base.min(1, {message: 'At least one attachment is required'});
+  }
+  if (maxFiles > 0) {
+    base = base.max(maxFiles, {
+      message: `Maximum ${maxFiles} file${maxFiles === 1 ? '' : 's'} allowed`,
     });
   }
-
-  if (props.maximum_number_of_files > 0) {
-    base = base.refine(val => val.length <= props.maximum_number_of_files, {
-      message: `Maximum ${props.maximum_number_of_files} files allowed`,
-    });
-  }
-
-  return base;
+  return schemaWithAbsent([], base);
 };
 ```
 
@@ -250,7 +265,6 @@ const fileUploaderSchemaFunction = (props: FileUploaderProps) => {
   },
   "initialValue": null,
   "persistent": true,
-  "displayParent": false,
   "meta": {
     "annotation": {"include": true, "label": "Document notes"},
     "uncertainty": {"include": false, "label": ""}
@@ -276,12 +290,13 @@ const fileUploaderSchemaFunction = (props: FileUploaderProps) => {
 
 ## Error Messages
 
-| Condition      | Message                                       |
-| -------------- | --------------------------------------------- |
-| File too large | "File is too large. Maximum size: {size}"     |
-| File too small | "File is too small. Minimum size: {size}"     |
-| Too many files | "Maximum {n} files allowed"                   |
-| Upload failed  | "Failed to upload file(s). Please try again." |
+| Condition      | Message                                                |
+| -------------- | ------------------------------------------------------ |
+| File too large | "File is too large. Maximum size: {size}"              |
+| File too small | "File is too small. Minimum size: {size}"              |
+| Too many files | "Maximum {n} files allowed"                            |
+| SVG or HTML    | `"{filename}": SVG and HTML files cannot be uploaded.` |
+| Upload failed  | "Failed to upload file(s). Please try again."          |
 
 ## Dependencies
 

@@ -1,17 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
+// SPDX-License-Identifier: Apache-2.0
 
 import React, {
   useState,
@@ -23,6 +10,7 @@ import React, {
 import {TextField, TextFieldProps} from '@mui/material';
 import {INPUT_LIMITS} from '@faims3/data-model';
 import debounce from 'lodash/debounce';
+import {registerPendingEditFlush} from '../state/pendingEditFlush';
 
 export interface DebouncedTextFieldProps extends Omit<
   TextFieldProps,
@@ -70,10 +58,17 @@ const DebouncedTextField: React.FC<DebouncedTextFieldProps> = ({
     );
   }, [onChange, debounceTime]);
 
-  // Flush on unmount
+  // Flush on unmount, and expose the timer to autosave/publish.
   useEffect(() => {
+    if (!debouncedChange) {
+      return;
+    }
+    const unregister = registerPendingEditFlush(() => {
+      debouncedChange.flush();
+    });
     return () => {
-      debouncedChange?.flush();
+      unregister();
+      debouncedChange.flush();
     };
   }, [debouncedChange]);
 

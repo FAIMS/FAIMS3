@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Description:
  *   Setup helper functions for the api tests
  */
@@ -23,7 +11,7 @@ PouchDB.plugin(require('pouchdb-adapter-memory')); // enable memory adapter for 
 PouchDB.plugin(PouchDBFind);
 
 import {addGlobalRole, Role} from '@faims3/data-model';
-import {expect} from 'chai';
+import {expect} from 'vitest';
 import {addLocalPasswordForUser} from '../src/auth/helpers';
 import {
   generateJwtFromUser,
@@ -73,8 +61,10 @@ export const beforeApiTests = async () => {
     await getExpressUserFromEmailOrUserId(adminUserName);
 
   // If this is null then the admin user wasn't seeded properly
-  expect(possibleAdminUser, 'Admin user was null from the database.').to.not.be
-    .null;
+  expect(
+    possibleAdminUser,
+    'Admin user was null from the database.'
+  ).not.toBeNull();
   const adminUser = possibleAdminUser!;
 
   // Create the admin token
@@ -87,8 +77,10 @@ export const beforeApiTests = async () => {
     email: localEmail,
   });
   // If this is null then the createUser function is not working
-  expect(possibleLocalUser, 'Local user was null from create function.').to.not
-    .be.null;
+  expect(
+    possibleLocalUser,
+    'Local user was null from create function.'
+  ).not.toBeNull();
   const localUser = possibleLocalUser!;
 
   // save user and create password
@@ -105,8 +97,10 @@ export const beforeApiTests = async () => {
   });
 
   // If this is null then the createUser function is not working
-  expect(possibleNbUser, 'Notebook user was null from create user function.').to
-    .not.be.null;
+  expect(
+    possibleNbUser,
+    'Notebook user was null from create user function.'
+  ).not.toBeNull();
   const nbUser = possibleNbUser!;
 
   // save user and create password

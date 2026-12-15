@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {InitialisationContent} from '../utils';
 import {DataDBSecurityDocument} from './security';
 import {dataDbDesignDocuments, faimsAclShapeDocument} from './design';
@@ -8,7 +9,9 @@ export type DataDbInitialisationConfig = {
 };
 
 /**
- * Design docs + security for a project data DB.
+ * Design and security documents for one project's data DB. The startup
+ * migration fingerprint hashes this payload with a placeholder project id so
+ * the digest does not depend on a live survey.
  *
  * Does **not** install couch-auth-proxy `_design/acl` — the proxy auto-installs
  * that on first ACL-scoped access through the public URL (`ACL_AUTO_INSTALL`).

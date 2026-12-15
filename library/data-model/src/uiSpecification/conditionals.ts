@@ -1,21 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2024 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: conditionals.ts
  * Description:  Evaluate conditional expressions for branching logic etc.
- *
  */
 
 import {ConditionalExpression, RecordValues} from './types';
@@ -205,6 +192,49 @@ const sanitizeComparisonInput = (input: string): string => {
  */
 export const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string');
+
+/**
+ * True when the scalar field value is any of the listed target strings.
+ * Missing field, non-string value, or an empty/invalid target list → false.
+ */
+registerCompiler('is-one-of', (expression: ConditionalExpression) => {
+  return (values: RecordValues) => {
+    if (!(expression.field && expression.field in values)) return false;
+
+    const targets = expression.value as string[] | undefined | null;
+    if (!targets || !isStringArray(targets) || targets.length === 0) {
+      return false;
+    }
+
+    const present = values[expression.field];
+    if (typeof present !== 'string') return false;
+
+    // Strict match, same as equal — no trimming.
+    return targets.some(target => target === present);
+  };
+});
+
+/**
+ * True when the scalar field value is none of the listed target strings.
+ * Missing field, non-string value, or an empty/invalid target list → true,
+ * matching not-equal's missing-field behaviour.
+ */
+registerCompiler('is-not-one-of', (expression: ConditionalExpression) => {
+  return (values: RecordValues) => {
+    if (!(expression.field && expression.field in values)) return true;
+
+    const targets = expression.value as string[] | undefined | null;
+    if (!targets || !isStringArray(targets) || targets.length === 0) {
+      return true;
+    }
+
+    const present = values[expression.field];
+    if (typeof present !== 'string') return true;
+
+    // Strict match, same as not-equal — no trimming.
+    return !targets.some(target => target === present);
+  };
+});
 
 /**
  * This condition checks that the list contains the targeted entry. If an error

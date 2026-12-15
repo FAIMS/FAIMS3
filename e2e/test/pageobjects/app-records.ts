@@ -1,6 +1,15 @@
-import {browser} from '@wdio/globals';
+import {$, browser} from '@wdio/globals';
 import {Page} from './page.ts';
-import {getAppUrl, SEED_NOTEBOOK} from '../helpers/env.ts';
+import {
+  getAppUrl,
+  getNotebookNamePlural,
+  SEED_NOTEBOOK,
+} from '../helpers/env.ts';
+import {
+  DEFAULT_TEST_COORDS,
+  stubGeolocation,
+  type TestCoords,
+} from '../helpers/stubLocation.ts';
 import {byTestId} from '../helpers/selectors.ts';
 import {waitForTestId, waitForUrl} from '../helpers/wait.ts';
 import AppNotebooksPage from './app-notebooks.ts';
@@ -58,9 +67,12 @@ class AppRecordsPage extends Page {
       const row = targetRow();
       if (await row.isExisting()) {
         await row.click();
-        await waitForUrl(new RegExp(`/surveys/[^/]+/${projectId}`), {
-          timeout: 15000,
-        });
+        await waitForUrl(
+          new RegExp(`/${getNotebookNamePlural()}/[^/]+/${projectId}`),
+          {
+            timeout: 15000,
+          }
+        );
         return;
       }
     }
@@ -96,9 +108,12 @@ class AppRecordsPage extends Page {
     );
 
     await targetRow().click();
-    await waitForUrl(new RegExp(`/surveys/[^/]+/${projectId}`), {
-      timeout: 15000,
-    });
+    await waitForUrl(
+      new RegExp(`/${getNotebookNamePlural()}/[^/]+/${projectId}`),
+      {
+        timeout: 15000,
+      }
+    );
   }
 
   /** Open the notebook Settings tab. */
@@ -132,7 +147,8 @@ class AppRecordsPage extends Page {
       await finishAnyway.click();
     }
     await browser.waitUntil(
-      async () => (await browser.getUrl()).includes('/surveys/'),
+      async () =>
+        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
       {timeout: 20000, timeoutMsg: 'Expected return to notebook after finish'}
     );
   }
@@ -194,7 +210,8 @@ class AppRecordsPage extends Page {
       await finishAnyway.click();
     }
     await browser.waitUntil(
-      async () => (await browser.getUrl()).includes('/surveys/'),
+      async () =>
+        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
       {timeout: 20000, timeoutMsg: 'Expected return to notebook after finish'}
     );
   }
@@ -203,6 +220,80 @@ class AppRecordsPage extends Page {
   async openFromAppRoot() {
     await browser.url(`${getAppUrl()}/`);
     await this.setBrowserSize();
+  }
+
+  /** Overview map tab of the open notebook. */
+  get mapTab() {
+    return byTestId('app-notebook-tab-map');
+  }
+
+  /**
+   * Capture-current-location button of the e2e-minimal notebook's TakePoint
+   * field. Matched on the fixture's `buttonLabelText` so the selector does not
+   * depend on the field's own label.
+   */
+  get takePointButton() {
+    return $('button*=Take Point');
+  }
+
+  /** Open the notebook overview map tab and wait for the map to mount. */
+  async openMapTab() {
+    await this.mapTab.waitForClickable({timeout: 15000});
+    await this.mapTab.click();
+  }
+
+  /**
+   * Create a record carrying both a note and a captured point, then finish it.
+   *
+   * Geolocation is stubbed before the capture click because headless Chrome has
+   * no location provider; see {@link stubGeolocation}.
+   */
+  async createRecordWithPoint(
+    notes: string,
+    coords: TestCoords = DEFAULT_TEST_COORDS
+  ) {
+    await this.addButton.waitForClickable({timeout: 15000});
+    await this.addButton.click();
+    await waitForTestId('app-record-field-notes', {timeout: 20000});
+
+    const input = await this.notesField.$('input, textarea');
+    await input.waitForDisplayed({timeout: 10000});
+    await input.setValue(notes);
+
+    await stubGeolocation(coords);
+    await this.takePointButton.waitForClickable({timeout: 15000});
+    await this.takePointButton.click();
+
+    // TakePoint renders a "Captured Location" panel with each ordinate at
+    // toFixed(6); waiting on the exact stubbed latitude keeps this from
+    // passing on unrelated numbers that were already on the page.
+    const expectedLatitude = coords.latitude.toFixed(6);
+    await browser.waitUntil(
+      async () => {
+        const body = await $('body').getText();
+        return (
+          body.includes('Captured Location') && body.includes(expectedLatitude)
+        );
+      },
+      {
+        timeout: 20000,
+        timeoutMsg: `Expected captured latitude ${expectedLatitude} on the record form`,
+      }
+    );
+
+    await this.finishButton.waitForClickable({timeout: 15000});
+    await this.finishButton.click();
+    // Bounded wait rather than an instant isExisting(): the validation dialog
+    // renders a beat after the click, and missing it strands the URL wait below.
+    const finishAnyway = await $('button*=Finish anyway');
+    if (await finishAnyway.waitForExist({timeout: 3000}).catch(() => false)) {
+      await finishAnyway.click();
+    }
+    await browser.waitUntil(
+      async () =>
+        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
+      {timeout: 20000, timeoutMsg: 'Expected return to notebook after finish'}
+    );
   }
 }
 

@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Core Redux state types for the notebook designer: typed metadata partition,
@@ -27,8 +15,11 @@ import {
   type NotebookInformation,
   type NotebookMetadata,
   type NotebookSettings,
+  type PlanTemplate,
+  type RegisteredPlan,
 } from '@faims3/data-model';
 import {ConditionType} from '../types/condition';
+import type {DesignerDocumentMode} from '../integration';
 
 export {CURRENT_NOTEBOOK_UI_SCHEMA_VERSION};
 export type {
@@ -37,6 +28,7 @@ export type {
   NotebookMetadata,
   NotebookSettings,
 };
+export type {DesignerDocumentMode};
 
 /**
  * The component-parameters envelope shared by every designer field.
@@ -110,15 +102,21 @@ export type NotebookUISpec = {
 export type AppState = {
   modified: boolean;
   notebook: NotebookWithHistory;
+  mode: DesignerDocumentMode;
 };
 
 /** Flat notebook definition as persisted via PUT /uiSpecification. */
-export type Notebook = NotebookDefinition;
+export type Notebook = NotebookDefinition & {planTemplates?: PlanTemplate[]};
 
 /** Notebook with `uiSpec` wrapped for undo/redo in the designer. */
 export type NotebookWithHistory = {
   metadata: NotebookMetadata;
   uiSpec: StateWithHistory<NotebookUISpec>;
+  // only templates carry plan templates; empty when there are none
+  planTemplates: PlanTemplate[];
+  // only notebooks carry instantiated plans, and the designer carries them
+  // through untouched rather than editing them
+  plans: RegisteredPlan[];
 };
 
 export const defaultNotebookInformation = (): NotebookInformation => ({
@@ -151,5 +149,8 @@ export const initialState: AppState = {
       past: [],
       future: [],
     },
+    planTemplates: [],
+    plans: [],
   },
+  mode: 'project',
 };

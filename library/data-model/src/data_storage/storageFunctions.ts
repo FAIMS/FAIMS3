@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The Data Storage module provides an API for accessing data from the GUI.
  * @module data_storage
@@ -43,10 +44,23 @@ import {
   initialiseRecordForNewRevision,
   listRecordMetadata,
   queryCouch,
+  RECORD_REVISIONS_INDEX,
   REVISIONS_INDEX,
   updateHeads,
 } from './internals';
 import {getAllRecordsWithRegex} from './queries';
+import {
+  hasUpdatedTimeFilter,
+  queryRecordIdsByUpdated,
+  recordUpdatedInWindow,
+  UpdatedTimeIndexError,
+  UpdatedTimeFilter,
+} from './updatedTimeFilter';
+import type {
+  DerivedReadCache,
+  DerivedReadEngine,
+} from '../databaseEngine/derivedRead';
+import {applyComputedValues} from '../derivedFields/resolveComputedValues';
 
 export function generateFAIMSDataID(): RecordID {
   return 'rec-' + randomUuid();
@@ -177,7 +191,7 @@ export async function getFullRecordData({
     type: revision.type,
     data: formData.data,
     updated_by: revision.created_by,
-    updated: new Date(revision.created),
+    updated: new Date(record.updatedAt),
     created: new Date(record.created),
     created_by: record.created_by,
     annotations: formData.annotations,
@@ -326,6 +340,7 @@ export async function setRecordAsDeleted({
     parents: [baseRevisionId],
     created: date.toISOString(),
     created_by: userId,
+    updatedAt: date.toISOString(),
     ...stampChildAcl({createdBy: userId, recordId}),
     deleted: true,
     relationship: baseRevision.relationship,
@@ -366,6 +381,7 @@ export async function setRecordAsUndeleted({
     parents: [baseRevisionId],
     created: date.toISOString(),
     created_by: userId,
+    updatedAt: date.toISOString(),
     ...stampChildAcl({createdBy: userId, recordId}),
     deleted: false,
     relationship: baseRevision.relationship,
@@ -407,7 +423,7 @@ export async function getRecordMetadata({
       revision_id: revisionId,
       created: new Date(record.created),
       created_by: record.created_by,
-      updated: new Date(revision.created),
+      updated: new Date(record.updatedAt),
       updated_by: revision.created_by,
       conflicts: record.heads.length > 1,
       deleted: revision.deleted ? true : false,
@@ -576,6 +592,14 @@ export async function getMetadataForAllRecords({
   }
 }
 
+/**
+ * List records matching `regex` (legacy export dump). When `regex` is `.*` or
+ * empty and a time window is set, uses {@link queryRecordIdsByUpdated} instead
+ * of a full scan; otherwise filters the regex result in memory.
+ *
+ * @param updatedAfter exclusive lower bound on record.updated (epoch ms)
+ * @param updatedBefore exclusive upper bound on record.updated (epoch ms)
+ */
 export async function getRecordsWithRegex({
   tokenContents,
   projectId,
@@ -583,6 +607,8 @@ export async function getRecordsWithRegex({
   filterDeleted,
   uiSpecification,
   dataDb,
+  updatedAfter,
+  updatedBefore,
 }: {
   tokenContents: TokenContents;
   projectId: ProjectID;
@@ -590,14 +616,37 @@ export async function getRecordsWithRegex({
   filterDeleted: boolean;
   uiSpecification: UiSpecModel;
   dataDb: DataDbType;
+  updatedAfter?: number;
+  updatedBefore?: number;
 }): Promise<RecordMetadata[]> {
   try {
-    const recordList = await getAllRecordsWithRegex({
-      dataDb,
-      regex,
-      uiSpecification,
-      projectId,
-    });
+    const timeFilter = {updatedAfter, updatedBefore};
+    let recordList: RecordMetadata[];
+    if (hasUpdatedTimeFilter(timeFilter) && (regex === '.*' || regex === '')) {
+      const {recordIds} = await queryRecordIdsByUpdated({
+        dataDb,
+        updatedAfter,
+        updatedBefore,
+      });
+      recordList = await listRecordMetadata({
+        dataDb,
+        projectId,
+        recordIds,
+        uiSpecification,
+      });
+    } else {
+      recordList = await getAllRecordsWithRegex({
+        dataDb,
+        regex,
+        uiSpecification,
+        projectId,
+      });
+      if (hasUpdatedTimeFilter(timeFilter)) {
+        recordList = recordList.filter(record =>
+          recordUpdatedInWindow(record.updated, timeFilter)
+        );
+      }
+    }
     return await filterRecordMetadata({
       tokenContents,
       projectId,
@@ -605,6 +654,7 @@ export async function getRecordsWithRegex({
       filterDeleted,
     });
   } catch (error) {
+    if (error instanceof UpdatedTimeIndexError) throw error;
     console.debug('Failed to regex search for', projectId, regex);
     logError(error);
     return [];
@@ -737,7 +787,7 @@ export const hydrateRecord = async ({
       record_id: record.record_id,
       revision_id: record.revision_id,
       created_by: record.created_by,
-      updated: new Date(record.revision.created),
+      updated: new Date(record.updatedAt),
       updated_by: record.revision.created_by,
       deleted: record.revision.deleted ? true : false,
       hrid: hrid,
@@ -762,61 +812,126 @@ export interface RecordRevisionIndexDocument {
   revision_id: string;
   created: number;
   created_by: string;
+  updatedAt: string;
   conflict: boolean;
   type: string;
   revision: Revision;
 }
 
+/** Map Couch `recordRevisions` view rows into the iterator's record shape. */
+function mapRecordRevisionRows(
+  rows: Array<{id: string; value: any; doc?: any}>
+): RecordRevisionIndexDocument[] {
+  return rows.map(doc => ({
+    record_id: doc.id,
+    revision_id: doc.value._id,
+    created: doc.value.created,
+    created_by: doc.value.created_by,
+    updatedAt: doc.value.updatedAt,
+    conflict: doc.value.conflict,
+    type: doc.value.type,
+    revision: doc.doc,
+  }));
+}
+
+/**
+ * Fetch a page of record+head-revision stubs for {@link notebookRecordIterator}.
+ * Without a time filter, `bookmark` is a record id (the previous page's last
+ * id); that row is skipped so it is not returned twice. With a time filter,
+ * `bookmark` is a JSON `[updatedMs, recordId]` cursor from
+ * {@link queryRecordIdsByUpdated}.
+ */
 export async function getSomeRecords(
   project_id: ProjectID,
   limit: number,
   bookmark: string | null = null,
-  filter_deleted = true
-): Promise<RecordRevisionIndexDocument[]> {
+  filter_deleted = true,
+  updatedFilter?: UpdatedTimeFilter
+): Promise<{
+  records: RecordRevisionIndexDocument[];
+  nextStartKey?: string;
+}> {
   const dataDB: DatabaseInterface<ProjectDataObject> | undefined =
     await getDataDB(project_id);
   if (!dataDB) throw Error('No data DB with project ID ' + project_id);
 
-  const options: {[key: string]: any} = {
-    limit: limit,
-    include_docs: true,
-  };
-  // if we have a bookmark, start from there
-  if (bookmark !== null) {
-    options.startkey = bookmark;
-  }
   try {
-    const res = await dataDB.query('index/recordRevisions', options);
-    let record_list = res.rows.map((doc: any) => {
-      return {
-        record_id: doc.id,
-        revision_id: doc.value._id,
-        created: doc.value.created,
-        created_by: doc.value.created_by,
-        conflict: doc.value.conflict,
-        type: doc.value.type,
-        revision: doc.doc,
-      };
-    });
-    if (filter_deleted) {
-      record_list = record_list.filter((record: any) => {
-        // guarding against there being no revision which should not happen but has
-        return !record.revision?.deleted;
+    if (hasUpdatedTimeFilter(updatedFilter)) {
+      const timed = await queryRecordIdsByUpdated({
+        dataDb: dataDB,
+        updatedAfter: updatedFilter?.updatedAfter,
+        updatedBefore: updatedFilter?.updatedBefore,
+        limit,
+        startKey: bookmark ?? undefined,
       });
+      if (timed.recordIds.length === 0) {
+        return {records: [], nextStartKey: timed.nextStartKey};
+      }
+      const res = await dataDB.query(RECORD_REVISIONS_INDEX, {
+        keys: timed.recordIds,
+        include_docs: true,
+      });
+      const byId = new Map(
+        res.rows.map((row: {id: string}) => [row.id, row] as const)
+      );
+      let record_list = mapRecordRevisionRows(
+        timed.recordIds
+          .map(id => byId.get(id))
+          .filter((row): row is {id: string; value: any; doc?: any} =>
+            Boolean(row)
+          )
+      );
+      if (filter_deleted) {
+        // guarding against there being no revision which should not happen but has
+        record_list = record_list.filter(record => !record.revision?.deleted);
+      }
+      return {
+        records: record_list,
+        nextStartKey: timed.nextStartKey,
+      };
+    }
+
+    const options: {[key: string]: any} = {
+      limit: limit,
+      include_docs: true,
+    };
+    // if we have a bookmark, start from there
+    if (bookmark !== null) {
+      options.startkey = bookmark;
+    }
+    const res = await dataDB.query(RECORD_REVISIONS_INDEX, options);
+    let record_list = mapRecordRevisionRows(res.rows);
+    if (filter_deleted) {
+      // guarding against there being no revision which should not happen but has
+      record_list = record_list.filter(record => !record.revision?.deleted);
     }
     // don't return the first record if we have a bookmark
     // as it will be the bookmarked record
-    if (bookmark !== null) return record_list.slice(1);
-    else return record_list;
+    if (bookmark !== null) {
+      record_list = record_list.slice(1);
+    }
+    const lastId = record_list[record_list.length - 1]?.record_id;
+    return {
+      records: record_list,
+      ...(lastId !== undefined ? {nextStartKey: lastId} : {}),
+    };
   } catch (err) {
+    if (
+      hasUpdatedTimeFilter(updatedFilter) ||
+      err instanceof UpdatedTimeIndexError
+    ) {
+      throw err;
+    }
     console.log('failed to get some records', err);
-    return [];
+    return {records: []};
   }
 }
 
 /**
- * Return an iterator over the records in a notebook
+ * Return an iterator over the records in a notebook.
  * @param projectId project identifier
+ * @param updatedAfter exclusive lower bound on record.updatedAt (epoch ms)
+ * @param updatedBefore exclusive upper bound on record.updatedAt (epoch ms)
  */
 export const notebookRecordIterator = async ({
   projectId,
@@ -825,6 +940,9 @@ export const notebookRecordIterator = async ({
   uiSpecification,
   includeAttachments = true,
   dataDb,
+  updatedAfter,
+  updatedBefore,
+  engine,
 }: {
   projectId: string;
   dataDb: DataDbType;
@@ -835,27 +953,43 @@ export const notebookRecordIterator = async ({
   // response. Use the nano couchdb node client to use attachment.getAsStream
   includeAttachments?: boolean;
   uiSpecification: UiSpecModel;
+  updatedAfter?: number;
+  updatedBefore?: number;
+  // When given, computed values resolve against current inputs
+  engine?: DerivedReadEngine;
 }) => {
   const batchSize = 20;
+  // One cache for the whole export: a parent or linked record shared by many
+  // rows is resolved once.
+  const derivedCache: DerivedReadCache = new Map();
+  const updatedFilter: UpdatedTimeFilter = {updatedAfter, updatedBefore};
+  const timeFilterActive = hasUpdatedTimeFilter(updatedFilter);
   const getNextBatch = async (bookmark: string | null) => {
-    const records = await getSomeRecords(
+    const {records, nextStartKey} = await getSomeRecords(
       projectId,
       batchSize,
       bookmark,
-      filterDeleted
+      filterDeleted,
+      timeFilterActive ? updatedFilter : undefined
     );
     // select just those in this view
     const result = viewID
-      ? records.filter((record: any) => {
-          return record.type === viewID;
-        })
+      ? records.filter(record => record.type === viewID)
       : records;
-    if (records.length > 0 && result.length === 0) {
-      // skip to next batch since none of these match our view
-      const newBookmark = records[records.length - 1].record_id;
-      return getNextBatch(newBookmark);
+    if (records.length === 0) {
+      if (timeFilterActive && nextStartKey) {
+        return getNextBatch(nextStartKey);
+      }
+      return {done: true, records: [] as typeof records, nextStartKey};
     }
-    return {done: records.length === 0, records: result};
+    if (result.length === 0) {
+      // skip to next batch since none of these match our view
+      if (!nextStartKey) {
+        return {done: true, records: result, nextStartKey: undefined};
+      }
+      return getNextBatch(nextStartKey);
+    }
+    return {done: false, records: result, nextStartKey};
   };
 
   let batch = await getNextBatch(null);
@@ -872,15 +1006,14 @@ export const notebookRecordIterator = async ({
         index++;
       } else {
         // Explicit cleanup before fetching next batch
-        const lastRecordId = batch.records[batch.records.length - 1]?.record_id;
         batch.records.length = 0; // Clear the array
 
-        if (!lastRecordId) {
+        if (!batch.nextStartKey) {
           return {record: null, done: true};
         }
 
         // Fetch next batch
-        batch = await getNextBatch(lastRecordId);
+        batch = await getNextBatch(batch.nextStartKey);
         if (batch.records.length > 0) {
           record = batch.records[0];
           index = 1;
@@ -897,7 +1030,12 @@ export const notebookRecordIterator = async ({
           });
           // clear the record to help GC
           record = null;
-          return {record: data, done: false};
+          return {
+            record: engine
+              ? await applyComputedValues({engine, record: data, derivedCache})
+              : data,
+            done: false,
+          };
         } catch (error) {
           console.error(error);
           return {record: null, done: false};

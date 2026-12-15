@@ -31,13 +31,14 @@ For new forms, add **Number Input** instead and configure its minimum and maximu
 ## Configuring the Field
 
 Click the field's **grey header bar** to expand it and see its settings.
-For an overview of the settings shared by all fields — including Label,
-Helper Text, Field ID, and the field toolbar — see
+For an overview of the settings shared by all fields — including Field Heading,
+Helper Text, Export Title, and the field toolbar — see
 [Field Identity](../shared-settings/field-identity.md) and
 [Field Toolbar](../shared-settings/field-toolbar.md).
 
-Give the field a meaningful Label, review the auto-populated
-Field ID, and add any desired Helper Text.
+Give the field a meaningful Field Heading (the title collectors see), review
+the auto-populated Export Title (the CSV/GIS column header), and add any
+desired Helper Text.
 
 ```{screenshot} field-types-design/controlled-number-02-configured.png
 :alt: Controlled Number configuration in the {{Notebook}} Editor
@@ -60,8 +61,7 @@ defining the valid numeric range:
 Configure any of the shared field options as needed.
 
 For settings shared across all field types — including Required,
-Annotation, Uncertainty, Conditions, Copy value to new records,
-and Display in child records — see
+Annotation, Uncertainty, Conditions, and Copy value to new records — see
 [Field Options](../shared-settings/field-options.md).
 
 ## Tips

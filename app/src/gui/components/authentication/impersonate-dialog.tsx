@@ -1,24 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: impersonate-dialog.tsx
  * Description:
  *   Dialog allowing an authorised admin to pick a user to impersonate.
  */
 
-import {GetListAllUsersItem, INPUT_LIMITS, Role} from '@faims3/data-model';
+import {INPUT_LIMITS, Role} from '@faims3/data-model';
 import {
   Alert,
   Box,
@@ -41,7 +29,7 @@ import {
   startImpersonation,
 } from '../../../context/slices/authSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
-import {listUsers} from '../../../utils/apiOperations/users';
+import {listAllUsers} from '../../../utils/apiOperations/users';
 
 /**
  * A dialog which lists users on the active server and lets the admin start
@@ -85,15 +73,16 @@ export default function ImpersonateDialog({
       pinnedAdmin?.serverId,
       pinnedAdmin?.username,
     ],
+    // The search box filters on this device, so every page is loaded.
     queryFn: async () =>
-      listUsers(pinnedAdmin!.serverId, pinnedAdmin!.username),
+      listAllUsers(pinnedAdmin!.serverId, pinnedAdmin!.username),
     enabled: open && !!pinnedAdmin,
     networkMode: 'always',
     retry: false,
   });
 
   const candidates = useMemo(() => {
-    const users = (data ?? []) as GetListAllUsersItem[];
+    const users = data ?? [];
     const term = search.trim().toLowerCase();
     return users
       .filter(u => {

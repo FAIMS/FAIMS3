@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Canonical default {@link FieldType} templates keyed by internal type name (`component-name`).
@@ -20,11 +8,12 @@
 import {CategoryKey} from './field-categories';
 import {FieldType} from './state/initial';
 
-const fields: {[key: string]: FieldType} = {
+// Omit the export name as designer builds and adds in dynamically
+const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
   // Canonical "Text field" entry — new notebooks emit `faims-custom::TextField`.
   // Existing notebooks that still reference `FAIMSTextField` (or the legacy
   // `formik-material-ui::MultipleTextField`) are migrated to this canonical
-  // name by `migrateToV4`; the runtime keeps a backward-compat alias for
+  // name by `legacyToV1`; the runtime keeps a backward-compat alias for
   // un-migrated notebooks.
   TextField: {
     'component-namespace': 'faims-custom',
@@ -176,6 +165,10 @@ const fields: {[key: string]: FieldType} = {
       name: 'file-upload-field',
       id: 'file-upload-field',
       helperText: '',
+      // Optional attachment-count constraints.
+      // null means no additional minimum or maximum restriction.
+      minItems: null,
+      maxItems: null,
     },
     initialValue: null,
     humanReadableName: 'Upload a File',
@@ -214,7 +207,7 @@ const fields: {[key: string]: FieldType} = {
       variant: 'outlined',
       required: false,
       featureType: 'Point',
-      zoom: 12,
+      zoom: 14,
       label: 'Map Field',
       geoTiff: '',
     },
@@ -247,10 +240,7 @@ const fields: {[key: string]: FieldType} = {
         // Default to expanded checklist mode; users can opt into compact dropdown.
         expandedChecklist: true,
         enableOtherOption: false,
-        options: [
-          {value: 'Default', label: 'Default'},
-          {value: 'Default2', label: 'Default2'},
-        ],
+        options: [],
       },
     },
     initialValue: [],
@@ -276,9 +266,7 @@ const fields: {[key: string]: FieldType} = {
       required: false,
       ElementProps: {
         enableOtherOption: false,
-        options: [
-          {value: '1', label: '1', RadioProps: {id: 'radio-group-field-1'}},
-        ],
+        options: [],
       },
       helperText: '',
     },
@@ -321,8 +309,8 @@ const fields: {[key: string]: FieldType} = {
       related_type: '',
       relation_type: 'faims-core::Child',
       multiple: false,
-      allowLinkToExisting: true,
-      hideCreateAnotherButton: false,
+      allowLinkToExisting: false,
+      hideCreateAnotherButton: true,
     },
     humanReadableName: 'Add Related Record',
     humanReadableDescription: 'Add a child or other linked record',
@@ -395,6 +383,10 @@ const fields: {[key: string]: FieldType} = {
       helperText: '',
       advancedHelperText: '',
       label: 'Take Photo',
+      // Optional photo-count constraints.
+      // null means no additional minimum or maximum restriction.
+      minItems: null,
+      maxItems: null,
     },
     initialValue: null,
     humanReadableName: 'Take Photo',
@@ -482,7 +474,7 @@ const fields: {[key: string]: FieldType} = {
 
   // Canonical "Number field" entry — new notebooks emit `faims-custom::NumberField`.
   // Existing notebooks that still reference `ControlledNumber` are migrated to
-  // this canonical name by `migrateToV4`; the runtime keeps a backward-compat
+  // this canonical name by `legacyToV1`; the runtime keeps a backward-compat
   // alias for un-migrated notebooks.
   NumberField: {
     'component-namespace': 'faims-custom',
@@ -592,6 +584,26 @@ const fields: {[key: string]: FieldType} = {
     showInChooser: true,
     order: 29,
   },
+  ParentFieldDisplay: {
+    'component-namespace': 'faims-custom',
+    'component-name': 'ParentFieldDisplay',
+    'type-returned': 'faims-core::String',
+    'component-parameters': {
+      label: 'Parent Field Value',
+      fullWidth: true,
+      name: 'parent-field-display',
+      helperText: '',
+      required: false,
+      parentFieldId: '',
+    },
+    initialValue: null,
+    humanReadableName: 'Parent Field Value',
+    humanReadableDescription:
+      'Displays a value from the parent record (read-only)',
+    category: CategoryKey.DISPLAY,
+    showInChooser: true,
+    order: 30,
+  },
 };
 
 /** All registered field type keys (chooser + factory). */
@@ -605,6 +617,13 @@ export const getFieldNames = () => {
  * @param fieldType - Key in the `fields` map (e.g. `FAIMSTextField`).
  * @returns Clone of the template; invalid keys produce a clone of `undefined` (callers should validate).
  */
-export const getFieldSpec = (fieldType: string) => {
-  return JSON.parse(JSON.stringify(fields[fieldType])) as FieldType;
+export const getFieldSpec = (fieldType: string): FieldType => {
+  const spec = JSON.parse(JSON.stringify(fields[fieldType])) as Omit<
+    FieldType,
+    'exportName'
+  >;
+  return {
+    ...spec,
+    exportName: spec['component-parameters'].name,
+  };
 };

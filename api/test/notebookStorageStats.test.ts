@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * Licensed under the Apache License Version 2.0 (the, "License");
  * you may not use, this file except in compliance with the License.
@@ -8,29 +9,39 @@
  * Unless required by applicable law or agreed to in writing software
  * distributed under the License is distributed on an "AS IS" BASIS
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
+ * See the License, for the specific language governing permissions and
  * limitations under the License.
  *
  * Filename: notebookStorageStats.test.ts
  * Description:
- *   Tests for getUserProjectsDetailed's per-project byteCount, the team storage
- *   total it feeds, the N+1 info() fan-out over a team's notebooks, and the
- *   byteCount required-vs-optional schema contract.
+ *   Tests for getUserProjectsPage's opt-in per-project byteCount (sized for
+ *   the returned page only), the server-side team storage summary, the N+1
+ *   info() fan-out over a team's notebooks, and the cheap default that skips
+ *   Couch info().
  */
-import PouchDB from 'pouchdb';
-import PouchDBFind from 'pouchdb-find';
-PouchDB.plugin(require('pouchdb-adapter-memory')); // enable memory adapter for testing
-PouchDB.plugin(PouchDBFind);
-
-import {APINotebookListSchema} from '@faims3/data-model';
-import {expect} from 'chai';
-import sinon from 'sinon';
-// Imported as a namespace so getNanoDataDb (the cross-module call getByteCount
-// makes) can be stubbed without hitting a real CouchDB during tests.
-import * as couchdb from '../src/couchdb';
 import {
+  APINotebookListWithStatsSchema,
+  LIST_LIMIT_MAX,
+  ProjectStatus,
+} from '@faims3/data-model';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+
+const getNanoDataDb = vi.hoisted(() => vi.fn());
+
+vi.mock('../src/couchdb', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/couchdb')>();
+  return {
+    ...actual,
+    getNanoDataDb,
+  };
+});
+
+import {
+  applyNotebookLifecycleStatus,
   createNotebook,
-  getUserProjectsDetailed,
+  getProjectById,
+  getTeamNotebookStorage,
+  getUserProjectsPage,
 } from '../src/couchdb/notebooks';
 import {getExpressUserFromEmailOrUserId} from '../src/couchdb/users';
 import {resetDatabases} from './mocks';
@@ -52,9 +63,7 @@ describe('notebook storage stats', () => {
 
     // Replace the real nano data DB (which would hit CouchDB) with a fake whose
     // info() returns the per-project size we seeded, so byteCount is deterministic.
-    sinon.stub(couchdb, 'getNanoDataDb').callsFake((async (
-      projectId: string
-    ) => {
+    getNanoDataDb.mockImplementation(async (projectId: string) => {
       return {
         info: async () => {
           infoCallCount++;
@@ -65,12 +74,12 @@ describe('notebook storage stats', () => {
           }
           return {sizes: {active: byteCountByProject.get(projectId) ?? 0}};
         },
-      };
-    }) as any);
+      } as any;
+    });
   });
 
   afterEach(() => {
-    sinon.restore();
+    getNanoDataDb.mockReset();
   });
 
   /** Create a notebook owned by `teamId` and register its fake stored byte size. */
@@ -105,23 +114,26 @@ describe('notebook storage stats', () => {
     const betaId = await createTeamNotebook('Beta', teamId, sizes.beta);
     const gammaId = await createTeamNotebook('Gamma', teamId, sizes.gamma);
 
-    const notebooks = await getUserProjectsDetailed(admin, teamId);
-    expect(notebooks).to.have.lengthOf(3);
+    const {notebooks} = await getUserProjectsPage(admin, {
+      teamId,
+      status: 'active',
+      includeByteCount: true,
+      limit: LIST_LIMIT_MAX,
+    });
+    expect(notebooks).toHaveLength(3);
 
-    // Each project carries its own byteCount, matched to the right project.
     const byteCountById = new Map(notebooks.map(n => [n._id, n.byteCount]));
-    expect(byteCountById.get(alphaId)).to.equal(sizes.alpha);
-    expect(byteCountById.get(betaId)).to.equal(sizes.beta);
-    expect(byteCountById.get(gammaId)).to.equal(sizes.gamma);
+    expect(byteCountById.get(alphaId)).toBe(sizes.alpha);
+    expect(byteCountById.get(betaId)).toBe(sizes.beta);
+    expect(byteCountById.get(gammaId)).toBe(sizes.gamma);
     for (const notebook of notebooks) {
-      expect(notebook.byteCount, `byteCount for ${notebook._id}`).to.be.a(
+      expect(notebook.byteCount, `byteCount for ${notebook._id}`).toBeTypeOf(
         'number'
       );
     }
 
-    // The team total (what the UI sums for the team) equals the per-project sum.
-    const teamTotal = notebooks.reduce((sum, n) => sum + n.byteCount, 0);
-    expect(teamTotal).to.equal(sizes.alpha + sizes.beta + sizes.gamma);
+    const teamTotal = notebooks.reduce((sum, n) => sum + (n.byteCount ?? 0), 0);
+    expect(teamTotal).toBe(sizes.alpha + sizes.beta + sizes.gamma);
   });
 
   it('fans out one info() call per project for a team with many notebooks', async () => {
@@ -141,20 +153,42 @@ describe('notebook storage stats', () => {
       await createTeamNotebook(`Project ${i}`, teamId, bytes);
     }
 
-    // Count only the info() calls made by the listing itself, not creation.
     infoCallCount = 0;
-    const notebooks = await getUserProjectsDetailed(admin, teamId);
+    const {notebooks} = await getUserProjectsPage(admin, {
+      teamId,
+      status: 'active',
+      includeByteCount: true,
+      limit: LIST_LIMIT_MAX,
+    });
 
-    expect(notebooks).to.have.lengthOf(projectCount);
-    // One CouchDB info() round-trip per project: the N+1 fan-out.
-    expect(infoCallCount).to.equal(projectCount);
-    // Every project's byteCount is populated; no batch is dropped.
-    expect(notebooks.every(n => typeof n.byteCount === 'number')).to.be.true;
-    const teamTotal = notebooks.reduce((sum, n) => sum + n.byteCount, 0);
-    expect(teamTotal).to.equal(expectedTotal);
+    expect(notebooks).toHaveLength(projectCount);
+    expect(infoCallCount).toBe(projectCount);
+    expect(notebooks.every(n => typeof n.byteCount === 'number')).toBe(true);
+    const teamTotal = notebooks.reduce((sum, n) => sum + (n.byteCount ?? 0), 0);
+    expect(teamTotal).toBe(expectedTotal);
   });
 
-  it('always populates byteCount as APINotebookListSchema requires, even when the size lookup fails', async () => {
+  it('does not call info() or attach byteCount when includeByteCount is off', async () => {
+    const admin = await getExpressUserFromEmailOrUserId('admin');
+    if (!admin) {
+      throw new Error('admin user missing');
+    }
+
+    const teamId = 'team-cheap-list';
+    await createTeamNotebook('Cheap', teamId, 512);
+
+    infoCallCount = 0;
+    const {notebooks} = await getUserProjectsPage(admin, {
+      teamId,
+      status: 'active',
+      limit: LIST_LIMIT_MAX,
+    });
+    expect(notebooks).toHaveLength(1);
+    expect(infoCallCount).toBe(0);
+    expect(notebooks[0]).not.toHaveProperty('byteCount');
+  });
+
+  it('APINotebookListWithStatsSchema requires byteCount even when the size lookup fails', async () => {
     const admin = await getExpressUserFromEmailOrUserId('admin');
     if (!admin) {
       throw new Error('admin user missing');
@@ -163,24 +197,92 @@ describe('notebook storage stats', () => {
     const teamId = 'team-required-contract';
     const healthyId = await createTeamNotebook('Healthy', teamId, 512);
     const brokenId = await createTeamNotebook('Broken', teamId, 999);
-    // Simulate getByteCount catching a CouchDB info() failure for this project.
     erroringProjects.add(brokenId);
 
-    const notebooks = await getUserProjectsDetailed(admin, teamId);
-    expect(notebooks).to.have.lengthOf(2);
+    const {notebooks} = await getUserProjectsPage(admin, {
+      teamId,
+      status: 'active',
+      includeByteCount: true,
+      limit: LIST_LIMIT_MAX,
+    });
+    expect(notebooks).toHaveLength(2);
 
     for (const notebook of notebooks) {
-      // byteCount is declared z.number() (required, not optional) on
-      // APINotebookListSchema, so it must be present on every row...
-      expect(notebook).to.have.property('byteCount');
-      expect(notebook.byteCount).to.be.a('number');
-      // ...and the full row validates against the wire schema.
-      expect(() => APINotebookListSchema.parse(notebook)).to.not.throw();
+      expect(notebook).toHaveProperty('byteCount');
+      expect(notebook.byteCount).toBeTypeOf('number');
+      const parsed = APINotebookListWithStatsSchema.parse(notebook);
+      expect(parsed.byteCount).toBeTypeOf('number');
+      expect(parsed.contextualLayers).toEqual([]);
+      expect(parsed.contextualLayersHash).toHaveLength(64);
     }
 
     const byteCountById = new Map(notebooks.map(n => [n._id, n.byteCount]));
-    expect(byteCountById.get(healthyId)).to.equal(512);
-    // A failed lookup maps to -1 (still a number), never an absent field.
-    expect(byteCountById.get(brokenId)).to.equal(-1);
+    expect(byteCountById.get(healthyId)).toBe(512);
+    expect(byteCountById.get(brokenId)).toBe(-1);
+  });
+
+  it('sizes only the rows of the returned page', async () => {
+    const admin = await getExpressUserFromEmailOrUserId('admin');
+    if (!admin) {
+      throw new Error('admin user missing');
+    }
+
+    const teamId = 'team-page-sized';
+    for (let i = 0; i < 7; i++) {
+      await createTeamNotebook(`Paged ${i}`, teamId, 100);
+    }
+
+    infoCallCount = 0;
+    const first = await getUserProjectsPage(admin, {
+      teamId,
+      status: 'active',
+      includeByteCount: true,
+      limit: 3,
+    });
+    expect(first.notebooks).toHaveLength(3);
+    expect(first.nextStartKey).toBeDefined();
+    expect(infoCallCount).toBe(3);
+    expect(first.notebooks.every(n => n.byteCount === 100)).toBe(true);
+  });
+
+  it('summarises team storage server-side, overall and per status', async () => {
+    const admin = await getExpressUserFromEmailOrUserId('admin');
+    if (!admin) {
+      throw new Error('admin user missing');
+    }
+
+    const teamId = 'team-storage-summary';
+    await createTeamNotebook('Open one', teamId, 100);
+    await createTeamNotebook('Open two', teamId, 250);
+    const closedId = await createTeamNotebook('Closed', teamId, 1000);
+    const archivedId = await createTeamNotebook('Archived', teamId, 4096);
+    await createTeamNotebook('Other team', 'team-storage-other', 9999);
+    await applyNotebookLifecycleStatus(
+      await getProjectById(closedId),
+      ProjectStatus.CLOSED
+    );
+    await applyNotebookLifecycleStatus(
+      await getProjectById(archivedId),
+      ProjectStatus.ARCHIVED
+    );
+
+    expect(await getTeamNotebookStorage(admin, teamId)).toEqual({
+      total: {count: 4, byteCount: 100 + 250 + 1000 + 4096},
+      byStatus: {
+        [ProjectStatus.OPEN]: {count: 2, byteCount: 350},
+        [ProjectStatus.CLOSED]: {count: 1, byteCount: 1000},
+        [ProjectStatus.ARCHIVED]: {count: 1, byteCount: 4096},
+      },
+    });
+    expect(await getTeamNotebookStorage(admin, 'team-with-no-surveys')).toEqual(
+      {
+        total: {count: 0, byteCount: 0},
+        byStatus: {
+          [ProjectStatus.OPEN]: {count: 0, byteCount: 0},
+          [ProjectStatus.CLOSED]: {count: 0, byteCount: 0},
+          [ProjectStatus.ARCHIVED]: {count: 0, byteCount: 0},
+        },
+      }
+    );
   });
 });

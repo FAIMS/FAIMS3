@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+import {DatabaseInterface} from '../../types';
 import {GetDbById, MigrationContext} from './types';
 
 /**
@@ -17,7 +19,7 @@ export function buildMigrationContext({
 }: {
   getDbById: GetDbById;
   migrationCreatedBy?: string;
-  db?: MigrationContext['db'];
+  db?: DatabaseInterface;
   dbName?: string;
 }): MigrationContext {
   return {getDbById, migrationCreatedBy, db, dbName};

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+import {logError, logInfo, logWarn} from '@faims3/forms';
 import {configureStore} from '@reduxjs/toolkit';
 import React, {useEffect, useRef} from 'react';
 import {
@@ -16,32 +18,65 @@ import {
   PURGE,
   REGISTER,
   REHYDRATE,
+  type PersistedState,
 } from 'redux-persist';
 import {PersistGate} from 'redux-persist/integration/react';
 import {config} from '../buildconfig';
-import {logError, logInfo, logWarn} from '@faims3/forms';
 import LoadingApp from '../gui/components/loadingApp';
 import {logError as logAppError} from '../logging';
 import {initialise} from '../sync/initialize';
 import alertsReducer, {addAlert} from './slices/alertSlice';
+import contextualLayersReducer, {
+  bindContextualLayersStore,
+} from './slices/contextualLayersSlice';
 import authReducer, {
   refreshAllUsers,
   refreshIsAuthenticated,
   selectIsAuthenticated,
 } from './slices/authSlice';
 import {databaseService} from './slices/helpers/databaseService';
+import projectsReducer from './slices/projectSlice';
+import {PROJECTS_PERSIST_BLACKLIST} from './projectsPersistConfig';
 import {
+  migrateProjectsActivationSplitV3,
   migrateProjectsPersistedState,
+  migrateProjectsQuickShareQrV4,
   migrateProjectsSyncModeV2,
 } from './slices/projectsPersistMigration';
-import projectsReducer from './slices/projectSlice';
 
 // The below configures indexed DB storage which has a greater limit than
 // localStorage. UI specs contain images.
 
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore
-import storage from 'redux-persist-indexeddb-storage';
+import * as indexedDBStorageModule from 'redux-persist-indexeddb-storage';
+
+type IndexedDBStorageFactory = (dbName: string) => {
+  db: unknown;
+  getItem: (key: string) => Promise<unknown>;
+  setItem: (key: string, value: unknown) => Promise<unknown>;
+  removeItem: (key: string) => Promise<unknown>;
+};
+
+type IndexedDBStorageExport = {
+  default?: IndexedDBStorageFactory | IndexedDBStorageExport;
+  'module.exports'?: IndexedDBStorageFactory;
+};
+
+const storageExport =
+  indexedDBStorageModule as unknown as IndexedDBStorageExport;
+const storageCandidate =
+  typeof storageExport.default === 'function'
+    ? storageExport.default
+    : typeof storageExport.default?.default === 'function'
+      ? storageExport.default.default
+      : storageExport['module.exports'];
+
+if (typeof storageCandidate !== 'function') {
+  throw new Error(
+    'redux-persist-indexeddb-storage did not provide a storage factory'
+  );
+}
+
+const storage: IndexedDBStorageFactory = storageCandidate;
 
 // Configure persistence for the auth slice
 const authPersistConfig = {key: 'auth', storage: storage('faims-auth-db')};
@@ -52,13 +87,13 @@ const PERSIST_MIGRATION_LOG = '[redux-persist-migration]';
 // Configure persistence for the projects slice
 const projectsPersistConfig = {
   key: 'projects',
-  version: 2,
+  version: 4,
   storage: storage('faims-projects-db'),
-  blacklist: ['isInitialised'],
+  blacklist: [...PROJECTS_PERSIST_BLACKLIST],
   migrate: createMigrate(
     {
-      0: state => state,
-      1: state => {
+      0: (state: PersistedState) => state,
+      1: (state: PersistedState) => {
         const fromVersion = state?._persist?.version ?? 'unknown';
         logInfo(`${PERSIST_MIGRATION_LOG} version_migrate`, {
           fromVersion,
@@ -95,7 +130,7 @@ const projectsPersistConfig = {
           throw err;
         }
       },
-      2: state => {
+      2: (state: PersistedState) => {
         const fromVersion = state?._persist?.version ?? 'unknown';
         logInfo(`${PERSIST_MIGRATION_LOG} version_migrate`, {
           fromVersion,
@@ -118,7 +153,53 @@ const projectsPersistConfig = {
           throw err;
         }
       },
-    },
+      3: async (state: PersistedState) => {
+        const fromVersion = state?._persist?.version ?? 'unknown';
+        logInfo(`${PERSIST_MIGRATION_LOG} version_migrate`, {
+          fromVersion,
+          toVersion: 3,
+          slice: 'projects',
+        });
+        if (!state) {
+          return state;
+        }
+        try {
+          const migrated = await migrateProjectsActivationSplitV3(state);
+          return {...migrated, _persist: state._persist};
+        } catch (err) {
+          logWarn(`${PERSIST_MIGRATION_LOG} version_migrate_failed`, {
+            fromVersion,
+            toVersion: 3,
+            slice: 'projects',
+            message: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
+      },
+      4: (state: PersistedState) => {
+        const fromVersion = state?._persist?.version ?? 'unknown';
+        logInfo(`${PERSIST_MIGRATION_LOG} version_migrate`, {
+          fromVersion,
+          toVersion: 4,
+          slice: 'projects',
+        });
+        if (!state) {
+          return state;
+        }
+        try {
+          const migrated = migrateProjectsQuickShareQrV4(state);
+          return {...migrated, _persist: state._persist};
+        } catch (err) {
+          logWarn(`${PERSIST_MIGRATION_LOG} version_migrate_failed`, {
+            fromVersion,
+            toVersion: 4,
+            slice: 'projects',
+            message: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
+      },
+    } as unknown as Parameters<typeof createMigrate>[0],
     {debug: false}
   ),
 };
@@ -128,6 +209,17 @@ const persistedProjectsReducer = persistReducer(
   projectsReducer
 );
 
+// Downloaded map-layer metadata and paint preferences. New on this branch;
+// kept out of the deprecated Pouch local_state database.
+const contextualLayersPersistConfig = {
+  key: 'contextual-layers',
+  storage: storage('faims-contextual-layers-db'),
+};
+const persistedContextualLayersReducer = persistReducer(
+  contextualLayersPersistConfig,
+  contextualLayersReducer
+);
+
 // Configure the store
 export const store = configureStore({
   reducer: {
@@ -135,6 +227,8 @@ export const store = configureStore({
     auth: persistedAuthReducer,
     // projects slice (persisted)
     projects: persistedProjectsReducer,
+    // map layer files, style, and seen-listing hashes (persisted)
+    contextualLayers: persistedContextualLayersReducer,
     // not persisted - alerts
     alerts: alertsReducer,
   },
@@ -148,6 +242,7 @@ export const store = configureStore({
 
 // Setup persistor export for app persist gate
 const persistor = persistStore(store);
+bindContextualLayersStore(store);
 
 // Infer types from store
 export type RootState = ReturnType<typeof store.getState>;
@@ -274,16 +369,28 @@ export const InitialiseGate: React.FC<{children: React.ReactNode}> = ({
     mounted.current = true;
 
     const init = async () => {
-      await initialise().catch(err => {
-        console.error('Could not initialise: ', err);
-        dispatch(
-          addAlert({
-            message:
-              err instanceof Error ? err.message : 'Initialisation failed',
-            severity: 'error',
-          })
-        );
-      });
+      await initialise()
+        .then(({offlineMapsDBReset}) => {
+          if (offlineMapsDBReset) {
+            dispatch(
+              addAlert({
+                message:
+                  'An error occurred while upgrading your offline maps. You may need to re-download your offline map regions.',
+                severity: 'warning',
+              })
+            );
+          }
+        })
+        .catch(err => {
+          console.error('Could not initialise: ', err);
+          dispatch(
+            addAlert({
+              message:
+                err instanceof Error ? err.message : 'Initialisation failed',
+              severity: 'error',
+            })
+          );
+        });
     };
 
     // Run initialisation logic
@@ -323,8 +430,8 @@ export const wipeAllDatabases = async () => {
   // cast and get state
   const state = store.getState() as RootState;
   for (const server of Object.values(state.projects.servers)) {
-    for (const project of Object.values(server.projects)) {
-      if (project.isActivated && project.database) {
+    for (const project of Object.values(server.activated)) {
+      if (project.database) {
         // Local DB should be wiped
         const localDb = databaseService.getLocalDatabase(
           project.database.localDbId

@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: project-list.tsx
  * Description:
  *   TODO
@@ -21,7 +9,9 @@
 import {ProjectStatus} from '@faims3/data-model';
 import {AddOutlined, RefreshOutlined} from '@mui/icons-material';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import SignalWifiConnectedNoInternet4Icon from '@mui/icons-material/SignalWifiConnectedNoInternet4';
 import {
+  Alert,
   Box,
   Button,
   CircularProgress,
@@ -39,13 +29,17 @@ import {useTheme} from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import {GridColDef} from '@mui/x-data-grid';
 import {useMutation} from '@tanstack/react-query';
-import {useState} from 'react';
+import {useLayoutEffect, useRef, useState} from 'react';
 import {config, CAPACITOR_PLATFORM} from '../../../buildconfig';
 import {useNotification} from '../../../context/popup';
-import {selectActiveUser} from '../../../context/slices/authSlice';
+import {
+  refreshToken,
+  selectActiveUser,
+} from '../../../context/slices/authSlice';
 import {
   initialiseProjects,
   Project,
+  selectActivatingProjects,
   selectProjectsByServerId,
   selectServers,
 } from '../../../context/slices/projectSlice';
@@ -53,12 +47,18 @@ import {useAppDispatch, useAppSelector} from '../../../context/store';
 import {
   formatNotebookListDescription,
   isNotebookListDescriptionTruncated,
+  isProjectActivating,
+  partitionNotebookListProjects,
 } from '../../../lib/notebookListDisplay';
 import {useIsOnline} from '../../../utils/customHooks';
 import {
-  QRCodeButtonOnly,
-  ShortCodeOnlyComponent,
-} from '../authentication/shortCodeOnly';
+  InviteCodeEntry,
+  InviteQRScanner,
+} from '../authentication/inviteCodeEntry';
+import {
+  compatibilityChipProps,
+  NotebookSchemaCompatibilityChip,
+} from '../notebook/NotebookSchemaCompatibility';
 import NotebookSyncSwitch from '../notebook/settings/sync_switch';
 import HeadingProjectGrid from '../ui/heading-grid';
 import Tabs from '../ui/tab-grid';
@@ -84,7 +84,71 @@ export const ACTIVATE_ACTIVE_VERB_LABEL = 'Activating';
 export const DE_ACTIVATE_VERB = 'De-activate';
 export const DE_ACTIVATE_ACTIVE_VERB = 'De-activating';
 
+/** Width of an element as if its label stayed on one line. */
+function maxContentWidth(element: HTMLElement): number {
+  const previousWidth = element.style.width;
+  const previousFlex = element.style.flex;
+  element.style.width = 'max-content';
+  element.style.flex = '0 0 auto';
+  const width = element.getBoundingClientRect().width;
+  element.style.width = previousWidth;
+  element.style.flex = previousFlex;
+  return width;
+}
+
+/**
+ * Stack a flex toolbar only when its children no longer fit on one row.
+ * Partial wraps (some children stacked, others still beside them) are avoided.
+ */
+function useStackWhenContentOverflows(relayoutKey: unknown, enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const stackedRef = useRef(false);
+  const [stacked, setStacked] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !enabled) return;
+
+    const measure = () => {
+      const children = Array.from(el.children) as HTMLElement[];
+      if (children.length === 0) return;
+      const gap = Number.parseFloat(getComputedStyle(el).columnGap || '0') || 0;
+      const needed =
+        children.reduce((sum, child) => sum + maxContentWidth(child), 0) +
+        gap * Math.max(0, children.length - 1);
+      const next = needed > el.clientWidth + 1;
+      if (stackedRef.current === next) return;
+      stackedRef.current = next;
+      // Apply before paint so a resize doesn't flash a half-wrapped row.
+      el.style.flexDirection = next ? 'column' : 'row';
+      el.style.alignItems = next ? 'stretch' : 'center';
+      setStacked(next);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [relayoutKey, enabled]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // Let the rendered flex props own layout once React has committed them.
+    el.style.flexDirection = '';
+    el.style.alignItems = '';
+  }, [stacked]);
+
+  return {ref, stacked};
+}
+
 export const notebookListDataGridSx = {
+  // The virtual scroller defaults to overflow: scroll and traps wheel and
+  // touch gestures. autoHeight sizes the grid to its rows and sets
+  // overflowY: hidden so the page scrolls to the next surveys.
+  '& .MuiDataGrid-virtualScroller': {
+    overflowY: 'hidden',
+  },
   '& .MuiDataGrid-cell': {
     padding: '8px 16px',
     display: 'flex',
@@ -92,6 +156,10 @@ export const notebookListDataGridSx = {
   },
   '& .MuiDataGrid-row': {
     minHeight: '75px !important',
+  },
+  '& .notebook-row-activating': {
+    opacity: 0.6,
+    pointerEvents: 'none',
   },
 };
 
@@ -117,6 +185,14 @@ export default function NoteBooks() {
   const doRefresh = useMutation({
     mutationFn: async () => {
       if (!activeUser) return;
+      // ensure refresh token is up to date to catch any new permissions
+      await dispatch(
+        refreshToken({
+          serverId: activeUser.serverId,
+          username: activeUser.username,
+        })
+      );
+
       await dispatch(initialiseProjects({serverId: activeUser.serverId}));
     },
     onSuccess: () => {
@@ -133,8 +209,12 @@ export default function NoteBooks() {
   const [infoDialogOpen, setInfoDialogOpen] = useState(false);
   const theme = useTheme();
   const is_xs = !useMediaQuery(theme.breakpoints.up('sm'));
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const {ref: toolbarRef, stacked: stackToolbar} = useStackWhenContentOverflows(
+    doRefresh.isPending,
+    Boolean(activeUser)
+  );
   const servers = useAppSelector(selectServers);
+  const activatingProjectKeys = useAppSelector(selectActivatingProjects);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
 
   if (!activeUser) {
@@ -143,7 +223,10 @@ export default function NoteBooks() {
   }
 
   const showRefreshButton = isOnline.isOnline;
-  const activatedProjects = projects.filter(nb => nb.isActivated);
+  const {activatedProjects, availableProjects} = partitionNotebookListProjects(
+    projects,
+    activatingProjectKeys
+  );
 
   const baseColumns: GridColDef<Project>[] = [
     {
@@ -173,17 +256,44 @@ export default function NoteBooks() {
               display: 'flex',
               flexDirection: 'column',
               gap: 0,
+              // Constrain to the cell so the name can truncate instead of
+              // pushing the chip out of view.
+              minWidth: 0,
+              maxWidth: '100%',
             }}
           >
-            <Typography
-              variant={is_xs ? 'body2' : 'body1'}
+            {/* Chip sits inline with the name: rows have a fixed height, so a
+                stacked chip would push the name out of the visible cell. */}
+            <Box
               sx={{
-                fontWeight: row.isActivated ? 'bold' : 'normal',
-                color: row.isActivated ? 'black' : grey[800],
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                minWidth: 0,
               }}
             >
-              {row.name ?? 'Unknown ' + config.notebookNameCapitalized}
-            </Typography>
+              <Typography
+                variant={is_xs ? 'body2' : 'body1'}
+                sx={{
+                  fontWeight: row.isActivated ? 'bold' : 'normal',
+                  color: row.isActivated ? 'black' : grey[800],
+                  // Let the name give way to the chip on narrow screens
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {row.name ?? 'Unknown ' + config.notebookNameCapitalized}
+              </Typography>
+              {compatibilityChipProps(row.schemaCompatibility) && (
+                <Box sx={{flexShrink: 0, display: 'flex'}}>
+                  <NotebookSchemaCompatibilityChip
+                    compatibility={row.schemaCompatibility}
+                  />
+                </Box>
+              )}
+            </Box>
             {listDescription &&
               (isNotebookListDescriptionTruncated(row.description) ? (
                 <Tooltip title={row.description?.trim() ?? ''}>
@@ -197,7 +307,37 @@ export default function NoteBooks() {
       },
     },
   ];
-  const activatedColumns = baseColumns;
+
+  // Only show the activating column when needed,
+  // leaving the full width for survey names otherwise.
+  const hasActivatingProjects = activatedProjects.some(project =>
+    isProjectActivating(project, activatingProjectKeys)
+  );
+
+  const activatedColumns = baseColumns.concat(
+    hasActivatingProjects
+      ? [
+          {
+            field: 'actions',
+            type: 'actions',
+            width: 140,
+            renderCell: ({row}) =>
+              isProjectActivating(row, activatingProjectKeys) ? (
+                <Box
+                  sx={{display: 'flex', alignItems: 'center', gap: 1}}
+                  data-testid="app-notebook-activating-indicator"
+                >
+                  <CircularProgress size={20} />
+                  <Typography variant="caption">
+                    {ACTIVATE_ACTIVE_VERB_LABEL}
+                  </Typography>
+                </Box>
+              ) : null,
+          },
+        ]
+      : []
+  );
+
   const notActivatedColumns = baseColumns.concat([
     {
       field: 'actions',
@@ -264,6 +404,33 @@ export default function NoteBooks() {
 
   const platform = CAPACITOR_PLATFORM;
   const allowQr = platform === 'ios' || platform === 'android';
+  const canAddNotebook = isOnline.isOnline;
+  const addNotebookButton = (
+    <Button
+      variant="contained"
+      fullWidth={stackToolbar || !canAddNotebook}
+      disabled={!canAddNotebook}
+      sx={{
+        backgroundColor: theme.palette.primary.main,
+        flex: stackToolbar || !canAddNotebook ? undefined : '1 0 auto',
+        whiteSpace: 'nowrap',
+        minWidth: stackToolbar ? 0 : 'max-content',
+      }}
+      startIcon={
+        canAddNotebook ? (
+          <AddOutlined />
+        ) : (
+          <SignalWifiConnectedNoInternet4Icon data-testid="app-notebooks-add-offline-icon" />
+        )
+      }
+      data-testid="app-notebooks-add-button"
+      onClick={() => {
+        setAddDialogOpen(true);
+      }}
+    >
+      Add {config.notebookName}
+    </Button>
+  );
 
   return (
     <Box
@@ -271,56 +438,95 @@ export default function NoteBooks() {
       elevation={0}
       sx={{p: 2, width: '100%', minWidth: 0}}
     >
-      <Stack
-        direction={isMobile ? 'column' : 'row'}
-        spacing={2}
+      <Box
+        ref={toolbarRef}
         sx={{
+          display: 'flex',
+          flexDirection: stackToolbar ? 'column' : 'row',
+          alignItems: stackToolbar ? 'stretch' : 'center',
+          gap: 1,
           mt: 1,
           mb: 2,
-          alignItems: isMobile ? 'stretch' : 'center',
-          justifyContent: isMobile ? 'space-evenly' : 'space-between',
         }}
       >
-        <Stack direction="row" spacing={1} sx={{flex: 1, alignItems: 'center'}}>
+        <Box
+          sx={{
+            display: 'flex',
+            // Grow from the label width, but don't shrink below it. Otherwise
+            // Refresh and Add split leftover space evenly and Add can clip
+            // while the info button is still on the same row.
+            flex: stackToolbar ? undefined : '1 0 auto',
+            alignItems: 'center',
+            gap: 1,
+            width: stackToolbar ? '100%' : undefined,
+            minWidth: stackToolbar ? 0 : 'max-content',
+          }}
+        >
           <Button
             variant="contained"
             disabled={!showRefreshButton || doRefresh.isPending}
-            sx={{backgroundColor: theme.palette.primary.main, flex: 1}}
+            sx={{
+              backgroundColor: theme.palette.primary.main,
+              flex: 1,
+              whiteSpace: 'nowrap',
+            }}
             startIcon={<RefreshOutlined />}
+            data-testid="app-notebooks-refresh-button"
             onClick={() => {
               doRefresh.mutate();
             }}
           >
             Refresh
           </Button>
-          <Button
-            variant="contained"
-            sx={{backgroundColor: theme.palette.primary.main, flex: 1}}
-            startIcon={<AddOutlined />}
-            data-testid="app-notebooks-add-button"
-            onClick={() => {
-              setAddDialogOpen(true);
-            }}
+          {doRefresh.isPending && (
+            <CircularProgress size={24} sx={{flexShrink: 0}} />
+          )}
+        </Box>
+        {canAddNotebook ? (
+          addNotebookButton
+        ) : (
+          <Tooltip
+            title={`You must be online to accept a ${config.notebookName} invitation.`}
           >
-            Add {config.notebookName}
-          </Button>
-          {doRefresh.isPending && <CircularProgress size={24} />}
-        </Stack>
+            <Box
+              component="span"
+              sx={{
+                display: 'inline-flex',
+                flex: stackToolbar ? undefined : '1 0 auto',
+                width: stackToolbar ? '100%' : undefined,
+                minWidth: stackToolbar ? 0 : 'max-content',
+              }}
+            >
+              {addNotebookButton}
+            </Box>
+          </Tooltip>
+        )}
         <Button
           variant="outlined"
           size="small"
-          fullWidth={isMobile}
+          fullWidth={stackToolbar}
           startIcon={<InfoOutlinedIcon fontSize="small" />}
           onClick={() => setInfoDialogOpen(true)}
           sx={{
             textTransform: 'none',
             fontSize: 'body2.fontSize',
+            flexShrink: 0,
+            whiteSpace: stackToolbar ? 'normal' : 'nowrap',
           }}
         >
-          Learn about {ACTIVATE_ACTIVE_VERB_LABEL.toLowerCase()}/
-          {DE_ACTIVATE_ACTIVE_VERB.toLowerCase()} {config.notebookNamePlural}
+          Learn more about activating {config.notebookNamePlural}
         </Button>
-      </Stack>
+      </Box>
+      {!isOnline.isOnline && availableProjects.length > 0 && (
+        <Alert
+          severity="warning"
+          sx={{mb: 2}}
+          data-testid="app-notebooks-offline-activate-warning"
+        >
+          Connect to the internet to activate this {config.notebookName}.
+          Activation prepares the {config.notebookName} for offline use.
+        </Alert>
+      )}
       {config.notebookListType === 'tabs' ? (
         <Tabs
           projects={projects}
@@ -328,6 +534,7 @@ export default function NoteBooks() {
           handleChange={setTabID}
           activatedColumns={activatedColumns}
           notActivatedColumns={notActivatedColumns}
+          activatingProjectKeys={activatingProjectKeys}
         />
       ) : (
         <HeadingProjectGrid
@@ -335,6 +542,7 @@ export default function NoteBooks() {
           serverId={activeServerId}
           activatedColumns={activatedColumns}
           notActivatedColumns={notActivatedColumns}
+          activatingProjectKeys={activatingProjectKeys}
         />
       )}
 
@@ -361,6 +569,8 @@ export default function NoteBooks() {
         }}
         onClick={() => setAddDialogOpen(false)}
         role="presentation"
+        aria-hidden={!addDialogOpen}
+        data-testid="app-notebooks-add-dialog"
       >
         <Paper
           elevation={8}
@@ -377,36 +587,43 @@ export default function NoteBooks() {
             </Typography>
             <Typography variant="body1" color="text.secondary" sx={{mb: 2}}>
               {allowQr
-                ? `Enter an access code or scan a QR code to get access to a ${config.notebookName}.`
-                : `Enter an access code to get access to a ${config.notebookName}.`}
+                ? `Scan an invite QR code to get access to a ${config.notebookName}. You can also enter an invite code if needed.`
+                : `Enter an invite code to get access to a ${config.notebookName}.`}
             </Typography>
           </Box>
           <Box sx={{px: 2.5, py: 2, borderTop: 1, borderColor: 'divider'}}>
             {servers.length > 0 && (
               <Stack spacing={3} sx={{mt: 1}}>
-                <Box>
-                  <Typography
-                    variant="subtitle1"
-                    sx={{fontWeight: 'bold', mb: 1.5}}
-                  >
-                    Enter code
-                  </Typography>
-                  <ShortCodeOnlyComponent servers={servers} />
-                </Box>
                 {allowQr && (
                   <Box>
                     <Typography
                       variant="subtitle1"
                       sx={{fontWeight: 'bold', mb: 1.5}}
                     >
-                      Scan QR code
+                      Scan invite QR code
                     </Typography>
-                    <QRCodeButtonOnly
+                    <InviteQRScanner
                       servers={servers}
                       onScanStart={() => setAddDialogOpen(false)}
+                      onRedeemed={() => setAddDialogOpen(false)}
                     />
                   </Box>
                 )}
+                <Box>
+                  <Typography
+                    variant="subtitle2"
+                    color="text.secondary"
+                    sx={{mb: 1.5}}
+                  >
+                    {allowQr
+                      ? 'Advanced: enter invite code instead'
+                      : 'Enter invite code'}
+                  </Typography>
+                  <InviteCodeEntry
+                    servers={servers}
+                    onRedeemed={() => setAddDialogOpen(false)}
+                  />
+                </Box>
               </Stack>
             )}
           </Box>

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {Form} from '@/components/form';
 import {useRequiredUser} from '@/hooks/auth-hooks';
 import {
@@ -32,7 +33,7 @@ export function EditTemplateDetailsForm({
     {
       name: 'name',
       label: 'Name',
-      schema: resourceNameSchema(1, 'Name'),
+      schema: resourceNameSchema(INPUT_LIMITS.RESOURCE_NAME_MIN_LENGTH, 'Name'),
       maxLength: INPUT_LIMITS.RESOURCE_NAME_MAX_LENGTH,
     },
     optionalRootDescriptionField(),

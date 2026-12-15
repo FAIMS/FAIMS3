@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: breadcrumbs.test.tsx
  *  * Description:
  *   TODO
@@ -27,7 +15,7 @@ import {config} from '../../../buildconfig';
 const testData1 = [{title: 'Workspace'}];
 const testData2 = [
   {title: 'Workspace'},
-  {title: config.notebookNameCapitalized},
+  {title: 'A long name that will be truncated'},
 ];
 
 // Can only check this if breadcrumbs are enabled
@@ -51,7 +39,8 @@ describe('Check breadcrumbs component', () => {
       );
       expect(screen.getByText(testData2[0].title)).toBeTruthy();
 
-      expect(screen.getByText(testData2[1].title)).toBeTruthy();
+      // notebook name will be truncated if it is longer than 7 chars
+      expect(screen.getByText('A long ...')).toBeTruthy();
     }
   });
 });

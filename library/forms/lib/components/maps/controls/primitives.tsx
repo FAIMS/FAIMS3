@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: primitives.tsx
  * Description:
  *   Layout and button primitives for map controls. Controls are ordinary
@@ -22,10 +10,32 @@
  */
 
 import {Box, ButtonBase} from '@mui/material';
+import {Theme} from '@mui/material/styles';
 import {ReactNode} from 'react';
 
 /** Spacing between control groups / overlay edge padding (theme spacing units) */
 const OVERLAY_GAP = {xs: 1, sm: 1.5};
+
+/** Per-side overlay padding, optionally grown to clear device safe areas. */
+function overlayEdgePadding(theme: Theme, insetSafeArea: boolean | undefined) {
+  if (!insetSafeArea) {
+    return {p: OVERLAY_GAP};
+  }
+  const xs = theme.spacing(OVERLAY_GAP.xs);
+  const sm = theme.spacing(OVERLAY_GAP.sm);
+  const side = (inset: string) => ({
+    xs: `max(${xs}, env(${inset}, 0px))`,
+    sm: `max(${sm}, env(${inset}, 0px))`,
+  });
+  return {
+    pt: side('safe-area-inset-top'),
+    pr: side('safe-area-inset-right'),
+    // Bottom stays at the regular gap: the map attribution strip below
+    // the canvas owns the home-indicator inset.
+    pb: OVERLAY_GAP,
+    pl: side('safe-area-inset-left'),
+  };
+}
 
 /**
  * Full-bleed overlay rendered above the map canvas. Lays out control slots
@@ -44,13 +54,16 @@ export const MapControlsOverlay = ({
   topContent,
   topRight,
   bottomRight,
+  insetSafeArea,
 }: {
   topContent?: ReactNode;
   topRight?: ReactNode;
   bottomRight?: ReactNode;
+  /** Grow edge padding to clear notches / home indicators (full-screen map). */
+  insetSafeArea?: boolean;
 }) => (
   <Box
-    sx={{
+    sx={theme => ({
       position: 'absolute',
       inset: 0,
       zIndex: 1,
@@ -58,9 +71,9 @@ export const MapControlsOverlay = ({
       display: 'flex',
       flexDirection: 'column',
       justifyContent: 'space-between',
-      p: OVERLAY_GAP,
+      ...overlayEdgePadding(theme, insetSafeArea),
       gap: OVERLAY_GAP,
-    }}
+    })}
   >
     <Box
       sx={{
@@ -126,7 +139,7 @@ export interface MapControlButtonProps {
   title: string;
   onClick: () => void;
   disabled?: boolean;
-  /** Highlights the button (e.g. satellite layer active) */
+  /** Highlights the button when that control is the active mode */
   active?: boolean;
   children: ReactNode;
 }

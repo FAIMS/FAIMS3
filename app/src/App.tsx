@@ -1,23 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: App.tsx
  * Description:
  *   Main application entry point. Configures routing, theming, state management,
  *   and core providers for the FAIMS3 application.
- *
  *   This file uses React Router v6's Data Router API (createBrowserRouter) which
  *   enables advanced features like:
  *   - useBlocker for navigation blocking (used to flush pending form saves)
@@ -40,11 +27,13 @@ import './App.css';
 import {config} from './buildconfig';
 import {TolerantPrivateRoute} from './constants/privateRouter';
 import * as ROUTES from './constants/routes';
-import {getEditRecordRoute} from './constants/routes';
+import {NotebookRouteProvider} from './context/notebookRoute';
+import {NotebookViewTabProvider} from './context/notebookViewTab';
 import {NotificationProvider} from './context/popup';
 import {InitialiseGate, StateProvider} from './context/store';
 import {AuthReturn} from './gui/components/authentication/auth_return';
-import {MapDownload} from './gui/components/maps/MapDownload';
+import {DownloadOfflineMap} from './gui/components/maps/DownloadOfflineMap';
+import {ContextualLayerPrompt} from './gui/components/maps/ContextualLayerPrompt';
 import {NotebookOfflineMapPrompt} from './gui/components/maps/OfflineMapPrompt';
 import MainLayout from './gui/layout';
 import NotFound404 from './gui/pages/404';
@@ -61,6 +50,11 @@ import {VersionWarning} from './gui/components/VersionWarning';
 import {registerAppRouter} from './appRouter';
 import {queryClient} from './queryClient';
 import {useProjectRouteGuard} from './utils/useProjectRouteGuard';
+import {ContextualLayerManager} from './gui/components/maps/ContextualLayerManager';
+import {ContextualLayerPreview} from './gui/components/maps/ContextualLayerPreview';
+import {OfflineMapManager} from './gui/components/maps/OfflineMapManager';
+import {OfflineMapsHome} from './gui/components/maps/OfflineMapsHome';
+import {EditOfflineMap} from './gui/components/maps/EditOfflineMap';
 
 // =============================================================================
 // REACT QUERY CONFIGURATION
@@ -102,9 +96,10 @@ const RootLayout = () => {
       {/** Display app version warning if mismatched */}
       <VersionWarning />
 
-      {/* Main application chrome (header, sidebar, etc.) */}
+      {/* Main application layout (header, sidebar, etc.) */}
       <MainLayout>
         <NotebookOfflineMapPrompt />
+        <ContextualLayerPrompt />
         {/* Nested route content renders here */}
         <Outlet />
       </MainLayout>
@@ -159,42 +154,33 @@ const routes: RouteObject[] = [
         ),
       },
       {
-        path: `${ROUTES.INDIVIDUAL_NOTEBOOK_ROUTE}:serverId/:projectId`,
+        path: ROUTES.NOTEBOOK_ROUTE_PATH,
         element: (
           <TolerantPrivateRoute>
-            <Notebook />
+            <NotebookRouteProvider>
+              <NotebookViewTabProvider>
+                <Outlet />
+              </NotebookViewTabProvider>
+            </NotebookRouteProvider>
           </TolerantPrivateRoute>
         ),
-      },
+        children: [
+          {index: true, element: <Notebook />},
 
-      // =========================================================================
-      // PROTECTED ROUTES - RECORD MANAGEMENT
-      // =========================================================================
-      {
-        // Edit an existing record
-        path: getEditRecordRoute({
-          serverId: ':serverId',
-          projectId: ':projectId',
-          recordId: ':recordId',
-        }),
-        element: (
-          <TolerantPrivateRoute>
-            <EditRecordPage />
-          </TolerantPrivateRoute>
-        ),
-      },
-      {
-        // View a record (read-only)
-        path: ROUTES.getViewRecordRoute({
-          serverId: ':serverId',
-          projectId: ':projectId',
-          recordId: ':recordId',
-        }),
-        element: (
-          <TolerantPrivateRoute>
-            <ViewRecordPage />
-          </TolerantPrivateRoute>
-        ),
+          // =====================================================================
+          // PROTECTED ROUTES - RECORD MANAGEMENT
+          // =====================================================================
+          {
+            // Edit an existing record
+            path: ROUTES.EDIT_RECORD_ROUTE_PATH,
+            element: <EditRecordPage />,
+          },
+          {
+            // View a record (read-only)
+            path: ROUTES.VIEW_RECORD_ROUTE_PATH,
+            element: <ViewRecordPage />,
+          },
+        ],
       },
 
       // =========================================================================
@@ -209,7 +195,29 @@ const routes: RouteObject[] = [
         ? [
             {
               path: ROUTES.OFFLINE_MAPS,
-              element: <MapDownload />,
+              element: <OfflineMapsHome />,
+            },
+            {
+              path: ROUTES.OFFLINE_MAP_REGIONS,
+              element: <OfflineMapManager />,
+            },
+            {
+              path: ROUTES.OFFLINE_MAP_LAYERS,
+              element: <ContextualLayerManager />,
+            },
+            {
+              path: `${ROUTES.OFFLINE_MAP_LAYERS}/:assetId`,
+              element: <ContextualLayerPreview />,
+            },
+            {
+              path: ROUTES.OFFLINE_MAP_NEW,
+              element: <DownloadOfflineMap />,
+            },
+            {
+              path: ROUTES.getOfflineMapEditRoute({
+                offlineMapId: ':offlineMapId',
+              }),
+              element: <EditOfflineMap />,
             },
           ]
         : []),

@@ -5,6 +5,222 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-11-18
+
+### Changes
+
+- fix: move new config variable location ([#2502](https://github.com/FAIMS/FAIMS3/pull/2502))
+- build(deps): bump addressable from 2.9.0 to 2.9.1 in /app/android ([#2501](https://github.com/FAIMS/FAIMS3/pull/2501))
+- fix: consistent icon positioning ([#2495](https://github.com/FAIMS/FAIMS3/pull/2495))
+- fix: nightly android build failures ([#2494](https://github.com/FAIMS/FAIMS3/pull/2494))
+- feat: designer state and saving ([#2493](https://github.com/FAIMS/FAIMS3/pull/2493))
+- fix: photo flicker during transition between snapshot states ([#2492](https://github.com/FAIMS/FAIMS3/pull/2492))
+- feat: explicitly select no team in create survey/template workflows ([#2491](https://github.com/FAIMS/FAIMS3/pull/2491))
+- feat: consistent layout of action tabs and ordered by importance ([#2490](https://github.com/FAIMS/FAIMS3/pull/2490))
+- feat: in app feedback button ([#2489](https://github.com/FAIMS/FAIMS3/pull/2489))
+- feat: enable visibility conditions in the designer for RichText fields ([#2488](https://github.com/FAIMS/FAIMS3/pull/2488))
+- feat: explicit per-survey refresh button ([#2487](https://github.com/FAIMS/FAIMS3/pull/2487))
+- feat: improving status display for surveys in control centre ([#2486](https://github.com/FAIMS/FAIMS3/pull/2486))
+- fix: updating some designer defaults ([#2485](https://github.com/FAIMS/FAIMS3/pull/2485))
+- feat: remove default numbering in designer for select fields ([#2484](https://github.com/FAIMS/FAIMS3/pull/2484))
+- fix: insufficient account lockout mechanisms (security) ([#2483](https://github.com/FAIMS/FAIMS3/pull/2483))
+- feat: server-side pagination and search for all list endpoints, and faster startup database initialisation ([#2482](https://github.com/FAIMS/FAIMS3/pull/2482))
+- feat: team archive lifecycle ([#2481](https://github.com/FAIMS/FAIMS3/pull/2481))
+- feat: admin stats for photos, number of surveys, map storage, number of records etc. overall, per team, per person ([#2480](https://github.com/FAIMS/FAIMS3/pull/2480))
+- feat: conditional options ([#2479](https://github.com/FAIMS/FAIMS3/pull/2479))
+- fix: prevent SVG injection attacks with improved attachment checks ([#2473](https://github.com/FAIMS/FAIMS3/pull/2473))
+- # fix: let a single-link related field relink once its target is deleted (#2365) ([#2470](https://github.com/FAIMS/FAIMS3/pull/2470))
+- feat: select-option-id-label ([#2451](https://github.com/FAIMS/FAIMS3/pull/2451))
+- Pull request #2365 (title unavailable — fetch manually)
+
+## [1.10.0] - 2026-11-04
+
+### Changes
+
+- fix: git ignore token ([#2466](https://github.com/FAIMS/FAIMS3/pull/2466))
+- fix: missing dep ([#2465](https://github.com/FAIMS/FAIMS3/pull/2465))
+- fix: if expression with secret ([#2464](https://github.com/FAIMS/FAIMS3/pull/2464))
+- fix: bss-docs-logo ([#2459](https://github.com/FAIMS/FAIMS3/pull/2459))
+- fix: survey-table-right-side-unclickable ([#2458](https://github.com/FAIMS/FAIMS3/pull/2458))
+- fix: rename Procfile to Procfile.dev ([#2456](https://github.com/FAIMS/FAIMS3/pull/2456))
+- fix: drop localdev's anonymous node_modules volumes ([#2441](https://github.com/FAIMS/FAIMS3/pull/2441))
+- feat: contextual data layers ([#2431](https://github.com/FAIMS/FAIMS3/pull/2431))
+- feat: photo-attachment-count-validation ([#2428](https://github.com/FAIMS/FAIMS3/pull/2428))
+- feat: stable designer IDs ([#2413](https://github.com/FAIMS/FAIMS3/pull/2413))
+- feat: email suggestion when the app redirects from expired refresh in app/web ([#2404](https://github.com/FAIMS/FAIMS3/pull/2404))
+- feat: template setup forms for notebook creation (#2216) ([#2377](https://github.com/FAIMS/FAIMS3/pull/2377))
+- feat: use json config in app workflows ([#2260](https://github.com/FAIMS/FAIMS3/pull/2260))
+
+## [1.9.2] - 2026-10-21
+
+### Changes
+
+- docs: correct and update the user-roles pages ([#2442](https://github.com/FAIMS/FAIMS3/pull/2442))
+- docs: expand macros in image alt text ([#2439](https://github.com/FAIMS/FAIMS3/pull/2439))
+- docs: tutorial screenshot folder and in-page link labels ([#2438](https://github.com/FAIMS/FAIMS3/pull/2438))
+- Fix/update minSdkVersion ([#2437](https://github.com/FAIMS/FAIMS3/pull/2437))
+- fix/remove unrecognised property in CardHeader ([#2436](https://github.com/FAIMS/FAIMS3/pull/2436))
+- Fix/use notebookName in designer ([#2435](https://github.com/FAIMS/FAIMS3/pull/2435))
+- Feat/fix radiogroup select divergence ([#2429](https://github.com/FAIMS/FAIMS3/pull/2429))
+- fix: accept decimal minimum and maximum on a float number field ([#2427](https://github.com/FAIMS/FAIMS3/pull/2427))
+- refactor: share three duplicated helpers in forms and data-model ([#2422](https://github.com/FAIMS/FAIMS3/pull/2422))
+- docs: name the platform FAIMS3 in the citation title ([#2420](https://github.com/FAIMS/FAIMS3/pull/2420))
+- fix: don't allow creating related records while photos or attachments are saving ([#2415](https://github.com/FAIMS/FAIMS3/pull/2415))
+- feat: visual redesign of history timeline ([#2414](https://github.com/FAIMS/FAIMS3/pull/2414))
+- fix: run library watch scripts under one supervisor ([#2410](https://github.com/FAIMS/FAIMS3/pull/2410))
+- fix: serve built artefacts in the E2E stack instead of dev servers ([#2409](https://github.com/FAIMS/FAIMS3/pull/2409))
+- docs: require a build before starting the Procfile stack ([#2408](https://github.com/FAIMS/FAIMS3/pull/2408))
+- chore: document the tsbuildinfo reset, add a forms clean script ([#2407](https://github.com/FAIMS/FAIMS3/pull/2407))
+- feat: activation loading indicator ([#2405](https://github.com/FAIMS/FAIMS3/pull/2405))
+- docs: add a first-notebook tutorial for new users ([#2403](https://github.com/FAIMS/FAIMS3/pull/2403))
+- feat: add-conditional-chip ([#2399](https://github.com/FAIMS/FAIMS3/pull/2399))
+- feat: named constants in computed expressions (#2397) ([#2398](https://github.com/FAIMS/FAIMS3/pull/2398))
+- Release v1.9.1 ([#2394](https://github.com/FAIMS/FAIMS3/pull/2394))
+- chore(deps): bump dompurify from 3.4.13 to 3.4.16 ([#2391](https://github.com/FAIMS/FAIMS3/pull/2391))
+- docs: name significant contributors ([#2381](https://github.com/FAIMS/FAIMS3/pull/2381))
+- fix: keep dev task ordering by dropping turbo --parallel ([#2380](https://github.com/FAIMS/FAIMS3/pull/2380))
+- chore(deps): bump morgan from 1.11.0 to 1.12.1 ([#2369](https://github.com/FAIMS/FAIMS3/pull/2369))
+- chore(deps): bump multer from 2.3.0 to 2.4.0 ([#2368](https://github.com/FAIMS/FAIMS3/pull/2368))
+- chore(deps): bump nodemailer from 9.1.1 to 10.0.9 ([#2367](https://github.com/FAIMS/FAIMS3/pull/2367))
+- Add named constants for computed expressions (\_CONSTANT.PI etc.) ([#2397](https://github.com/FAIMS/FAIMS3/issues/2397))
+
+## [1.9.1] - 2026-10-01
+
+### Changes
+
+- feat: migrate databases on startup while being tolerant of cluster race conditions and health checks ([#2393](https://github.com/FAIMS/FAIMS3/pull/2393))
+- fix: adding 'blob:' to CSP policy in app ([#2392](https://github.com/FAIMS/FAIMS3/pull/2392))
+- Release v1.9.0 ([#2390](https://github.com/FAIMS/FAIMS3/pull/2390))
+
+## [1.9.0] - 2026-10-01
+
+### Changes
+
+- feat: stop serialising the generated qr code ([#2389](https://github.com/FAIMS/FAIMS3/pull/2389))
+- feat: significant optimisation to how spec payloads are pulled during app initialisation and refresh ([#2388](https://github.com/FAIMS/FAIMS3/pull/2388))
+- fix: new data DBs are not marked as up to date, causing unnecessary migrations to occur ([#2386](https://github.com/FAIMS/FAIMS3/pull/2386))
+- fix: added some debug apk wiring and fixed quick share bug ([#2378](https://github.com/FAIMS/FAIMS3/pull/2378))
+
+## [1.8.1] - 2026-09-29
+
+### Changes
+
+- fix: revert 443 inbound connectivity issue ([#2375](https://github.com/FAIMS/FAIMS3/pull/2375))
+
+## [1.8.0] - 2026-09-29
+
+### Changes
+
+- feat: disable-editor-while-saving ([#2373](https://github.com/FAIMS/FAIMS3/pull/2373))
+- feat: quick share ([#2372](https://github.com/FAIMS/FAIMS3/pull/2372))
+- chore: licenses ([#2370](https://github.com/FAIMS/FAIMS3/pull/2370))
+- fix: app-splash-logo ([#2364](https://github.com/FAIMS/FAIMS3/pull/2364))
+- fix: keep bearing updated with map rotation view ([#2363](https://github.com/FAIMS/FAIMS3/pull/2363))
+- feat: improved about build info display ([#2362](https://github.com/FAIMS/FAIMS3/pull/2362))
+- fix: photo-buttons-spacing ([#2361](https://github.com/FAIMS/FAIMS3/pull/2361))
+- refactor: derive related-record link writes in the data model ([#2358](https://github.com/FAIMS/FAIMS3/pull/2358))
+- fix: survey list mobile swipe scroll capture ([#2354](https://github.com/FAIMS/FAIMS3/pull/2354))
+- feat: redeem invites in the app when already signed in ([#2353](https://github.com/FAIMS/FAIMS3/pull/2353))
+- fix: stack the map compass above the other controls ([#2352](https://github.com/FAIMS/FAIMS3/pull/2352))
+- fix: field error audit ([#2349](https://github.com/FAIMS/FAIMS3/pull/2349))
+- Close unused inbound 443 on the CouchDB instance ([#2348](https://github.com/FAIMS/FAIMS3/pull/2348))
+- chore: prevent 401 and normal tombstone reaching bugsnag ([#2347](https://github.com/FAIMS/FAIMS3/pull/2347))
+- fix: improved take photo field ([#2346](https://github.com/FAIMS/FAIMS3/pull/2346))
+- fix: auth\_\* overlapping env variable causes loss of auth configuration ([#2345](https://github.com/FAIMS/FAIMS3/pull/2345))
+- fix/force refresh auth token before notebook refresh ([#2337](https://github.com/FAIMS/FAIMS3/pull/2337))
+- chore: share one runtime stage across the dev api, app and web images ([#2329](https://github.com/FAIMS/FAIMS3/pull/2329))
+- docs: replace per-file copyright headers with an SPDX identifier ([#2328](https://github.com/FAIMS/FAIMS3/pull/2328))
+- docs: add AUTHORS and drop per-file copyright headers ([#2327](https://github.com/FAIMS/FAIMS3/pull/2327))
+- docs: add a root LICENSE and correct the manifest ([#2322](https://github.com/FAIMS/FAIMS3/pull/2322))
+- docs: add CITATION.cff ([#2321](https://github.com/FAIMS/FAIMS3/pull/2321))
+- feat: notebook sem versioning ([#2317](https://github.com/FAIMS/FAIMS3/pull/2317))
+- Bump vitest from 4.1.8 to 4.1.11 ([#2307](https://github.com/FAIMS/FAIMS3/pull/2307))
+- Bump nodemailer from 9.0.1 to 9.1.1 ([#2306](https://github.com/FAIMS/FAIMS3/pull/2306))
+- build(deps): bump multer from 2.2.0 to 2.3.0 ([#2300](https://github.com/FAIMS/FAIMS3/pull/2300))
+
+## [1.7.2] - 2026-09-22
+
+### Changes
+
+- allow for undefined state.value in call to createRelatedRecord ([#2338](https://github.com/FAIMS/FAIMS3/pull/2338))
+
+## [1.7.1] - 2026-09-22
+
+### Changes
+
+- Fix/creating related records nuked existing ([#2335](https://github.com/FAIMS/FAIMS3/pull/2335))
+- Fix/record search fails with related record values ([#2333](https://github.com/FAIMS/FAIMS3/pull/2333))
+- fix: mobile app API CORS hotfix ([#2332](https://github.com/FAIMS/FAIMS3/pull/2332))
+- feat: add exponentiation operator ^ to computed expressions (#2323) ([#2326](https://github.com/FAIMS/FAIMS3/pull/2326))
+- fix: declare zod as peer of @hookform/resolvers so web builds ([#2325](https://github.com/FAIMS/FAIMS3/pull/2325))
+- v4 is still pointing to old packages, point it to right packages to i… ([#2324](https://github.com/FAIMS/FAIMS3/pull/2324))
+
+[1.6.3] - 2026-09-03
+
+### Changes
+
+- feat: any of or none of selectors for single select ([#2287](https://github.com/FAIMS/FAIMS3/pull/2287))
+- Build/update android build ([#2286](https://github.com/FAIMS/FAIMS3/pull/2286))
+- feat: Reference parent and related record values in field and section conditions ([#2279](https://github.com/FAIMS/FAIMS3/pull/2279))
+- feat: adding updated timestamp to records, and managing rev/avp timestamps better ([#2276](https://github.com/FAIMS/FAIMS3/pull/2276))
+- fix: keep the record list's identity stable across renders ([#2273](https://github.com/FAIMS/FAIMS3/pull/2273))
+- feat: put the notebook tab in the route ([#2272](https://github.com/FAIMS/FAIMS3/pull/2272))
+- Bring NotebookView and the plan view registry into FAIMS3 ([#2271](https://github.com/FAIMS/FAIMS3/pull/2271))
+- fix: security - prevent header injection from form name ([#2264](https://github.com/FAIMS/FAIMS3/pull/2264))
+- feat: read a record's field values from the data engine ([#2263](https://github.com/FAIMS/FAIMS3/pull/2263))
+- feat: Reference related record values in templated and computed fields (#2256) ([#2261](https://github.com/FAIMS/FAIMS3/pull/2261))
+- fix: double wrap of CDK exit code condition ([#2254](https://github.com/FAIMS/FAIMS3/pull/2254))
+- refactor: move derived-value evaluation into data-model and modularise it (#2245) ([#2252](https://github.com/FAIMS/FAIMS3/pull/2252))
+- feat: strengthening invite code generation ([#2251](https://github.com/FAIMS/FAIMS3/pull/2251))
+- build: addressing minor ECS CDK warnings ([#2249](https://github.com/FAIMS/FAIMS3/pull/2249))
+- feat: ttl cleanup script for expiring DB records + CDK wiring ([#2248](https://github.com/FAIMS/FAIMS3/pull/2248))
+- feat: improved survey cleanup safety with tombstone DB ([#2247](https://github.com/FAIMS/FAIMS3/pull/2247))
+- feat: Reference parent record values in templated and computed fields ([#2246](https://github.com/FAIMS/FAIMS3/pull/2246))
+- chore: reverting to cap json config with prebuild scripting ([#2243](https://github.com/FAIMS/FAIMS3/pull/2243))
+- build: adds new EBS recovery documentation and improves docs ([#2240](https://github.com/FAIMS/FAIMS3/pull/2240))
+- build: individual iOS deploy lanes ([#2239](https://github.com/FAIMS/FAIMS3/pull/2239))
+- Recursive record status report ([#2238](https://github.com/FAIMS/FAIMS3/pull/2238))
+- Feature/2232 parent field display ([#2233](https://github.com/FAIMS/FAIMS3/pull/2233))
+- Fix/Update asset generation script ([#2228](https://github.com/FAIMS/FAIMS3/pull/2228))
+- fix: scope --clear-db volume pruning to this compose project ([#2225](https://github.com/FAIMS/FAIMS3/pull/2225))
+- build: ts7 upgrade ([#2219](https://github.com/FAIMS/FAIMS3/pull/2219))
+- Add dco.yml and allow remediation commits ([#2218](https://github.com/FAIMS/FAIMS3/pull/2218))
+- Use repository name for the api docker image name ([#2217](https://github.com/FAIMS/FAIMS3/pull/2217))
+- fix: distinguish an unloaded or incomplete record list from an empty one ([#2215](https://github.com/FAIMS/FAIMS3/pull/2215))
+- refactor: extract record GIS feature hydration into a shared useRecordFeatures module ([#2212](https://github.com/FAIMS/FAIMS3/pull/2212))
+- build(deps): bump json from 2.10.2 to 2.19.9 in /app/android ([#2209](https://github.com/FAIMS/FAIMS3/pull/2209))
+- build(deps): bump aws-cdk-lib from 2.258.0 to 2.260.0 ([#2208](https://github.com/FAIMS/FAIMS3/pull/2208))
+- build(deps-dev): bump @vitest/browser from 4.1.8 to 4.1.10 ([#2207](https://github.com/FAIMS/FAIMS3/pull/2207))
+- build(deps): bump body-parser from 1.20.3 to 1.20.6 ([#2206](https://github.com/FAIMS/FAIMS3/pull/2206))
+- build(deps): bump dompurify from 3.4.11 to 3.4.12 ([#2205](https://github.com/FAIMS/FAIMS3/pull/2205))
+- chore: couch db version upgrade guide and instrumentation ([#2204](https://github.com/FAIMS/FAIMS3/pull/2204))
+- feat: designer - add warning in designer if field ID is updated and show records count ([#2203](https://github.com/FAIMS/FAIMS3/pull/2203))
+- fix: enforcing char limit on survey name. ([#2202](https://github.com/FAIMS/FAIMS3/pull/2202))
+- add navigatgion in desktop too - bottom navigation ([#2200](https://github.com/FAIMS/FAIMS3/pull/2200))
+- feat: typed computed fields - ComputedNumber and ComputedText (#2197) ([#2199](https://github.com/FAIMS/FAIMS3/pull/2199))
+- Add TEMPLATE_MANAGER role and give it to TEAM_MANAGER ([#2198](https://github.com/FAIMS/FAIMS3/pull/2198))
+- refactor: replace axios with native fetch in api (#2050) ([#2195](https://github.com/FAIMS/FAIMS3/pull/2195))
+- fix: number field range defaults to blank instead of 0 to 100 (#2149) ([#2193](https://github.com/FAIMS/FAIMS3/pull/2193))
+- fix: intermittent api unit test failure ([#2192](https://github.com/FAIMS/FAIMS3/pull/2192))
+- build: improved e2e tests for web, app and API ([#2191](https://github.com/FAIMS/FAIMS3/pull/2191))
+- Fix overflowing text in survey ([#2190](https://github.com/FAIMS/FAIMS3/pull/2190))
+- feat: rule of hooks ([#2187](https://github.com/FAIMS/FAIMS3/pull/2187))
+- fix(app): sort workspace survey list newest-first ([#2185](https://github.com/FAIMS/FAIMS3/pull/2185))
+- Chore/tweak capacitor build and add Procfile ([#2184](https://github.com/FAIMS/FAIMS3/pull/2184))
+- build(deps): bump excon from 0.112.0 to 1.5.0 in /app/android ([#2183](https://github.com/FAIMS/FAIMS3/pull/2183))
+- Remove unnecessary Android permission claims ([#2182](https://github.com/FAIMS/FAIMS3/pull/2182))
+- feat: global audit of input lengths across all interfaces ([#2181](https://github.com/FAIMS/FAIMS3/pull/2181))
+- fix: csp issue in web ([#2180](https://github.com/FAIMS/FAIMS3/pull/2180))
+- Release v1.6.2 ([#2179](https://github.com/FAIMS/FAIMS3/pull/2179))
+- Feat: createRecord allows for initial data ([#2178](https://github.com/FAIMS/FAIMS3/pull/2178))
+- chore: build config refactor to typed config singleton with shared Zod helpers ([#2175](https://github.com/FAIMS/FAIMS3/pull/2175))
+- chore(deps): bump faraday from 1.10.5 to 1.10.6 in /app/android ([#2164](https://github.com/FAIMS/FAIMS3/pull/2164))
+- A component to show record history (audit trail) ([#2151](https://github.com/FAIMS/FAIMS3/pull/2151))
+- chore(deps): bump nodemailer from 8.0.10 to 9.0.1 ([#2144](https://github.com/FAIMS/FAIMS3/pull/2144))
+- chore(deps): bump multer from 2.1.1 to 2.2.0 ([#2143](https://github.com/FAIMS/FAIMS3/pull/2143))
+- chore(deps): bump dompurify from 3.4.8 to 3.4.11 ([#2142](https://github.com/FAIMS/FAIMS3/pull/2142))
+- build(deps): bump esbuild from 0.25.12 to 0.28.1 ([#2120](https://github.com/FAIMS/FAIMS3/pull/2120))
+
 ## [1.6.2] - 2026-07-08
 
 ### Changes

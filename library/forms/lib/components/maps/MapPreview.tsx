@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import Map from 'ol/Map';
 import View from 'ol/View';
 import GeoJSON from 'ol/format/GeoJSON';
@@ -6,7 +7,7 @@ import 'ol/ol.css';
 import VectorSource from 'ol/source/Vector';
 import {Circle as CircleStyle, Fill, Stroke, Style} from 'ol/style';
 import React, {useEffect, useMemo, useRef} from 'react';
-import {createTileStore} from './TileStore';
+import {createTileStore} from './tileDB/TileStore';
 import {
   GeoJSONFeatureOrCollection,
   GeoJSONFeatureOrCollectionSchema,

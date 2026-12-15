@@ -1,9 +1,9 @@
 {
   "name": "faims3",
-  "version": "1.6.2",
+  "version": "1.11.0",
   "description": "",
   "keywords": [],
-  "license": "ISC",
+  "license": "Apache-2.0",
   "author": "",
   "main": "index.js",
   "scripts": {
@@ -15,7 +15,7 @@
     "build-aws": "pnpm --filter=aws-cdk run build",
     "package-aws": "pnpm --filter=aws-cdk run package",
     "test-app": "pnpm --filter=app test",
-    "serve-app": "pnpm --filter=app run serve",
+    "serve-app": "pnpm run build-app && pnpm --filter=app run serve",
     "start": "pnpm --filter=api --filter=app start",
     "start-api": "pnpm --filter=api start",
     "start-app": "pnpm --filter=app start",
@@ -29,7 +29,10 @@
     "load-templates": "pnpm --filter=api run load-templates",
     "generate-local-keys": "./api/keymanagement/makeInstanceKeys.sh",
     "build-web": "turbo build --filter @faims3/web",
-    "dev": "turbo dev --filter=@faims3/app --filter=@faims3/web --filter=@faims3/api --filter=@faims3/data-model --parallel",
+    "generate-build-config": "pnpm --filter=@faims3/build-config run generate",
+    "validate-build-config": "pnpm --filter=@faims3/build-config run validate",
+    "test:scripts": "bash scripts/test/deployment-scripts.test.sh",
+    "dev": "turbo dev --filter=@faims3/app --filter=@faims3/web --filter=@faims3/api --filter=@faims3/data-model --filter=@faims3/build-config",
     "lint": "turbo lint",
     "typecheck": "turbo typecheck",
     "format": "oxfmt .",
@@ -37,7 +40,9 @@
     "clean": "turbo clean",
     "build": "turbo build",
     "knip": "knip",
-    "prepare": "husky"
+    "prepare": "husky",
+    "license-check": "pnpx @kt3k/license-checker -q",
+    "license-check:fix": "pnpx @kt3k/license-checker -q --inject"
   },
   "dependencies": {
     "@capacitor-community/exif": "^7.0.0",
@@ -45,15 +50,16 @@
     "esbuild": "^0.28.1"
   },
   "devDependencies": {
+    "@kt3k/license-checker": "^3.2.2",
     "@types/node": "^24",
     "gts": "^5.3.1",
     "husky": "^9.1.7",
-    "knip": "^5.75.1",
+    "knip": "^6.27.0",
     "lint-staged": "^17.0.8",
     "oxfmt": "^0.42.0",
     "oxlint": "^1.57.0",
     "turbo": "^2.9.14",
-    "typescript": "^5.9.2"
+    "typescript": "^7.0.2"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx,mts,cts,mjs,cjs,json,jsonc,css,scss,less,md,mdx,yml,yaml,html,vue,svelte}": "oxfmt --write"

@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
+  buildConditionValues,
   CompiledUiSpecModel,
   currentlyVisibleMap,
+  RecordContext,
   UiSpecModel,
 } from '@faims3/data-model';
 import {useStore} from '@tanstack/react-form';
@@ -33,7 +36,7 @@ export const LiveFormProgress: React.FC<LiveFormProgressProps> = props => {
       data,
       visibilityMap: props.visibilityMap,
     });
-  }, [data, props.formId, props.form]);
+  }, [data, props.formId, props.visibilityMap]);
   return <FormProgressBar completion={progress} />;
 };
 
@@ -41,6 +44,8 @@ interface StaticFormProgressProps {
   data: FaimsFormData;
   uiSpec: CompiledUiSpecModel;
   formId: string;
+  /** Record context so conditions can see parent/related values. */
+  context?: RecordContext;
 }
 
 /**
@@ -48,7 +53,10 @@ interface StaticFormProgressProps {
  */
 export const StaticFormProgress: React.FC<StaticFormProgressProps> = props => {
   const visMap = currentlyVisibleMap({
-    values: formDataExtractor({fullData: props.data}),
+    values: buildConditionValues({
+      values: formDataExtractor({fullData: props.data}),
+      context: props.context,
+    }),
     uiSpec: props.uiSpec,
     viewsetId: props.formId,
   });

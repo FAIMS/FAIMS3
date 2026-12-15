@@ -1,26 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: vite-env.d.ts
  * Description:
  *   Vite types
  */
+
 /// <reference types="vite/client" />
 declare const __APP_VERSION__: string;
 
 interface ImportMetaEnv {
   /** When true, manual notebook deactivation destroys local Pouch/IndexedDB; optional, default false */
   readonly VITE_DELETE_ON_DEACTIVATION?: string;
+}
+
+declare module 'redux-persist-indexeddb-storage' {
+  export interface IndexedDBStorage {
+    db: unknown;
+    getItem: (key: string) => Promise<unknown>;
+    setItem: (key: string, value: unknown) => Promise<unknown>;
+    removeItem: (key: string) => Promise<unknown>;
+  }
+
+  export type IndexedDBStorageFactory = (dbName: string) => IndexedDBStorage;
+
+  const createStorage: IndexedDBStorageFactory;
+  export default createStorage;
 }

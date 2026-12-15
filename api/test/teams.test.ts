@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: teams.api.test.ts
  * Description:
  *   Tests for the Teams API
@@ -24,6 +12,7 @@ PouchDB.plugin(require('pouchdb-adapter-memory')); // enable memory adapter for 
 PouchDB.plugin(PouchDBFind);
 
 import {
+  addTeamRole,
   GetListTeamsResponse,
   GetListTeamsResponseSchema,
   GetTeamByIdResponse,
@@ -34,14 +23,38 @@ import {
   PutUpdateTeamInput,
   PutUpdateTeamResponse,
   PutUpdateTeamResponseSchema,
+  Resource,
+  Role,
+  userHasTeamRole,
 } from '@faims3/data-model';
-import {expect} from 'chai';
+import {beforeEach, describe, expect, it} from 'vitest';
 import {Express} from 'express';
 import request from 'supertest';
+import {
+  generateJwtFromUser,
+  upgradeCouchUserToExpressUser,
+} from '../src/auth/keySigning/create';
+import {keyService} from '../src/buildconfig';
+import {
+  createResourceInvite,
+  getInvite,
+  getInvitesForResource,
+} from '../src/couchdb/invites';
+import {
+  createUser,
+  getCouchUserFromEmailOrUserId,
+  saveCouchUser,
+} from '../src/couchdb/users';
 import {app} from '../src/expressSetup';
+import {
+  EMPTY_UI_SPECIFICATION,
+  sampleCreateTemplatePayload,
+  testNotebookDescription,
+} from './sampleNotebook';
 import {
   adminToken,
   beforeApiTests,
+  localUserName,
   localUserToken,
   requestAuthAndType,
 } from './utils';
@@ -88,14 +101,31 @@ export const createSampleTeam = async (
  */
 export const listTeams = async (
   app: Express,
-  token: string = adminToken
+  token: string = adminToken,
+  query?: {includeArchived?: boolean}
 ): Promise<GetListTeamsResponse> => {
-  return await requestAuthAndType(request(app).get(`${TEAMS_API_BASE}`), token)
+  const qs = query?.includeArchived === true ? '?includeArchived=true' : '';
+  return await requestAuthAndType(
+    request(app).get(`${TEAMS_API_BASE}${qs}`),
+    token
+  )
     .expect(200)
     .then(res => {
       // Parse the response body against model
       return GetListTeamsResponseSchema.parse(res.body);
     });
+};
+
+const setTeamArchived = async (
+  app: Express,
+  teamId: string,
+  archive: boolean,
+  token: string = adminToken
+) => {
+  return await requestAuthAndType(
+    request(app).put(`${TEAMS_API_BASE}/${teamId}/archive`).send({archive}),
+    token
+  ).expect(200);
 };
 
 /**
@@ -182,31 +212,31 @@ describe('Teams API tests', () => {
     // List and verify the new team
     await listTeams(app).then(teamList => {
       // Check that the list exists and has one entry
-      expect(teamList.teams.length).to.equal(1);
+      expect(teamList.teams.length).toBe(1);
 
       // Get the first entry and check ID matches
       const entry = teamList.teams[0];
-      expect(entry._id).to.equal(teamId1);
-      expect(entry.name).to.equal('First Test Team');
-      expect(entry.description).to.equal('First test team description');
+      expect(entry._id).toBe(teamId1);
+      expect(entry.name).toBe('First Test Team');
+      expect(entry.description).toBe('First test team description');
 
       // Check timestamps and creator fields exist
-      expect(entry).to.have.property('createdAt');
-      expect(entry).to.have.property('updatedAt');
-      expect(entry).to.have.property('createdBy');
+      expect(entry).toHaveProperty('createdAt');
+      expect(entry).toHaveProperty('updatedAt');
+      expect(entry).toHaveProperty('createdBy');
     });
 
     // Get the specific team
     await getATeam(app, teamId1).then(team => {
       // Check properties match
-      expect(team._id).to.equal(teamId1);
-      expect(team.name).to.equal('First Test Team');
-      expect(team.description).to.equal('First test team description');
+      expect(team._id).toBe(teamId1);
+      expect(team.name).toBe('First Test Team');
+      expect(team.description).toBe('First test team description');
 
       // Check timestamps and creator fields exist
-      expect(team).to.have.property('createdAt');
-      expect(team).to.have.property('updatedAt');
-      expect(team).to.have.property('createdBy');
+      expect(team).toHaveProperty('createdAt');
+      expect(team).toHaveProperty('updatedAt');
+      expect(team).toHaveProperty('createdBy');
     });
 
     // Create another team
@@ -219,44 +249,46 @@ describe('Teams API tests', () => {
     // List and check for both teams
     await listTeams(app).then(teamList => {
       // Check that the list exists and has two entries
-      expect(teamList.teams.length).to.equal(2);
+      expect(teamList.teams.length).toBe(2);
 
       // Find both teams in the list
       const firstTeam = teamList.teams.find(t => t._id === teamId1);
       const secondTeam = teamList.teams.find(t => t._id === teamId2);
 
-      expect(firstTeam).to.not.be.undefined;
-      expect(secondTeam).to.not.be.undefined;
+      expect(firstTeam).not.toBeUndefined();
+      expect(secondTeam).not.toBeUndefined();
 
       // Check properties of second team
       if (secondTeam) {
-        expect(secondTeam.name).to.equal('Second Test Team');
-        expect(secondTeam.description).to.equal('Second test team description');
+        expect(secondTeam.name).toBe('Second Test Team');
+        expect(secondTeam.description).toBe('Second test team description');
       }
     });
 
     // Get the second team specifically
     await getATeam(app, teamId2).then(team => {
-      expect(team._id).to.equal(teamId2);
-      expect(team.name).to.equal('Second Test Team');
-      expect(team.description).to.equal('Second test team description');
+      expect(team._id).toBe(teamId2);
+      expect(team.name).toBe('Second Test Team');
+      expect(team.description).toBe('Second test team description');
     });
 
-    // Delete the second team
+    // Delete the second team (must be archived first)
+    await setTeamArchived(app, teamId2, true);
     await deleteATeam(app, teamId2);
 
     // List again and check there's only one team
     await listTeams(app).then(teamList => {
-      expect(teamList.teams.length).to.equal(1);
-      expect(teamList.teams[0]._id).to.equal(teamId1);
+      expect(teamList.teams.length).toBe(1);
+      expect(teamList.teams[0]._id).toBe(teamId1);
     });
 
     // Delete the first team
+    await setTeamArchived(app, teamId1, true);
     await deleteATeam(app, teamId1);
 
     // List again and check there are no teams
     await listTeams(app).then(teamList => {
-      expect(teamList.teams.length).to.equal(0);
+      expect(teamList.teams.length).toBe(0);
     });
   });
 
@@ -272,25 +304,25 @@ describe('Teams API tests', () => {
       name: 'Updated Team Name',
     }).then(updatedTeam => {
       // Check the updated properties
-      expect(updatedTeam.name).to.equal('Updated Team Name');
+      expect(updatedTeam.name).toBe('Updated Team Name');
       // Description should remain unchanged
-      expect(updatedTeam.description).to.equal('Original description');
+      expect(updatedTeam.description).toBe('Original description');
       // updatedAt should be changed
-      expect(updatedTeam.updatedAt).to.be.greaterThan(team.updatedAt);
+      expect(updatedTeam.updatedAt).toBeGreaterThan(team.updatedAt);
     });
 
     // Get the team and verify updates
     await getATeam(app, team._id).then(fetchedTeam => {
-      expect(fetchedTeam.name).to.equal('Updated Team Name');
-      expect(fetchedTeam.description).to.equal('Original description');
+      expect(fetchedTeam.name).toBe('Updated Team Name');
+      expect(fetchedTeam.description).toBe('Original description');
     });
 
     // Update just the description
     await updateATeam(app, team._id, {
       description: 'Updated description',
     }).then(updatedTeam => {
-      expect(updatedTeam.name).to.equal('Updated Team Name');
-      expect(updatedTeam.description).to.equal('Updated description');
+      expect(updatedTeam.name).toBe('Updated Team Name');
+      expect(updatedTeam.description).toBe('Updated description');
     });
 
     // Update both name and description
@@ -298,8 +330,8 @@ describe('Teams API tests', () => {
       name: 'Final Team Name',
       description: 'Final description',
     }).then(updatedTeam => {
-      expect(updatedTeam.name).to.equal('Final Team Name');
-      expect(updatedTeam.description).to.equal('Final description');
+      expect(updatedTeam.name).toBe('Final Team Name');
+      expect(updatedTeam.description).toBe('Final description');
     });
   });
 
@@ -310,7 +342,7 @@ describe('Teams API tests', () => {
     // Make list request on empty database
     await listTeams(app).then(teamList => {
       // Check that the list exists and has empty length
-      expect(teamList.teams.length).to.equal(0);
+      expect(teamList.teams.length).toBe(0);
     });
   });
 
@@ -329,14 +361,14 @@ describe('Teams API tests', () => {
       .expect(404)
       // Check the error response
       .then(res => {
-        expect(res.body).to.have.property('error');
-        expect(res.body.error).to.have.property('message');
-        expect(res.body.error).to.have.property('status');
+        expect(res.body).toHaveProperty('error');
+        expect(res.body.error).toHaveProperty('message');
+        expect(res.body.error).toHaveProperty('status');
         // Check for expected error message
-        expect(res.body.error.message).to.include(
+        expect(res.body.error.message).toContain(
           'Are you sure the ID is correct?'
         );
-        expect(res.body.error.status).to.equal(404);
+        expect(res.body.error.status).toBe(404);
       });
 
     // Create a team first to make sure other teams are working
@@ -361,14 +393,14 @@ describe('Teams API tests', () => {
       .expect(404)
       // Check the error response
       .then(res => {
-        expect(res.body).to.have.property('error');
-        expect(res.body.error).to.have.property('message');
-        expect(res.body.error).to.have.property('status');
+        expect(res.body).toHaveProperty('error');
+        expect(res.body.error).toHaveProperty('message');
+        expect(res.body.error).toHaveProperty('status');
         // Check for expected error message
-        expect(res.body.error.message).to.include(
+        expect(res.body.error.message).toContain(
           'Are you sure the ID is correct?'
         );
-        expect(res.body.error.status).to.equal(404);
+        expect(res.body.error.status).toBe(404);
       });
 
     // Create a team first to make sure other teams are working
@@ -387,14 +419,14 @@ describe('Teams API tests', () => {
       .expect(404)
       // Check the error response
       .then(res => {
-        expect(res.body).to.have.property('error');
-        expect(res.body.error).to.have.property('message');
-        expect(res.body.error).to.have.property('status');
+        expect(res.body).toHaveProperty('error');
+        expect(res.body.error).toHaveProperty('message');
+        expect(res.body.error).toHaveProperty('status');
         // Check for expected error message
-        expect(res.body.error.message).to.include(
+        expect(res.body.error.message).toContain(
           'Are you sure the ID is correct?'
         );
-        expect(res.body.error.status).to.equal(404);
+        expect(res.body.error.status).toBe(404);
       });
   });
 
@@ -410,14 +442,14 @@ describe('Teams API tests', () => {
       .expect(400)
       // Check error response
       .then(res => {
-        expect(res.body).to.be.an('array');
-        expect(res.body.length).to.be.at.least(1);
+        expect(res.body).toBeInstanceOf(Array);
+        expect(res.body.length).toBeGreaterThanOrEqual(1);
 
         const err = res.body[0];
-        expect(err).to.have.property('type');
-        expect(err.type).to.equal('Body');
+        expect(err).toHaveProperty('type');
+        expect(err.type).toBe('Body');
         // Error should mention name field
-        expect(JSON.stringify(err.errors)).to.include('name');
+        expect(JSON.stringify(err.errors)).toContain('name');
       });
   });
 
@@ -495,5 +527,550 @@ describe('Teams API tests', () => {
       request(app).post(`${TEAMS_API_BASE}/123456/delete`).send(),
       localUserToken
     ).expect(401);
+  });
+
+  it('excludes archived teams by default; includeArchived lists archived only', async () => {
+    const activeTeam = await createSampleTeam(app, {
+      teamName: 'Active Archive List Team',
+    });
+    const archivedTeam = await createSampleTeam(app, {
+      teamName: 'Archived Archive List Team',
+    });
+    await setTeamArchived(app, archivedTeam._id, true);
+
+    const defaultList = await listTeams(app);
+    expect(defaultList.teams.map(t => t._id).sort()).toEqual(
+      [activeTeam._id].sort()
+    );
+
+    const archivedOnly = await listTeams(app, adminToken, {
+      includeArchived: true,
+    });
+    expect(archivedOnly.teams.map(t => t._id).sort()).toEqual(
+      [archivedTeam._id].sort()
+    );
+  });
+
+  it('PUT archive removes team from default list; GET by id still returns it; restore lists update', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Archive Restore Cycle Team',
+    });
+    const id = team._id;
+
+    let defaultList = await listTeams(app);
+    expect(defaultList.teams.map(t => t._id)).toContain(id);
+
+    await setTeamArchived(app, id, true);
+    const archivedDoc = await getATeam(app, id);
+    expect(archivedDoc.archived).toBe(true);
+    expect(archivedDoc.updatedAt).toBeGreaterThanOrEqual(team.updatedAt);
+
+    defaultList = await listTeams(app);
+    expect(defaultList.teams.map(t => t._id)).not.toContain(id);
+    const archivedOnly = await listTeams(app, adminToken, {
+      includeArchived: true,
+    });
+    expect(archivedOnly.teams.map(t => t._id)).toContain(id);
+
+    await setTeamArchived(app, id, false);
+    const restored = await getATeam(app, id);
+    expect(restored.archived).toBe(false);
+    expect(restored._id).toBe(id);
+
+    defaultList = await listTeams(app);
+    expect(defaultList.teams.map(t => t._id)).toContain(id);
+    const archivedAfter = await listTeams(app, adminToken, {
+      includeArchived: true,
+    });
+    expect(archivedAfter.teams.map(t => t._id)).not.toContain(id);
+  });
+
+  it('PUT archive {archive:false} rejects when team is not archived', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Not Archived Restore Team',
+    });
+    const response = await requestAuthAndType(
+      request(app)
+        .put(`${TEAMS_API_BASE}/${team._id}/archive`)
+        .send({archive: false}),
+      adminToken
+    );
+    expect(response.status).toBe(400);
+    expect(response.body.error.message).toBe(
+      'Only archived teams can be restored.'
+    );
+  });
+
+  it('TEAM_MANAGER cannot archive; TEAM_ADMIN can; local user cannot', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Permission Archive Team',
+    });
+    const signingKey = await keyService.getSigningKey();
+
+    const [manager, managerErr] = await createUser({
+      username: 'team-archive-manager',
+      name: 'Team Archive Manager',
+    });
+    const [admin, adminErr] = await createUser({
+      username: 'team-archive-admin',
+      name: 'Team Archive Admin',
+    });
+    expect(managerErr).toBe('');
+    expect(adminErr).toBe('');
+    expect(manager).not.toBeNull();
+    expect(admin).not.toBeNull();
+
+    addTeamRole({
+      user: manager!,
+      teamId: team._id,
+      role: Role.TEAM_MANAGER,
+    });
+    addTeamRole({
+      user: admin!,
+      teamId: team._id,
+      role: Role.TEAM_ADMIN,
+    });
+    await saveCouchUser(manager!);
+    await saveCouchUser(admin!);
+
+    const managerToken = await generateJwtFromUser({
+      user: await upgradeCouchUserToExpressUser({dbUser: manager!}),
+      signingKey,
+    });
+    const adminUserToken = await generateJwtFromUser({
+      user: await upgradeCouchUserToExpressUser({dbUser: admin!}),
+      signingKey,
+    });
+
+    await requestAuthAndType(
+      request(app)
+        .put(`${TEAMS_API_BASE}/${team._id}/archive`)
+        .send({archive: true}),
+      managerToken
+    ).expect(401);
+
+    await requestAuthAndType(
+      request(app)
+        .put(`${TEAMS_API_BASE}/${team._id}/archive`)
+        .send({archive: true}),
+      localUserToken
+    ).expect(401);
+
+    await setTeamArchived(app, team._id, true, adminUserToken);
+    await getATeam(app, team._id).then(doc => {
+      expect(doc.archived).toBe(true);
+    });
+
+    await requestAuthAndType(
+      request(app)
+        .put(`${TEAMS_API_BASE}/${team._id}/archive`)
+        .send({archive: false}),
+      managerToken
+    ).expect(401);
+
+    await setTeamArchived(app, team._id, false, adminUserToken);
+  });
+
+  it('refuses team-as-container mutations while archived and allows them after restore', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Frozen Container Team',
+    });
+    await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        role: Role.TEAM_MEMBER,
+        action: 'ADD_ROLE',
+      }),
+      adminToken
+    ).expect(200);
+
+    await setTeamArchived(app, team._id, true);
+
+    const updateRes = await requestAuthAndType(
+      request(app)
+        .put(`${TEAMS_API_BASE}/${team._id}`)
+        .send({name: 'Should Not Persist'}),
+      adminToken
+    );
+    expect(updateRes.status).toBe(400);
+    await getATeam(app, team._id).then(doc => {
+      expect(doc.name).toBe('Frozen Container Team');
+    });
+
+    const memberRes = await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        role: Role.TEAM_MANAGER,
+        action: 'ADD_ROLE',
+      }),
+      adminToken
+    );
+    expect(memberRes.status).toBe(400);
+
+    const inviteRes = await requestAuthAndType(
+      request(app).post(`/api/invites/team/${team._id}`).send({
+        role: Role.TEAM_MEMBER,
+        name: 'Archived team invite',
+      }),
+      adminToken
+    );
+    expect(inviteRes.status).toBe(400);
+
+    await requestAuthAndType(
+      request(app).get(`${TEAMS_API_BASE}/${team._id}`),
+      adminToken
+    ).expect(200);
+    await requestAuthAndType(
+      request(app).get(`${TEAMS_API_BASE}/${team._id}/members`),
+      adminToken
+    ).expect(200);
+    await requestAuthAndType(
+      request(app).get(`/api/invites/team/${team._id}`),
+      adminToken
+    ).expect(200);
+
+    await setTeamArchived(app, team._id, false);
+
+    await updateATeam(app, team._id, {name: 'Restored Container Team'}).then(
+      updated => {
+        expect(updated.name).toBe('Restored Container Team');
+      }
+    );
+    await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        role: Role.TEAM_MANAGER,
+        action: 'ADD_ROLE',
+      }),
+      adminToken
+    ).expect(200);
+    await requestAuthAndType(
+      request(app).post(`/api/invites/team/${team._id}`).send({
+        role: Role.TEAM_MEMBER,
+        name: 'Restored team invite',
+      }),
+      adminToken
+    ).expect(200);
+
+    const localUser = await getCouchUserFromEmailOrUserId(localUserName);
+    expect(localUser).not.toBeNull();
+    expect(
+      userHasTeamRole({
+        user: localUser!,
+        teamId: team._id,
+        role: Role.TEAM_MEMBER,
+      })
+    ).toBe(true);
+  });
+
+  it('allows removing members from an archived team but refuses adding', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Archived Membership Team',
+    });
+    await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        role: Role.TEAM_MEMBER,
+        action: 'ADD_ROLE',
+      }),
+      adminToken
+    ).expect(200);
+    await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        role: Role.TEAM_MANAGER,
+        action: 'ADD_ROLE',
+      }),
+      adminToken
+    ).expect(200);
+
+    await setTeamArchived(app, team._id, true);
+
+    const addRes = await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        role: Role.TEAM_ADMIN,
+        action: 'ADD_ROLE',
+      }),
+      adminToken
+    );
+    expect(addRes.status).toBe(400);
+
+    await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        role: Role.TEAM_MANAGER,
+        action: 'REMOVE_ROLE',
+      }),
+      adminToken
+    ).expect(200);
+
+    let localUser = await getCouchUserFromEmailOrUserId(localUserName);
+    expect(localUser).not.toBeNull();
+    expect(
+      userHasTeamRole({
+        user: localUser!,
+        teamId: team._id,
+        role: Role.TEAM_MANAGER,
+      })
+    ).toBe(false);
+    expect(
+      userHasTeamRole({
+        user: localUser!,
+        teamId: team._id,
+        role: Role.TEAM_MEMBER,
+      })
+    ).toBe(true);
+
+    await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/members`).send({
+        username: localUserName,
+        action: 'REMOVE_USER',
+      }),
+      adminToken
+    ).expect(200);
+
+    localUser = await getCouchUserFromEmailOrUserId(localUserName);
+    expect(localUser).not.toBeNull();
+    expect(
+      userHasTeamRole({
+        user: localUser!,
+        teamId: team._id,
+        role: Role.TEAM_MEMBER,
+      })
+    ).toBe(false);
+  });
+
+  it('refuses in-team creates and assign-to archived team; allows moving a child off', async () => {
+    const archivedTeam = await createSampleTeam(app, {
+      teamName: 'Archived Target Team',
+    });
+    const activeTeam = await createSampleTeam(app, {
+      teamName: 'Active Target Team',
+    });
+    const notebook = await requestAuthAndType(
+      request(app).post('/api/notebooks').send({
+        name: 'Owned by archived team',
+        description: testNotebookDescription,
+        uiSpecification: EMPTY_UI_SPECIFICATION,
+        teamId: archivedTeam._id,
+      }),
+      adminToken
+    )
+      .expect(200)
+      .then(res => res.body as {notebook: string});
+
+    const template = await requestAuthAndType(
+      request(app)
+        .post('/api/templates')
+        .send({
+          ...sampleCreateTemplatePayload('owned template'),
+          teamId: archivedTeam._id,
+        }),
+      adminToken
+    )
+      .expect(200)
+      .then(res => res.body as {_id: string});
+
+    await setTeamArchived(app, archivedTeam._id, true);
+
+    const createNotebookRes = await requestAuthAndType(
+      request(app).post('/api/notebooks').send({
+        name: 'Blocked notebook',
+        description: testNotebookDescription,
+        uiSpecification: EMPTY_UI_SPECIFICATION,
+        teamId: archivedTeam._id,
+      }),
+      adminToken
+    );
+    expect(createNotebookRes.status).toBe(400);
+
+    const createTemplateRes = await requestAuthAndType(
+      request(app)
+        .post('/api/templates')
+        .send({
+          ...sampleCreateTemplatePayload('blocked template'),
+          teamId: archivedTeam._id,
+        }),
+      adminToken
+    );
+    expect(createTemplateRes.status).toBe(400);
+
+    const assignNotebookRes = await requestAuthAndType(
+      request(app).put(`/api/notebooks/${notebook.notebook}/team`).send({
+        teamId: archivedTeam._id,
+      }),
+      adminToken
+    );
+    expect(assignNotebookRes.status).toBe(400);
+
+    const assignTemplateRes = await requestAuthAndType(
+      request(app).put(`/api/templates/${template._id}/team`).send({
+        teamId: archivedTeam._id,
+      }),
+      adminToken
+    );
+    expect(assignTemplateRes.status).toBe(400);
+
+    await requestAuthAndType(
+      request(app).get(`/api/notebooks?teamId=${archivedTeam._id}`),
+      adminToken
+    ).expect(200);
+
+    await requestAuthAndType(
+      request(app).put(`/api/notebooks/${notebook.notebook}/team`).send({
+        teamId: activeTeam._id,
+      }),
+      adminToken
+    ).expect(200);
+
+    await setTeamArchived(app, archivedTeam._id, false);
+    await requestAuthAndType(
+      request(app).post('/api/notebooks').send({
+        name: 'Allowed after restore',
+        description: testNotebookDescription,
+        uiSpecification: EMPTY_UI_SPECIFICATION,
+        teamId: archivedTeam._id,
+      }),
+      adminToken
+    ).expect(200);
+  });
+
+  it('POST delete requires archive and empty children', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Delete Gate Team',
+    });
+
+    const liveDelete = await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/delete`),
+      adminToken
+    );
+    expect(liveDelete.status).toBe(400);
+    expect(liveDelete.body.error.message).toMatch(/archived/i);
+    await getATeam(app, team._id);
+
+    await requestAuthAndType(
+      request(app).post('/api/notebooks').send({
+        name: 'Child of delete-gate team',
+        description: testNotebookDescription,
+        uiSpecification: EMPTY_UI_SPECIFICATION,
+        teamId: team._id,
+      }),
+      adminToken
+    ).expect(200);
+
+    await setTeamArchived(app, team._id, true);
+    const withChild = await requestAuthAndType(
+      request(app).post(`${TEAMS_API_BASE}/${team._id}/delete`),
+      adminToken
+    );
+    expect(withChild.status).toBe(400);
+    await getATeam(app, team._id);
+
+    const emptyTeam = await createSampleTeam(app, {
+      teamName: 'Empty Delete Team',
+    });
+    await setTeamArchived(app, emptyTeam._id, true);
+    await deleteATeam(app, emptyTeam._id);
+    await requestAuthAndType(
+      request(app).get(`${TEAMS_API_BASE}/${emptyTeam._id}`),
+      adminToken
+    ).expect(404);
+    const defaultList = await listTeams(app);
+    expect(defaultList.teams.map(t => t._id)).not.toContain(emptyTeam._id);
+    const archivedOnly = await listTeams(app, adminToken, {
+      includeArchived: true,
+    });
+    expect(archivedOnly.teams.map(t => t._id)).not.toContain(emptyTeam._id);
+  });
+
+  it('POST delete strips team roles from members', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Delete Strips Roles Team',
+    });
+    const [member, memberErr] = await createUser({
+      username: 'team-delete-member',
+      name: 'Team Delete Member',
+    });
+    expect(memberErr).toBe('');
+    expect(member).not.toBeNull();
+    addTeamRole({
+      user: member!,
+      teamId: team._id,
+      role: Role.TEAM_MANAGER,
+    });
+    await saveCouchUser(member!);
+    expect(
+      userHasTeamRole({
+        user: member!,
+        teamId: team._id,
+        role: Role.TEAM_MANAGER,
+      })
+    ).toBe(true);
+
+    await setTeamArchived(app, team._id, true);
+    await deleteATeam(app, team._id);
+
+    const afterDelete =
+      await getCouchUserFromEmailOrUserId('team-delete-member');
+    expect(afterDelete).not.toBeNull();
+    expect(
+      userHasTeamRole({
+        user: afterDelete!,
+        teamId: team._id,
+        role: Role.TEAM_MANAGER,
+      })
+    ).toBe(false);
+    expect(afterDelete!.teamRoles ?? []).toEqual([]);
+  });
+
+  it('POST delete removes the team invites from the invites DB', async () => {
+    const team = await createSampleTeam(app, {
+      teamName: 'Delete Strips Invites Team',
+    });
+    const otherTeam = await createSampleTeam(app, {
+      teamName: 'Unrelated Invite Team',
+    });
+    const memberInvite = await createResourceInvite({
+      resourceType: Resource.TEAM,
+      resourceId: team._id,
+      role: Role.TEAM_MEMBER,
+      name: 'Member invite to delete with team',
+      createdBy: 'admin',
+      usesOriginal: 1,
+    });
+    const managerInvite = await createResourceInvite({
+      resourceType: Resource.TEAM,
+      resourceId: team._id,
+      role: Role.TEAM_MANAGER,
+      name: 'Manager invite to delete with team',
+      createdBy: 'admin',
+    });
+    const otherInvite = await createResourceInvite({
+      resourceType: Resource.TEAM,
+      resourceId: otherTeam._id,
+      role: Role.TEAM_MEMBER,
+      name: 'Invite on a different team',
+      createdBy: 'admin',
+    });
+
+    await setTeamArchived(app, team._id, true);
+    await deleteATeam(app, team._id);
+
+    expect(await getInvite({inviteId: memberInvite._id})).toBeNull();
+    expect(await getInvite({inviteId: managerInvite._id})).toBeNull();
+    expect(
+      await getInvitesForResource({
+        resourceType: Resource.TEAM,
+        resourceId: team._id,
+      })
+    ).toEqual([]);
+    expect(await getInvite({inviteId: otherInvite._id})).not.toBeNull();
+
+    const redeemRes = await requestAuthAndType(
+      request(app).post(`/api/invites/${memberInvite._id}/use`),
+      localUserToken
+    );
+    expect(redeemRes.status).toBe(400);
   });
 });

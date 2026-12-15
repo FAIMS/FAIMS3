@@ -1,7 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
 import {ColumnDef} from '@tanstack/react-table';
 import {DataTableColumnHeader} from '../data-table/column-header';
 import {RoleCard} from '../ui/role-card';
-import {CopyButton} from '../ui/copy-button';
+import {CopyInviteLink} from '../ui/copy-invite-link';
+import {ShowInviteCode} from '../ui/show-invite-code';
 import {QRCodeDialog} from '../dialogs/qr-code-dialog';
 import {
   Action,
@@ -34,7 +36,7 @@ export const useGetTeamInviteColumns = ({
   teamId: string;
   deleteInviteHandler: (inviteId: string) => Promise<Response>;
 }): ColumnDef<
-  GetTeamInvitesResponse[number] & {url: string; qrCode: string}
+  GetTeamInvitesResponse['invites'][number] & {url: string; qrCode: string}
 >[] => {
   const user = useRequiredUser();
   const queryClient = useQueryClient();
@@ -63,7 +65,7 @@ export const useGetTeamInviteColumns = ({
     });
 
   const baseColumns: ColumnDef<
-    GetTeamInvitesResponse[number] & {url: string; qrCode: string}
+    GetTeamInvitesResponse['invites'][number] & {url: string; qrCode: string}
   >[] = [
     {
       accessorKey: 'name',
@@ -111,38 +113,6 @@ export const useGetTeamInviteColumns = ({
       },
     },
     {
-      accessorKey: 'code',
-      header: ({column}) => (
-        <DataTableColumnHeader column={column} title="Code" />
-      ),
-      cell: ({
-        row: {
-          original: {_id},
-        },
-      }) => (
-        <div>
-          <CopyButton value={_id}>
-            <code>{_id}</code>
-          </CopyButton>
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'url',
-      header: 'Link',
-      cell: ({
-        row: {
-          original: {_id, url},
-        },
-      }) => {
-        return (
-          <CopyButton value={url}>
-            <code>link:{_id}</code>
-          </CopyButton>
-        );
-      },
-    },
-    {
       accessorKey: 'qrCode',
       header: () => <div className="flex justify-center">QR Code</div>,
       cell: ({
@@ -151,7 +121,33 @@ export const useGetTeamInviteColumns = ({
         },
       }) => (
         <div className="flex justify-center">
-          <QRCodeDialog src={qrCode} />
+          <QRCodeDialog src={qrCode} resourceLabel="team" />
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'url',
+      header: () => <div className="flex justify-center">Link</div>,
+      cell: ({
+        row: {
+          original: {url},
+        },
+      }) => (
+        <div className="flex justify-center">
+          <CopyInviteLink url={url} />
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'code',
+      header: () => <div className="flex justify-center">Code</div>,
+      cell: ({
+        row: {
+          original: {_id},
+        },
+      }) => (
+        <div className="flex justify-center">
+          <ShowInviteCode code={_id} />
         </div>
       ),
     },
@@ -161,7 +157,7 @@ export const useGetTeamInviteColumns = ({
   if (canRemoveSomeInvite) {
     baseColumns.push({
       id: 'remove-invite',
-      header: 'Remove',
+      header: () => <div className="flex justify-center">Remove</div>,
       cell: ({
         row: {
           original: {_id, role},

@@ -1,6 +1,6 @@
 {
   "name": "@faims3/web",
-  "version": "1.6.2",
+  "version": "1.11.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,17 +13,22 @@
     "lint": "oxlint -c ../.oxlintrc.json .",
     "compile": "tsc",
     "fix": "oxlint -c ../.oxlintrc.json --fix . && oxfmt -c ../.oxfmtrc.json .",
-    "test": "vitest"
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@bugsnag/js": "^7.20.2",
     "@bugsnag/plugin-react": "^7.19.0",
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.13",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/react": "^0.5.0",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
+    "@faims3/build-config": "workspace:*",
     "@faims3/data-model": "workspace:*",
     "@faims3/forms": "workspace:*",
     "@hookform/resolvers": "^5.2.1",
@@ -72,8 +77,8 @@
     "react-hook-form": "^7.55.0",
     "react-json-view-lite": "^1.1.0",
     "react-redux": "^9.2.0",
-    "react-router": "^6.26.0",
-    "react-router-dom": "^6.26.0",
+    "react-router": "^7.18.7",
+    "react-router-dom": "^7.18.7",
     "react-router-hash-link": "^2.4.3",
     "redux-undo": "^1.1.0",
     "sonner": "^2.0.1",
@@ -98,11 +103,11 @@
     "@vitest/browser-webdriverio": "^4.1.8",
     "autoprefixer": "^10.4.20",
     "jsdom": "^22.1.0",
-    "postcss": "^8.5.10",
+    "postcss": "^8.5.23",
     "tailwindcss": "^3.4.16",
-    "typescript": "^5.9.2",
-    "vite": "^7.3.2",
-    "vitest": "^4.1.8",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^4.1.11",
     "webdriverio": "^9.12.2"
   },
   "overrides": {

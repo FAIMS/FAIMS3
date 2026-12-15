@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import faimsTheme from './default';
 import fieldmarkTheme from './fieldmark';
 import faimsAppBarStyling from './default/appBar';
@@ -5,6 +6,7 @@ import fieldmarkAppBarStyling from './fieldmark/appBar';
 import faimsProjectListLayout from './default/noteBook';
 import fieldmarkProjectListLayout from './fieldmark/noteBook';
 import bssTheme from './bssTheme';
+import {config} from '../../buildconfig';
 export interface StepperColors {
   current: string;
   visited: string;
@@ -13,8 +15,17 @@ export interface StepperColors {
   mobileBackground: string;
 }
 
+/** Known app theme names selected from `config.theme`. */
+export type AppThemeName = 'bssTheme' | 'fieldmark' | 'default';
+
+/** Map a config theme string to a known app theme variant. */
+export function resolveThemeName(theme: string): AppThemeName {
+  if (theme === 'bssTheme' || theme === 'fieldmark') return theme;
+  return 'default';
+}
+
 const exportTheme = () => {
-  switch (import.meta.env.VITE_THEME) {
+  switch (resolveThemeName(config.theme)) {
     case 'bssTheme':
       return bssTheme;
     case 'fieldmark':
@@ -25,7 +36,7 @@ const exportTheme = () => {
 };
 
 const exportAppBarStyling = () => {
-  switch (import.meta.env.VITE_THEME) {
+  switch (resolveThemeName(config.theme)) {
     case 'bssTheme':
       return faimsAppBarStyling;
     case 'fieldmark':
@@ -36,7 +47,7 @@ const exportAppBarStyling = () => {
 };
 
 const exportProjectListLayout = () => {
-  switch (import.meta.env.VITE_THEME) {
+  switch (resolveThemeName(config.theme)) {
     case 'bssTheme':
       return faimsProjectListLayout;
     case 'fieldmark':
@@ -47,7 +58,7 @@ const exportProjectListLayout = () => {
 };
 
 const exportProjectListVerbose = () => {
-  switch (import.meta.env.VITE_THEME) {
+  switch (resolveThemeName(config.theme)) {
     case 'bssTheme':
       return true;
     case 'fieldmark':
@@ -58,14 +69,7 @@ const exportProjectListVerbose = () => {
 };
 
 const exportAppBarHeading = () => {
-  switch (import.meta.env.VITE_THEME) {
-    case 'bssTheme':
-      return 'bssTheme';
-    case 'fieldmark':
-      return 'fieldmark';
-    default:
-      return 'default';
-  }
+  return resolveThemeName(config.theme);
 };
 export const theme = exportTheme();
 export const appBarStyling = exportAppBarStyling();

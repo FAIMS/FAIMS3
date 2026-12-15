@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {contentToSanitizedHtml} from '../fieldRegistry/fields/RichText/DomPurifier';
 
 export const RichTextContent: React.FC<{content: string}> = ({content}) => {
@@ -7,6 +8,10 @@ export const RichTextContent: React.FC<{content: string}> = ({content}) => {
   }
 
   return (
-    <div dangerouslySetInnerHTML={{__html: contentToSanitizedHtml(content)}} />
+    <div
+      dangerouslySetInnerHTML={{
+        __html: contentToSanitizedHtml({content, inline: false}),
+      }}
+    />
   );
 };

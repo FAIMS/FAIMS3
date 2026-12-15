@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Ordered field accordions for a section plus add-field dialog.
@@ -45,7 +33,7 @@ import {
   designerPrimaryActionButtonSx,
 } from './designer-style';
 import {HeadingWithInfo} from './heading-with-info';
-import {resolveAddedFieldKey} from '../domain/notebook/ids';
+import {mintFieldStorageId} from '../domain/notebook/ids';
 
 type Props = {
   viewSetId: string;
@@ -107,11 +95,8 @@ export const FieldList = ({viewSetId, viewId, moveFieldCallback}: Props) => {
   const handleDialogConfirm = useCallback(
     (fieldType: string) => {
       const defaultFieldName = 'New Field';
-      // Pre-compute the slug fieldAdded will assign so we can expand the accordion immediately.
-      const newFieldKey = resolveAddedFieldKey(
-        defaultFieldName,
-        Object.keys(fields)
-      );
+      // Mint once and pass to fieldAdded so autoFocusFieldKey matches the created field.
+      const newFieldStorageId = mintFieldStorageId(Object.keys(fields));
 
       dispatch(
         fieldAdded({
@@ -120,9 +105,10 @@ export const FieldList = ({viewSetId, viewId, moveFieldCallback}: Props) => {
           viewId,
           viewSetId,
           addAfter: addAfterField,
+          storageId: newFieldStorageId,
         })
       );
-      setAutoFocusFieldKey(newFieldKey);
+      setAutoFocusFieldKey(newFieldStorageId);
       setDialogOpen(false);
     },
     [addAfterField, dispatch, fields, viewId, viewSetId]

@@ -14,7 +14,7 @@
  * 25-07-2024 | Peter Baker | use the same LB as the couch DB network to save $$$.
  */
 
-import {Duration} from 'aws-cdk-lib';
+import {Duration, Stack} from 'aws-cdk-lib';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
@@ -22,41 +22,191 @@ import * as elb from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as r53 from 'aws-cdk-lib/aws-route53';
 import * as r53Targets from 'aws-cdk-lib/aws-route53-targets';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sm from 'aws-cdk-lib/aws-secretsmanager';
 import {Construct} from 'constructs';
 import {getPathToRoot} from '../util/mono';
 import {SharedBalancer} from './networking';
+import {
+  authProviderEnvKey,
+  buildStringEnvMapFromRuntime,
+  providerIdToEnvProvider,
+  type AuthProviderConfigInput,
+  type RuntimeConfig,
+} from '@faims3/build-config';
 import {AuthProvidersConfig, ConductorConfig} from '../config';
 
-const DEFAULT_SMTP_CACHE_EXPIRY = 300;
+/** SM fields every enabled provider of this type must have. */
+const AUTH_SECRET_FIELDS: Record<string, string[]> = {
+  saml: ['privateKey', 'publicKey'],
+  google: ['clientID', 'clientSecret'],
+  oidc: ['clientID', 'clientSecret'],
+};
+
+function coreHasIdpPublicKey(config: AuthProviderConfigInput): boolean {
+  return config.type === 'saml' && Boolean(config.idpPublicKey?.trim());
+}
 
 /**
- * SMTP credentials secret structure
+ * Secrets Manager JSON fields to inject as `AUTH_{PROVIDER}_{FIELD}`.
  *
- * The AWS Secrets Manager secret should contain the following fields:
- * - host: SMTP server hostname (string)
- * - port: SMTP server port (number)
- * - secure: Whether to use TLS/SSL (boolean) e.g. true/false
- * - user: SMTP authentication username (string)
- * - pass: SMTP authentication password (string)
+ * SAML `idpPublicKey` is optional here: when `core.authProviders` already
+ * has the IdP cert, it stays in plain env. When it is omitted, the CDK
+ * wires `<provider>-idpPublicKey` from SM so a secrets-only cert still
+ * reaches Conductor.
  */
+export function authSecretFieldsForProvider(
+  config: AuthProviderConfigInput
+): string[] {
+  const required = AUTH_SECRET_FIELDS[config.type] ?? [];
+  if (config.type === 'saml' && !coreHasIdpPublicKey(config)) {
+    return [...required, 'idpPublicKey'];
+  }
+  return [...required];
+}
+
+/** AUTH_{PROVIDER}_{FIELD} key used for Secrets Manager wiring and env drops. */
+export const authSecretEnvKey = authProviderEnvKey;
+
+export interface ConductorRuntimeEnvInput {
+  coreConfig: RuntimeConfig;
+  conductorEndpoint: string;
+  webAppPublicUrl: string;
+  webUrl: string;
+  appId: string;
+  /** Public HTTPS Couch URL (devices / `base_url`). */
+  couchDBEndpoint: string;
+  /**
+   * In-VPC HTTP Couch URL for Nano/Pouch. Required and distinct from
+   * `couchDBEndpoint` — never fall back to the public hostname.
+   */
+  couchDBInternalUrl: string;
+  /**
+   * When true, Conductor warms couch-auth-proxy via `COUCHDB_PUBLIC_URL`
+   * before patching `dbacl` (`COUCH_AUTH_PROXY_ENABLED`). When false, skip
+   * proxy HTTP but still stamp creator fields and run DATA migrations.
+   */
+  couchAuthProxyEnabled?: boolean;
+  couchDBPort: number;
+  conductorExternalPort: number;
+  conductorInternalPort: number;
+  privateKeySecretArn: string;
+  localhostWhitelist: boolean;
+  /** Provider ids enabled in aws.authProviders.providers. */
+  enabledAuthProviders: string[];
+  /** Plain-env keys that ECS will deliver via Secrets Manager instead. */
+  secretEnvKeys: string[];
+  /** Private S3 bucket name for map-layer objects. */
+  mapAssetBucketName?: string;
+  /** Key prefix inside the map-layer bucket (defaults to core.attachmentStorage.prefix). */
+  mapAssetPrefix?: string;
+  /** AWS region for the map-layer bucket. */
+  awsRegion?: string;
+}
+
+const SPATIAL_WORKER_AND_CAPACITY_ENV_KEYS = [
+  'CAPACITY_PROVIDER',
+  'CAPACITY_MAX',
+  'CAPACITY_SCALE_THRESHOLDS',
+  'CAPACITY_RECONCILE_MS',
+  'CAPACITY_STARVATION_MS',
+  'CAPACITY_SCALE_IN_COOLDOWN_MS',
+  'CAPACITY_FIXED_REPLICAS',
+  'SPATIAL_WORKER_IDLE_EXIT_MS',
+  'SPATIAL_WORKER_POLL_MS',
+  'GDAL_NUM_THREADS',
+  'GDAL_CACHEMAX',
+  'GDAL_WARP_MEMORY_MB',
+  'GDAL_WARP_MULTI',
+  'TIPPECANOE_MAX_THREADS',
+] as const;
 
 /**
- * General SMTP configuration for email service
+ * Build the Conductor container's non-secret environment: the shared API
+ * contract, AWS-resolved URL/port/S3 overlays, enabled-provider AUTH_* fields,
+ * and no keys that also appear in `secrets`.
  */
-export interface SMTPGeneralConfig {
-  /** Email service type (SMTP or MOCK) */
-  emailServiceType: string;
-  /** From email address */
-  fromEmail: string;
-  /** From name */
-  fromName: string;
-  /** Reply-to email address (optional) */
-  replyTo?: string;
-  /** Test email address for admin verification */
-  testEmailAddress: string;
-  /** Cache expiry in seconds (optional) */
-  cacheExpirySeconds?: number;
+export function buildConductorRuntimeEnv(
+  input: ConductorRuntimeEnvInput
+): Record<string, string> {
+  const env = buildStringEnvMapFromRuntime(input.coreConfig, 'api');
+
+  env.PROFILE_NAME = 'default';
+  env.KEY_SOURCE = 'AWS_SM';
+  env.AWS_SECRET_KEY_ARN = input.privateKeySecretArn;
+  // Clustered ECS: default the Couch-mediated lock on so replicas
+  // claim/wait. Honour an explicit core.migration.startupMigrationLockEnabled
+  // false (single-task / debug). Skip-migrate leaves nothing to lock.
+  env.STARTUP_MIGRATION_LOCK_ENABLED =
+    input.coreConfig.migration.disableMigrateOnStartup ||
+    input.coreConfig.migration.startupMigrationLockEnabled === false
+      ? 'false'
+      : 'true';
+  env.COUCHDB_PUBLIC_URL = input.couchDBEndpoint;
+  env.COUCHDB_INTERNAL_URL = input.couchDBInternalUrl;
+  if (input.couchAuthProxyEnabled !== undefined) {
+    env.COUCH_AUTH_PROXY_ENABLED = input.couchAuthProxyEnabled
+      ? 'true'
+      : 'false';
+  }
+  env.COUCHDB_EXTERNAL_PORT = String(input.couchDBPort);
+  env.CONDUCTOR_EXTERNAL_PORT = String(input.conductorExternalPort);
+  env.CONDUCTOR_INTERNAL_PORT = String(input.conductorInternalPort);
+  env.CONDUCTOR_PUBLIC_URL = input.conductorEndpoint;
+  env.CONDUCTOR_URL = input.conductorEndpoint;
+  env.WEB_APP_PUBLIC_URL = input.webAppPublicUrl;
+  env.REDIRECT_WHITELIST = [
+    input.conductorEndpoint,
+    input.webAppPublicUrl,
+    input.webUrl,
+    `${input.appId}://`,
+    ...(input.localhostWhitelist
+      ? [
+          'http://localhost:3000',
+          'http://localhost:3001',
+          'http://localhost:8080',
+          'http://localhost:8000',
+        ]
+      : []),
+  ].join(',');
+
+  // Map-layer object storage: on AWS ECS, the bucket/region come from CDK and
+  // credentials come from the task role (never local endpoints or static keys).
+  env.ATTACHMENT_STORAGE_TYPE = 'S3';
+  if (input.mapAssetBucketName !== undefined) {
+    env.ATTACHMENT_S3_BUCKET = input.mapAssetBucketName;
+  }
+  env.ATTACHMENT_S3_PREFIX =
+    input.mapAssetPrefix ?? input.coreConfig.attachmentStorage.prefix;
+  if (input.awsRegion !== undefined) {
+    env.ATTACHMENT_S3_REGION = input.awsRegion;
+  }
+  delete env.ATTACHMENT_S3_ENDPOINT;
+  delete env.ATTACHMENT_S3_PUBLIC_ENDPOINT;
+  delete env.ATTACHMENT_S3_FORCE_PATH_STYLE;
+  delete env.ATTACHMENT_S3_ACCESS_KEY_ID;
+  delete env.ATTACHMENT_S3_SECRET_ACCESS_KEY;
+
+  // Spatial worker and capacity manager env are wired onto their own task
+  // definitions by FaimsSpatialCapacity from aws.spatialCapacity.
+  for (const key of SPATIAL_WORKER_AND_CAPACITY_ENV_KEYS) {
+    delete env[key];
+  }
+
+  const enabled = new Set(
+    input.enabledAuthProviders.map(providerIdToEnvProvider)
+  );
+  for (const key of Object.keys(env)) {
+    const match = /^AUTH_([A-Z0-9]+)_/.exec(key);
+    if (match && !enabled.has(match[1])) {
+      delete env[key];
+    }
+  }
+
+  for (const key of input.secretEnvKeys) {
+    delete env[key];
+  }
+  return env;
 }
 
 /**
@@ -77,68 +227,52 @@ export interface FaimsConductorProps {
   certificate: acm.ICertificate;
   /** CouchDB admin user/password secret */
   couchDbAdminSecret: sm.Secret;
-  /** CouchDB port (external / ALB), used as COUCHDB_EXTERNAL_PORT */
+  /** CouchDB port (external / public ALB) */
   couchDBPort: number;
   /**
-   * Public Couch URL advertised to apps as dataDb.base_url
-   * (`COUCHDB_PUBLIC_URL`). When couch-auth-proxy is enabled this is the
-   * proxy hostname; otherwise the ALB → Couch hostname.
+   * Public CouchDB endpoint (format: https://domain:port). When
+   * couch-auth-proxy is enabled this is the proxy hostname; otherwise the
+   * ALB → Couch hostname.
    */
-  couchDBPublicEndpoint: string;
+  couchDBEndpoint: string;
   /**
-   * VPC-internal Couch URL for Conductor admin traffic
-   * (`COUCHDB_INTERNAL_URL`). Always http://PRIVATE_IP:5984 and must bypass
-   * the proxy when the proxy is deployed.
+   * In-VPC CouchDB URL (format: http://couchdb.internal.<baseDomain>:5984).
+   * Spatial worker, capacity manager, and TTL cleanup inherit this via
+   * `environment` — do not overlay a second Couch URL on those tasks.
    */
-  couchDBInternalEndpoint: string;
+  couchDBInternalUrl: string;
   /**
-   * When true, Conductor warms couch-auth-proxy via PUBLIC URL before
-   * patching dbacl (`COUCH_AUTH_PROXY_ENABLED`). When false, skip proxy
-   * HTTP but still stamp creator fields and run DATA migrations.
+   * When true, Conductor warms couch-auth-proxy via `COUCHDB_PUBLIC_URL`
+   * before patching `dbacl` (`COUCH_AUTH_PROXY_ENABLED`). When false, skip
+   * proxy HTTP but still stamp creator fields and run DATA migrations.
    */
-  couchAuthProxyEnabled: boolean;
+  couchAuthProxyEnabled?: boolean;
   /** Public URL for the /web (new conductor) */
   webUrl: string;
   /** Public URL for web app */
   webAppPublicUrl: string;
-  /** Public URL for Android app */
-  androidAppPublicUrl: string;
-  /** Public URL for iOS app */
-  iosAppPublicUrl: string;
   /** iOS/Android APP_ID */
   appId: string;
-  /** The configuration object for the Conductor service */
+  /** The configuration object for the Conductor service (AWS-only: docker/
+   * CPU/memory/autoscaling). */
   config: ConductorConfig;
+  /** The shared core config - the shared API env (branding, limits, migration,
+   * email, token expiries, etc.) is generated from here via
+   * buildEnvMapFromRuntime(core, 'api'). */
+  coreConfig: RuntimeConfig;
   /** FAIMS_COOKIE_SECRET */
   cookieSecret: sm.Secret;
   /** SMTP credentials secret ARN */
   smtpCredsArn: string;
-  /** SMTP general configuration */
-  smtpConfig: SMTPGeneralConfig;
+  /** Private bucket for map-layer originals and normalized files. */
+  mapAssetBucket: s3.IBucket;
+  /** Key prefix inside {@link mapAssetBucket} (defaults to core.attachmentStorage.prefix). */
+  mapAssetPrefix?: string;
   /** Social providers info (if enabled) */
   authProviders?: AuthProvidersConfig;
-  /** Provision SSO users policy - do we create a new user for an unknown SSO sign-in? Default 'reject' */
-  provisionSSOUsersPolicy?: 'own-team' | 'general-user' | 'reject';
   /** If true, adds typical localhost addresses to the allowable redirect
    * whitelist (DEV ONLY) */
   localhostWhitelist: boolean;
-  /** Maximum long-lived token duration in days (undefined = infinite) */
-  maximumLongLivedDurationDays?: number;
-  /**
-   * Express HTTP IP rate limiter. Default true. Set false when per-IP
-   * limiting is handled upstream. Independent of authAttemptLimiterEnabled.
-   */
-  rateLimiterEnabled?: boolean;
-  /**
-   * Per-user email-code / verification-challenge attempt limits. Default
-   * true. Keep enabled in production even when HTTP limiting is upstream.
-   */
-  authAttemptLimiterEnabled?: boolean;
-  /** Bugsnag config */
-  /** Version e.g. v1.2.3 */
-  apiVersion?: string;
-  /** Bugsnag API key */
-  bugsnagApiKey?: string;
 }
 
 /**
@@ -153,8 +287,16 @@ export class FaimsConductor extends Construct {
   public readonly conductorEndpoint: string;
   /** The Fargate Service */
   public readonly fargateService: ecs.FargateService;
-  /** Security group attached to the service (for Couch ingress) */
+  /** ECS cluster hosting the Conductor service (and scheduled one-shot tasks). */
+  public readonly cluster: ecs.Cluster;
+  /** Security group attached to Conductor tasks (Couch egress equivalent). */
   public readonly serviceSecurityGroup: ec2.SecurityGroup;
+  /** Conductor container image (shared with scheduled jobs such as TTL cleanup). */
+  public readonly containerImage: ecs.ContainerImage;
+  /** Non-secret environment variables applied to the Conductor container. */
+  public readonly environment: Record<string, string>;
+  /** Secrets Manager-backed secrets applied to the Conductor container. */
+  public readonly secrets: Record<string, ecs.Secret>;
 
   constructor(scope: Construct, id: string, props: FaimsConductorProps) {
     super(scope, id);
@@ -170,16 +312,15 @@ export class FaimsConductor extends Construct {
 
     // If you want to use a local build for debugging (not recommended for production, set this to false)
     const useDockerHub = true;
-    let conductorContainerImage: ecs.ContainerImage;
 
     if (useDockerHub) {
       // Setup container image from DockerHub image
-      conductorContainerImage = ecs.ContainerImage.fromRegistry(
+      this.containerImage = ecs.ContainerImage.fromRegistry(
         `${props.config.conductorDockerImage}:${props.config.conductorDockerImageTag}`
       );
     } else {
       // Build and bundle with cdk and ECR
-      conductorContainerImage = ecs.ContainerImage.fromAsset(getPathToRoot(), {
+      this.containerImage = ecs.ContainerImage.fromAsset(getPathToRoot(), {
         file: 'Dockerfile.build',
         exclude: ['infrastructure'],
       });
@@ -190,11 +331,12 @@ export class FaimsConductor extends Construct {
       this,
       'conductor-task-dfn',
       {
-        ephemeralStorageGiB: 21, // 20GB ephemeral storage (minimum)
+        ephemeralStorageGiB: props.config.ephemeralStorageGiB,
         cpu: props.config.cpu,
         memoryLimitMiB: props.config.memory,
       }
     );
+    props.mapAssetBucket.grantReadWrite(conductorTaskDfn.taskRole);
 
     // Add container to the task definition
     const smtpSecret = sm.Secret.fromSecretCompleteArn(
@@ -204,10 +346,10 @@ export class FaimsConductor extends Construct {
     );
 
     // Configure auth providers
-    // Based on the configuration we generate two sets of environment variables
-    // for secret and non-secret settings for each provider.
+    // Based on the configuration we generate Secrets Manager references for
+    // each enabled provider. Non-secret AUTH_* fields come from
+    // buildAuthProviderEnvMap via buildConductorRuntimeEnv.
     const authSecrets: Record<string, ecs.Secret> = {};
-    const authEnvironment: Record<string, string> = {};
     if (props.authProviders && props.authProviders.providers.length > 0) {
       const authSecret = sm.Secret.fromSecretCompleteArn(
         this,
@@ -215,55 +357,88 @@ export class FaimsConductor extends Construct {
         props.authProviders.secretArn
       );
       props.authProviders.providers.forEach(provider => {
-        const config = props.authProviders!.config[provider];
+        // Provider *definitions* live in core.authProviders. Client
+        // credentials and SP keys are delivered by Secrets Manager (SM ->
+        // container, never through CDK synth or plain env). SAML
+        // idpPublicKey may already be in core; if it is not, it is wired
+        // from SM the same way.
+        const config = props.coreConfig.authProviders[provider];
 
-        // Handle secrets based on provider type
-        if (config.type === 'saml') {
-          // SAML uses privateKey and publicKey (certificate) instead of clientID/clientSecret
-          authSecrets[`AUTH_${provider.toUpperCase()}_PRIVATE_KEY`] =
-            ecs.Secret.fromSecretsManager(authSecret, `${provider}-privateKey`);
-          authSecrets[`AUTH_${provider.toUpperCase()}_PUBLIC_KEY`] =
-            ecs.Secret.fromSecretsManager(authSecret, `${provider}-publicKey`);
-        } else {
-          // Google and OIDC use clientID and clientSecret
-          authSecrets[`AUTH_${provider.toUpperCase()}_CLIENT_ID`] =
-            ecs.Secret.fromSecretsManager(authSecret, `${provider}-clientID`);
-          authSecrets[`AUTH_${provider.toUpperCase()}_CLIENT_SECRET`] =
-            ecs.Secret.fromSecretsManager(
-              authSecret,
-              `${provider}-clientSecret`
-            );
+        // Wire this provider's Secrets Manager references FIRST...
+        for (const field of authSecretFieldsForProvider(config)) {
+          authSecrets[authSecretEnvKey(provider, field)] =
+            ecs.Secret.fromSecretsManager(authSecret, `${provider}-${field}`);
         }
 
-        // For each key in config, convert to an env variable
-        // (AUTH_ + provider + _ + key in uppercase) and add to the environment
-
-        for (const [key, value] of Object.entries(config)) {
-          // Skip undefined/null values
-          if (value === undefined || value === null) {
-            continue;
-          }
-
-          const envName = `AUTH_${provider.toUpperCase()}_${camelToSnakeCase(key)}`;
-
-          // Handle different value types appropriately
-          if (Array.isArray(value)) {
-            // For arrays (e.g., authnContext), join with commas
-            authEnvironment[envName] = value.join(',');
-          } else if (typeof value === 'object') {
-            // For objects, stringify to JSON
-            authEnvironment[envName] = JSON.stringify(value);
-          } else {
-            authEnvironment[envName] = String(value);
-          }
-
-          console.log('ENV', envName, authEnvironment[envName]);
+        // ...then guard that every secret field the API needs is covered by
+        // THIS provider's own SM reference (checked after wiring, and keyed
+        // exactly, so a previous provider's fields can never satisfy it).
+        const required = AUTH_SECRET_FIELDS[config.type] ?? [];
+        const missing = required.filter(
+          field => !(authSecretEnvKey(provider, field) in authSecrets)
+        );
+        if (missing.length > 0) {
+          throw new Error(
+            `Auth provider '${provider}' (${config.type}) is missing required secret field(s): ${missing.join(', ')}. Add them to the Secrets Manager secret at aws.authProviders.secretArn (keys '<provider>-<field>'), or disable the provider in aws.authProviders.providers.`
+          );
         }
       });
     }
 
+    this.secrets = {
+      COUCHDB_PASSWORD: ecs.Secret.fromSecretsManager(
+        props.couchDbAdminSecret,
+        'password'
+      ),
+      COUCHDB_USER: ecs.Secret.fromSecretsManager(
+        props.couchDbAdminSecret,
+        'username'
+      ),
+      FAIMS_COOKIE_SECRET: ecs.Secret.fromSecretsManager(props.cookieSecret),
+
+      // SMTP Credentials from Secret
+      SMTP_HOST: ecs.Secret.fromSecretsManager(smtpSecret, 'host'),
+      SMTP_PORT: ecs.Secret.fromSecretsManager(smtpSecret, 'port'),
+      SMTP_SECURE: ecs.Secret.fromSecretsManager(smtpSecret, 'secure'),
+      SMTP_USER: ecs.Secret.fromSecretsManager(smtpSecret, 'user'),
+      SMTP_PASSWORD: ecs.Secret.fromSecretsManager(smtpSecret, 'pass'),
+
+      // Include any auth config secrets
+      ...authSecrets,
+    };
+
+    // Expose env/secrets so sibling one-shot tasks (e.g. TTL cleanup) can reuse
+    // the same Couch + KEY_SOURCE bootstrapping without duplicating the block.
+    //
+    // The shared API env comes from build-config's apiContract via
+    // buildEnvMapFromRuntime (including AUTH_* from buildAuthProviderEnvMap).
+    // Only AWS-resolved endpoints/ports, KEY_SOURCE/SM ARN, PROFILE_NAME,
+    // map-layer bucket/region, the redirect whitelist, the enabled-provider
+    // filter, and SM-key deletions are overlaid here.
+    this.environment = buildConductorRuntimeEnv({
+      coreConfig: props.coreConfig,
+      conductorEndpoint: this.conductorEndpoint,
+      webAppPublicUrl: props.webAppPublicUrl,
+      webUrl: props.webUrl,
+      appId: props.appId,
+      couchDBEndpoint: props.couchDBEndpoint,
+      couchDBInternalUrl: props.couchDBInternalUrl,
+      couchAuthProxyEnabled: props.couchAuthProxyEnabled,
+      couchDBPort: props.couchDBPort,
+      conductorExternalPort: this.externalPort,
+      conductorInternalPort: this.internalPort,
+      privateKeySecretArn: props.privateKeySecretArn,
+      localhostWhitelist: props.localhostWhitelist,
+      enabledAuthProviders: props.authProviders?.providers ?? [],
+      secretEnvKeys: Object.keys(this.secrets),
+      mapAssetBucketName: props.mapAssetBucket.bucketName,
+      mapAssetPrefix:
+        props.mapAssetPrefix ?? props.coreConfig.attachmentStorage.prefix,
+      awsRegion: Stack.of(this).region,
+    });
+
     conductorTaskDfn.addContainer('conductor-container-dfn', {
-      image: conductorContainerImage,
+      image: this.containerImage,
       portMappings: [
         {
           containerPort: this.internalPort,
@@ -271,101 +446,8 @@ export class FaimsConductor extends Construct {
           name: 'conductor-port',
         },
       ],
-      environment: {
-        PROFILE_NAME: 'default',
-        CONDUCTOR_INSTANCE_NAME: props.config.name,
-        CONDUCTOR_DESCRIPTION: props.config.description,
-        COUCHDB_EXTERNAL_PORT: `${props.couchDBPort}`,
-        // PUBLIC → proxy (or ALB→Couch when disabled); INTERNAL → VPC Couch
-        // See docs/.../Authorisation/CouchAuthProxyCutover.md
-        COUCHDB_PUBLIC_URL: props.couchDBPublicEndpoint,
-        COUCHDB_INTERNAL_URL: props.couchDBInternalEndpoint,
-        COUCH_AUTH_PROXY_ENABLED: props.couchAuthProxyEnabled
-          ? 'true'
-          : 'false',
-        CONDUCTOR_SHORT_CODE_PREFIX: props.config.shortCodePrefix,
-        // Conductor API URLs
-        CONDUCTOR_PUBLIC_URL: this.conductorEndpoint,
-        CONDUCTOR_URL: this.conductorEndpoint,
-        WEB_APP_PUBLIC_URL: props.webAppPublicUrl,
-        ANDROID_APP_PUBLIC_URL: props.androidAppPublicUrl,
-        IOS_APP_PUBLIC_URL: props.iosAppPublicUrl,
-        KEY_SOURCE: 'AWS_SM',
-        AWS_SECRET_KEY_ARN: props.privateKeySecretArn,
-        NEW_CONDUCTOR_URL: props.webUrl,
-        PROVISION_SSO_USERS_POLICY: props.config.provisionSSOUsersPolicy,
-        MIGRATE_NOTEBOOKS_ON_STARTUP: props.config.migrateNotebooksOnStartup
-          ? 'true'
-          : 'false',
-
-        // Bugsnag (optional)
-        ...(props.bugsnagApiKey ? {BUGSNAG_API_KEY: props.bugsnagApiKey} : {}),
-
-        // add any auth environment variables
-        ...authEnvironment,
-
-        // disable local login if specified in config (for SSO only deployments)
-        // defaults to false if not provided in config
-        DISABLE_LOCAL_LOGIN: props.authProviders
-          ? props.authProviders.disableLocalLogin
-            ? 'true'
-            : 'false'
-          : 'false',
-
-        // Security configurations
-        MAXIMUM_LONG_LIVED_DURATION_DAYS: props.maximumLongLivedDurationDays
-          ? props.maximumLongLivedDurationDays.toString()
-          : 'infinite',
-        RATE_LIMITER_ENABLED:
-          props.rateLimiterEnabled === false ? 'false' : 'true',
-        AUTH_ATTEMPT_LIMITER_ENABLED:
-          props.authAttemptLimiterEnabled === false ? 'false' : 'true',
-
-        // Email Service Configuration
-        EMAIL_SERVICE_TYPE: props.smtpConfig.emailServiceType,
-        EMAIL_FROM_ADDRESS: props.smtpConfig.fromEmail,
-        EMAIL_FROM_NAME: props.smtpConfig.fromName,
-        EMAIL_REPLY_TO: props.smtpConfig.replyTo || props.smtpConfig.fromEmail,
-        TEST_EMAIL_ADDRESS: props.smtpConfig.testEmailAddress,
-        SMTP_CACHE_EXPIRY_SECONDS: `${props.smtpConfig.cacheExpirySeconds || DEFAULT_SMTP_CACHE_EXPIRY}`,
-
-        // Whitelisting for redirects - should include API, APP, WEB and APP_ID://
-        REDIRECT_WHITELIST: [
-          this.conductorEndpoint,
-          props.webAppPublicUrl,
-          props.webUrl,
-          `${props.appId}://`,
-          ...(props.localhostWhitelist
-            ? [
-                'http://localhost:3000',
-                'http://localhost:3001',
-                'http://localhost:8080',
-                'http://localhost:8000',
-              ]
-            : []),
-        ].join(','),
-      },
-      secrets: {
-        COUCHDB_PASSWORD: ecs.Secret.fromSecretsManager(
-          props.couchDbAdminSecret,
-          'password'
-        ),
-        COUCHDB_USER: ecs.Secret.fromSecretsManager(
-          props.couchDbAdminSecret,
-          'username'
-        ),
-        FAIMS_COOKIE_SECRET: ecs.Secret.fromSecretsManager(props.cookieSecret),
-
-        // SMTP Credentials from Secret
-        SMTP_HOST: ecs.Secret.fromSecretsManager(smtpSecret, 'host'),
-        SMTP_PORT: ecs.Secret.fromSecretsManager(smtpSecret, 'port'),
-        SMTP_SECURE: ecs.Secret.fromSecretsManager(smtpSecret, 'secure'),
-        SMTP_USER: ecs.Secret.fromSecretsManager(smtpSecret, 'user'),
-        SMTP_PASSWORD: ecs.Secret.fromSecretsManager(smtpSecret, 'pass'),
-
-        // Include any auth config secrets
-        ...authSecrets,
-      },
+      environment: this.environment,
+      secrets: this.secrets,
       logging: ecs.LogDriver.awsLogs({
         streamPrefix: 'faims-conductor',
         logRetention: logs.RetentionDays.ONE_MONTH,
@@ -376,7 +458,7 @@ export class FaimsConductor extends Construct {
     // =========================
 
     // Create the ECS Cluster
-    const cluster = new ecs.Cluster(this, 'ConductorCluster', {
+    this.cluster = new ecs.Cluster(this, 'ConductorCluster', {
       vpc: props.vpc,
       // Enable enhanced metrics - this gives container/task level insights and
       // more metrics
@@ -400,12 +482,27 @@ export class FaimsConductor extends Construct {
 
     // Create Fargate Service
     this.fargateService = new ecs.FargateService(this, 'conductor-service', {
-      cluster: cluster,
+      cluster: this.cluster,
       taskDefinition: conductorTaskDfn,
-      // Target number of tasks to run
+      // When desiredCapacity is omitted this is undefined, so CDK leaves
+      // DesiredCount off AWS::ECS::Service. CloudFormation then uses 1 on
+      // create and keeps the live count on update; minCapacity is the floor.
+      // Do not substitute 1 or minCapacity — a number would reset the
+      // autoscaled count on every deploy.
       desiredCount: props.config.autoScaling.desiredCapacity,
       securityGroups: [this.serviceSecurityGroup],
       assignPublicIp: true, // TODO Change this if using private subnets with NAT
+      // Keep full healthy capacity during deployments (ALB-backed API).
+      // With maxHealthyPercent defaulting to 200, ECS starts replacement
+      // tasks before draining old ones.
+      minHealthyPercent: 100,
+      // Cover Node import → /up bind only. Migrate happens after listen.
+      healthCheckGracePeriod: Duration.seconds(120),
+      // Fail (and roll back) quickly when new tasks cannot start healthy.
+      circuitBreaker: {
+        enable: true,
+        rollback: true,
+      },
     });
 
     // LOAD BALANCING SETUP
@@ -418,12 +515,14 @@ export class FaimsConductor extends Construct {
       targetType: elb.TargetType.IP,
       healthCheck: {
         enabled: true,
-        healthyHttpCodes: '200,302',
+        // GET /up is bound before Couch migrate (old images already served
+        // this path). Do not probe readiness — ECS treats ALB fail as death.
+        healthyHttpCodes: '200',
         protocol: elb.Protocol.HTTP,
         interval: Duration.seconds(30),
         timeout: Duration.seconds(5),
         port: this.internalPort.toString(),
-        path: '/',
+        path: '/up',
       },
       vpc: props.vpc,
     });
@@ -475,12 +574,11 @@ export class FaimsConductor extends Construct {
     // DNS ROUTES
     // ===========
 
-    // Route from conductor domain to ALB
+    // Route from conductor domain to ALB (alias targets ignore TTL)
     new r53.ARecord(this, 'conductorRoute', {
       zone: props.hz,
       recordName: props.domainName,
       comment: `Route from ${props.domainName} to Conductor ECS service through ALB`,
-      ttl: Duration.minutes(30),
       target: r53.RecordTarget.fromAlias(
         new r53Targets.LoadBalancerTarget(props.sharedBalancer.alb)
       ),
@@ -507,10 +605,3 @@ export class FaimsConductor extends Construct {
     );
   }
 }
-
-const camelToSnakeCase = (str: string): string => {
-  return str
-    .replace(/([a-z])([A-Z])/g, '$1_$2')
-    .replace(/[\s-]+/g, '_')
-    .toUpperCase();
-};

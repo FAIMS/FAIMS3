@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: branchingLogic.test.tsx
  */
 
@@ -364,6 +352,83 @@ describe('compiling expressions', () => {
     // Regex explicitly expecting whitespace should be accurate - no stripping here
     expect(fn({tags: ['urgent', 'important']})).toBe(true);
     expect(fn({tags: ['urgent ']})).toBe(false);
+  });
+
+  it('compiles an is-one-of expression', () => {
+    const expr = {
+      operator: 'is-one-of',
+      field: 'rockType',
+      value: ['Igneous', 'Metamorphic'],
+    };
+    const fn = compileExpression(expr);
+    expect(fn({rockType: 'Igneous'})).toBe(true);
+    expect(fn({rockType: 'Metamorphic'})).toBe(true);
+    expect(fn({rockType: 'Sedimentary'})).toBe(false);
+    // Strict === like equal — trailing whitespace does not match
+    expect(fn({rockType: 'Igneous '})).toBe(false);
+    expect(fn({other: 'Igneous'})).toBe(false);
+    expect(fn({rockType: 123})).toBe(false);
+  });
+
+  it('is-one-of is false when the field is missing or the target list is empty', () => {
+    const missingField = compileExpression({
+      operator: 'is-one-of',
+      field: 'rockType',
+      value: ['Igneous'],
+    });
+    expect(missingField({price: 100})).toBe(false);
+
+    const emptyTargets = compileExpression({
+      operator: 'is-one-of',
+      field: 'rockType',
+      value: [],
+    });
+    expect(emptyTargets({rockType: 'Igneous'})).toBe(false);
+
+    const invalidTargets = compileExpression({
+      operator: 'is-one-of',
+      field: 'rockType',
+      value: 'Igneous',
+    });
+    expect(invalidTargets({rockType: 'Igneous'})).toBe(false);
+  });
+
+  it('compiles an is-not-one-of expression', () => {
+    const expr = {
+      operator: 'is-not-one-of',
+      field: 'rockType',
+      value: ['Igneous', 'Metamorphic'],
+    };
+    const fn = compileExpression(expr);
+    expect(fn({rockType: 'Igneous'})).toBe(false);
+    expect(fn({rockType: 'Metamorphic'})).toBe(false);
+    expect(fn({rockType: 'Sedimentary'})).toBe(true);
+    // Strict === like not-equal — trailing whitespace is a different value
+    expect(fn({rockType: 'Igneous '})).toBe(true);
+    expect(fn({rockType: 123})).toBe(true);
+  });
+
+  it('is-not-one-of is true when the field is missing or the target list is empty', () => {
+    const missingField = compileExpression({
+      operator: 'is-not-one-of',
+      field: 'rockType',
+      value: ['Igneous'],
+    });
+    expect(missingField({price: 100})).toBe(true);
+
+    const emptyTargets = compileExpression({
+      operator: 'is-not-one-of',
+      field: 'rockType',
+      value: [],
+    });
+    expect(emptyTargets({rockType: 'Igneous'})).toBe(true);
+
+    const invalidTargets = compileExpression({
+      operator: 'is-not-one-of',
+      field: 'rockType',
+      value: 'Igneous',
+    });
+    expect(invalidTargets({rockType: 'Igneous'})).toBe(true);
   });
 
   it('checks that string arrays are valid', () => {

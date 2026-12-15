@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {ColumnDef} from '@tanstack/react-table';
 import {DataTableColumnHeader} from '../data-table/column-header';
 import {TeamCellComponent} from './cells/team-cell';
@@ -20,7 +21,9 @@ import {userCanDo} from '@/hooks/auth-hooks';
 import {Button} from '@/components/ui/button';
 import {ArchiveRestore, Trash2} from 'lucide-react';
 import {useState} from 'react';
-export type ArchivedProjectRow = GetNotebookListResponse[number];
+import {displayIsoTimestamp} from '@/lib/time';
+
+export type ArchivedProjectRow = GetNotebookListResponse['notebooks'][number];
 
 const ARCHIVE_ACTION_COL_META = {
   headerClassName: 'w-10 max-w-10 px-0.5 text-center align-middle',
@@ -209,6 +212,26 @@ export const archivedProjectColumns: ColumnDef<ArchivedProjectRow>[] = [
     header: ({column}) => (
       <DataTableColumnHeader column={column} title="Created by" />
     ),
+  },
+  {
+    accessorKey: 'createdAt',
+    header: ({column}) => (
+      <DataTableColumnHeader column={column} title="Created" />
+    ),
+    cell: ({getValue}) => {
+      const v = getValue<string | undefined>();
+      return v ? displayIsoTimestamp(v) : null;
+    },
+  },
+  {
+    accessorKey: 'updatedAt',
+    header: ({column}) => (
+      <DataTableColumnHeader column={column} title="Updated at" />
+    ),
+    cell: ({getValue}) => {
+      const v = getValue<string | undefined>();
+      return v ? displayIsoTimestamp(v) : null;
+    },
   },
   {
     accessorKey: 'description',

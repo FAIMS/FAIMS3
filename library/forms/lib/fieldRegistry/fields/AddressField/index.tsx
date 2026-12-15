@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import ClearIcon from '@mui/icons-material/Clear';
 import EditIcon from '@mui/icons-material/Edit';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
@@ -14,18 +15,22 @@ import {
 } from '@mui/material';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import z from 'zod';
+import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import type {AutosuggestSuggestion} from '../../../addressAutosuggest/types';
 import {
   AddressType,
   AddressValue,
   AddressValueSchema,
-} from '../../../addressTypes';
+} from '@faims3/data-model';
 import type {FullFormConfig} from '../../../formModule/formManagers/types';
-import {BaseFieldParametersSchema, INPUT_LIMITS} from '@faims3/data-model';
+import {
+  addressValueForTemplate,
+  BaseFieldParametersSchema,
+  INPUT_LIMITS,
+} from '@faims3/data-model';
 import {FormFieldContextProps} from '../../../formModule/types';
 import {EmptyResponsePlaceholder} from '../../../rendering/fields/view/wrappers/PrimitiveWrappers';
 import {DataViewFieldRender} from '../../../rendering/types';
-import {logWarn} from '../../../logging';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
 
@@ -608,33 +613,17 @@ const AddressFieldRenderer: DataViewFieldRender = props => {
  * Validation: required = non-empty display text (display_name or manuallyEnteredAddress).
  */
 const valueSchema = (props: AddressFieldProps) => {
+  const present = schemaWithAbsent(null, AddressValueNullableSchema);
   if (props.required) {
-    return AddressValueNullableSchema.refine(
+    return present.refine(
       val =>
         val !== null &&
-        !!(val.display_name?.trim() || val.manuallyEnteredAddress?.trim() || '')
-          .length,
+        !!(val.display_name?.trim() || val.manuallyEnteredAddress?.trim()),
       {message: 'Address is required'}
     );
   }
-  return AddressValueNullableSchema;
+  return present;
 };
-
-/** Template expansion: parse with AddressValueNullableSchema, then return `display_name`. */
-function addressValueForTemplate(value: unknown): string {
-  const parsed = AddressValueNullableSchema.safeParse(value);
-  if (!parsed.success) {
-    logWarn(
-      'AddressField templateFunction: value did not match AddressValueNullableSchema:',
-      parsed.error.format()
-    );
-    return '';
-  }
-  if (parsed.data === null) {
-    return '';
-  }
-  return parsed.data.display_name.trim();
-}
 
 export const addressFieldSpec: FieldInfo<AddressFieldFullProps> = {
   namespace: 'faims-custom',

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Type definitions for scoped field search in pickers and condition editors.
  */
@@ -14,6 +15,11 @@ export type FieldSearchScope =
       kind: 'context';
       /** Field whose condition is being edited; scopes to its form and excludes itself. */
       fieldId?: string;
+      /**
+       * When true, the field named by `fieldId` stays in the picker. Option-level
+       * conditions may reference their parent choice field (cascading MultiSelect).
+       */
+      includeFieldId?: boolean;
       /** Section whose condition is being edited; scopes to its form and excludes its fields. */
       sectionId?: string;
     };
@@ -66,4 +72,7 @@ export type UseFieldSearchOptions = {
   limit?: number;
   /** Debounce delay before running fuzzy search (default 200ms). */
   debounceMs?: number;
+  /** Extra synthetic entries (e.g. parent/related references) appended after
+   * scope resolution. Not subject to scope or filters. */
+  extraEntries?: FieldSearchEntry[];
 };

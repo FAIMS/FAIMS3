@@ -1,19 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
- * Filename: routes.ts
+ * Filename: notebooks.ts
  * Description:
  *   This module contains notebook related API routes at /api/notebooks
  */
@@ -21,17 +9,14 @@
 import {
   Action,
   addProjectRole,
-  compileUiSpecConditionals,
   CreateNotebookFromScratch,
   CreateNotebookFromTemplate,
-  GetExportNotebookResponse,
-  getIdsByFieldName,
-  getNotebookFieldTypes,
+  GetNotebookListQuerySchema,
   GetNotebookListResponse,
   GetNotebookResponse,
+  GetNotebookUsersQuerySchema,
   GetNotebookUsersResponse,
   getRecordListAudit,
-  getRecordsWithRegex,
   isPeopleUserAccountDisabled,
   PostAddNotebookUserInputSchema,
   PostCreateNotebookInput,
@@ -51,36 +36,21 @@ import {
   PutUpdateNotebookResponse,
   PutUpdateNotebookUiSpecificationInputSchema,
   removeProjectRole,
+  resolveListLimit,
+  resolveListStartKey,
+  resolveNotebookListStatus,
   Role,
-  slugify,
+  toPaginatedList,
   userCanReadTemplateDocument,
-  userHasProjectRole,
 } from '@faims3/data-model';
 import express, {Response} from 'express';
-import {jwtVerify, SignJWT} from 'jose';
 import {z} from 'zod';
 import validate from '../middleware/validate';
-import {config, keyService} from '../buildconfig';
+import {resolveListSearch} from './listSearch';
+import {config} from '../buildconfig';
+import {attachContextualLayers} from '../couchdb/mapAssets/store';
 import {getDataDb} from '../couchdb';
 import {createManyRandomRecords} from '../couchdb/devtools';
-import {
-  generateFilenameForAttachment,
-  streamNotebookFilesAsZip,
-} from '../couchdb/export/attachmentExport';
-import {streamNotebookRecordsAsCSV} from '../couchdb/export/csvExport';
-import {
-  generateFullExportFilename,
-  streamFullExport,
-} from '../couchdb/export/fullExport';
-import {assertGdalAvailable} from '../couchdb/export/gdal';
-import {
-  projectHasSpatialFields,
-  streamNotebookRecordsAsGeoJSON,
-  streamNotebookRecordsAsGeoPackage,
-  streamNotebookRecordsAsKML,
-} from '../couchdb/export/geospatialExport';
-import {stripDeletedRelatedRefsFromRecordData} from '../couchdb/export/stripDeletedRelatedRefs';
-import {FullExportConfigSchema} from '../couchdb/export/types';
 import {deleteAllInvitesForProject} from '../couchdb/invites';
 import {
   applyNotebookLifecycleStatus,
@@ -89,21 +59,18 @@ import {
   createNotebook,
   deleteNotebook,
   getByteCount,
-  getCompiledUiSpecModel,
   getProjectById,
   getRolesForNotebook,
-  getUiSpecModel,
-  getUserProjectsDetailed,
+  getUserProjectsPage,
   updateProjectMetadata,
   updateProjectOfflineMapRegion,
   updateProjectUiSpecification,
 } from '../couchdb/notebooks';
-import {getTemplate} from '../couchdb/templates';
+import {createNotebookFromTemplate, getTemplate} from '../couchdb/templates';
+import {createTombstoneDocument} from '../couchdb/tombstones';
 import {
-  filterPeopleUsersForList,
   getCouchUserFromEmailOrUserId,
-  getUserInfoForProject,
-  getUsers,
+  getResourceMembersPage,
   saveCouchUser,
   saveExpressUser,
   stripProjectRolesForProjectId,
@@ -114,8 +81,8 @@ import {
   requireAuthenticationAPI,
   userCanDo,
 } from '../middleware';
-import {mockTokenContentsForUser} from '../utils';
 import patch from '../utils/patchExpressAsync';
+import {notebookExportRouter} from './notebooks/export';
 import {recordsRouter} from './records';
 
 // This must occur before express api is used
@@ -150,275 +117,52 @@ function permissionRequiredForNotebookStatusChange(
   return Action.CHANGE_PROJECT_STATUS;
 }
 
-// =============================================================================
-// Types for download format and token payloads (must be before records router)
-// =============================================================================
-
-const DownloadFormatSchema = z.enum([
-  'csv',
-  'zip',
-  'geojson',
-  'kml',
-  'geopackage',
-  'full',
-]);
-type DownloadFormat = z.infer<typeof DownloadFormatSchema>;
-
-const DownloadTokenPayloadSchema = z.object({
-  projectID: z.string(),
-  format: DownloadFormatSchema,
-  viewID: z.string().optional(),
-  userID: z.string(),
-  // Full export config (only present when format === 'full')
-  fullConfig: FullExportConfigSchema.optional(),
-});
-type DownloadTokenPayload = z.infer<typeof DownloadTokenPayloadSchema>;
-
-// Formats requiring a view ID
-const REQUIRES_VIEW_ID: DownloadFormat[] = ['csv'];
-
-// Download tokens last this long
-const DOWNLOAD_TOKEN_EXPIRY_MINUTES = 5;
-
-const generateDownloadToken = async ({
-  user,
-  payload,
-}: {
-  user: Express.User;
-  payload: DownloadTokenPayload;
-}) => {
-  const signingKey = await keyService.getSigningKey();
-  const token = await new SignJWT(payload)
-    .setProtectedHeader({
-      alg: signingKey.alg,
-      kid: signingKey.kid,
-    })
-    .setSubject(user.user_id)
-    .setIssuedAt()
-    .setIssuer(signingKey.instanceName)
-    .setExpirationTime(DOWNLOAD_TOKEN_EXPIRY_MINUTES.toString() + 'm')
-    .sign(signingKey.privateKey);
-  return token;
-};
-
-const validateDownloadToken = async ({
-  token,
-}: {
-  token: string;
-}): Promise<DownloadTokenPayload | null> => {
-  const signingKey = await keyService.getSigningKey();
-  try {
-    const result = await jwtVerify(token, signingKey.publicKey, {
-      algorithms: [signingKey.alg],
-      issuer: signingKey.instanceName,
-    });
-    return DownloadTokenPayloadSchema.parse(result.payload);
-  } catch {
-    console.log('invalid token');
-    return null;
-  }
-};
-
-// =============================================================================
-// Export Routes
-// =============================================================================
-
-/**
- * Export record data.
- *
- * This route redirects to a new URL containing a signed JWT with download
- * details. The JWT is then validated by the /download/:downloadToken route.
- *
- * Supported formats:
- * - csv: Requires viewID, exports tabular data for a single view
- * - zip: Optional viewID, exports attachments (all views if no viewID)
- * - geojson: Exports all spatial data as GeoJSON
- * - kml: Exports all spatial data as KML
- * - geopackage: Exports all spatial data as GeoPackage (.gpkg)
- * - full: Exports everything into a single ZIP archive
- *
- * For full exports, additional query parameters control what's included:
- * - includeTabular (default: true)
- * - includeAttachments (default: true)
- * - includeGeoJSON (default: true)
- * - includeKML (default: true)
- * - includeGeoPackage (default: true)
- * - includeMetadata (default: true)
- */
-api.get(
-  '/:id/records/export',
-  requireAuthenticationAPI,
-  isAllowedToMiddleware({
-    action: Action.EXPORT_PROJECT_DATA,
-    getResourceId(req) {
-      return req.params.id;
-    },
-  }),
-  validate({
-    query: z.object({
-      viewID: z.string().optional(),
-      format: DownloadFormatSchema,
-      // Full export options
-      includeTabular: z.string().optional().default('true'),
-      includeAttachments: z.string().optional().default('true'),
-      includeGeoJSON: z.string().optional().default('true'),
-      includeKML: z.string().optional().default('true'),
-      includeGeoPackage: z.string().optional().default('true'),
-      includeMetadata: z.string().optional().default('true'),
-    }),
-    params: z.object({
-      id: z.string(),
-    }),
-  }),
-  async (req, res: Response<GetExportNotebookResponse>) => {
-    if (!req.user) {
-      throw new Exceptions.UnauthorizedException('Not authenticated.');
-    }
-
-    const payload: DownloadTokenPayload = {
-      projectID: req.params.id,
-      format: req.query.format,
-      userID: req.user.user_id,
-    };
-
-    // Handle full export
-    if (req.query.format === 'full') {
-      // Build full config from query params (defaults to true if not specified)
-      payload.fullConfig = {
-        includeTabular: req.query.includeTabular === 'true',
-        includeAttachments: req.query.includeAttachments === 'true',
-        includeGeoJSON: req.query.includeGeoJSON === 'true',
-        includeKML: req.query.includeKML === 'true',
-        includeGeoPackage: req.query.includeGeoPackage === 'true',
-        includeMetadata: req.query.includeMetadata === 'true',
-      };
-    } else if (
-      REQUIRES_VIEW_ID.includes(req.query.format) ||
-      req.query.viewID
-    ) {
-      // Existing viewID handling for CSV
-      if (!req.query.viewID) {
-        throw new Exceptions.InvalidRequestException(
-          `The specified format ${req.query.format} requires a viewID to be included.`
-        );
-      }
-
-      // Validate the viewID exists
-      const uiSpec = await getUiSpecModel(req.params.id);
-
-      if (!uiSpec || !(req.query.viewID in uiSpec.viewsets)) {
-        throw new Exceptions.ItemNotFoundException(
-          `Form with id ${req.query.viewID} not found in notebook`
-        );
-      }
-
-      payload.viewID = req.query.viewID;
-    }
-
-    if (req.query.format === 'geopackage') {
-      await assertGdalAvailable();
-    } else if (
-      req.query.format === 'full' &&
-      req.query.includeGeoPackage === 'true' &&
-      (await projectHasSpatialFields(req.params.id))
-    ) {
-      await assertGdalAvailable();
-    }
-
-    // Build the download token
-    const jwt = await generateDownloadToken({
-      user: req.user,
-      payload: payload,
-    });
-
-    // Return the url explicitly - rather than a redirect. Hard to carefully
-    // handle the auto redirect while triggering export only once
-    return res.json({
-      url: config.conductorPublicUrl + `/api/notebooks/download/${jwt}`,
-    });
-  }
-);
-
-/**
- * Export record data (old route for CSV/ZIP with ViewID and Format in the param)
- * @deprecated - use the new /export style route above - this is here for backwards compat
- */
-api.get(
-  '/:id/records/:viewID.:format',
-  requireAuthenticationAPI,
-  isAllowedToMiddleware({
-    action: Action.EXPORT_PROJECT_DATA,
-    getResourceId(req) {
-      return req.params.id;
-    },
-  }),
-  validate({
-    params: z.object({
-      id: z.string(),
-      viewID: z.string(),
-      // don't allow geoJSON or full here - must use new route
-      // @deprecated
-      format: z.enum(['csv', 'zip']),
-    }),
-  }),
-  async (req, res) => {
-    if (!req.user) {
-      throw new Exceptions.UnauthorizedException('Not authenticated.');
-    }
-
-    // get the label for this form for the filename header
-    const uiSpec = await getUiSpecModel(req.params.id);
-
-    // check the view ID is valid
-    if (!uiSpec || !(req.params.viewID in uiSpec.viewsets)) {
-      throw new Exceptions.ItemNotFoundException(
-        `Form with id ${req.params.viewID} not found in notebook`
-      );
-    }
-
-    const payload: DownloadTokenPayload = {
-      projectID: req.params.id,
-      format: req.params.format,
-      userID: req.user.user_id,
-      viewID: req.params.viewID,
-    };
-
-    // Build the download token payload
-    const jwt = await generateDownloadToken({
-      user: req.user,
-      payload: payload,
-    });
-    return res.redirect(`/api/notebooks/download/${jwt}`);
-  }
-);
+// Export mint routes (`/:id/records/export`, `/:id/records/:viewID.:format`)
+// must be registered before the records CRUD router.
+api.use(notebookExportRouter);
 
 // Stateless CRUD API for record data (mount so :id = projectId)
 api.use('/:id/records', recordsRouter);
 
 /**
- * Gets a list of notebooks
+ * GET list notebooks — one page of the notebooks the caller can read, newest
+ * `updatedAt` first. Cursor pagination (`limit`, `startKey`, `nextStartKey`);
+ * omitting `limit` returns the default page, never the whole DB.
+ *
+ * `status` is `active` (default; OPEN + CLOSED), `archived`, or `all`
+ * (active then archived). `teamId` / `templateId` narrow the list.
+ * `includeByteCount=true` sizes only the rows of the returned page.
+ *
+ * `q` searches active surveys by name (within `teamId` / `templateId` when
+ * given) and pages in word order. Archived surveys are not searchable.
+ *
+ * The field app's complete catalogue is GET /api/directory, not this route.
  */
 api.get(
   '/',
   requireAuthenticationAPI,
-  validate({
-    query: z.object({
-      teamId: z.string().min(1).optional(),
-      /** When `"true"`, lists archived surveys (`ARCHIVED`). Default excludes them. */
-      includeArchived: z.enum(['true', 'false']).optional(),
-    }),
-  }),
+  validate({query: GetNotebookListQuerySchema}),
   async (req, res: Response<GetNotebookListResponse>) => {
     if (!req.user) {
       throw new Exceptions.UnauthorizedException();
     }
-    const includeArchived = req.query.includeArchived === 'true';
-    const notebooks = await getUserProjectsDetailed(
-      req.user,
-      req.query.teamId,
-      includeArchived
+    const status = resolveNotebookListStatus(req.query);
+    res.json(
+      await getUserProjectsPage(req.user, {
+        teamId: req.query.teamId,
+        templateId: req.query.templateId,
+        status,
+        search: resolveListSearch(req.query.q, {
+          unavailable:
+            status === 'active'
+              ? undefined
+              : 'q searches active surveys only; it cannot be combined with this status.',
+        }),
+        includeByteCount: req.query.includeByteCount === 'true',
+        limit: resolveListLimit(req.query.limit),
+        startKey: resolveListStartKey(req.query.startKey),
+      })
     );
-    res.json(notebooks);
   }
 );
 
@@ -480,11 +224,10 @@ api.post(
       return 'template_id' in payload;
     };
 
-    let uiSpecification;
+    let projectID: string | undefined;
     const projectName: string = req.body.name;
     const description =
       'description' in req.body ? req.body.description : undefined;
-    let templateId: string | undefined = undefined;
 
     if (isFromTemplate(req.body)) {
       const template = await getTemplate(req.body.template_id);
@@ -503,30 +246,29 @@ api.post(
         );
       }
 
-      if (template.archived === true) {
-        throw new Exceptions.InvalidRequestException(
-          'Cannot create a notebook from an archived template.'
-        );
-      }
-
-      uiSpecification = template.uiSpecification;
-      templateId = template._id;
+      projectID = await createNotebookFromTemplate({
+        template,
+        projectName,
+        description,
+        teamId: req.body.teamId,
+        createdBy: req.user.user_id,
+        planConfigs: req.body.planConfigs,
+        setupValues: req.body.setupValues,
+      });
     } else if (isFromScratch(req.body)) {
-      uiSpecification = req.body.uiSpecification;
+      projectID = await createNotebook({
+        projectName,
+        uiSpecification: req.body.uiSpecification,
+        description,
+        teamId: req.body.teamId,
+        createdBy: req.user.user_id,
+      });
     } else {
       throw new Exceptions.ValidationException(
         'Could not parse input payload as either a from scratch or from template creation. Contact a system administrator and validate payload integrity.'
       );
     }
 
-    const projectID = await createNotebook({
-      projectName,
-      uiSpecification,
-      description,
-      templateId,
-      teamId: req.body.teamId,
-      createdBy: req.user.user_id,
-    });
     if (projectID) {
       // Make the user an admin of this notebook
       addProjectRole({
@@ -571,15 +313,21 @@ api.get(
       );
     }
 
-    res.json({
-      ...project,
-      recordCount: await countRecordsInNotebook(projectId),
-      byteCount: await getByteCount(projectId),
-    } satisfies GetNotebookResponse);
+    // Same fail-open as directory/list: omit layer fields on a map-assets
+    // read error so activation still gets the design payload. An empty
+    // array would be treated as "unlink and delete local files".
+    const [payload] = await attachContextualLayers([
+      {
+        ...project,
+        recordCount: await countRecordsInNotebook(projectId),
+        byteCount: await getByteCount(projectId),
+      },
+    ]);
+    res.json(payload satisfies GetNotebookResponse);
   }
 );
 
-// PUT merge inconsequential project metadata (name, description)
+// PUT merge inconsequential project metadata (name, description, disableQuickShare)
 api.put(
   '/:id',
   requireAuthenticationAPI,
@@ -620,7 +368,13 @@ api.put(
     if (!req.user) {
       throw new Exceptions.UnauthorizedException();
     }
-    const updated = await updateProjectUiSpecification(req.params.id, req.body);
+    const updated = await updateProjectUiSpecification(
+      req.params.id,
+      req.body,
+      {
+        ifMatchHeader: req.get('If-Match') ?? undefined,
+      }
+    );
     return res.json(updated);
   }
 );
@@ -688,7 +442,9 @@ api.put(
   }
 );
 
-// PUT change project team
+// PUT change project team.
+// Omitting `teamId` removes ownership and requires `REMOVE_PROJECT_FROM_TEAM`
+// on the project. Reassigning to a team requires `CHANGE_PROJECT_TEAM`.
 api.put(
   '/:projectId/team',
   requireAuthenticationAPI,
@@ -702,7 +458,24 @@ api.put(
     params: z.object({projectId: z.string()}),
     body: PutChangeNotebookTeamInputSchema,
   }),
-  async ({body: {teamId}, params: {projectId}}, res) => {
+  async (req, res) => {
+    if (!req.user) {
+      throw new Exceptions.UnauthorizedException();
+    }
+    const {teamId} = req.body;
+    const {projectId} = req.params;
+    if (
+      !teamId &&
+      !userCanDo({
+        user: req.user,
+        action: Action.REMOVE_PROJECT_FROM_TEAM,
+        resourceId: projectId,
+      })
+    ) {
+      throw new Exceptions.UnauthorizedException(
+        'You are not authorized to remove team ownership from this project.'
+      );
+    }
     await changeNotebookTeam({projectId, teamId});
     res.sendStatus(200);
     return;
@@ -748,237 +521,10 @@ api.post(
   }
 );
 
-// export current versions of all records in this notebook
-api.get(
-  '/:id/records/',
-  requireAuthenticationAPI,
-  isAllowedToMiddleware({
-    action: Action.EXPORT_PROJECT_DATA,
-    getResourceId(req) {
-      return req.params.id;
-    },
-  }),
-  validate({
-    params: z.object({id: z.string()}),
-  }),
-  // TODO complete type annotations for this method
-  async (req, res: Response<{records: any}>) => {
-    if (!req.user) {
-      throw new Exceptions.UnauthorizedException();
-    }
-    const tokenContents = mockTokenContentsForUser(req.user);
-    const {id: projectId} = req.params;
-    const uiSpecification = await getCompiledUiSpecModel(req.params.id);
-    compileUiSpecConditionals(uiSpecification);
-    const dataDb = await getDataDb(projectId);
-    const records = await getRecordsWithRegex({
-      dataDb,
-      filterDeleted: true,
-      projectId,
-      regex: '.*',
-      tokenContents,
-      uiSpecification,
-    });
-    if (records) {
-      const filenames: string[] = [];
-      const viewIdsNeedingFieldTypes = new Set(
-        records.filter(r => r.data && r.type).map(r => r.type)
-      );
-
-      const fieldTypesByViewId: Partial<
-        Record<string, ReturnType<typeof getNotebookFieldTypes>>
-      > = {};
-      for (const viewID of viewIdsNeedingFieldTypes) {
-        try {
-          fieldTypesByViewId[viewID] = getNotebookFieldTypes({
-            uiSpecification,
-            viewID,
-          });
-        } catch (e) {
-          console.error(
-            'Failed to get notebook field types for export',
-            viewID,
-            e
-          );
-        }
-      }
-      // Process any file fields to give the file name in the zip download
-      for (const record of records) {
-        if (record.data) {
-          const fields = fieldTypesByViewId[record.type];
-          if (fields) {
-            try {
-              const dataCopy = {...record.data};
-              await stripDeletedRelatedRefsFromRecordData({
-                fields,
-                data: dataCopy,
-                dataDb,
-                uiSpecification,
-              });
-              record.data = dataCopy;
-            } catch (e) {
-              console.error(
-                'Failed to strip deleted related record refs for export',
-                e
-              );
-            }
-          }
-        }
-        const exportData = record.data;
-        if (!exportData) {
-          continue;
-        }
-        const hrid = record.hrid || record.record_id;
-        for (const fieldName in exportData) {
-          const values = exportData[fieldName];
-          if (values instanceof Array) {
-            const names = values.map((v: any) => {
-              if (v instanceof File) {
-                let viewID = record.type;
-                try {
-                  const viewsetId = getIdsByFieldName({
-                    fieldName,
-                    uiSpecification,
-                  }).viewSetId;
-                  viewID = viewsetId;
-                } catch (e) {
-                  console.error(
-                    'missing viewset for field',
-                    fieldName,
-                    'falling back to type'
-                  );
-                }
-                const filename = generateFilenameForAttachment({
-                  file: v,
-                  fieldId: fieldName,
-                  hrid,
-                  // The view ID is the viewset ID - which is the 'type'
-                  viewID,
-                  filenames,
-                });
-                filenames.push(filename);
-                return filename;
-              } else {
-                return v;
-              }
-            });
-            if (names.length > 0) {
-              exportData[fieldName] = names;
-            }
-          }
-        }
-      }
-      res.json({records});
-    } else {
-      throw new Exceptions.ItemNotFoundException('Notebook not found');
-    }
-  }
-);
-
 /**
- * Download route - validates JWT and streams the appropriate export format.
- *
- * This route handles the actual file streaming for all export formats.
- * The JWT contains all necessary information about what to export.
+ * GET users with a role on this notebook — one page in name order. Cursor
+ * pagination (`limit`, `startKey`, `nextStartKey`); `roles` is on every page.
  */
-api.get(
-  '/download/:downloadToken',
-  validate({params: z.object({downloadToken: z.string()})}),
-  async (req, res) => {
-    // Validate payload
-    const payload = await validateDownloadToken({
-      token: req.params.downloadToken,
-    });
-
-    // If invalid/issue - throw
-    if (!payload) {
-      throw new Exceptions.InvalidRequestException(
-        'Cannot download without a valid downloadToken.'
-      );
-    }
-
-    // Depending on the format type - handle differently
-    let exportLabel = '';
-    if (REQUIRES_VIEW_ID.includes(payload.format) || payload.viewID) {
-      const uiSpec = await getUiSpecModel(payload.projectID);
-      if (!payload.viewID) {
-        throw new Exceptions.InvalidRequestException(
-          'Must provide viewID for this export format.'
-        );
-      }
-
-      if (!(uiSpec && payload.viewID in uiSpec.viewsets)) {
-        throw new Exceptions.ItemNotFoundException(
-          `Form with id ${payload.viewID} not found in notebook`
-        );
-      }
-      exportLabel = uiSpec.viewsets[payload.viewID].label ?? payload.viewID;
-    } else {
-      exportLabel = slugify(payload.projectID);
-    }
-
-    if (payload.format === 'csv') {
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${exportLabel}-export.csv"`
-      );
-      streamNotebookRecordsAsCSV(payload.projectID, payload.viewID!, res);
-    } else if (payload.format === 'zip') {
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${exportLabel}-photos.zip"`
-      );
-      res.setHeader('Content-Type', 'application/zip');
-      streamNotebookFilesAsZip({
-        projectId: payload.projectID,
-        targetViewID: payload.viewID,
-        res,
-      });
-    } else if (payload.format === 'geojson') {
-      res.setHeader('Content-Type', 'application/geo+json');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${slugify(payload.projectID)}-export.geojson"`
-      );
-      streamNotebookRecordsAsGeoJSON(payload.projectID, res);
-    } else if (payload.format === 'kml') {
-      res.setHeader('Content-Type', 'application/vnd.google-earth.kml+xml');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${slugify(payload.projectID)}-export.kml"`
-      );
-      streamNotebookRecordsAsKML(payload.projectID, res);
-    } else if (payload.format === 'geopackage') {
-      // Layers grouped by form + geometry type; built via temp GeoJSON + ogr2ogr.
-      await assertGdalAvailable();
-      res.setHeader('Content-Type', 'application/geopackage+sqlite3');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${slugify(payload.projectID)}-export.gpkg"`
-      );
-      await streamNotebookRecordsAsGeoPackage(payload.projectID, res);
-    } else if (payload.format === 'full') {
-      const fullFilename = generateFullExportFilename(payload.projectID);
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${fullFilename}"`
-      );
-      await streamFullExport({
-        projectId: payload.projectID,
-        userId: payload.userID,
-        config: payload.fullConfig,
-        res,
-      });
-    } else {
-      throw new Exceptions.InvalidRequestException(
-        `Unknown export format: ${payload.format}`
-      );
-    }
-  }
-);
-
 api.get(
   '/:id/users/',
   requireAuthenticationAPI,
@@ -988,28 +534,36 @@ api.get(
       return req.params.id;
     },
   }),
-  validate({params: z.object({id: z.string()})}),
+  validate({
+    params: z.object({id: z.string()}),
+    query: GetNotebookUsersQuerySchema,
+  }),
   async (req, res: Response<GetNotebookUsersResponse>) => {
-    const users = filterPeopleUsersForList(await getUsers(), false);
     const allRoles = getRolesForNotebook().map(r => r.role);
+    // Enabled users holding a role on this survey, from the by-resource
+    // listing view. Team-granted (virtual) access is not listed here.
+    const page = await getResourceMembersPage({
+      resourceId: req.params.id,
+      limit: resolveListLimit(req.query.limit),
+      startKey: resolveListStartKey(req.query.startKey),
+      include: member => member.projectRoles.length > 0,
+    });
     res.json({
       roles: allRoles,
-      users: users
-        .map(u => {
-          return {
-            name: u.name,
-            username: u.user_id,
-            roles: allRoles.map(r => ({
-              value: userHasProjectRole({
-                user: u,
-                projectId: req.params.id,
-                role: r,
-              }),
-              name: r,
+      ...toPaginatedList(
+        {
+          ...page,
+          items: page.items.map(member => ({
+            name: member.name,
+            username: member.user_id,
+            roles: allRoles.map(role => ({
+              name: role,
+              value: member.projectRoles.includes(role),
             })),
-          };
-        })
-        .filter(d => d.roles.filter(r => r.value).length > 0),
+          })),
+        },
+        'users'
+      ),
     });
   }
 );
@@ -1100,6 +654,9 @@ api.post(
     body: PostDestroyNotebookInputSchema,
   }),
   async (req, res) => {
+    if (!req.user) {
+      throw new Exceptions.UnauthorizedException();
+    }
     const {notebookId} = req.params;
     const {confirmName} = req.body;
     const project = await getProjectById(notebookId);
@@ -1108,6 +665,14 @@ api.post(
         'Confirmation name must match the survey name exactly.'
       );
     }
+    // Record a tombstone before destroying data so deletion leaves an audit trail
+    await createTombstoneDocument(notebookId, {
+      name: project.name,
+      deletedAt: Date.now(),
+      deletedBy: req.user.user_id,
+      ownedByTeamId: project.ownedByTeamId,
+      dataDbName: project.dataDb?.db_name,
+    });
     await deleteAllInvitesForProject(notebookId);
     await stripProjectRolesForProjectId(notebookId);
     await deleteNotebook(notebookId);
@@ -1155,17 +720,13 @@ api.delete(
       throw new Exceptions.UnauthorizedException('Must be authenticated.');
     }
 
-    // Check what resource role the user has on this notebook
-    const userInfo = await getUserInfoForProject({
-      projectId: req.params.notebook_id,
-    });
-    const userHasRoles =
-      userInfo.users.find(u => u.username === req.params.user_id)?.roles ?? [];
+    const user = await getCouchUserFromEmailOrUserId(req.params.user_id);
 
-    // Need all actions from these roles
-    const requiredActions = userHasRoles.map(role =>
-      projectRoleToAction({add: false, role: role.name})
-    );
+    // Removing a user needs the remove-action of every role they hold on
+    // this notebook.
+    const requiredActions = (user?.projectRoles ?? [])
+      .filter(role => role.resourceId === req.params.notebook_id)
+      .map(role => projectRoleToAction({add: false, role: role.role}));
     for (const required of requiredActions) {
       if (
         !userCanDo({
@@ -1179,8 +740,6 @@ api.delete(
         );
       }
     }
-
-    const user = await getCouchUserFromEmailOrUserId(req.params.user_id);
 
     if (!user) {
       throw new Exceptions.ItemNotFoundException(

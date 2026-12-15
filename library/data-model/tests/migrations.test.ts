@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import PouchDB from 'pouchdb';
 import PouchDBMemoryAdapter from 'pouchdb-adapter-memory';
 import {DatabaseInterface, Resource, Role} from '../src';
@@ -14,6 +15,8 @@ import {
   EmailCodeV1ExistingDocument,
   EmailCodeV3ExistingDocument,
   EmailCodeV4ExistingDocument,
+  EmailCodeV5ExistingDocument,
+  LongLivedTokenV5ExistingDocument,
   MigrationFuncReturn,
   PeopleV1Document,
   PeopleV2Document,
@@ -25,14 +28,18 @@ import {
   ProjectV1Fields,
   ProjectV2Fields,
   ProjectV3Fields,
+  ProjectV4Fields,
   RefreshRecordV1ExistingDocument,
   RefreshRecordV2ExistingDocument,
   RefreshRecordV3ExistingDocument,
+  RefreshRecordV5ExistingDocument,
   V1InviteDBFields,
   V2InviteDBFields,
   V3InviteDBFields,
   VerificationChallengeV3ExistingDocument,
+  VerificationChallengeV5ExistingDocument,
   LEGACY_INLINE_NOTEBOOK_DB_PREFIX,
+  dataV1toV2Migration,
 } from '../src/data_storage';
 import {
   TemplateV1Fields,
@@ -41,8 +48,12 @@ import {
   TemplateV4Fields,
   TemplateV5Fields,
 } from '../src/data_storage/templatesDB/types';
+import {
+  projectsV4toV5Migration,
+  templatesV5toV6Migration,
+} from '../src/data_storage/migrations/migrations';
 import {areDocsEqual} from './utils';
-import {NotebookDefinitionV1} from '../src/data_storage/migrations/notebookMigrations/migrateV2';
+import type {LegacyNotebookWire as NotebookDefinitionV1} from '../src/data_storage/migrations/notebookMigrations/steps/legacyToV1';
 import {CURRENT_NOTEBOOK_UI_SCHEMA_VERSION} from '../src/uiSpecification/normalize';
 
 // Register memory adapter
@@ -570,7 +581,14 @@ const TEMPLATE_V4_TO_V5_MIGRATION_TEST_CASES: MigrationTestCase[] = [
       archived: false,
       isPublic: true,
       'ui-specification': {
-        fields: {f1: {'component-name': 'FAIMSTextField'}},
+        fields: {
+          f1: {
+            'component-namespace': 'faims-custom',
+            'component-name': 'FAIMSTextField',
+            'type-returned': 'faims-core::String',
+            'component-parameters': {label: 'F1', name: 'f1'},
+          },
+        },
         fviews: {},
         viewsets: {},
         visible_types: [],
@@ -597,6 +615,9 @@ const TEMPLATE_V4_TO_V5_MIGRATION_TEST_CASES: MigrationTestCase[] = [
               f1: {
                 'component-namespace': 'faims-custom',
                 'component-name': 'TextField',
+                'type-returned': 'faims-core::String',
+                'component-parameters': {label: 'F1', name: 'f1'},
+                exportName: 'f1',
               },
             },
             views: {},
@@ -615,11 +636,9 @@ const TEMPLATE_V4_TO_V5_MIGRATION_TEST_CASES: MigrationTestCase[] = [
             custom: {org_tag: 'field-school'},
           },
         },
-        // Cast: this fixture intentionally carries a minimal migrated field
-        // (`component-name`/`-namespace` only). The v3→v4 field rename does not
-        // synthesise `component-parameters`/`type-returned`, so the migrated
-        // output legitimately omits them and would not satisfy the (now typed)
-        // FieldDefinition shape.
+        // Cast: the legacy → 1.0.0 collapse validates its output with the V1
+        // Zod schema, so the fixture field carries the minimum FieldDefinition
+        // shape; the surrounding template document is still loosely typed.
       } as unknown as PouchDB.Core.ExistingDocument<TemplateV5Fields>,
     },
     equalityFunction: (actual, expected) => {
@@ -1350,10 +1369,10 @@ const AUTH_MIGRATION_TEST_CASES: MigrationTestCase[] = [
  */
 const MIGRATION_TEST_CASES: MigrationTestCase[] = [
   {
-    name: 'dataV1toV2Migration - stamp record creator',
+    name: 'dataV2toV3Migration - stamp record creator',
     dbType: DatabaseType.DATA,
-    from: 1,
-    to: 2,
+    from: 2,
+    to: 3,
     inputDoc: {
       _id: 'rec-legacy-1',
       _rev: '1-abc',
@@ -1380,10 +1399,10 @@ const MIGRATION_TEST_CASES: MigrationTestCase[] = [
     },
   },
   {
-    name: 'dataV1toV2Migration - stamp child creator and parent',
+    name: 'dataV2toV3Migration - stamp child creator and parent',
     dbType: DatabaseType.DATA,
-    from: 1,
-    to: 2,
+    from: 2,
+    to: 3,
     inputDoc: {
       _id: 'frev-legacy-1',
       _rev: '1-abc',
@@ -1413,10 +1432,10 @@ const MIGRATION_TEST_CASES: MigrationTestCase[] = [
     },
   },
   {
-    name: 'dataV1toV2Migration - already stamped is none',
+    name: 'dataV2toV3Migration - already stamped is none',
     dbType: DatabaseType.DATA,
-    from: 1,
-    to: 2,
+    from: 2,
+    to: 3,
     inputDoc: {
       _id: 'avp-stamped-1',
       _rev: '1-abc',
@@ -2093,9 +2112,87 @@ const AUTH_V3_TO_V4_MIGRATION_TEST_CASES: MigrationTestCase[] = [
   },
 ];
 
+// Test cases for authV5toV6Migration (no-op for download grants + login lockout)
+const AUTH_V5_TO_V6_MIGRATION_TEST_CASES: MigrationTestCase[] = [
+  {
+    name: 'authV5toV6Migration - refresh token (no changes)',
+    dbType: DatabaseType.AUTH,
+    from: 5,
+    to: 6,
+    inputDoc: {
+      _id: `${AUTH_RECORD_ID_PREFIXES.refresh}v5v6-refresh`,
+      _rev: '5-abc123',
+      documentType: 'refresh',
+      userId: 'user123',
+      token: 'token123456',
+      enabled: true,
+      expiryTimestampMs: Date.now() + 3600000,
+      exchangeTokenHash: 'hash789',
+      exchangeTokenUsed: false,
+      exchangeTokenExpiryTimestampMs: Date.now() + 1800000,
+    } satisfies RefreshRecordV5ExistingDocument,
+    expectedResult: {action: 'none'},
+  },
+  {
+    name: 'authV5toV6Migration - email code (no changes)',
+    dbType: DatabaseType.AUTH,
+    from: 5,
+    to: 6,
+    inputDoc: {
+      _id: `${AUTH_RECORD_ID_PREFIXES.emailcode}v5v6-email`,
+      _rev: '5-def456',
+      documentType: 'emailcode',
+      userId: 'user456',
+      code: 'hashedcode123',
+      used: false,
+      expiryTimestampMs: Date.now() + 1800000,
+      createdTimestampMs: Date.now() - 60000,
+    } satisfies EmailCodeV5ExistingDocument,
+    expectedResult: {action: 'none'},
+  },
+  {
+    name: 'authV5toV6Migration - verification challenge (no changes)',
+    dbType: DatabaseType.AUTH,
+    from: 5,
+    to: 6,
+    inputDoc: {
+      _id: `${AUTH_RECORD_ID_PREFIXES.verification}v5v6-verify`,
+      _rev: '5-ghi789',
+      documentType: 'verification',
+      userId: 'user789',
+      email: 'user@example.com',
+      code: 'hashed_verification_code',
+      used: false,
+      createdTimestampMs: Date.now() - 3600000,
+      expiryTimestampMs: Date.now() + 86400000,
+    } satisfies VerificationChallengeV5ExistingDocument,
+    expectedResult: {action: 'none'},
+  },
+  {
+    name: 'authV5toV6Migration - long lived token (no changes)',
+    dbType: DatabaseType.AUTH,
+    from: 5,
+    to: 6,
+    inputDoc: {
+      _id: `${AUTH_RECORD_ID_PREFIXES.longlived}v5v6-llt`,
+      _rev: '5-jkl012',
+      documentType: 'longlived',
+      userId: 'user012',
+      tokenHash: 'tokenhashabc',
+      title: 'CI token',
+      description: 'used in tests',
+      enabled: true,
+      createdTimestampMs: Date.now() - 86400000,
+      updatedTimestampMs: Date.now() - 3600000,
+    } satisfies LongLivedTokenV5ExistingDocument,
+    expectedResult: {action: 'none'},
+  },
+];
+
 // Add the new test cases to the MIGRATION_TEST_CASES array
 MIGRATION_TEST_CASES.push(...AUTH_V3_TO_V4_MIGRATION_TEST_CASES);
 MIGRATION_TEST_CASES.push(...AUTH_V2_TO_V3_MIGRATION_TEST_CASES);
+MIGRATION_TEST_CASES.push(...AUTH_V5_TO_V6_MIGRATION_TEST_CASES);
 MIGRATION_TEST_CASES.push(...PROJECT_MIGRATION_TEST_CASES);
 MIGRATION_TEST_CASES.push(...PROJECT_V2_TO_V3_MIGRATION_TEST_CASES);
 MIGRATION_TEST_CASES.push(...INVITES_MIGRATION_TEST_CASES);
@@ -2106,6 +2203,122 @@ MIGRATION_TEST_CASES.push(...TEMPLATE_V4_TO_V5_MIGRATION_TEST_CASES);
 MIGRATION_TEST_CASES.push(...AUTH_MIGRATION_TEST_CASES);
 MIGRATION_TEST_CASES.push(...PEOPLE_V3_TO_V4_MIGRATION_TEST_CASES);
 MIGRATION_TEST_CASES.push(...PEOPLE_V4_TO_V5_MIGRATION_TEST_CASES);
+
+const noopGetDbById = async () => {
+  throw new Error('getDbById should not be used by data v1→v2');
+};
+
+const DATA_V1_TO_V2_MIGRATION_TEST_CASES: MigrationTestCase[] = [
+  {
+    name: 'data v1 to v2 - revision gets updatedAt from created',
+    dbType: DatabaseType.DATA,
+    from: 1,
+    to: 2,
+    inputDoc: {
+      _id: 'frev-data-v2-1',
+      _rev: '1-a',
+      revision_format_version: 1,
+      avps: {},
+      record_id: 'rec-data-v2-1',
+      parents: [],
+      created: '2020-01-01T00:00:00.000Z',
+      created_by: 'user',
+      type: 'A',
+    },
+    expectedResult: {
+      action: 'update',
+      updatedRecord: {
+        _id: 'frev-data-v2-1',
+        _rev: '1-a',
+        revision_format_version: 1,
+        avps: {},
+        record_id: 'rec-data-v2-1',
+        parents: [],
+        created: '2020-01-01T00:00:00.000Z',
+        created_by: 'user',
+        type: 'A',
+        updatedAt: '2020-01-01T00:00:00.000Z',
+      },
+    },
+  },
+  {
+    name: 'data v1 to v2 - revision already stamped is a no-op',
+    dbType: DatabaseType.DATA,
+    from: 1,
+    to: 2,
+    inputDoc: {
+      _id: 'frev-data-v2-2',
+      _rev: '1-a',
+      revision_format_version: 1,
+      avps: {},
+      record_id: 'rec-data-v2-2',
+      parents: [],
+      created: '2020-01-01T00:00:00.000Z',
+      created_by: 'user',
+      type: 'A',
+      updatedAt: '2020-02-02T00:00:00.000Z',
+    },
+    expectedResult: {action: 'none'},
+  },
+  {
+    name: 'data v1 to v2 - AVP is a no-op',
+    dbType: DatabaseType.DATA,
+    from: 1,
+    to: 2,
+    inputDoc: {
+      _id: 'avp-data-v2-1',
+      _rev: '1-a',
+      avp_format_version: 1,
+      type: 'faims-core::String',
+      data: 'x',
+      revision_id: 'frev-1',
+      record_id: 'rec-1',
+      created: '2020-01-01T00:00:00.000Z',
+      created_by: 'user',
+    },
+    expectedResult: {action: 'none'},
+  },
+  {
+    name: 'data v1 to v2 - record without db falls back to now',
+    dbType: DatabaseType.DATA,
+    from: 1,
+    to: 2,
+    inputDoc: {
+      _id: 'rec-data-v2-fallback',
+      _rev: '1-a',
+      record_format_version: 1,
+      created: '2019-01-01T00:00:00.000Z',
+      created_by: 'user',
+      revisions: ['frev-missing'],
+      heads: ['frev-missing'],
+      type: 'A',
+    },
+    expectedResult: {
+      action: 'update',
+      updatedRecord: {
+        _id: 'rec-data-v2-fallback',
+        _rev: '1-a',
+        record_format_version: 1,
+        created: '2019-01-01T00:00:00.000Z',
+        created_by: 'user',
+        revisions: ['frev-missing'],
+        heads: ['frev-missing'],
+        type: 'A',
+        updatedAt: 'placeholder',
+      },
+    },
+    equalityFunction: (actual, expected) => {
+      const {updatedAt: actualUpdatedAt, ...actualRest} = actual;
+      const {updatedAt: _ignored, ...expectedRest} = expected;
+      return (
+        JSON.stringify(actualRest) === JSON.stringify(expectedRest) &&
+        typeof actualUpdatedAt === 'string' &&
+        !Number.isNaN(Date.parse(actualUpdatedAt))
+      );
+    },
+  },
+];
+MIGRATION_TEST_CASES.push(...DATA_V1_TO_V2_MIGRATION_TEST_CASES);
 
 describe('Migration Specific Tests', () => {
   /**
@@ -2217,7 +2430,14 @@ describe('Migration Specific Tests', () => {
       });
       await metaDb.put({
         _id: UI_SPECIFICATION_NAME,
-        fields: {field_a: {'component-name': 'FAIMSTextField'}},
+        fields: {
+          field_a: {
+            'component-namespace': 'faims-custom',
+            'component-name': 'FAIMSTextField',
+            'type-returned': 'faims-core::String',
+            'component-parameters': {label: 'Field A', name: 'field_a'},
+          },
+        },
         fviews: {},
         viewsets: {},
         visible_types: ['main'],
@@ -2296,6 +2516,192 @@ describe('Migration Specific Tests', () => {
       }
 
       await metaDb.destroy();
+    });
+
+    it('dataV1toV2Migration fills record updatedAt from the head revision', async () => {
+      const dataDb = new PouchDB('data-v1-v2-head', {
+        adapter: 'memory',
+      }) as DatabaseInterface;
+
+      await dataDb.put({
+        _id: 'frev-head',
+        revision_format_version: 1,
+        avps: {},
+        record_id: 'rec-head',
+        parents: [],
+        created: '2021-06-15T12:00:00.000Z',
+        created_by: 'user',
+        type: 'A',
+      });
+
+      const inputDoc = {
+        _id: 'rec-head',
+        _rev: '1-a',
+        record_format_version: 1,
+        created: '2021-01-01T00:00:00.000Z',
+        created_by: 'user',
+        revisions: ['frev-head'],
+        heads: ['frev-head'],
+        type: 'A',
+      };
+
+      const result = await dataV1toV2Migration(inputDoc, {
+        getDbById: noopGetDbById,
+        db: dataDb,
+      });
+
+      expect(result.action).toBe('update');
+      if (result.action === 'update') {
+        expect(result.updatedRecord.updatedAt).toBe('2021-06-15T12:00:00.000Z');
+      }
+
+      await dataDb.destroy();
+    });
+
+    it('dataV1toV2Migration prefers head updatedAt over head created', async () => {
+      const dataDb = new PouchDB('data-v1-v2-head-updated', {
+        adapter: 'memory',
+      }) as DatabaseInterface;
+
+      await dataDb.put({
+        _id: 'frev-head-updated',
+        revision_format_version: 1,
+        avps: {},
+        record_id: 'rec-head-updated',
+        parents: [],
+        created: '2021-06-15T12:00:00.000Z',
+        created_by: 'user',
+        type: 'A',
+        updatedAt: '2021-07-01T00:00:00.000Z',
+      });
+
+      const result = await dataV1toV2Migration(
+        {
+          _id: 'rec-head-updated',
+          _rev: '1-a',
+          record_format_version: 1,
+          created: '2021-01-01T00:00:00.000Z',
+          created_by: 'user',
+          revisions: ['frev-head-updated'],
+          heads: ['frev-head-updated'],
+          type: 'A',
+        },
+        {getDbById: noopGetDbById, db: dataDb}
+      );
+
+      expect(result.action).toBe('update');
+      if (result.action === 'update') {
+        expect(result.updatedRecord.updatedAt).toBe('2021-07-01T00:00:00.000Z');
+      }
+
+      await dataDb.destroy();
+    });
+
+    it('projectsV4toV5Migration writes uiSpecProperties from the stored definition', async () => {
+      const uiSpecification = {
+        uiSpec: {
+          fields: {title: {label: 'Title'}},
+          views: {},
+          viewsets: {},
+          visible_types: ['f1'],
+          settings: {showQrCodeButton: false},
+          schemaVersion: CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
+        },
+        metadata: {
+          information: {
+            notebookVersion: '1.0',
+            purposeMarkdown: 'Purpose',
+            projectLeadLabel: 'Lead',
+            leadInstitution: 'Inst',
+          },
+        },
+      };
+      const inputDoc = {
+        _id: 'proj-v4',
+        _rev: '1-x',
+        name: 'Survey',
+        description: 'desc',
+        createdBy: 'admin',
+        createdAt: '2020-01-01T00:00:00.000Z',
+        updatedAt: '2020-01-01T00:00:00.000Z',
+        status: ProjectStatus.OPEN,
+        dataDb: {db_name: 'data-proj-v4'},
+        uiSpecification,
+      } as unknown as PouchDB.Core.ExistingDocument<ProjectV4Fields>;
+
+      const result = await projectsV4toV5Migration(inputDoc);
+      expect(result.action).toBe('update');
+      if (result.action !== 'update') return;
+      expect(result.updatedRecord.uiSpecification).toEqual(uiSpecification);
+      expect(result.updatedRecord.uiSpecProperties.schemaVersion).toBe(
+        CURRENT_NOTEBOOK_UI_SCHEMA_VERSION
+      );
+      expect(result.updatedRecord.uiSpecProperties.hash).toHaveLength(64);
+    });
+
+    it('projectsV4toV5Migration throws when uiSpecification is missing', async () => {
+      await expect(
+        projectsV4toV5Migration({
+          _id: 'proj-no-spec',
+          _rev: '1-x',
+          name: 'Survey',
+          status: ProjectStatus.OPEN,
+          dataDb: {db_name: 'data-x'},
+        })
+      ).rejects.toThrow(/has no uiSpecification/);
+    });
+
+    it('templatesV5toV6Migration writes uiSpecProperties from the stored definition', async () => {
+      const uiSpecification = {
+        uiSpec: {
+          fields: {title: {label: 'Title'}},
+          views: {},
+          viewsets: {},
+          visible_types: ['f1'],
+          settings: {showQrCodeButton: false},
+          schemaVersion: CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
+        },
+        metadata: {
+          information: {
+            notebookVersion: '1.0',
+            purposeMarkdown: 'Purpose',
+            projectLeadLabel: 'Lead',
+            leadInstitution: 'Inst',
+          },
+        },
+      };
+      const inputDoc = {
+        _id: 'tpl-v5',
+        _rev: '1-x',
+        name: 'Template',
+        description: 'desc',
+        version: 1,
+        createdBy: 'admin',
+        createdAt: '2020-01-01T00:00:00.000Z',
+        updatedAt: '2020-01-01T00:00:00.000Z',
+        archived: false,
+        isPublic: false,
+        uiSpecification,
+      } as unknown as PouchDB.Core.ExistingDocument<TemplateV5Fields>;
+
+      const result = await templatesV5toV6Migration(inputDoc);
+      expect(result.action).toBe('update');
+      if (result.action !== 'update') return;
+      expect(result.updatedRecord.uiSpecification).toEqual(uiSpecification);
+      expect(result.updatedRecord.uiSpecProperties.schemaVersion).toBe(
+        CURRENT_NOTEBOOK_UI_SCHEMA_VERSION
+      );
+      expect(result.updatedRecord.uiSpecProperties.hash).toHaveLength(64);
+    });
+
+    it('templatesV5toV6Migration throws when uiSpecification is missing', async () => {
+      await expect(
+        templatesV5toV6Migration({
+          _id: 'tpl-no-spec',
+          _rev: '1-x',
+          name: 'Template',
+        })
+      ).rejects.toThrow(/has no uiSpecification/);
     });
   });
 });

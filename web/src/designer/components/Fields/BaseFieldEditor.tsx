@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 import {MDXEditorMethods} from '@mdxeditor/editor';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
@@ -36,11 +24,12 @@ import {
 } from '@mui/material';
 import {alpha} from '@mui/material/styles';
 import {debounce} from 'lodash';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {config} from '../../buildconfig';
 import {designerHtmlInput, INPUT_LIMITS} from '../../lib/input-limits';
 import {getViewIDForField} from '../../state/helpers/uiSpec-helpers';
-import {useAppDispatch, useAppSelector} from '../../state/hooks';
+import {useExportNameAutoSync} from '../../state/editing-context';
+import {useAppDispatch, useAppSelector, useAppStore} from '../../state/hooks';
 import {FieldType} from '../../state/initial';
 import {
   fieldConditionChanged,
@@ -54,7 +43,7 @@ import DebouncedTextField from '../debounced-text-field';
 import {MdxEditor} from '../mdx-editor';
 import {SimpleFieldWrapper} from './SimpleFieldWrapper';
 import {getSpeechSettings, updateSpeechSettings} from './SpeechSettingsEditor';
-import {slugify} from '../../domain/notebook/ids';
+import {isOwnExportNameEcho, slugify} from '../../domain/notebook/ids';
 import {
   designerCheckboxSx,
   designerInfoCalloutSx,
@@ -75,9 +64,67 @@ const FIRST_AUTO_SYNC_DELAY_MS = 700;
 type Props = {
   fieldName: string;
   showExtraConfig?: boolean;
+  /** Show the visibility condition while keeping the other general settings hidden. */
+  showCondition?: boolean;
   showHelperText?: boolean;
   children?: React.ReactNode;
+  // Allow field-specific updates when Required changes.
+  // Modifies the new field before dispatch so related changes share one undo step.
+  onRequiredChange?: (field: FieldType, required: boolean) => void;
 };
+
+const ConditionSettings = ({
+  condition,
+  onChange,
+  field,
+}: {
+  condition?: ConditionType | null;
+  onChange: (condition: ConditionType | null) => void;
+  field: string;
+}) => (
+  <>
+    <Stack
+      direction="row"
+      sx={{
+        alignItems: 'center',
+        justifyContent: 'space-around',
+        gap: 2,
+        flexWrap: 'wrap',
+      }}
+    >
+      <ConditionModal
+        label={condition ? 'Update condition' : 'Add condition'}
+        initial={condition}
+        onChange={onChange}
+        field={field}
+        buttonSx={{
+          textTransform: 'none',
+          fontWeight: 600,
+          fontSize: '0.875rem',
+        }}
+      />
+    </Stack>
+
+    {condition && (
+      <Box
+        sx={{
+          ...(designerInfoCalloutSx as Record<string, unknown>),
+          p: 1.5,
+        }}
+      >
+        <Typography
+          variant="caption"
+          sx={{fontWeight: 600, color: 'text.secondary'}}
+        >
+          Show this field if{' '}
+        </Typography>
+        <Typography variant="caption" color="text.primary">
+          <ConditionSummary condition={condition} />
+        </Typography>
+      </Box>
+    )}
+  </>
+);
 
 type StateType = {
   label?: string;
@@ -85,7 +132,6 @@ type StateType = {
   advancedHelperText: string;
   required: boolean;
   persistent: boolean;
-  displayParent: boolean;
   annotation: boolean;
   annotationLabel: string;
   uncertainty: boolean;
@@ -95,7 +141,6 @@ type StateType = {
   allowHiding: boolean;
 };
 
-/** sx applied to every Checkbox — green tick when checked, grey when unchecked. */
 /**
  * Default property sheet: label, persistence, meta flags, visibility condition, template protection.
  * Type-specific panels pass extra controls as `children`.
@@ -103,14 +148,17 @@ type StateType = {
 export const BaseFieldEditor = ({
   fieldName,
   showExtraConfig = true,
+  showCondition = showExtraConfig,
   showHelperText = true,
   children,
+  onRequiredChange,
 }: Props) => {
   const field = useAppSelector(
     state => state.notebook.uiSpec.present.fields[fieldName]
   );
   const uiSpec = useAppSelector(state => state.notebook.uiSpec.present);
   const dispatch = useAppDispatch();
+  const store = useAppStore();
   const mdxEditorRef = useRef<MDXEditorMethods>(null);
   // The exact markdown the editor itself last emitted via onChange. The sync
   // effect uses this to tell our own edits (echoed back through the store) from
@@ -127,115 +175,155 @@ export const BaseFieldEditor = ({
   const idInputRef = useRef<HTMLInputElement>(null);
   const labelInputRef = useRef<HTMLInputElement>(null);
   const isMounted = useRef(false);
-  // Enable one-time auto-sync (Label -> Field ID) for newly added fields only.
-  const autoSyncFieldIdEnabled = useRef(true);
-  const initialAutoSyncDone = useRef(false);
-  // Mark renames triggered by auto-sync (not by user changing selected field).
-  const internalRenameInFlight = useRef(false);
+  // One-shot Field Heading → export title for fields added this session. Consumed
+  // state lives on the editing context so remounting (collapse, section
+  // change) cannot re-arm sync and overwrite a custom export title.
+  const {pending: autoSyncPending, consume: consumeExportNameAutoSync} =
+    useExportNameAutoSync(field.designerIdentifier);
+  const autoSyncExportNameEnabled = useRef(autoSyncPending);
   const labelSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [localFieldName, setLocalFieldName] = useState(fieldName);
+  /** Latest label that scheduled an auto-sync (blur must not use stale Redux). */
+  const pendingSyncLabelRef = useRef<string | null>(null);
+  const [localExportName, setLocalExportName] = useState(field.exportName);
+  // Keep debounce identity stable: uiSpec / exportName change after every
+  // commit, and recreating the lodash debounce cancels pending keystrokes.
+  const uiSpecRef = useRef(uiSpec);
+  uiSpecRef.current = uiSpec;
+  const exportNameRef = useRef(field.exportName);
+  exportNameRef.current = field.exportName;
+  const lastRequestedExportNameRef = useRef(field.exportName);
 
-  const debouncedRename = useCallback(
-    debounce((newFieldName: string) => {
-      const viewId = getViewIDForField(uiSpec, fieldName);
-      if (viewId && newFieldName.trim() && newFieldName.trim() !== fieldName) {
-        internalRenameInFlight.current = true;
-        dispatch(
-          fieldRenamed({
-            viewId,
-            fieldName,
-            newFieldName: newFieldName.trim(),
-          })
-        );
-      }
-    }, 500),
-    [dispatch, uiSpec, fieldName]
+  const debouncedRename = useMemo(
+    () =>
+      debounce((newExportName: string) => {
+        const viewId = getViewIDForField(uiSpecRef.current, fieldName);
+        const desired = newExportName.trim();
+        if (
+          viewId &&
+          desired &&
+          slugify(desired) &&
+          desired !== exportNameRef.current
+        ) {
+          lastRequestedExportNameRef.current = desired;
+          dispatch(
+            fieldRenamed({
+              viewId,
+              fieldName,
+              newExportName: desired,
+            })
+          );
+        }
+      }, 500),
+    [dispatch, fieldName]
   );
 
+  const readStoredExportName = () =>
+    store.getState().notebook.uiSpec.present.fields[fieldName]?.exportName ??
+    '';
+
+  /**
+   * Commit `newExportName`, then show what the reducer actually stored
+   * (slugified and uniquified, e.g. `width` → `width-1`). Invalid input
+   * just restores the stored value.
+   */
+  const commitExportName = (newExportName: string) => {
+    debouncedRename.cancel();
+    const desired = newExportName.trim();
+    const viewId = getViewIDForField(
+      store.getState().notebook.uiSpec.present,
+      fieldName
+    );
+    if (
+      viewId &&
+      desired &&
+      slugify(desired) &&
+      desired !== readStoredExportName()
+    ) {
+      dispatch(fieldRenamed({viewId, fieldName, newExportName: desired}));
+    }
+    const stored = readStoredExportName();
+    lastRequestedExportNameRef.current = stored;
+    setLocalExportName(stored);
+  };
+
+  const syncExportNameToLabel = (label: string) => {
+    commitExportName(slugify(label || ''));
+  };
+
+  const disableAutoSync = () => {
+    autoSyncExportNameEnabled.current = false;
+    consumeExportNameAutoSync();
+  };
+
   const handleIdChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // User is explicitly controlling Field ID, so pause auto-sync from label.
-    autoSyncFieldIdEnabled.current = false;
-    initialAutoSyncDone.current = true;
-    setLocalFieldName(e.target.value);
+    disableAutoSync();
+    setLocalExportName(e.target.value);
     debouncedRename(e.target.value);
   };
 
-  const syncFieldIDToLabel = (label: string) => {
-    const desired = slugify(label || '');
-    const viewId = getViewIDForField(uiSpec, fieldName);
-    if (viewId && desired && desired !== fieldName) {
-      internalRenameInFlight.current = true;
-      setLocalFieldName(desired);
-      dispatch(fieldRenamed({viewId, fieldName, newFieldName: desired}));
-    }
+  const handleIdBlur = () => {
+    commitExportName(localExportName);
   };
 
   const syncFieldID = () => {
-    // Manual sync is one-shot and should not re-enable continuous auto-sync.
-    autoSyncFieldIdEnabled.current = false;
-    initialAutoSyncDone.current = true;
-    syncFieldIDToLabel(state.label || '');
+    const desired = slugify(state.label || '');
+    if (!desired) return;
+    disableAutoSync();
+    commitExportName(desired);
   };
+
+  // Keep focus on the export-name input so the sync button does not steal it.
+  const keepFocusOnMouseDown = (e: React.MouseEvent) => e.preventDefault();
 
   const handleLabelChange = (newLabel: string) => {
     updateProperty('label', newLabel);
 
-    // - do one automatic Label -> Field ID sync for fresh fields
-    // - only after the user pauses typing
-    // - never keep re-syncing forever while they continue editing label text
-    if (autoSyncFieldIdEnabled.current && !initialAutoSyncDone.current) {
+    // First-edit session for fields added this session: keep Field Heading → export
+    // name in sync after each typing pause. Do not consume here — later
+    // keystrokes (and the eventual tab/click-away) must still sync.
+    if (autoSyncExportNameEnabled.current) {
       if (labelSyncTimerRef.current) {
         clearTimeout(labelSyncTimerRef.current);
       }
+      pendingSyncLabelRef.current = newLabel;
       labelSyncTimerRef.current = setTimeout(() => {
-        syncFieldIDToLabel(newLabel);
-        initialAutoSyncDone.current = true;
-        autoSyncFieldIdEnabled.current = false;
+        syncExportNameToLabel(pendingSyncLabelRef.current ?? newLabel);
         labelSyncTimerRef.current = null;
       }, FIRST_AUTO_SYNC_DELAY_MS);
     }
   };
 
   const handleLabelBlur = () => {
-    // Only flush a sync the user's typing scheduled. Blurring an untouched fresh
-    // field (focus moving to a newly added field) must not rename it, or several
-    // default "New Field" fields chase the same slug in a rename loop.
-    const hadPendingSync = labelSyncTimerRef.current !== null;
     if (labelSyncTimerRef.current) {
       clearTimeout(labelSyncTimerRef.current);
       labelSyncTimerRef.current = null;
     }
+    // Only flush if the user typed during this first-edit session. Blurring an
+    // untouched fresh field (focus moving to a newly added field) must not
+    // rename it, or several default "New Field" fields chase the same slug.
     if (
-      hadPendingSync &&
-      autoSyncFieldIdEnabled.current &&
-      !initialAutoSyncDone.current
+      autoSyncExportNameEnabled.current &&
+      pendingSyncLabelRef.current !== null
     ) {
-      syncFieldIDToLabel(state.label || '');
-      initialAutoSyncDone.current = true;
-      autoSyncFieldIdEnabled.current = false;
+      // DebouncedTextField flushes onChange immediately before this blur. The
+      // Redux label is still the previous render; use the value that scheduled
+      // the timer (or the input) so tab-away syncs what the user typed.
+      const typedLabel =
+        pendingSyncLabelRef.current ??
+        labelInputRef.current?.value ??
+        state.label ??
+        '';
+      pendingSyncLabelRef.current = null;
+      syncExportNameToLabel(typedLabel);
+      disableAutoSync();
     }
   };
 
   useEffect(() => {
-    const wasInternalRename = internalRenameInFlight.current;
-    internalRenameInFlight.current = false;
+    lastRequestedExportNameRef.current = field.exportName;
+    setLocalExportName(field.exportName);
 
-    // "New-Field*" means this field was just created by designer scaffolding.
-    // We allow first-time auto-sync only for this new-field state.
-    const isFreshGeneratedFieldId = /^New-Field(?:-\d+)?$/i.test(fieldName);
-    // Don't re-arm after our own rename, or a synced "New-Field-N" id re-enables
-    // sync and the rename repeats.
-    if (!wasInternalRename) {
-      autoSyncFieldIdEnabled.current = isFreshGeneratedFieldId;
-      initialAutoSyncDone.current = !isFreshGeneratedFieldId;
-    }
-
-    setLocalFieldName(fieldName);
-
-    if (isMounted.current && !wasInternalRename) {
-      // Focus policy:
-      // when user lands on a new field, keep them in Label first (fast naming flow);
-      // do not jump focus to Field ID because that interrupts editing.
+    if (isMounted.current) {
       window.setTimeout(() => {
         labelInputRef.current?.focus();
       }, 0);
@@ -243,6 +331,21 @@ export const BaseFieldEditor = ({
       isMounted.current = true;
     }
   }, [fieldName]);
+
+  useEffect(() => {
+    // Own rename echoing back through the store, including a uniquified
+    // suffix (`width` → `width-1`). Do not reset the input — the user may
+    // already have typed past this committed prefix. Only while focused:
+    // otherwise an undo to `width-1` would look like an echo and be ignored.
+    if (
+      document.activeElement === idInputRef.current &&
+      isOwnExportNameEcho(lastRequestedExportNameRef.current, field.exportName)
+    ) {
+      return;
+    }
+    lastRequestedExportNameRef.current = field.exportName;
+    setLocalExportName(field.exportName);
+  }, [field.exportName]);
 
   useEffect(() => {
     return () => {
@@ -284,7 +387,6 @@ export const BaseFieldEditor = ({
     uncertaintyLabel: field.meta?.uncertainty?.label || '',
     condition: field.condition,
     persistent: field.persistent || false,
-    displayParent: field.displayParent || false,
     protection: protectionEnabled,
     allowHiding: allowHidingEnabled,
   };
@@ -343,7 +445,11 @@ export const BaseFieldEditor = ({
     }
 
     newField.persistent = newState.persistent || false;
-    newField.displayParent = newState.displayParent || false;
+
+    // Apply field-specific changes in the same Redux update for consistent undo/redo.
+    if (newState.required !== state.required) {
+      onRequiredChange?.(newField, newState.required);
+    }
 
     updateField(fieldName, newField);
   };
@@ -359,16 +465,13 @@ export const BaseFieldEditor = ({
 
   const isSpeechEnabled = checkSpeechEnabled(field);
   const speechSettings = isSpeechEnabled ? getSpeechSettings(field) : null;
-  const isChoiceField =
-    field['component-name'] === 'Select' ||
-    field['component-name'] === 'MultiSelect';
   // Always use the unified wrapper pattern so labels are rendered as headings
   // above inputs (no floating labels), even for legacy/deprecated field types.
   const useUnifiedFieldWrapper = true;
 
   return (
     <Grid container spacing={2}>
-      {/* ── Top card: Label / Field ID / Helper Text / type-specific children ── */}
+      {/* ── Top card: Field Heading / Export Title / Helper Text / type-specific children ── */}
       <Grid size={12}>
         <Card
           variant="outlined"
@@ -384,152 +487,54 @@ export const BaseFieldEditor = ({
           <Grid container spacing={2}>
             <Grid size={{xs: 12, md: 4}}>
               <Box sx={{display: 'flex', flexDirection: 'column', gap: 2}}>
-                {isChoiceField ? (
-                  <>
-                    <SimpleFieldWrapper heading="Label">
-                      <DebouncedTextField
-                        fullWidth
-                        label=""
-                        placeholder="Enter field label"
-                        value={state.label}
-                        onChange={e => handleLabelChange(e.target.value)}
-                        onBlur={handleLabelBlur}
-                        inputRef={labelInputRef}
-                        slotProps={{
-                          htmlInput: {'data-field-label-input': 'true'},
-                        }}
-                      />
-                    </SimpleFieldWrapper>
-                    <SimpleFieldWrapper heading="Field ID">
-                      <TextField
-                        fullWidth
-                        label=""
-                        placeholder="Enter field ID"
-                        value={localFieldName}
-                        onChange={handleIdChange}
-                        inputRef={idInputRef}
-                        slotProps={{
-                          htmlInput: designerHtmlInput(
-                            INPUT_LIMITS.ID_MAX_LENGTH
-                          ),
-                          input: {
-                            endAdornment:
-                              state.label &&
-                              slugify(state.label) !== localFieldName ? (
-                                <InputAdornment position="end">
-                                  <Tooltip title="Sync with field name">
-                                    <IconButton
-                                      size="small"
-                                      onClick={syncFieldID}
-                                      edge="end"
-                                    >
-                                      <SyncIcon fontSize="small" />
-                                    </IconButton>
-                                  </Tooltip>
-                                </InputAdornment>
-                              ) : undefined,
-                          },
-                        }}
-                      />
-                    </SimpleFieldWrapper>
-                  </>
-                ) : (
-                  <>
-                    {useUnifiedFieldWrapper ? (
-                      <>
-                        <SimpleFieldWrapper heading="Label">
-                          <DebouncedTextField
-                            fullWidth
-                            label=""
-                            placeholder="Enter field label"
-                            value={state.label}
-                            onChange={e => handleLabelChange(e.target.value)}
-                            onBlur={handleLabelBlur}
-                            inputRef={labelInputRef}
-                            slotProps={{
-                              htmlInput: {'data-field-label-input': 'true'},
-                            }}
-                          />
-                        </SimpleFieldWrapper>
-                        <SimpleFieldWrapper heading="Field ID">
-                          <TextField
-                            fullWidth
-                            label=""
-                            placeholder="Enter field ID"
-                            value={localFieldName}
-                            onChange={handleIdChange}
-                            inputRef={idInputRef}
-                            slotProps={{
-                              htmlInput: designerHtmlInput(
-                                INPUT_LIMITS.ID_MAX_LENGTH
-                              ),
-                              input: {
-                                endAdornment:
-                                  state.label &&
-                                  slugify(state.label) !== localFieldName ? (
-                                    <InputAdornment position="end">
-                                      <Tooltip title="Sync with field name">
-                                        <IconButton
-                                          size="small"
-                                          onClick={syncFieldID}
-                                          edge="end"
-                                        >
-                                          <SyncIcon fontSize="small" />
-                                        </IconButton>
-                                      </Tooltip>
-                                    </InputAdornment>
-                                  ) : undefined,
-                              },
-                            }}
-                          />
-                        </SimpleFieldWrapper>
-                      </>
-                    ) : (
-                      <>
-                        <DebouncedTextField
-                          fullWidth
-                          label="Label"
-                          value={state.label}
-                          onChange={e => handleLabelChange(e.target.value)}
-                          onBlur={handleLabelBlur}
-                          inputRef={labelInputRef}
-                          slotProps={{
-                            htmlInput: {'data-field-label-input': 'true'},
-                          }}
-                        />
-                        <TextField
-                          fullWidth
-                          label="Field ID"
-                          value={localFieldName}
-                          onChange={handleIdChange}
-                          inputRef={idInputRef}
-                          slotProps={{
-                            htmlInput: designerHtmlInput(
-                              INPUT_LIMITS.ID_MAX_LENGTH
-                            ),
-                            input: {
-                              endAdornment:
-                                state.label &&
-                                slugify(state.label) !== localFieldName ? (
-                                  <InputAdornment position="end">
-                                    <Tooltip title="Sync with field name">
-                                      <IconButton
-                                        size="small"
-                                        onClick={syncFieldID}
-                                        edge="end"
-                                      >
-                                        <SyncIcon fontSize="small" />
-                                      </IconButton>
-                                    </Tooltip>
-                                  </InputAdornment>
-                                ) : undefined,
-                            },
-                          }}
-                        />
-                      </>
-                    )}
-                  </>
-                )}
+                <SimpleFieldWrapper heading="Field Heading">
+                  <DebouncedTextField
+                    fullWidth
+                    label=""
+                    placeholder="Enter field heading"
+                    helperText="Main heading displayed to users during data collection."
+                    value={state.label}
+                    onChange={e => handleLabelChange(e.target.value)}
+                    onBlur={handleLabelBlur}
+                    inputRef={labelInputRef}
+                    slotProps={{
+                      htmlInput: {'data-field-label-input': 'true'},
+                    }}
+                  />
+                </SimpleFieldWrapper>
+                <SimpleFieldWrapper heading="Export Title">
+                  <TextField
+                    fullWidth
+                    label=""
+                    placeholder="Enter export title"
+                    helperText="Column name used in data exports. Changing it does not affect collected data."
+                    value={localExportName}
+                    onChange={handleIdChange}
+                    onBlur={handleIdBlur}
+                    inputRef={idInputRef}
+                    slotProps={{
+                      htmlInput: designerHtmlInput(INPUT_LIMITS.ID_MAX_LENGTH),
+                      input: {
+                        endAdornment:
+                          state.label &&
+                          slugify(state.label) !== localExportName ? (
+                            <InputAdornment position="end">
+                              <Tooltip title="Sync with Field Heading">
+                                <IconButton
+                                  size="small"
+                                  onClick={syncFieldID}
+                                  onMouseDown={keepFocusOnMouseDown}
+                                  edge="end"
+                                >
+                                  <SyncIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            </InputAdornment>
+                          ) : undefined,
+                      },
+                    }}
+                  />
+                </SimpleFieldWrapper>
               </Box>
             </Grid>
             {showHelperText && (
@@ -541,6 +546,7 @@ export const BaseFieldEditor = ({
                         fullWidth
                         label=""
                         placeholder="Enter helper text"
+                        helperText="Displayed under the field heading to provide extra instruction to users."
                         value={state.helperText}
                         multiline
                         rows={2}
@@ -572,7 +578,25 @@ export const BaseFieldEditor = ({
                               sx={designerCheckboxSx}
                             />
                           }
-                          label="Include advanced helper text"
+                          label={
+                            <Stack
+                              direction="row"
+                              spacing={0.75}
+                              sx={{alignItems: 'center'}}
+                            >
+                              <Typography>
+                                Include advanced helper text
+                              </Typography>
+                              <Tooltip title="Detailed instructions and images shown when users click the info icon.">
+                                <InfoIcon
+                                  sx={{
+                                    ...designerInfoIconSx,
+                                    fontSize: '1.35rem',
+                                  }}
+                                />
+                              </Tooltip>
+                            </Stack>
+                          }
                         />
                       </Box>
 
@@ -677,7 +701,7 @@ export const BaseFieldEditor = ({
                               >
                                 This markdown-based helper will appear in a
                                 dialog when users click the info icon next to
-                                the field label in the app. You can resize
+                                the field heading in the app. You can resize
                                 inserted images by dragging their resize
                                 handles.
                               </Alert>
@@ -695,6 +719,21 @@ export const BaseFieldEditor = ({
           </Grid>
         </Card>
       </Grid>
+
+      {/* ── Condition-only card ── */}
+      {showCondition && !showExtraConfig && (
+        <Grid size={12}>
+          <Card variant="outlined" sx={{overflow: 'hidden'}}>
+            <Box sx={{p: 2}}>
+              <ConditionSettings
+                condition={state.condition}
+                onChange={conditionChanged}
+                field={fieldName}
+              />
+            </Box>
+          </Card>
+        </Grid>
+      )}
 
       {/* ── General field settings card ── */}
       {showExtraConfig && (
@@ -746,22 +785,24 @@ export const BaseFieldEditor = ({
                       </Typography>
                     }
                   />
-                  <ConditionModal
-                    label={
-                      state.condition ? 'Update condition' : 'Add condition'
-                    }
-                    initial={state.condition}
-                    onChange={conditionChanged}
-                    field={fieldName}
-                    buttonSx={{
-                      textTransform: 'none',
-                      fontWeight: 600,
-                      fontSize: '0.875rem',
-                    }}
-                  />
+                  {showCondition && (
+                    <ConditionModal
+                      label={
+                        state.condition ? 'Update condition' : 'Add condition'
+                      }
+                      initial={state.condition}
+                      onChange={conditionChanged}
+                      field={fieldName}
+                      buttonSx={{
+                        textTransform: 'none',
+                        fontWeight: 600,
+                        fontSize: '0.875rem',
+                      }}
+                    />
+                  )}
                 </Stack>
 
-                {state.condition && (
+                {showCondition && state.condition && (
                   <Box
                     sx={{
                       ...(designerInfoCalloutSx as Record<string, unknown>),
@@ -807,32 +848,6 @@ export const BaseFieldEditor = ({
                     mt: 0.5,
                   }}
                 >
-                  <FormControlLabel
-                    sx={{alignItems: 'center', mr: 0}}
-                    control={
-                      <Checkbox
-                        checked={state.displayParent}
-                        onChange={e =>
-                          updateProperty('displayParent', e.target.checked)
-                        }
-                        sx={designerCheckboxSx}
-                        size="small"
-                      />
-                    }
-                    label={
-                      <Box
-                        sx={{display: 'flex', alignItems: 'center', gap: 0.4}}
-                      >
-                        <Typography variant="body2">
-                          Display in child records
-                        </Typography>
-                        <Tooltip title="When enabled, this field's value will be visible in child records linked to this record.">
-                          <InfoIcon sx={designerInfoIconSx} />
-                        </Tooltip>
-                      </Box>
-                    }
-                  />
-
                   <FormControlLabel
                     sx={{alignItems: 'center', mr: 0}}
                     control={
@@ -992,7 +1007,11 @@ export const BaseFieldEditor = ({
                       }
                       label={
                         <Box
-                          sx={{display: 'flex', alignItems: 'center', gap: 0.4}}
+                          sx={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 0.4,
+                          }}
                         >
                           <Typography variant="body2">
                             Enable voice-to-text input for this field

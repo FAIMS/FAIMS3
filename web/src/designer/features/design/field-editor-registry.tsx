@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * Maps `component-name` strings to the property editor UI for that field type.
@@ -34,6 +22,8 @@ import {TakePointFieldEditor} from '../../components/Fields/TakePointFieldEditor
 import {TemplatedStringFieldEditor} from '../../components/Fields/TemplatedStringFieldEditor';
 import {TextFieldEditor} from '../../components/Fields/TextFieldEditor';
 import {ComputedFieldEditor} from '@/designer/components/Fields/ComputedFieldEditor';
+import {ParentFieldDisplayEditor} from '../../components/Fields/ParentFieldDisplayEditor';
+import {FileUploaderFieldEditor} from '@/designer/components/Fields/FileUploaderFieldEditor';
 
 /** Identifiers passed into type-specific editors (e.g. HRID / related record context). */
 export type FieldEditorRenderContext = {
@@ -92,6 +82,13 @@ export const fieldEditorRegistry: Record<string, FieldEditorRenderer> = {
       viewsetId={viewSetId}
     />
   ),
+  ParentFieldDisplay: ({fieldName, viewId, viewSetId}) => (
+    <ParentFieldDisplayEditor
+      fieldName={fieldName}
+      viewId={viewId}
+      viewsetId={viewSetId}
+    />
+  ),
   RichText: ({fieldName}) => <RichTextEditor fieldName={fieldName} />,
   RelatedRecordSelector: ({fieldName}) => (
     <RelatedRecordEditor fieldName={fieldName} />
@@ -105,6 +102,9 @@ export const fieldEditorRegistry: Record<string, FieldEditorRenderer> = {
       viewId={viewId}
       viewsetId={viewSetId}
     />
+  ),
+  FileUploader: ({fieldName}) => (
+    <FileUploaderFieldEditor fieldName={fieldName} />
   ),
 };
 

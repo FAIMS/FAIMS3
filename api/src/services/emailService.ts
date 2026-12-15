@@ -1,8 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
 import nodemailer from 'nodemailer';
 import {Transporter, SendMailOptions, SentMessageInfo} from 'nodemailer';
 import SMTPTransport from 'nodemailer/lib/smtp-transport';
 import NodeCache from 'node-cache';
-import {config} from '../buildconfig';
 
 /**
  * Enum representing the possible email service implementations.
@@ -36,6 +36,8 @@ export interface EmailOptions {
     content: string | Buffer;
     contentType?: string;
   }>;
+  /** Per-message Reply-To; falls back to the service default. */
+  replyTo?: string;
 }
 
 /**
@@ -202,7 +204,7 @@ export class SMTPEmailService extends BaseEmailService {
       cc: options.cc,
       bcc: options.bcc,
       attachments: options.attachments,
-      replyTo: this.config.replyTo || this.config.fromEmail,
+      replyTo: options.replyTo || this.config.replyTo || this.config.fromEmail,
     };
 
     try {
@@ -246,7 +248,8 @@ export class MockEmailService extends BaseEmailService {
   }: {
     options: EmailOptions;
   }): Promise<SentMessageInfo> {
-    if (!config.runningUnderTest) {
+    // Avoid importing buildconfig here (circular: buildconfig creates emailService).
+    if (process.env.NODE_ENV !== 'test') {
       console.log('[MockEmailService] Sending email:', {
         from: `${this.config.fromName} <${this.config.fromEmail}>`,
         to: options.to,

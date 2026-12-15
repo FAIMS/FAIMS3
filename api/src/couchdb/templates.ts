@@ -1,9 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
 import PouchDB from 'pouchdb';
 import PouchDBFind from 'pouchdb-find';
 PouchDB.plugin(PouchDBFind);
 PouchDB.plugin(require('pouchdb-security-helper'));
 
 import type {
+  ListingSearch,
+  ListingSearchPointer,
+  NotebookDefinition,
+  SetupValues,
+  RegisteredPlan,
   TemplateApiDocument,
   TemplateApiListItem,
 } from '@faims3/data-model';
@@ -23,17 +29,31 @@ import {
   TEMPLATES_BY_TEAM_ID,
   TEMPLATES_LISTING_BY_TEAM_ID,
   TEMPLATES_LISTING_BY_TEMPLATE_ID,
+  isListingViewRow,
+  listingViewPrefixRange,
+  queryListingPage,
+  queryListingSearchPage,
+  templateListingViewAndPrefix,
+  templateSearchViewAndPrefix,
+  toPaginatedList,
+  getPlanTypeDefinition,
+  normalizeNotebookTemplateUiSpecification,
   normalizeRootDescriptionForStore,
+  omitSetupFromMetadata,
+  validateSetupValues,
+  notebookUiSpecificationValidationMessage,
+  buildUiSpecProperties,
 } from '@faims3/data-model';
 import {getTemplatesDb} from '.';
 import * as Exceptions from '../exceptions';
+import {assertUiSpecIfMatch} from '../utils/uiSpecIfMatch';
 import {nowIso} from '../time';
 import {generateRandomString} from '../utils';
 import {
   clearTemplateIdFromProjectsReferencingTemplate,
-  normalizeUiSpecificationOrThrow,
+  createNotebook,
 } from './notebooks';
-import {getTeamById} from './teams';
+import {assertTeamNotArchived, getTeamById} from './teams';
 import {stripTemplateRolesForTemplateId} from './users';
 
 /**
@@ -55,7 +75,7 @@ export const getTemplates = async ({
       ? await templatesDb.query<TemplateListItem>(
           TEMPLATES_LISTING_BY_TEAM_ID,
           {
-            key: teamId,
+            ...listingViewPrefixRange([teamId]),
             include_docs: false,
           }
         )
@@ -65,9 +85,88 @@ export const getTemplates = async ({
             include_docs: false,
           }
         );
-    return resultList.rows
-      .filter(row => row.value != null && row.id && !row.id.startsWith('_'))
-      .map(row => row.value!);
+    return resultList.rows.filter(isListingViewRow).map(row => row.value);
+  } catch (error) {
+    throw new Exceptions.InternalSystemError(
+      'An error occurred while reading templates from the Template DB.'
+    );
+  }
+};
+
+/** One GET /api/templates page: visible rows plus optional `nextStartKey`. */
+export type PaginatedTemplateList = {
+  templates: TemplateListItem[];
+  nextStartKey?: string;
+};
+
+/**
+ * Page of thin listing-view rows the caller may read, newest `updatedAt`
+ * first. `limit` counts visible rows after archive + visibility + `canRead`.
+ * Paging, the exclusive JSON `[updatedAtMs, templateId]` cursor and the scan
+ * cap come from the shared {@link queryListingPage}.
+ *
+ * With `search`, the page holds the non-archived templates whose name
+ * matches, in word order; the caller must not combine it with
+ * `includeArchived`.
+ */
+export const getTemplatesPage = async ({
+  teamId,
+  includeArchived,
+  search,
+  limit,
+  startKey,
+  visibility,
+  canRead,
+}: {
+  teamId?: string;
+  includeArchived: boolean;
+  search?: ListingSearch;
+  limit: number;
+  startKey?: string;
+  visibility?: 'public' | 'private';
+  canRead: (template: TemplateListItem) => boolean;
+}): Promise<PaginatedTemplateList> => {
+  const templatesDb = getTemplatesDb();
+  const include = (item: TemplateListItem) => {
+    const archived = item.archived === true;
+    if (includeArchived ? !archived : archived) return false;
+    if (visibility === 'public' && item.isPublic !== true) return false;
+    if (visibility === 'private' && item.isPublic === true) return false;
+    return canRead(item);
+  };
+  try {
+    if (search) {
+      const {view, prefix, listingView} = templateSearchViewAndPrefix({
+        teamId,
+      });
+      return toPaginatedList(
+        await queryListingSearchPage<TemplateListItem>({
+          query: (name, options) =>
+            templatesDb.query<ListingSearchPointer>(name, options),
+          view,
+          prefix,
+          search,
+          loadRows: keys =>
+            templatesDb.query<TemplateListItem>(listingView, {
+              keys,
+              include_docs: false,
+            }),
+          limit,
+          startKey,
+          include,
+        }),
+        'templates'
+      );
+    }
+    const page = await queryListingPage<TemplateListItem>({
+      query: (view, options) =>
+        templatesDb.query<TemplateListItem>(view, options),
+      ...templateListingViewAndPrefix({teamId, includeArchived}),
+      limit,
+      startKey,
+      include,
+    });
+    return toPaginatedList(page, 'templates');
   } catch (error) {
     throw new Exceptions.InternalSystemError(
       'An error occurred while reading templates from the Template DB.'
@@ -226,11 +325,14 @@ export const createTemplate = async ({
   // Get a unique id for the template Id
   const templateId = generateTemplateId(payload.name);
 
-  // if there is a team id provided, it must be an actual team
+  // if there is a team id provided, it must be an actual, non-archived team
   if (payload.teamId) {
     try {
-      await getTeamById(payload.teamId);
+      await assertTeamNotArchived(payload.teamId);
     } catch (error) {
+      if (error instanceof Exceptions.InvalidRequestException) {
+        throw error;
+      }
       throw new Exceptions.InternalSystemError(
         'The specified team ID does not exist.'
       );
@@ -239,9 +341,16 @@ export const createTemplate = async ({
 
   // Setup the document with id included
   const now = nowIso();
-  const uiSpecification = normalizeUiSpecificationOrThrow(
-    payload.uiSpecification
-  );
+  let uiSpecification;
+  try {
+    uiSpecification = normalizeNotebookTemplateUiSpecification(
+      payload.uiSpecification
+    );
+  } catch (error) {
+    throw new Exceptions.ValidationException(
+      notebookUiSpecificationValidationMessage(error)
+    );
+  }
   const templateDoc: TemplateDocument = {
     _id: templateId,
     version: 1,
@@ -254,6 +363,7 @@ export const createTemplate = async ({
     createdBy,
     createdAt: now,
     updatedAt: now,
+    uiSpecProperties: await buildUiSpecProperties(uiSpecification),
   };
 
   // Try putting the new document
@@ -332,7 +442,8 @@ export const updateExistingTemplate = async (
 };
 
 /**
- * Updates the team associated with a template.
+ * Updates the team associated with a template. Omitting `teamId` removes
+ * team ownership.
  */
 export const changeTemplateTeam = async (
   templateId: string,
@@ -349,22 +460,30 @@ export const changeTemplateTeam = async (
     );
   }
 
-  // check that it is a valid team
-  try {
-    await getTeamById(payload.teamId);
-  } catch (error) {
-    throw new Exceptions.InternalSystemError(
-      'The specified team ID does not exist.'
-    );
+  if (payload.teamId) {
+    try {
+      await assertTeamNotArchived(payload.teamId);
+    } catch (error) {
+      if (error instanceof Exceptions.InvalidRequestException) {
+        throw error;
+      }
+      throw new Exceptions.InternalSystemError(
+        'The specified team ID does not exist.'
+      );
+    }
   }
 
   const newDocument: TemplateDocument = {
     ...existingTemplate,
     _id: templateId,
     _rev: existingTemplate._rev,
-    ownedByTeamId: payload.teamId,
     updatedAt: nowIso(),
   };
+  if (payload.teamId) {
+    newDocument.ownedByTeamId = payload.teamId;
+  } else {
+    delete newDocument.ownedByTeamId;
+  }
 
   // Now on the new put, we make sure to include the _rev of previous document which allows replacement
   const templateDb = getTemplatesDb();
@@ -386,15 +505,24 @@ export const changeTemplateTeam = async (
 
 /**
  * Replaces the full uiSpecification bundle and bumps version.
+ * Optional If-Match (uiSpec hash) refuses the write when the live design moved.
  */
 export const updateTemplateUiSpecification = async (
   templateId: string,
   uiSpecification:
     | PutUpdateTemplateUiSpecificationInput
-    | NotebookUiSpecificationInput
+    | NotebookUiSpecificationInput,
+  options?: {ifMatchHeader?: string}
 ): Promise<ExistingTemplateDocument> => {
-  const normalizedUiSpecification =
-    normalizeUiSpecificationOrThrow(uiSpecification);
+  let normalizedUiSpecification;
+  try {
+    normalizedUiSpecification =
+      normalizeNotebookTemplateUiSpecification(uiSpecification);
+  } catch (error) {
+    throw new Exceptions.ValidationException(
+      notebookUiSpecificationValidationMessage(error)
+    );
+  }
   // Now fetch the existing template - this will allow us to get the latest
   // revision etc
   let existingTemplate;
@@ -405,6 +533,10 @@ export const updateTemplateUiSpecification = async (
       'An error occurred while trying to fetch an existing template. Are you sure the ID is correct?'
     );
   }
+  assertUiSpecIfMatch(
+    existingTemplate.uiSpecProperties.hash,
+    options?.ifMatchHeader
+  );
 
   // Now on the new put, we make sure to include the _rev of previous document which allows replacement
   const templateDb = getTemplatesDb();
@@ -413,6 +545,7 @@ export const updateTemplateUiSpecification = async (
     _id: templateId,
     _rev: existingTemplate._rev,
     uiSpecification: normalizedUiSpecification,
+    uiSpecProperties: await buildUiSpecProperties(normalizedUiSpecification),
     // Increment version by 1 when updated
     version: existingTemplate.version + 1,
     updatedAt: nowIso(),
@@ -557,4 +690,148 @@ export const restoreTemplateFromArchive = async (id: string) => {
     );
   }
   return archiveTemplate(id, false);
+};
+
+/**
+ * Create a notebook from a template, instantiating each of the template's plan
+ * templates. Every plan template needs its own config, keyed by the plan id, so
+ * the plan's per-notebook values are supplied at creation.
+ */
+export const createNotebookFromTemplate = async ({
+  template,
+  projectName,
+  description,
+  createdBy,
+  teamId,
+  planConfigs,
+  setupValues,
+}: {
+  template: ExistingTemplateDocument;
+  projectName: string;
+  description?: string;
+  createdBy: string;
+  teamId?: string;
+  planConfigs?: Record<string, Record<string, unknown>>;
+  setupValues?: SetupValues;
+}) => {
+  if (template.archived === true) {
+    throw new Exceptions.InvalidRequestException(
+      'Cannot create a notebook from an archived template.'
+    );
+  }
+
+  // create the proto notebook definition from the template's uiSpecification.
+  // Drop leftover metadata.setup so a notebook-turned-template cannot ship
+  // the previous notebook's values when the setup form has been removed.
+  const uiSpecification: NotebookDefinition = {
+    metadata: omitSetupFromMetadata(template.uiSpecification.metadata),
+    uiSpec: template.uiSpecification.uiSpec,
+  };
+
+  const plans: RegisteredPlan[] = [];
+  const planTemplates = template.uiSpecification.planTemplates ?? [];
+
+  // A config for a plan the template does not carry means the caller read a
+  // different version of it, so its other configs may target the wrong plans.
+  const planIds = new Set(planTemplates.map(p => p.planId));
+  const stale = Object.keys(planConfigs ?? {}).filter(id => !planIds.has(id));
+  if (stale.length > 0) {
+    throw new Exceptions.InvalidRequestException(
+      `The template ${template._id} has no plan ${stale.map(id => `"${id}"`).join(', ')}; the plan configs do not match the template.`
+    );
+  }
+
+  // Instantiate every plan template the template carries, in declared order,
+  // which is the order the app offers them in.
+  for (const planTemplate of planTemplates) {
+    const {planId, planType} = planTemplate;
+    // Get the instantiation function for this plan type
+    const planTypeDefinition = getPlanTypeDefinition(planType);
+    if (!planTypeDefinition) {
+      throw new Exceptions.InternalSystemError(
+        `Cannot create a notebook from template ${template._id} because its plan template "${planId}" is of type ${planType}, which is not recognised.`
+      );
+    }
+    // validate the planTemplate before we use it
+    const planTemplateValidationResult =
+      planTypeDefinition.templateSchema.safeParse(planTemplate);
+    if (!planTemplateValidationResult.success) {
+      throw new Exceptions.InternalSystemError(
+        `Cannot create a notebook from template ${template._id} because its plan template "${planId}" of type ${planType} is invalid: ${planTemplateValidationResult.error.message}`
+      );
+    }
+
+    // we need the config payload for this plan template, defined by
+    // the configSchema property of the plan template
+    const planConfig = planConfigs?.[planId];
+    if (!planConfig) {
+      throw new Exceptions.InvalidRequestException(
+        `The template ${template._id} has a plan template "${planId}" of type ${planType}, so a plan config must be provided for it.`
+      );
+    }
+    // validate the config against the plan type's config schema
+    const configValidationResult =
+      planTypeDefinition.configSchema.safeParse(planConfig);
+    if (!configValidationResult.success) {
+      throw new Exceptions.InvalidRequestException(
+        `The plan config provided for plan "${planId}" of type ${planType} is invalid: ${configValidationResult.error.message}`
+      );
+    }
+
+    // call the plan creator for this plan type
+    const instantiatedPlan = planTypeDefinition.instantiatePlan({
+      template: planTemplate,
+      config: configValidationResult.data,
+    });
+
+    // insert the plan into the uiSpecification for the notebook we're creating
+    // parse it first to make sure it's valid according to the plan type's plan schema
+    const planParseResult = planTypeDefinition.planSchema.safeParse({
+      ...instantiatedPlan,
+      // The template owns these: `instantiatePlan` writes none of them.
+      planId,
+      label: planTemplate.label,
+      ...(planTemplate.description
+        ? {description: planTemplate.description}
+        : {}),
+    });
+    if (!planParseResult.success) {
+      throw new Exceptions.InvalidRequestException(
+        `The instantiated plan "${planId}" of type ${planType} is invalid: ${planParseResult.error.message}`
+      );
+    }
+    plans.push(planParseResult.data);
+  }
+
+  if (plans.length > 0) {
+    uiSpecification.plans = plans;
+  }
+
+  // Does the template define a setup form for notebook metadata (#2216)
+  const setupForm = template.uiSpecification.uiSpec.settings.setupForm;
+  if (setupForm) {
+    if (!setupValues) {
+      // required whenever the template defines a form, matching planConfig
+      throw new Exceptions.InvalidRequestException(
+        `The template ${template._id} has a setup form, so setup values must be provided.`
+      );
+    }
+    const errors = validateSetupValues(setupForm, setupValues);
+    if (errors.length > 0) {
+      throw new Exceptions.InvalidRequestException(
+        `The setup values provided are invalid: ${errors.join(' ')}`
+      );
+    }
+    // values land in the notebook's typed setup metadata
+    uiSpecification.metadata.setup = setupValues;
+  }
+
+  return await createNotebook({
+    projectName,
+    uiSpecification: uiSpecification,
+    description: description,
+    templateId: template._id,
+    teamId: teamId,
+    createdBy: createdBy,
+  });
 };

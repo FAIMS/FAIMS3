@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: merging.ts
  * Description:
  *   Merging logic and helpers. There is a single function `mergeHeads` which
@@ -362,6 +350,7 @@ async function do3WayMerge({
       parents: parents,
       created: creation_time.toISOString(),
       created_by: creator,
+      updatedAt: creation_time.toISOString(),
       ...stampChildAcl({createdBy: creator, recordId: us.record_id}),
       deleted: us.deleted && them.deleted ? true : false,
       // TODO: Work out how to handle changing types if that's going to be a
@@ -722,6 +711,7 @@ export async function saveUserMergeResult(merge_result: UserMergeResult) {
     parents: parents,
     created: updated.toISOString(),
     created_by: updated_by,
+    updatedAt: updated.toISOString(),
     ...stampChildAcl({createdBy: updated_by, recordId: record_id}),
     deleted: false,
     type: type,

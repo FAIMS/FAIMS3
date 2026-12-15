@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Description:
  *   This module contains user based API routes at /api/users
  */
@@ -21,29 +9,34 @@ import {
   Action,
   addGlobalRole,
   GetCurrentUserResponse,
+  GetListAllUsersQuerySchema,
   GetListAllUsersResponse,
   GetListAllUsersResponseSchema,
   isPeopleUserAccountDisabled,
   PostImpersonateUserResponse,
   PostUpdateUserInputSchema,
   removeGlobalRole,
+  resolveListLimit,
+  resolveListStartKey,
   Role,
   roleDetails,
   RoleScope,
+  toPaginatedList,
   userHasGlobalRole,
 } from '@faims3/data-model';
 import express, {Response} from 'express';
 import {z} from 'zod';
 import validate from '../middleware/validate';
+import {resolveListSearch} from './listSearch';
 import {
   generateUserToken,
   upgradeCouchUserToExpressUser,
 } from '../auth/keySigning/create';
 import {config} from '../buildconfig';
+import {revokeUnusedGrantsForUser} from '../couchdb/downloadGrants';
 import {
-  filterPeopleUsersForList,
   getCouchUserFromEmailOrUserId,
-  getUsers,
+  getUsersPage,
   removeUser,
   saveCouchUser,
 } from '../couchdb/users';
@@ -127,7 +120,7 @@ api.get(
         throw new Exceptions.UnauthorizedException('Not authenticated.');
       }
 
-      const {_id: id, name, emails, user_id} = req.user;
+      const {_id: id, name, emails, user_id, profiles} = req.user;
 
       return res.json({
         id,
@@ -135,6 +128,7 @@ api.get(
         // email should always be defined but for admin is not
         email: emails[0]?.email ?? user_id,
         isVerified: emails[0]?.verified ?? false,
+        hasLocalProfile: !!profiles?.local,
       });
     } catch (e) {
       console.error(e);
@@ -143,30 +137,37 @@ api.get(
   }
 );
 
-// GET all users
+// GET users — one page in name order. Cursor pagination (`limit`, `startKey`,
+// `nextStartKey`); omitting `limit` returns the default page, never the whole
+// DB. `includeArchived=true` lists disabled accounts only. `q` searches
+// enabled accounts by name and email address and pages in word order.
 api.get(
   '/',
   requireAuthenticationAPI,
   isAllowedToMiddleware({action: Action.VIEW_USER_LIST}),
-  validate({
-    query: z.object({
-      includeArchived: z.enum(['true', 'false']).optional(),
-    }),
-  }),
+  validate({query: GetListAllUsersQuerySchema}),
   async (req, res: Response<GetListAllUsersResponse>) => {
     if (!req.user) {
       throw new Exceptions.UnauthorizedException('You are not logged in.');
     }
 
     const includeArchived = req.query.includeArchived === 'true';
-    const allUsers = filterPeopleUsersForList(
-      await getUsers(),
-      includeArchived
-    );
+    const page = await getUsersPage({
+      includeArchived,
+      search: resolveListSearch(req.query.q, {
+        unavailable: includeArchived
+          ? 'q cannot be combined with includeArchived=true.'
+          : undefined,
+      }),
+      limit: resolveListLimit(req.query.limit),
+      startKey: resolveListStartKey(req.query.startKey),
+    });
 
     // We explicitly parse here so as to make sure we strip out anything we don't want!
     try {
-      return res.json(GetListAllUsersResponseSchema.parse(allUsers));
+      return res.json(
+        GetListAllUsersResponseSchema.parse(toPaginatedList(page, 'users'))
+      );
     } catch (e) {
       throw new Exceptions.InternalSystemError(
         `User data from database could not be parsed into the correct model. Error: ${e}.`
@@ -213,6 +214,8 @@ api.post(
 
     target.disabled = true;
     await saveCouchUser(target);
+    // Outstanding unused export grants must not survive account disable
+    await revokeUnusedGrantsForUser(target.user_id);
     res.status(200).send();
   }
 );
@@ -342,8 +345,11 @@ api.delete(
         'You are not allowed to remove cluster admins.'
       );
 
+    // Outstanding unused export grants must not survive account deletion
+    await revokeUnusedGrantsForUser(userToRemove.user_id);
+
     try {
-      removeUser(userToRemove);
+      await removeUser(userToRemove);
     } catch (e) {
       throw new Exceptions.InternalSystemError('Error removing user');
     }

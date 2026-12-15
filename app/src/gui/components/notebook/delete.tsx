@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: meta.tsx
  * Description:
  *   TODO
@@ -30,7 +18,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import {Button, IconButton} from '@mui/material';
 import React from 'react';
 import {useNavigate} from 'react-router-dom';
-import * as ROUTES from '../../../constants/routes';
+import {useNotebookRoute} from '../../../context/notebookRoute';
 import {addAlert} from '../../../context/slices/alertSlice';
 import {selectActiveUser} from '../../../context/slices/authSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
@@ -41,12 +29,10 @@ type RecordDeleteProps = {
   projectId: ProjectID;
   /** Record document owner (`created_by`), for delete-my vs delete-all permission. */
   recordCreatedBy: string;
-  serverId: string;
   recordId: RecordID;
   hrid?: string;
   revisionId: RevisionID | null;
   showLabel: boolean;
-  handleRefresh: () => void;
 };
 
 async function deleteFromDB({
@@ -54,13 +40,11 @@ async function deleteFromDB({
   recordId,
   revisionId,
   userId,
-  callback,
 }: {
   projectId: ProjectID;
   recordId: RecordID;
   revisionId: RevisionID | null;
   userId: string;
-  callback: () => void;
 }) {
   await setRecordAsDeleted({
     dataDb: localGetDataDb(projectId),
@@ -68,15 +52,15 @@ async function deleteFromDB({
     baseRevisionId: revisionId as RevisionID,
     userId: userId,
   });
-  callback();
 }
 
 export default function RecordDelete(props: RecordDeleteProps) {
   //console.debug('Delete props', props);
-  const {projectId, serverId, recordId, revisionId, recordCreatedBy} = props;
+  const {projectId, recordId, revisionId, recordCreatedBy} = props;
   const [open, setOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const history = useNavigate();
+  const {notebookRoute} = useNotebookRoute();
   const dispatch = useAppDispatch();
   const handleClickOpen = () => {
     setOpen(true);
@@ -107,7 +91,6 @@ export default function RecordDelete(props: RecordDeleteProps) {
       recordId,
       revisionId,
       userId: activeUser.username,
-      callback: props.handleRefresh,
     })
       .then(() => {
         const message = `Record ${recordId} deleted`;
@@ -118,7 +101,7 @@ export default function RecordDelete(props: RecordDeleteProps) {
           })
         );
         handleClose();
-        history(ROUTES.INDIVIDUAL_NOTEBOOK_ROUTE + serverId + '/' + projectId);
+        history(notebookRoute);
       })
       .catch(err => {
         console.error('Failed to delete', recordId, err);

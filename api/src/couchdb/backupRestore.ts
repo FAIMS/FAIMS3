@@ -1,25 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: backupRestore.ts
  * Description:
  *    Functions to backup and restore databases
  */
+
 import {batchWriteDocuments} from '@faims3/data-model';
 import {open} from 'node:fs/promises';
-import {initialiseDataDb, localGetProjectsDb} from '.';
+import {
+  getMapAssetsDB,
+  initialiseDataDb,
+  localGetProjectsDb,
+  migrateAllProjectDataDbs,
+} from '.';
 
 /**
  * restoreFromBackup - restore databases from a JSONL backup file
@@ -103,6 +97,8 @@ export const restoreFromBackup = async ({
             // conductor instance id
             // we'll put all projects into our projectsDB
             db = localGetProjectsDb();
+          } else if (!skipping && dbName === 'mapassets') {
+            db = getMapAssetsDB();
           } else if (!skipping && dbName.startsWith('data')) {
             const projectName = dbName.split('||')[1];
             // TODO: set up permissions for the databases
@@ -161,4 +157,8 @@ export const restoreFromBackup = async ({
     await file.close();
   }
   console.log(`Restore completed. Total records processed: ${processedCount}`);
+
+  // Restored data DBs may predate data v2 (`updatedAt` on records/revisions).
+  // Init writes the DB at the current design docs but does not migrate content.
+  await migrateAllProjectDataDbs();
 };

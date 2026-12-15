@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: impersonate.test.ts
  * Description:
  *   Tests for the user impersonation endpoint (POST /api/users/:id/impersonate)
@@ -30,7 +18,7 @@ import {
   PostRefreshTokenResponseSchema,
   Role,
 } from '@faims3/data-model';
-import {expect} from 'chai';
+import {beforeEach, describe, expect, it} from 'vitest';
 import request from 'supertest';
 import {
   generateJwtFromUser,
@@ -69,7 +57,7 @@ const createUserWithRolesAndToken = async ({
 }): Promise<string> => {
   const signingKey = await keyService.getSigningKey();
   const [dbUser, error] = await createUser({username, name: username});
-  expect(dbUser, `Failed to create user ${username}: ${error}`).to.not.be.null;
+  expect(dbUser, `Failed to create user ${username}: ${error}`).not.toBeNull();
   for (const role of roles) {
     addGlobalRole({user: dbUser!, role});
   }
@@ -114,15 +102,15 @@ describe('user impersonation', () => {
       .expect(200)
       .then(res => PostImpersonateUserResponseSchema.parse(res.body));
 
-    expect(body.accessToken).to.be.a('string');
-    expect(body.refreshToken).to.be.a('string');
+    expect(body.accessToken).toBeTypeOf('string');
+    expect(body.refreshToken).toBeTypeOf('string');
 
     // The access token should authenticate as the TARGET user, and carry the
     // acting admin's id for auditing.
     const decoded = await validateToken(body.accessToken);
-    expect(decoded, 'access token did not validate').to.not.be.undefined;
-    expect(decoded!.user_id).to.equal(targetUsername);
-    expect(decoded!.impersonatingUserId).to.equal(opsAdminUsername);
+    expect(decoded, 'access token did not validate').not.toBeUndefined();
+    expect(decoded!.user_id).toBe(targetUsername);
+    expect(decoded!.impersonatingUserId).toBe(opsAdminUsername);
   });
 
   it('allows a general (cluster) admin to impersonate (via inheritance)', async () => {
@@ -133,8 +121,8 @@ describe('user impersonation', () => {
       .then(res => PostImpersonateUserResponseSchema.parse(res.body));
 
     const decoded = await validateToken(body.accessToken);
-    expect(decoded!.user_id).to.equal(targetUsername);
-    expect(decoded!.impersonatingUserId).to.equal(adminUserName);
+    expect(decoded!.user_id).toBe(targetUsername);
+    expect(decoded!.impersonatingUserId).toBe(adminUserName);
   });
 
   it('rejects impersonating yourself', async () => {
@@ -186,7 +174,7 @@ describe('user impersonation', () => {
       .then(res => PostRefreshTokenResponseSchema.parse(res.body));
 
     const decoded = await validateToken(refreshed.token);
-    expect(decoded!.user_id).to.equal(targetUsername);
-    expect(decoded!.impersonatingUserId).to.equal(opsAdminUsername);
+    expect(decoded!.user_id).toBe(targetUsername);
+    expect(decoded!.impersonatingUserId).toBe(opsAdminUsername);
   });
 });

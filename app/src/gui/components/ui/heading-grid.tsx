@@ -1,22 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
 import {Stack} from '@mui/material';
-import {
-  DataGrid,
-  GridColDef,
-  GridEventListener,
-  GridPaginationModel,
-} from '@mui/x-data-grid';
+import {DataGrid, GridColDef, GridEventListener} from '@mui/x-data-grid';
 import {config} from '../../../buildconfig';
-import {useNavigate} from 'react-router';
+import {useNavigate} from 'react-router-dom';
 import * as ROUTES from '../../../constants/routes';
-import {useEffect, useState} from 'react';
 import {theme} from '../../themes';
 import {
   ACTIVATED_LABEL,
   NOT_ACTIVATED_LABEL,
   notebookListDataGridSx,
 } from '../workspace/notebooks';
-import {Project} from '../../../context/slices/projectSlice';
-import {sortProjectsByNewest} from '../../../lib/notebookListDisplay';
+import {isNotebookActivationBlocked} from '../../../context/slices/helpers/notebookDefinition';
+import type {Project} from '../../../context/slices/projectSlice';
+import {
+  isProjectActivating,
+  partitionNotebookListProjects,
+} from '../../../lib/notebookListDisplay';
+import {useNotebookListPagination} from './notebook-list-pagination';
 
 /**
  * Renders a grid with two sections: Active and Not Active.
@@ -31,48 +31,37 @@ export default function HeadingProjectGrid({
   activatedColumns,
   notActivatedColumns,
   serverId,
+  activatingProjectKeys = [],
 }: {
   projects: Project[];
   activatedColumns: GridColDef<Project>[];
   notActivatedColumns: GridColDef<Project>[];
   serverId: string;
+  activatingProjectKeys?: readonly string[];
 }) {
-  // pull out active/inactive notebooks
-  const activatedProjects = sortProjectsByNewest(
-    projects.filter(({isActivated}) => isActivated)
-  );
-  const availableProjects = sortProjectsByNewest(
-    projects.filter(({isActivated}) => !isActivated)
+  const {activatedProjects, availableProjects} = partitionNotebookListProjects(
+    projects,
+    activatingProjectKeys
   );
 
   const history = useNavigate();
 
   const handleRowClick: GridEventListener<'rowClick'> = ({
-    row: {isActivated, projectId},
+    row,
   }: {
     row: Project;
   }) => {
-    if (isActivated)
-      history(`${ROUTES.INDIVIDUAL_NOTEBOOK_ROUTE}${serverId}/${projectId}`);
+    if (row.isActivated || isNotebookActivationBlocked(row)) {
+      history(ROUTES.getNotebookRoute({serverId, projectId: row.projectId}));
+    }
   };
 
-  // we need a state variable to track pagination model since we want to use a
-  // controlled component style to force pagination to behave how we want
-  const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
-    page: 0,
-    pageSize: projects.length,
-  });
-
-  // Update pagination settings when the projects changes
-  useEffect(() => {
-    setPaginationModel(prev => {
-      const next = {page: 0, pageSize: projects.length};
-      if (prev.page === next.page && prev.pageSize === next.pageSize) {
-        return prev;
-      }
-      return next;
-    });
-  }, [projects.length]);
+  const activatedPagination = useNotebookListPagination(
+    activatedProjects.length
+  );
+  const availablePagination = useNotebookListPagination(
+    availableProjects.length
+  );
 
   return (
     <div
@@ -93,9 +82,9 @@ export default function HeadingProjectGrid({
         columns={activatedColumns}
         onRowClick={handleRowClick}
         rowHeight={75}
+        autoHeight
         sx={{
           width: '100%',
-          padding: '8px',
           backgroundColor: theme.palette.background.lightBackground,
           borderRadius: '4px',
           boxShadow: '0px 4px 8px rgba(0, 0, 0, 0.2)',
@@ -103,9 +92,15 @@ export default function HeadingProjectGrid({
           ...notebookListDataGridSx,
         }}
         getRowId={({projectId}) => projectId}
-        hideFooter={true}
-        paginationModel={paginationModel}
-        onPaginationModelChange={setPaginationModel}
+        getRowClassName={({row}) =>
+          isProjectActivating(row, activatingProjectKeys)
+            ? 'notebook-row-activating'
+            : ''
+        }
+        hideFooter={activatedPagination.hideFooter}
+        paginationModel={activatedPagination.paginationModel}
+        onPaginationModelChange={activatedPagination.onPaginationModelChange}
+        pageSizeOptions={activatedPagination.pageSizeOptions}
         slots={{
           noRowsOverlay: () => (
             <Stack
@@ -130,7 +125,6 @@ export default function HeadingProjectGrid({
         columns={notActivatedColumns}
         sx={{
           width: '100%',
-          padding: '8px',
           backgroundColor: theme.palette.background.lightBackground,
           borderRadius: '4px',
           boxShadow: '0px 4px 8px rgba(0, 0, 0, 0.2)',
@@ -140,9 +134,11 @@ export default function HeadingProjectGrid({
         onRowClick={handleRowClick}
         getRowId={({projectId}) => projectId}
         rowHeight={75}
-        hideFooter
-        paginationModel={paginationModel}
-        onPaginationModelChange={setPaginationModel}
+        autoHeight
+        hideFooter={availablePagination.hideFooter}
+        paginationModel={availablePagination.paginationModel}
+        onPaginationModelChange={availablePagination.onPaginationModelChange}
+        pageSizeOptions={availablePagination.pageSizeOptions}
         slots={{
           noRowsOverlay: () => (
             <Stack

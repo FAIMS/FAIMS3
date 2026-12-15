@@ -2,13 +2,12 @@
  * Unit tests for couch-auth-proxy warm / ensure gating.
  * Does not require a live Couch or proxy.
  */
-import {expect} from 'chai';
-import sinon from 'sinon';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {config} from '../src/buildconfig';
 import {warmCouchAuthProxyAclDesignDoc} from '../src/couchdb/couchAuthProxyAcl';
 
 describe('couchAuthProxyAcl warm gating', () => {
-  let fetchStub: sinon.SinonStub;
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
   let originalEnabled: boolean;
   let originalPublic: string;
   let originalInternal: string;
@@ -17,7 +16,7 @@ describe('couchAuthProxyAcl warm gating', () => {
     originalEnabled = config.couchAuthProxyEnabled;
     originalPublic = config.couchdbPublicUrl;
     originalInternal = config.couchdbInternalUrl;
-    fetchStub = sinon.stub(globalThis, 'fetch');
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
   });
 
   afterEach(() => {
@@ -26,7 +25,7 @@ describe('couchAuthProxyAcl warm gating', () => {
     (config as {couchdbPublicUrl: string}).couchdbPublicUrl = originalPublic;
     (config as {couchdbInternalUrl: string}).couchdbInternalUrl =
       originalInternal;
-    fetchStub.restore();
+    fetchSpy.mockRestore();
   });
 
   it('does not call fetch when COUCH_AUTH_PROXY_ENABLED is false', async () => {
@@ -38,7 +37,7 @@ describe('couchAuthProxyAcl warm gating', () => {
 
     await warmCouchAuthProxyAclDesignDoc('data-test-project');
 
-    expect(fetchStub.called).to.equal(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('does not call fetch when public URL equals internal URL', async () => {
@@ -50,7 +49,7 @@ describe('couchAuthProxyAcl warm gating', () => {
 
     await warmCouchAuthProxyAclDesignDoc('data-test-project');
 
-    expect(fetchStub.called).to.equal(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('GETs the public URL when proxy is enabled and URLs differ', async () => {
@@ -60,12 +59,12 @@ describe('couchAuthProxyAcl warm gating', () => {
     (config as {couchdbInternalUrl: string}).couchdbInternalUrl =
       'http://localhost:5984';
 
-    fetchStub.resolves({ok: true, status: 200} as Response);
+    fetchSpy.mockResolvedValue({ok: true, status: 200} as Response);
 
     await warmCouchAuthProxyAclDesignDoc('data-test-project');
 
-    expect(fetchStub.calledOnce).to.equal(true);
-    expect(fetchStub.firstCall.args[0]).to.equal(
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(
       'http://localhost:5985/data-test-project'
     );
   });

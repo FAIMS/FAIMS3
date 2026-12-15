@@ -60,11 +60,35 @@ export interface EC2CouchDBProps {
   /** chttpd_auth.secret configuration value - injected into init file */
   cookieSecret: sm.Secret;
   /**
+   * Public zone apex (`aws.domains.baseDomain`). Names the VPC-private
+   * hosted zone `internal.<baseDomain>` and A record
+   * `couchdb.internal.<baseDomain>`.
+   */
+  baseDomain: string;
+  /**
    * When true (default), register this instance on the shared ALB for
    * `domainName` (legacy public Couch). Set false when couch-auth-proxy owns
    * the public host rule — DNS alias to the ALB is still created here.
    */
   attachToPublicAlb?: boolean;
+}
+
+/** Private Route 53 zone name: `internal.<baseDomain>`. */
+export function couchInternalZoneName(baseDomain: string): string {
+  return `internal.${baseDomain}`;
+}
+
+/** Stable in-VPC Couch hostname: `couchdb.internal.<baseDomain>`. */
+export function couchInternalHostname(baseDomain: string): string {
+  return `couchdb.${couchInternalZoneName(baseDomain)}`;
+}
+
+/**
+ * Backend Couch URL used as `COUCHDB_INTERNAL_URL`: plain HTTP on 5984.
+ * TLS already terminates at the public ALB; Couch itself listens on HTTP.
+ */
+export function couchInternalUrl(baseDomain: string): string {
+  return `http://${couchInternalHostname(baseDomain)}:5984`;
 }
 
 /**
@@ -79,31 +103,30 @@ export class EC2CouchDB extends Construct {
    * instance's target group.
    */
   public readonly couchEndpoint: string;
-  /**
-   * VPC-internal HTTP endpoint for Conductor / proxy → Couch
-   * (format: http://PRIVATE_IP:5984)
-   */
-  public readonly internalEndpoint: string;
-  /** Security group on the Couch EC2 instance */
-  public readonly securityGroup: ec2.SecurityGroup;
   /** The exposed HTTPS port (ALB) */
   public readonly exposedPort: number = 443;
+  /** Port CouchDB listens on inside the VPC (ALB target, proxy, and backend tasks). */
+  public readonly internalPort: number = 5984;
+  /** VPC-only hostname `couchdb.internal.<baseDomain>`. */
+  public readonly internalHostname: string;
+  /** In-VPC HTTP URL (`http://couchdb.internal.<baseDomain>:5984`). */
+  public readonly internalEndpoint: string;
+  /** Instance security group (5984 from ALB when attachToPublicAlb, plus Conductor/proxy SGs). */
+  public readonly securityGroup: ec2.SecurityGroup;
   /** The secret containing the CouchDB admin user/password */
   public readonly passwordSecret: sm.Secret;
   /** Shared ALB */
   private readonly sharedBalancer: SharedBalancer;
   /** EC2 Target group (only when attachToPublicAlb) */
   private readonly targetGroup?: elb.ApplicationTargetGroup;
-  /** The internal port CouchDB listens on */
-  public readonly couchInternalPort: number = 5984;
   /** The path where CouchDB data will be stored */
   private readonly couchDataPath: string = '/opt/couchdb/data';
   /** The device name for the EBS data volume */
   private readonly ebsDeviceName: string = '/dev/xvdf';
   /** The device name for the EBS data volume */
   public readonly dataVolume: ec2.Volume;
-  /** The Alarm SNS topic being published to */
-  private readonly alarmSNSTopic: sns.Topic;
+  /** Ops alarm SNS topic (email when monitoring.alarmTopic.emailAddress is set). */
+  public readonly alarmSNSTopic: sns.Topic;
   /** The monitoring config */
   private readonly monitoringConfig?: MonitoringConfig;
   /** Path to AWS cloud watch agent config - be sure to prefix with file:*/
@@ -159,6 +182,8 @@ methods = GET, PUT, POST, HEAD, DELETE
     this.sharedBalancer = props.sharedBalancer;
     this.monitoringConfig = props.monitoring;
     const attachToPublicAlb = props.attachToPublicAlb !== false;
+    this.internalHostname = couchInternalHostname(props.baseDomain);
+    this.internalEndpoint = couchInternalUrl(props.baseDomain);
 
     // AUXILIARY SETUP
     // ================
@@ -410,10 +435,18 @@ EOL`,
     // grant permission for the instance to read the secret
     props.cookieSecret.grantRead(this.instance);
 
+    // Include recovery snapshot id in Volume/Attachment construct ids so CFN
+    // *replaces* the volume when the snap changes. Adding SnapshotId on an
+    // existing AWS::EC2::Volume is an invalid in-place update. Empty suffix
+    // when unset keeps logical ids stable for stacks not in recovery.
+    const recoveryVolumeIdSuffix = props.dataVolumeSnapshotId
+      ? `FromSnap${props.dataVolumeSnapshotId.replace(/[^a-zA-Z0-9]/g, '')}`
+      : '';
+
     // Create and attach the EBS volume for CouchDB data
     const dataVolume = new ec2.Volume(
       this,
-      'CouchDBDataVolume' + debugIdPostfix,
+      'CouchDBDataVolume' + debugIdPostfix + recoveryVolumeIdSuffix,
       {
         volumeType: ec2.EbsDeviceVolumeType.GP3,
         availabilityZone: this.instance.instanceAvailabilityZone,
@@ -429,7 +462,7 @@ EOL`,
     // Attach the EBS data volume for couch to the correct path
     new ec2.CfnVolumeAttachment(
       this,
-      'CouchDBVolumeAttachment' + debugIdPostfix,
+      'CouchDBVolumeAttachment' + debugIdPostfix + recoveryVolumeIdSuffix,
       {
         volumeId: dataVolume.volumeId,
         instanceId: this.instance.instanceId,
@@ -445,7 +478,7 @@ EOL`,
     if (attachToPublicAlb) {
       // Create the target group for the CouchDB instances (legacy public path)
       this.targetGroup = new elb.ApplicationTargetGroup(this, 'CouchTG', {
-        port: this.couchInternalPort,
+        port: this.internalPort,
         protocol: elb.ApplicationProtocol.HTTP,
         targetType: elb.TargetType.INSTANCE,
         healthCheck: {
@@ -454,7 +487,7 @@ EOL`,
           protocol: elb.Protocol.HTTP,
           interval: Duration.seconds(30),
           timeout: Duration.seconds(5),
-          port: this.couchInternalPort.toString(),
+          port: this.internalPort.toString(),
           path: '/',
         },
         vpc: props.vpc,
@@ -475,7 +508,7 @@ EOL`,
       // Allow inbound traffic from the ALB to the CouchDB instances
       this.securityGroup.connections.allowFrom(
         props.sharedBalancer.alb,
-        ec2.Port.tcp(this.couchInternalPort),
+        ec2.Port.tcp(this.internalPort),
         'Allow traffic from ALB to CouchDB instances'
       );
     }
@@ -492,27 +525,43 @@ EOL`,
       ),
     });
 
-    // DEBUG CONFIG
-    // ============
+    // VPC-private DNS so Conductor / workers reach Couch on :5984 without
+    // leaving through the internet-facing ALB. The hostname is stable across
+    // instance replacement; the A record tracks instancePrivateIp (userData
+    // already replaces the instance and refreshes the token).
+    const internalZone = new route53.PrivateHostedZone(
+      this,
+      'CouchInternalZone',
+      {
+        vpc: props.vpc,
+        zoneName: couchInternalZoneName(props.baseDomain),
+        comment: 'VPC-private CouchDB hostname for backend tasks',
+      }
+    );
 
-    // TODO: Handle this through config
-    const debugInstancePermissions = true;
+    new route53.ARecord(this, 'CouchInternalARecord', {
+      zone: internalZone,
+      recordName: 'couchdb',
+      target: route53.RecordTarget.fromIpAddresses(
+        this.instance.instancePrivateIp
+      ),
+      comment: `${this.internalHostname} → Couch EC2 private IP`,
+    });
 
-    if (debugInstancePermissions) {
-      // For debugging CouchDB instances - allow inbound traffic for SSM Instance Connect
-      this.securityGroup.addIngressRule(
-        ec2.Peer.anyIpv4(),
-        ec2.Port.tcp(443),
-        'Allow SSM Instance Connect'
-      );
-
-      // Add SSM Instance Connect permissions to the instance role
-      this.instance.role.addManagedPolicy(
-        iam.ManagedPolicy.fromAwsManagedPolicyName(
-          'AmazonSSMManagedInstanceCore'
-        )
-      );
-    }
+    // Session Manager (scripts/ssmCouchTunnel.sh) needs the SSM agent IAM
+    // policy and outbound HTTPS. It does not need inbound 443.
+    //
+    // 1c1be2034 restored 0.0.0.0/0 TCP 443 after dab0866d9 removed it:
+    // COUCHDB_INTERNAL_URL still equalled the public HTTPS URL, so every
+    // backend Couch call left the VPC, resolved the public hostname, and
+    // returned through the internet-facing ALB (or the instance public IP).
+    // Closing instance 443 while that was still the configured internal
+    // endpoint broke Conductor connectivity. This change points
+    // COUCHDB_INTERNAL_URL at the VPC hostname on :5984 in the same
+    // deploy, so inbound 443 is unused and is not reopened.
+    this.instance.role.addManagedPolicy(
+      iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore')
+    );
 
     // IAM PERMISSIONS
     // ==================
@@ -553,7 +602,6 @@ EOL`,
 
     // Public hostname (ALB → proxy or this instance, depending on attachToPublicAlb).
     this.couchEndpoint = `https://${props.domainName}:${this.exposedPort}`;
-    this.internalEndpoint = `http://${this.instance.instancePrivateIp}:${this.couchInternalPort}`;
     this.dataVolume = dataVolume;
   }
 

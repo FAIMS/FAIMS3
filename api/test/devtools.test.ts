@@ -1,29 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: devtools.tests.ts
  * Description:
  *   Tests for the devtools module
  */
+
 import PouchDB from 'pouchdb';
 import PouchDBFind from 'pouchdb-find';
 PouchDB.plugin(require('pouchdb-adapter-memory')); // enable memory adapter for testing
 PouchDB.plugin(PouchDBFind);
 
 import {registerClient} from '@faims3/data-model';
-import {expect} from 'chai';
+import {expect, it} from 'vitest';
 import {config} from '../src/buildconfig';
 import {initialiseDbAndKeys} from '../src/couchdb';
 import {createRandomRecord} from '../src/couchdb/devtools';
@@ -39,7 +28,7 @@ if (config.developerMode) {
 
     const projectID = await createNotebookFromSampleFile('Test Notebook');
 
-    expect(projectID).not.to.be.undefined;
+    expect(projectID).not.toBeUndefined();
 
     if (projectID) {
       await createRandomRecord(projectID);
@@ -47,6 +36,6 @@ if (config.developerMode) {
   });
 } else {
   it('dummy test since we must have at least one test', async () => {
-    expect(true).to.be.true;
+    expect(true).toBe(true);
   });
 }

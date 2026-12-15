@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {Form} from '@/components/form';
 import {useRequiredUser} from '@/hooks/auth-hooks';
 import {
@@ -32,8 +33,9 @@ export function EditProjectDetailsForm({
     {
       name: 'name',
       label: 'Name',
-      schema: resourceNameSchema(1, 'Name'),
+      schema: resourceNameSchema(INPUT_LIMITS.RESOURCE_NAME_MIN_LENGTH, 'Name'),
       maxLength: INPUT_LIMITS.RESOURCE_NAME_MAX_LENGTH,
+      testId: 'web-project-edit-details-name',
     },
     optionalRootDescriptionField(),
   ];
@@ -73,6 +75,7 @@ export function EditProjectDetailsForm({
       defaultValues={{name, description: description ?? ''}}
       onSubmit={onSubmit}
       submitButtonText="Save details"
+      submitButtonTestId="web-project-edit-details-submit"
     />
   );
 }

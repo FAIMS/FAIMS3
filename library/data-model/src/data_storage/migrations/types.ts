@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {DatabaseInterface} from '../../types';
 
 /**
@@ -21,8 +22,10 @@ export type MigrationContext = {
    */
   migrationCreatedBy?: string;
   /**
-   * Database currently being migrated (when running via {@link performMigration}).
-   * Optional for unit tests that invoke migration functions directly.
+   * The database currently being migrated. Used for same-DB lookups (e.g. a
+   * record reading its head revision) and DB-scoped hooks without going
+   * through {@link getDbById}. Optional for unit tests that invoke migration
+   * functions directly.
    */
   db?: DatabaseInterface;
   /**
@@ -38,23 +41,25 @@ export const IS_TESTING = process.env.NODE_ENV === 'test';
 export enum DatabaseType {
   AUTH = 'AUTH',
   DATA = 'DATA',
-  DIRECTORY = 'DIRECTORY',
   INVITES = 'INVITES',
   PEOPLE = 'PEOPLE',
   PROJECTS = 'PROJECTS',
   TEMPLATES = 'TEMPLATES',
   TEAMS = 'TEAMS',
+  MAP_ASSETS = 'MAP_ASSETS',
+  TOMBSTONE = 'TOMBSTONE',
 }
 
 export const DATABASE_TYPES = [
   DatabaseType.AUTH,
   DatabaseType.DATA,
-  DatabaseType.DIRECTORY,
   DatabaseType.INVITES,
   DatabaseType.PEOPLE,
   DatabaseType.PROJECTS,
   DatabaseType.TEMPLATES,
   DatabaseType.TEAMS,
+  DatabaseType.MAP_ASSETS,
+  DatabaseType.TOMBSTONE,
 ] as const;
 export type DATABASE_TYPE = (typeof DATABASE_TYPES)[number];
 

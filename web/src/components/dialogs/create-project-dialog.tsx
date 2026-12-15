@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
   Dialog,
   DialogContent,
@@ -40,7 +41,7 @@ export const CreateProjectDialog = ({
     canCreateGlobally ||
     (specifiedTeam ? canCreateInSpecifiedTeam : canCreateInSomeTeam);
 
-  if (!canCreate) {
+  if (!canCreate || team?.archived === true) {
     return null;
   }
 
@@ -56,7 +57,10 @@ export const CreateProjectDialog = ({
           Create {config.notebookNameCapitalized}
         </Button>
       </DialogTrigger>
-      <DialogContent data-testid="web-projects-create-dialog">
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto"
+        data-testid="web-projects-create-dialog"
+      >
         <DialogHeader>
           <DialogTitle>
             Create {config.notebookNameCapitalized}

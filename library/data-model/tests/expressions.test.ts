@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2024 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: expressions.test.ts
  * Description:
  *   Tests for the typed computed-field expression compiler. Field references
@@ -25,6 +13,7 @@ import {
   ExprType,
   ExprValue,
   extractExpressionReferences,
+  scanExpressionReferences,
 } from '../src/uiSpecification/expressions';
 
 // Field types available to the expressions under test, as would be derived
@@ -105,6 +94,24 @@ describe('compileComputedExpression', () => {
           scope({a: 10, b: 3})
         )
       ).toBe(7);
+    });
+
+    it('supports exponentiation', () => {
+      const num = (src: string) =>
+        compileComputedExpression(src, fieldTypes, 'number').evaluate(
+          scope({})
+        );
+      expect(num('2 ^ 10')).toBe(1024);
+      // Binds tighter than * and +
+      expect(num('2 * 3 ^ 2')).toBe(18);
+      expect(num('1 + 3 ^ 2')).toBe(10);
+      // Right-associative
+      expect(num('2 ^ 3 ^ 2')).toBe(512);
+      // Unary minus binds tighter than ^, as in Excel
+      expect(num('-3 ^ 2')).toBe(9);
+      expect(num('-(3 ^ 2)')).toBe(-9);
+      // Non-finite result blanks the field
+      expect(num('0 ^ -1')).toBeNull();
     });
 
     it('honours precedence and parentheses', () => {
@@ -277,6 +284,48 @@ describe('compileComputedExpression', () => {
     });
   });
 
+  describe('named constants', () => {
+    it('folds constants into the expression', () => {
+      const compiled = compileComputedExpression(
+        '{_CONSTANT.PI} * {a} ^ 2',
+        fieldTypes
+      );
+      expect(compiled.evaluate(scope({a: 2}))).toBeCloseTo(Math.PI * 4);
+    });
+
+    it('does not report constants as references', () => {
+      const compiled = compileComputedExpression(
+        '{_CONSTANT.E} + {a}',
+        fieldTypes
+      );
+      expect(compiled.references).toEqual(['a']);
+    });
+
+    it('needs no field types to compile', () => {
+      const compiled = compileComputedExpression(
+        '{_CONSTANT.SQRT2}',
+        new Map()
+      );
+      expect(compiled.returnType).toBe('number');
+      expect(compiled.evaluate(new Map())).toBeCloseTo(Math.SQRT2);
+    });
+
+    it('types constants as numbers', () => {
+      expect(() =>
+        compileComputedExpression("{_CONSTANT.PI} & 'x'", fieldTypes)
+      ).toThrow(ExpressionError);
+    });
+
+    it('rejects unknown and bare constant references', () => {
+      expect(() =>
+        compileComputedExpression('{_CONSTANT.pi}', fieldTypes)
+      ).toThrow(/unknown constant/);
+      expect(() =>
+        compileComputedExpression('{_CONSTANT.}', fieldTypes)
+      ).toThrow(/unknown constant/);
+    });
+  });
+
   describe('syntax validation', () => {
     it('rejects unbraced field references', () => {
       expect(() =>
@@ -319,8 +368,47 @@ describe('compileComputedExpression', () => {
   });
 });
 
-// Add to library/data-model/tests/expressions.test.ts as a new describe block
-// (import extractExpressionReferences alongside the existing imports):
+describe('scanExpressionReferences', () => {
+  it('returns offsets including braces', () => {
+    expect(scanExpressionReferences('{f_ab} * 2')).toEqual([
+      {ref: 'f_ab', from: 0, to: 6},
+    ]);
+  });
+
+  it('keeps duplicate spans in source order', () => {
+    expect(scanExpressionReferences('{width} * {height} + {width}')).toEqual([
+      {ref: 'width', from: 0, to: 7},
+      {ref: 'height', from: 10, to: 18},
+      {ref: 'width', from: 21, to: 28},
+    ]);
+  });
+
+  it('handles adjacent refs and hyphenated ids', () => {
+    expect(scanExpressionReferences('{a}{b}')).toEqual([
+      {ref: 'a', from: 0, to: 3},
+      {ref: 'b', from: 3, to: 6},
+    ]);
+    expect(scanExpressionReferences('{Wet-Soil-Mass-g} * 2')).toEqual([
+      {ref: 'Wet-Soil-Mass-g', from: 0, to: 17},
+    ]);
+  });
+
+  it('skips incomplete, empty, and non-reference text', () => {
+    expect(scanExpressionReferences('{width} * {unclosed')).toEqual([
+      {ref: 'width', from: 0, to: 7},
+    ]);
+    expect(scanExpressionReferences('{}')).toEqual([]);
+    expect(scanExpressionReferences('no references here')).toEqual([]);
+    expect(scanExpressionReferences('')).toEqual([]);
+  });
+
+  it('matches the inner span of nested braces', () => {
+    // `{a{b}}` — the outer `{` never closes against a `}` without an inner `{`.
+    expect(scanExpressionReferences('{a{b}}')).toEqual([
+      {ref: 'b', from: 2, to: 5},
+    ]);
+  });
+});
 
 describe('extractExpressionReferences', () => {
   it('extracts unique braced references', () => {

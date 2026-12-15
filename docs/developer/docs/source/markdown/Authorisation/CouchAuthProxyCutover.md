@@ -15,9 +15,9 @@ sequence.
 Production deployments today already expose project data DBs as member-readable
 on the public Couch hostname (the gap this change closes). Putting the proxy in
 front immediately is therefore not a privacy regression for unstamped legacy
-docs: until DATA migrate stamps them (v1→v2), those docs still map to `r-*`
+docs: until DATA migrate stamps them (v2→v3), those docs still map to `r-*`
 (world-readable to DB members) — the same effective access as direct Couch. As
-migrate completes (target version **2**), guests lose access to other
+migrate completes (target version **3**), guests lose access to other
 users’ graphs.
 
 Prefer a simple cutover over a multi-phase flip so code and ops stay clear.
@@ -25,16 +25,16 @@ Prefer a simple cutover over a multi-phase flip so code and ops stay clear.
 **Recommended order**
 
 1. **Prepare** with proxy still off if needed: deploy FAIMS that stamps
-   `creator`/`parent` and runs DATA v2 migrations while
-   `COUCH_AUTH_PROXY_ENABLED=false` / CDK `couchAuthProxy.enabled=false`
+   `creator`/`parent` and runs DATA v3 migrations while
+   `COUCH_AUTH_PROXY_ENABLED=false` / CDK `aws.json` `couchAuthProxy.enabled=false`
    (no proxy HTTP; ALB → Couch).
 2. **Enable** the proxy: compose already runs it locally with
    `COUCH_AUTH_PROXY_ENABLED=true`; on AWS set `couchAuthProxy.enabled=true`
-   and deploy (ALB `couch.*` → proxy; Couch VPC-only).
+   in `aws.json` and deploy (ALB `couch.*` → proxy; Couch VPC-only).
 3. **Migrate** every `data-*` DB as soon as Conductor is up
    (`migrate-with-keys` and/or Conductor startup init). Init already warms
    the proxy and patches `dbacl`; then **check** ACL health with
-   `repair-data-db-acl -- --check` (use `--write` only if check reports drift).
+   `repair-data-db-acl --check` (use `--write` only if check reports drift).
 4. **Validate** guest isolation once migrations are healthy.
 
 ---
@@ -75,17 +75,17 @@ still run; Conductor will not call the proxy.
 ### Production (AWS CDK)
 
 AWS CDK deploys couch-auth-proxy only when
-`couchAuthProxy.enabled` is **`true`** in the stack JSON (default **`false`**
+`couchAuthProxy.enabled` is **`true`** in `aws.json` (default **`false`**
 keeps legacy ALB → Couch). See
 [infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md).
 
-| `couchAuthProxy.enabled` | ALB `couch.*` | Conductor env                                                                                                |
-| ------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------ |
-| `false` (default)        | → Couch EC2   | `COUCH_AUTH_PROXY_ENABLED=false`, `PUBLIC` = `https://couch.<base>`, `INTERNAL` = `http://<private-ip>:5984` |
-| `true`                   | → proxy       | `COUCH_AUTH_PROXY_ENABLED=true`, `PUBLIC` → proxy, `INTERNAL` → VPC Couch                                    |
+| `couchAuthProxy.enabled` | ALB `couch.*` | Conductor env                                                                                                                    |
+| ------------------------ | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `false` (default)        | → Couch EC2   | `COUCH_AUTH_PROXY_ENABLED=false`, `PUBLIC` = `https://couch.<base>`, `INTERNAL` = `http://couchdb.internal.<base>:5984`          |
+| `true`                   | → proxy       | `COUCH_AUTH_PROXY_ENABLED=true`, `PUBLIC` → proxy, `INTERNAL` = `http://couchdb.internal.<base>:5984` (VPC private DNS to Couch) |
 
-After enabling, migrate DATA DBs to version **2** promptly, then
-**check** ACL overlays (`repair-data-db-acl -- --check`). Normal migrate /
+After enabling, migrate DATA DBs to version **3** promptly, then
+**check** ACL overlays (`repair-data-db-acl --check`). Normal migrate /
 Conductor startup init already warms + patches `dbacl`; `--write` is only
 needed if check reports missing/mismatched overlays.
 
@@ -125,10 +125,10 @@ DigitalOcean still sketches a raw Couch target — treat proxy wiring as a
 
 ### 1 — Deploy
 
-Deploy the FAIMS application build (stamp-on-write, DATA migrations to v2,
+Deploy the FAIMS application build (stamp-on-write, DATA migrations to v3,
 ACL check/write script) and infra so public sync already hits the proxy.
 
-- AWS: set `couchAuthProxy.enabled: true` and `cdk deploy`.
+- AWS: set `couchAuthProxy.enabled: true` in `aws.json` and `cdk deploy`.
 - Confirm proxy health: `GET {proxy}/_couch-auth-proxy/health` → 200.
 - Confirm Conductor `COUCH_AUTH_PROXY_ENABLED=true`,
   `COUCHDB_PUBLIC_URL` is the proxy, and `COUCHDB_INTERNAL_URL` is VPC Couch.
@@ -140,14 +140,14 @@ pnpm run migrate-with-keys
 # or rely on Conductor startup init (warms + patches dbacl per project), then:
 
 # Validate first (no writes). Expect every data-* DB: OK
-pnpm --filter=@faims3/api run repair-data-db-acl -- --check
+pnpm --filter=@faims3/api run repair-data-db-acl --check
 
 # Only if check reports MISSING / DBACL_MISMATCH:
-pnpm --filter=@faims3/api run repair-data-db-acl -- --write
-pnpm --filter=@faims3/api run repair-data-db-acl -- --check   # confirm clean
+pnpm --filter=@faims3/api run repair-data-db-acl --write
+pnpm --filter=@faims3/api run repair-data-db-acl --check   # confirm clean
 ```
 
-DATA **v1→v2** for each project data DB:
+DATA **v2→v3** for each project data DB:
 
 - Stamps `creator` / `parent` on legacy docs (orphan docs without `created_by`
   get synthetic creator `__faims_acl_orphan__` — fail-closed for guests)
@@ -169,7 +169,7 @@ shape ddoc when check reports drift. See
 ### 3 — Confirm migration inventory
 
 In the Couch `migrations` database, each DATA entry keyed by logical name
-`data-{projectId}` should be at **version 2** with `status: healthy`.
+`data-{projectId}` should be at **version 3** with `status: healthy`.
 
 Quick checks (admin against **internal** Couch):
 
@@ -223,7 +223,7 @@ ACL failure; confirm isolation with a clean client or the integration suite.
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Proxy misconfigured / outage (AWS)        | Set `couchAuthProxy.enabled: false` and redeploy (ALB → Couch again; Conductor gets `COUCH_AUTH_PROXY_ENABLED=false`). This **re-opens** the pre-proxy read gap. ACL fields / `_design/acl` can remain — harmless for direct Couch. |
 | Proxy misconfigured (compose / custom)    | Set `COUCH_AUTH_PROXY_ENABLED=false`, point `COUCHDB_PUBLIC_URL` at Couch, stop the proxy service, restart Conductor. Same read-gap regression.                                                                                     |
-| Bad `dbacl` after permission-model change | `pnpm --filter=@faims3/api run repair-data-db-acl -- --check`, then `--write` if mismatched                                                                                                                                         |
+| Bad `dbacl` after permission-model change | `pnpm --filter=@faims3/api run repair-data-db-acl --check`, then `--write` if mismatched                                                                                                                                            |
 | One DB missing stamps                     | Re-run migrate (idempotent); ACL overlay check/write if needed. Until fixed, that DB’s unstamped docs stay member-readable (`r-*`) — same as today’s public Couch.                                                                  |
 
 Rolling back does **not** remove stamped `creator`/`parent` fields. Returning
@@ -236,8 +236,8 @@ to the proxy later is safe if ddocs are still present.
 | Task                    | Command / check                                                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Migrate all DBs         | `pnpm run migrate-with-keys`                                                                                                                     |
-| Check ACL overlays      | `pnpm --filter=@faims3/api run repair-data-db-acl -- --check`                                                                                    |
-| Write/fix ACL overlays  | `pnpm --filter=@faims3/api run repair-data-db-acl -- --write` (only if check fails)                                                              |
+| Check ACL overlays      | `pnpm --filter=@faims3/api run repair-data-db-acl --check`                                                                                       |
+| Write/fix ACL overlays  | `pnpm --filter=@faims3/api run repair-data-db-acl --write` (only if check fails)                                                                 |
 | Proxy health            | `curl -f "$COUCHDB_PUBLIC_URL/_couch-auth-proxy/health"`                                                                                         |
 | Integration proof       | `pnpm --filter=@faims3/api run test:couch-auth-proxy`                                                                                            |
 | Image pin               | compose + CDK `1.7.0` + `ACL_REQUIRE_CREATOR=true` + `COUCH_PRELOAD_DB_INCLUDE=/^data-/` (see [AclValidationLayering](AclValidationLayering.md)) |

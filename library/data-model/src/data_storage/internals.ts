@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: internals.ts
  * Description:
  *   Helper functions to handle converting data between the GUI and pouchdb.
@@ -69,6 +57,8 @@ export const REVISIONS_INDEX = 'index/revision';
 export const AVP_INDEX = 'index/avp';
 // ID = record id, emitted = revision - use include_docs
 export const RECORD_REVISIONS_INDEX = 'index/recordRevisions';
+export const ATTACHMENT_ATTRIBUTION_INDEX = 'index/attachmentAttribution';
+export {RECORD_BY_UPDATED_INDEX} from './updatedTimeFilter';
 // Index emits _id and _rev for record, revision and avp docs
 export const RECORD_AUDIT_INDEX = 'record_audit/by_record_id';
 
@@ -267,6 +257,7 @@ export async function updateHeads({
   revisions.add(newRevisionId);
   record.revisions = Array.from(revisions);
   record.revisions.sort();
+  record.updatedAt = new Date().toISOString();
 
   await dataDb.put(record);
 }
@@ -311,6 +302,7 @@ export async function mergeRecordConflicts({
   // Get current heads, revisions as sets for easy merging
   const heads = new Set<RevisionID>(record.heads);
   const revisions = new Set<RevisionID>(record.revisions);
+  let latestUpdatedAt = record.updatedAt;
 
   // Get the additional conflicted revisions
   const conflictedDocs = await dataDb.get(record._id, {
@@ -327,6 +319,12 @@ export async function mergeRecordConflicts({
     for (const rev of tmpRecord.revisions) {
       revisions.add(rev);
     }
+    if (
+      tmpRecord.updatedAt &&
+      (!latestUpdatedAt || tmpRecord.updatedAt > latestUpdatedAt)
+    ) {
+      latestUpdatedAt = tmpRecord.updatedAt;
+    }
     // We will delete the additional revisions
     tmpRecord._deleted = true;
     newDocs.push(tmpRecord);
@@ -335,6 +333,7 @@ export async function mergeRecordConflicts({
   record.heads.sort();
   record.revisions = Array.from(revisions);
   record.revisions.sort();
+  record.updatedAt = latestUpdatedAt ?? new Date().toISOString();
   newDocs.push(record);
   await dataDb.bulkDocs(newDocs);
   return record;
@@ -632,7 +631,7 @@ export async function fetchAndHydrateRecord({
     revision_id: revId,
     created: new Date(record.created),
     created_by: record.created_by,
-    updated: new Date(revision.created),
+    updated: new Date(record.updatedAt),
     updated_by: revision.created_by,
     conflicts: record.heads.length > 1,
     deleted: revision.deleted ? true : false,
@@ -760,7 +759,7 @@ export async function listRecordMetadata({
           revision_id: revId,
           created: new Date(record.created),
           created_by: record.created_by,
-          updated: new Date(revision.created),
+          updated: new Date(record.updatedAt),
           updated_by: revision.created_by,
           conflicts: record.heads.length > 1,
           deleted: revision.deleted ? true : false,
@@ -1161,6 +1160,7 @@ export async function addNewRevisionFromForm({
     parents: parents,
     created: record.updated.toISOString(),
     created_by: record.updated_by,
+    updatedAt: record.updated.toISOString(),
     ...stampChildAcl({
       createdBy: record.updated_by,
       recordId: record.record_id,
@@ -1305,6 +1305,7 @@ export async function initialiseRecordForNewRevision({
     record_format_version: 1,
     created: record.updated.toISOString(),
     created_by: record.updated_by,
+    updatedAt: record.updated.toISOString(),
     ...stampRecordAcl(record.updated_by),
     revisions: [revision_id],
     heads: [revision_id],
@@ -1333,8 +1334,12 @@ async function loadAttributeValuePair({
 }): Promise<AttributeValuePair> {
   // Proceed with attachment loading where applicable
   const attachmentRefs = avp.faims_attachments;
-  if (attachmentRefs === null || attachmentRefs === undefined) {
-    // No attachments
+  if (
+    attachmentRefs === null ||
+    attachmentRefs === undefined ||
+    attachmentRefs.length === 0
+  ) {
+    // No attachments - leave the AVP's data untouched
     return avp;
   }
 

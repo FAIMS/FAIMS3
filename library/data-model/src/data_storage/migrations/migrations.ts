@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {Resource, ResourceRole, Role, RoleScope} from '../../permission';
 import {
   AuthRecordV1ExistingDocumentSchema,
@@ -5,6 +6,7 @@ import {
   AuthRecordV3ExistingDocumentSchema,
   AuthRecordV4ExistingDocument,
   AuthRecordV4ExistingDocumentSchema,
+  AuthRecordV5ExistingDocumentSchema,
   RefreshRecordV2ExistingDocument,
 } from '../authDB';
 import {
@@ -27,6 +29,7 @@ import {
   ProjectV2Fields,
   ProjectV3Fields,
   ProjectV4Fields,
+  ProjectV5Fields,
 } from '../projectsDB';
 import {
   TemplateV1Fields,
@@ -34,7 +37,9 @@ import {
   TemplateV3Fields,
   TemplateV4Fields,
   TemplateV5Fields,
+  TemplateV6Fields,
 } from '../templatesDB/types';
+import {buildUiSpecProperties} from '../../uiSpecification/uiSpecProperties';
 import {
   DBTargetVersions,
   DatabaseType,
@@ -75,7 +80,7 @@ import {
  * before `dbacl` can be patched. `context.dbName` must be the logical name
  * `data-{projectId}` (or a remote Pouch URL ending in that form).
  */
-export const dataV1toV2BeforeDatabase: MigrationBeforeDatabase =
+export const dataV2toV3BeforeDatabase: MigrationBeforeDatabase =
   async context => {
     if (!context.db || !context.dbName) {
       return;
@@ -88,8 +93,8 @@ export const dataV1toV2BeforeDatabase: MigrationBeforeDatabase =
   };
 
 /**
- * DATA DB v1 → v2 per-document migrator (project `data-{projectId}` DBs;
- * targetVersion 2).
+ * DATA DB v2 → v3 per-document migrator (project `data-{projectId}` DBs;
+ * targetVersion 3).
  *
  * Stamps legacy docs for couch-auth-proxy sync ACL via
  * {@link stampDataDocumentAclFields}:
@@ -99,12 +104,12 @@ export const dataV1toV2BeforeDatabase: MigrationBeforeDatabase =
  * - Idempotent for already-stamped docs; design docs skipped
  *
  * DB-scoped ACL overlay / `faims_acl_shape` lives in
- * {@link dataV1toV2BeforeDatabase}, registered on the migration entry.
+ * {@link dataV2toV3BeforeDatabase}, registered on the migration entry.
  *
  * See also: docs Authorisation/AclValidationLayering.md,
  * Authorisation/CouchAuthProxyCutover.md (migrate then `--check`).
  */
-export const dataV1toV2Migration: MigrationFunc = doc => {
+export const dataV2toV3Migration: MigrationFunc = doc => {
   const updated = stampDataDocumentAclFields(doc as Record<string, unknown>);
   if (!updated) {
     return {action: 'none'};
@@ -116,7 +121,7 @@ export const dataV1toV2Migration: MigrationFunc = doc => {
     !IS_TESTING
   ) {
     console.warn(
-      `[dataV1toV2Migration] Doc ${String(doc._id ?? '<unknown>')} has no created_by; ` +
+      `[dataV2toV3Migration] Doc ${String(doc._id ?? '<unknown>')} has no created_by; ` +
         `stamping creator=${ACL_ORPHAN_CREATOR} (fail-closed for guests).`
     );
   }
@@ -474,6 +479,30 @@ export const projectsV3toV4Migration: MigrationFunc = async (doc, context) => {
   return {action: 'update', updatedRecord: outputDoc};
 };
 
+/**
+ * Projects DB v5 — adds mandatory {@link ProjectV5Fields.uiSpecProperties}
+ * (schema version + SHA-256 of the stored uiSpecification).
+ */
+export const projectsV4toV5Migration: MigrationFunc = async doc => {
+  const input =
+    doc as unknown as PouchDB.Core.ExistingDocument<ProjectV4Fields>;
+
+  if (input.uiSpecification == null) {
+    throw new Error(
+      `Project ${input._id} has no uiSpecification; cannot migrate to projects DB v5.`
+    );
+  }
+
+  const uiSpecProperties = await buildUiSpecProperties(input.uiSpecification);
+
+  const outputDoc: PouchDB.Core.ExistingDocument<ProjectV5Fields> = {
+    ...input,
+    uiSpecProperties,
+  };
+
+  return {action: 'update', updatedRecord: outputDoc};
+};
+
 export const invitesV2toV3Migration: MigrationFunc = doc => {
   // Cast input document to V2 type
   const inputDoc =
@@ -660,6 +689,32 @@ export const templatesV4toV5Migration: MigrationFunc = (doc, context) => {
 };
 
 /**
+ * Templates DB v6 — adds mandatory {@link TemplateV6Fields.uiSpecProperties}
+ * (schema version + SHA-256 of the stored uiSpecification).
+ */
+export const templatesV5toV6Migration: MigrationFunc = async doc => {
+  const inputDoc =
+    doc as unknown as PouchDB.Core.ExistingDocument<TemplateV5Fields>;
+
+  if (inputDoc.uiSpecification == null) {
+    throw new Error(
+      `Template ${inputDoc._id} has no uiSpecification; cannot migrate to templates DB v6.`
+    );
+  }
+
+  const uiSpecProperties = await buildUiSpecProperties(
+    inputDoc.uiSpecification
+  );
+
+  const outputDoc: PouchDB.Core.ExistingDocument<TemplateV6Fields> = {
+    ...inputDoc,
+    uiSpecProperties,
+  };
+
+  return {action: 'update', updatedRecord: outputDoc};
+};
+
+/**
  * Adds the exchange token (fatuous) to mimic new format
  */
 export const authV1toV2Migration: MigrationFunc = doc => {
@@ -703,31 +758,157 @@ export const authV4toV5Migration: MigrationFunc = doc => {
   return {action: 'none'};
 };
 
+/**
+ * Migration from V5 to V6 of the Auth database
+ *
+ * This is a no-op migration since V6 only adds new document types
+ * (download grants and login lockouts) which won't exist in the V5 database,
+ * and doesn't modify the structure of existing types.
+ */
+export const authV5toV6Migration: MigrationFunc = doc => {
+  try {
+    AuthRecordV5ExistingDocumentSchema.parse(doc);
+  } catch (e) {
+    console.warn(
+      `Auth v5 to v6 migration detected an unparseable document. Doc: ${doc}. Id: ${doc._id}. Error: ${e}.`
+    );
+  }
+  return {action: 'none'};
+};
+
+function isIsoDatetime(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+function dataV1V2Warn(message: string) {
+  if (!IS_TESTING) {
+    console.warn(`[migrate] data v1→v2: ${message}`);
+  }
+}
+
+/**
+ * Data DB v1 → v2: add mandatory `updatedAt` on record and revision documents.
+ *
+ * Records take the current head revision's `updatedAt` or `created`. Revisions
+ * take their own `created`. Last resort for either is the current time.
+ * AVPs, attachments, and docs that already have `updatedAt` are left alone.
+ */
+export const dataV1toV2Migration: MigrationFunc = async (doc, context) => {
+  if (
+    doc !== null &&
+    typeof doc === 'object' &&
+    'updatedAt' in doc &&
+    isIsoDatetime((doc as {updatedAt?: unknown}).updatedAt)
+  ) {
+    return {action: 'none'};
+  }
+
+  const now = new Date().toISOString();
+
+  if (
+    doc !== null &&
+    typeof doc === 'object' &&
+    'revision_format_version' in doc
+  ) {
+    const created = (doc as {created?: unknown}).created;
+    const updatedAt = isIsoDatetime(created) ? created : now;
+    if (updatedAt === now) {
+      dataV1V2Warn(
+        `revision ${doc._id} has no usable created timestamp; using current time`
+      );
+    }
+    return {
+      action: 'update',
+      updatedRecord: {
+        ...doc,
+        updatedAt,
+      },
+    };
+  }
+
+  if (
+    doc !== null &&
+    typeof doc === 'object' &&
+    'record_format_version' in doc
+  ) {
+    const heads = (doc as {heads?: unknown}).heads;
+    const headId =
+      Array.isArray(heads) && typeof heads[0] === 'string'
+        ? heads[0]
+        : undefined;
+
+    let updatedAt = now;
+    if (!headId) {
+      dataV1V2Warn(
+        `record ${doc._id} has no heads[0]; using current time for updatedAt`
+      );
+    } else if (!context?.db) {
+      dataV1V2Warn(
+        `record ${doc._id} has head ${headId} but no db on migration context; using current time`
+      );
+    } else {
+      try {
+        const head = (await context.db.get(headId)) as {
+          updatedAt?: unknown;
+          created?: unknown;
+        };
+        if (isIsoDatetime(head.updatedAt)) {
+          updatedAt = head.updatedAt;
+        } else if (isIsoDatetime(head.created)) {
+          updatedAt = head.created;
+        } else {
+          dataV1V2Warn(
+            `record ${doc._id} head ${headId} has no usable timestamp; using current time`
+          );
+        }
+      } catch (err) {
+        dataV1V2Warn(
+          `record ${doc._id} head ${headId} unreadable (${
+            err instanceof Error ? err.message : String(err)
+          }); using current time`
+        );
+      }
+    }
+
+    return {
+      action: 'update',
+      updatedRecord: {
+        ...doc,
+        updatedAt,
+      },
+    };
+  }
+
+  return {action: 'none'};
+};
+
 // If we want to promote a database for migration- increment the targetVersion
 // and ensure a migration is defined.
 export const DB_TARGET_VERSIONS: DBTargetVersions = {
-  [DatabaseType.AUTH]: {defaultVersion: 1, targetVersion: 5},
-  // DATA v2: see {@link dataV1toV2Migration} + {@link dataV1toV2BeforeDatabase}.
+  [DatabaseType.AUTH]: {defaultVersion: 1, targetVersion: 6},
+  // DATA v2: updatedAt ({@link dataV1toV2Migration}).
+  // DATA v3: ACL cutover ({@link dataV2toV3Migration} + {@link dataV2toV3BeforeDatabase}).
   // New DBs already stamp via init/writes; migrator is a no-op on stamped docs
   // and still ensures FAIMS ACL ddocs when the proxy `_design/acl` exists.
-  [DatabaseType.DATA]: {defaultVersion: 1, targetVersion: 2},
-  [DatabaseType.DIRECTORY]: {defaultVersion: 1, targetVersion: 1},
+  [DatabaseType.DATA]: {defaultVersion: 1, targetVersion: 3},
   [DatabaseType.INVITES]: {defaultVersion: 1, targetVersion: 4},
   [DatabaseType.PEOPLE]: {defaultVersion: 1, targetVersion: 5},
-  [DatabaseType.PROJECTS]: {defaultVersion: 1, targetVersion: 4},
-  [DatabaseType.TEMPLATES]: {defaultVersion: 1, targetVersion: 5},
+  [DatabaseType.PROJECTS]: {defaultVersion: 1, targetVersion: 5},
+  [DatabaseType.TEMPLATES]: {defaultVersion: 1, targetVersion: 6},
   [DatabaseType.TEAMS]: {defaultVersion: 1, targetVersion: 1},
+  [DatabaseType.MAP_ASSETS]: {defaultVersion: 1, targetVersion: 1},
+  [DatabaseType.TOMBSTONE]: {defaultVersion: 1, targetVersion: 1},
 };
 
 export const DB_MIGRATIONS: MigrationDetails[] = [
   {
     dbType: DatabaseType.DATA,
-    from: 1,
-    to: 2,
+    from: 2,
+    to: 3,
     description:
       'DATA ACL cutover: stamp creator/parent, patch dbacl when proxy _design/acl exists, ensure _design/faims_acl_shape',
-    migrationFunction: dataV1toV2Migration,
-    beforeDatabase: dataV1toV2BeforeDatabase,
+    migrationFunction: dataV2toV3Migration,
+    beforeDatabase: dataV2toV3BeforeDatabase,
   },
   {
     dbType: DatabaseType.PEOPLE,
@@ -792,6 +973,14 @@ export const DB_MIGRATIONS: MigrationDetails[] = [
     migrationFunction: projectsV3toV4Migration,
   },
   {
+    dbType: DatabaseType.PROJECTS,
+    from: 4,
+    to: 5,
+    description:
+      'Adds mandatory uiSpecProperties (schemaVersion + SHA-256 hash) so listings can omit uiSpecification.',
+    migrationFunction: projectsV4toV5Migration,
+  },
+  {
     dbType: DatabaseType.INVITES,
     from: 2,
     to: 3,
@@ -832,6 +1021,14 @@ export const DB_MIGRATIONS: MigrationDetails[] = [
     migrationFunction: templatesV4toV5Migration,
   },
   {
+    dbType: DatabaseType.TEMPLATES,
+    from: 5,
+    to: 6,
+    description:
+      'Adds mandatory uiSpecProperties (schemaVersion + SHA-256 hash) so listings can omit uiSpecification.',
+    migrationFunction: templatesV5toV6Migration,
+  },
+  {
     dbType: DatabaseType.AUTH,
     from: 1,
     to: 2,
@@ -863,11 +1060,27 @@ export const DB_MIGRATIONS: MigrationDetails[] = [
     migrationFunction: authV4toV5Migration,
   },
   {
+    dbType: DatabaseType.AUTH,
+    from: 5,
+    to: 6,
+    description:
+      'No-op migration to prompt V6 of schema which includes download grants and login lockout documents.',
+    migrationFunction: authV5toV6Migration,
+  },
+  {
     dbType: DatabaseType.INVITES,
     from: 3,
     to: 4,
     description:
       "Introduces global invites which don't refer to a specific resource.",
     migrationFunction: invitesV3toV4Migration,
+  },
+  {
+    dbType: DatabaseType.DATA,
+    from: 1,
+    to: 2,
+    description:
+      'Adds updatedAt on record and revision documents (from head revision, else now).',
+    migrationFunction: dataV1toV2Migration,
   },
 ];

@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: utils.tsx
  * Description:
  *   TODO
@@ -27,6 +15,7 @@ const testUser: ActiveUser = {
   token: 'foo',
   parsedToken: {
     username: 'testUser',
+    name: 'Ada Lovelace',
     server: 'test-server',
     exp: 0,
     resourceRoles: [{role: Role.PROJECT_GUEST, resourceId: 'test-id'}],
@@ -43,16 +32,26 @@ const testProject = {
   listing_id: 'default',
   name: 'Test Name',
   project_id: 'test-project',
+  projectId: 'test-project',
+  serverId: 'test-server',
   status: 'published',
   metadata: {name: 'Test Name'},
+  uiSpecificationId: 'spec',
+  uiSpecProperties: {
+    schemaVersion: '1.0.0',
+    hash: 'a'.repeat(64),
+  },
 };
 
-//    state => state.projects.servers[serverId]?.projects[projectId]
 const mockState = {
   projects: {
     servers: {
       'test-server': {
-        projects: {
+        serverId: 'test-server',
+        serverUrl: 'http://test-server.example',
+        serverTitle: 'Test Server',
+        listed: {},
+        activated: {
           'test-project': testProject,
         },
       },
@@ -142,7 +141,10 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {ThemeProvider} from '@mui/material/styles';
 import testTheme from './themes/fieldmark';
 import {ActiveUser} from '../context/slices/authSlice';
+import {NotificationContext} from '../context/popup';
 import {Router} from 'react-router-dom';
+import {NotebookRouteProvider} from '../context/notebookRoute';
+import {NotebookViewTabProvider} from '../context/notebookViewTab';
 import {FLUSH, REHYDRATE, PAUSE, PERSIST, PURGE, REGISTER} from 'redux-persist';
 
 // Mock notification context
@@ -152,9 +154,6 @@ const mockNotificationContext = {
   showWarning: vi.fn(),
   showInfo: vi.fn(),
 };
-
-// You'll need to import or mock the NotificationContext
-const NotificationContext = React.createContext(mockNotificationContext);
 
 // Test wrapper component
 export const TestWrapper: React.FC<{children: React.ReactNode}> = ({
@@ -178,9 +177,19 @@ export const TestWrapper: React.FC<{children: React.ReactNode}> = ({
 
   return (
     <Router
-      location={''}
+      location={{
+        pathname: '/',
+        search: '',
+        hash: '',
+        state: null,
+        key: 'default',
+      }}
       navigator={{
-        createHref: vi.fn(),
+        createHref: vi.fn(to =>
+          typeof to === 'string'
+            ? to
+            : `${to.pathname ?? ''}${to.search ?? ''}${to.hash ?? ''}`
+        ),
         push: vi.fn(),
         replace: vi.fn(),
         go: vi.fn(),
@@ -189,7 +198,11 @@ export const TestWrapper: React.FC<{children: React.ReactNode}> = ({
       <NotificationContext.Provider value={mockNotificationContext}>
         <QueryClientProvider client={queryClient}>
           <Provider store={testStore}>
-            <ThemeProvider theme={testTheme}>{children}</ThemeProvider>
+            <ThemeProvider theme={testTheme}>
+              <NotebookRouteProvider>
+                <NotebookViewTabProvider>{children}</NotebookViewTabProvider>
+              </NotebookRouteProvider>
+            </ThemeProvider>
           </Provider>
         </QueryClientProvider>
       </NotificationContext.Provider>

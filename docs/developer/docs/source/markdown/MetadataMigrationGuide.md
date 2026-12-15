@@ -2,7 +2,7 @@
 
 This guide is for operators upgrading an existing FAIMS3 deployment to the release that **inlines notebook definitions** on project/template Couch documents (projects DB **v4**, templates DB **v5**) and retires per-project **`metadata-{projectId}`** databases.
 
-For the target data model, see [Notebook definition](./NotebookDefinition.md). For schema-version mechanics, see [Notebook migrations](./NotebookMigrations.md) and [Couch migrations](./CouchMigrations.md).
+For the target data model, see [Notebook definition](./NotebookDefinition.md). For schema-version mechanics, see [Notebook migrations](./NotebookMigrations.md) and [Couch migrations](./CouchMigrations.md). For how migrations run on API startup and from the command line, see [How database migrations run](./DatabaseMigrationProcess.md).
 
 ## Which versions does this apply to?
 
@@ -11,7 +11,7 @@ For the target data model, see [Notebook definition](./NotebookDefinition.md). F
 | **From** | Any deployment on **v1.5.2 or earlier** — i.e. projects DB **≤ v3** and templates DB **≤ v4**.      |
 | **To**   | The first release containing the metadata overhaul (the **metadata-overhaul** release; **v1.6.0**). |
 
-If your deployment is already on a release whose projects DB is at **v4** and templates DB is at **v5**, this migration has already run and you can skip it. You can confirm the schema versions in the per-DB migration documents (see [Couch migrations](./CouchMigrations.md)) or in `DB_TARGET_VERSIONS` in `library/data-model/src/data_storage/migrations/migrations.ts`.
+If your deployment is already on a release whose projects DB is at **v4 or later** and templates DB is at **v5 or later**, this migration has already run and you can skip it. Confirm those versions from the per-DB migration documents (see [Couch migrations](./CouchMigrations.md)); do not use current `DB_TARGET_VERSIONS` (now projects v5 / templates v6) as the skip check.
 
 ## Background — the model this replaces
 
@@ -36,10 +36,10 @@ This consolidation is what the two migration layers below carry out.
 
 There are **two migration layers** — run both in order:
 
-| Layer              | What moves                                                     | How                                                                                  |
-| ------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| **Couch document** | Project/template rows: inline former metadata, adds new fields | `pnpm run migrate` in `api/` (`projectsV3toV4Migration`, `templatesV4toV5Migration`) |
-| **Notebook JSON**  | Design bundle → current schema (`uiSpec` + typed `metadata`)   | `migrateNotebook` via API normalisation, optional startup pass, clients on load      |
+| Layer              | What moves                                                     | How                                                                                                                                           |
+| ------------------ | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Couch document** | Project/template rows: inline former metadata, adds new fields | API boot `runStartupMigrations` or `pnpm run migrate` / `migrate-with-keys` in `api/` (`projectsV3toV4Migration`, `templatesV4toV5Migration`) |
+| **Notebook JSON**  | Design bundle → current schema (`uiSpec` + typed `metadata`)   | `migrateNotebook` via API normalisation, optional startup pass, clients on load                                                               |
 
 ---
 
@@ -56,39 +56,39 @@ Attempt to coordinate step 1/2 below.
 
 The app behaviour is likely to be unstable or completely broken when the app is on v1.5.2 or prior while the backend is ahead, and vice versa.
 
+**Semver epoch.** This release replaces the linear `uiSpec.schemaVersion` sequence (`1.0` … `7.0`) with strict semantic versions starting at **`1.0.0`**, and adds a tiered compatibility check in the app (see [Notebook migrations](./NotebookMigrations.md)). This release:
+
+- Rewrites every pre-semver design (`legacy → 1.0.0`) on API startup and on read paths; there is no Couch DB version bump for it.
+- Requires **app and API to be released together**: an app built before the epoch treats `1.0.0` as an unknown version and fails to open notebooks. An app built at or after the epoch fails **soft** — a notebook whose design it cannot read is still listed, flagged, and its local records remain readable, but create/edit is blocked.
+- Persisted app state written by an older build is re-evaluated on every startup (`reassessSchemaCompatibility`), so an offline device that is upgraded or downgraded shows the correct compatibility tier without a network round-trip.
+
 1. **Deploy Conductor (API)** and **Control Centre (web)** together. The web designer and JSON upload paths expect the new API routes (`PUT …/uiSpecification`, partial `PUT …/:id` for name/description).
 2. **Release mobile app builds** that include this branch (or newer).
-3. Confirm environment for optional notebook re-migration on API boot (defaults **on**):
-
-   ```bash
-   MIGRATE_NOTEBOOKS_ON_STARTUP=true   # default when unset
-   ```
-
-   When `true`, each API startup runs `validateDatabases`, which migrates any project whose inlined `uiSpecification` is still below the current notebook schema version (see §5 below).
-
+3. Each API process migrates the databases on startup, before attaching the full API (Couch migrations, then the notebook design walk in §5). In a cluster, enable the startup lock so only one replica does the work. See [How database migrations run](./DatabaseMigrationProcess.md) for the settings, the lock and failure behaviour.
 4. **Do not delete `metadata-*` Couch databases** until Couch document migration has completed and you have validated samples (see §3).
 
 ---
 
 ## 2. Run Couch database migration
 
-Couch migrations for **projects** and **templates** are **not** applied automatically when the API process starts listening. Run the migration script explicitly against the target Couch instance.
+API startup applies the Couch **projects** and **templates** migrations automatically. On a clustered deployment, enable the startup lock (`STARTUP_MIGRATION_LOCK_ENABLED=true`; AWS CDK enables it by default) so replicas do not all migrate at once. For how startup migration, the lock and the command-line alternative work, see [How database migrations run](./DatabaseMigrationProcess.md).
 
-From the repository root (with env pointing at the deployment CouchDB):
+To run it by hand instead (for a controlled run with the API scaled down), from the repository root with env pointing at the deployment CouchDB:
 
 ```bash
 cd api
 # Ensure your .env file is accurately targetting your DB
-pnpm run migrate          # structure + migrations; no JWT key push
-# or, when keys must be (re)written:
+pnpm run migrate          # structure + migrations + notebook walk; no JWT key push
+# or, when keys must be (re)written (same flags as API boot):
 pnpm run migrate-with-keys
 ```
 
-This calls `initialiseAndMigrateDBs` (`api/src/couchdb/index.ts`), which:
+`initialiseAndMigrateDBs` (`api/src/couchdb/index.ts`):
 
-- Ensures global DBs exist (directory, people, projects, templates, …).
+- Ensures global DBs exist (people, projects, templates, …).
 - Runs `migrateDbs` until **projects** reach version **4** and **templates** version **5**.
 - For each v3 project, **`projectsV3toV4Migration`** opens the legacy **`metadata-{projectId}`** database, merges `ui-specification` + `project-metadata-*` docs, runs **`migrateNotebook`** to the current schema version, and writes **`uiSpecification`** on the project document (and removes **`metadataDb`**).
+- Then queues each project's **data** database and runs `migrateDbs` again (DATA target version **2**: stamp `updatedAt` on records and revisions). Watch for `[migrate]` logs: project count, queued Couch names, skip/apply, and per-step processed/written/deleted counts. If projects exist but **0 data DBs** are queued, data migrations did not run.
 
 **Migration audit fields:** `createdBy` / `createdAt` / `updatedAt` on projects and templates may be filled from migration context when legacy data has no creator (`MigrationContext.migrationCreatedBy` / `DEFAULT_MIGRATION_CREATED_BY`). Historical surveys still have no trustworthy creator in old metadata; do not treat `metadata.information.projectLeadLabel` as `createdBy`.
 
@@ -119,30 +119,31 @@ Templates: same for **`uiSpecification`**, plus `version`, `archived`, `isPublic
 
 Inside `uiSpecification`:
 
-| Path                                         | Expected                                                                                                 |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `uiSpec.schemaVersion`                       | Matches **`CURRENT_NOTEBOOK_UI_SCHEMA_VERSION`**                                                         |
-| `uiSpec.views`                               | Object (decoded from legacy `fviews`; not `fviews` on persisted doc)                                     |
-| `uiSpec.settings.showQrCodeButton`           | **boolean**                                                                                              |
-| `metadata.information`                       | Object with `notebookVersion`, `purposeMarkdown`, `projectLeadLabel`, `leadInstitution` (camelCase keys) |
-| `metadata.information.derivedFromTemplateId` | Optional string when provenance existed                                                                  |
-| `metadata.custom`                            | Optional; only for unmapped legacy keys                                                                  |
+| Path                                         | Expected                                                                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `uiSpec.schemaVersion`                       | Matches **`CURRENT_NOTEBOOK_UI_SCHEMA_VERSION`** (`1.0.1`). Pre-semver values (`1.0`…`7.0`) are rewritten on API startup |
+| `uiSpec.views`                               | Object (decoded from legacy `fviews`; not `fviews` on persisted doc)                                                     |
+| `uiSpec.settings.showQrCodeButton`           | **boolean**                                                                                                              |
+| `metadata.information`                       | Object with `notebookVersion`, `purposeMarkdown`, `projectLeadLabel`, `leadInstitution` (camelCase keys)                 |
+| `metadata.information.derivedFromTemplateId` | Optional string when provenance existed                                                                                  |
+| `metadata.custom`                            | Optional; only for unmapped legacy keys                                                                                  |
 
 **Should not appear** on the persisted bundle: top-level legacy `metadata.name`, `metadata.schema_version`, `metadata.showQRCodeButton`, `metadata.pre_description`, `template_id` inside metadata, `project-metadata-*` docs (once metadata DBs are removed).
 
 ### 3.3 Mobile app
 
 1. Install the **new** app build.
-2. Open a migrated survey: first launch after upgrade runs **redux-persist migration** (`migrateProjectsPersistedState`) on cached project state, then syncs from API (`projectInformationFromGetNotebook` → `normalizeNotebookUiSpecification`).
+2. Open a migrated survey: first launch after upgrade runs **redux-persist migration** (`migrateProjectsPersistedState`) on cached project state, re-evaluates each cached design's compatibility against the installed build (`reassessSchemaCompatibility`), then syncs from API (`projectInformationFromGetNotebook` → `ingestNotebookUiSpecification`).
 3. Confirm forms render and notebook summary shows root `description` (when set) / design
    fields as expected.
+4. In the workspace list, no notebook should carry a **"Needs app update"** or **"Limited support"** chip. A chip means the app build is older than the design's `schemaVersion` (update the app) or the design failed migration/validation (open the notebook and use **Copy report** to capture the diagnostic; the same details are sent to Bugsnag). An `incompatible` notebook still lists its local records read-only; create/edit/delete are disabled until it can be loaded. First activation of a never-readable (newer-major) notebook is blocked; a newer-minor notebook warns on activate.
 
 ### 3.4 Metadata database cleanup dry-run
 
 From `api/`:
 
 ```bash
-pnpm run delete-metadata-databases -- --dry-run
+pnpm run delete-metadata-databases --dry-run
 ```
 
 Review output: each `metadata-{projectId}` should show **`hasInlinedUiSpecification: true`** and ideally **`stillReferencedOnProject: false`**. Investigate any project flagged as missing `uiSpecification` before deleting.
@@ -155,7 +156,7 @@ When §3 validation passes:
 
 ```bash
 cd api
-pnpm run delete-metadata-databases -- --dry-run   # review
+pnpm run delete-metadata-databases --dry-run   # review
 pnpm run delete-metadata-databases              # interactive confirmation
 ```
 
@@ -171,37 +172,40 @@ The current notebook schema version is applied by `migrateNotebook` (often wrapp
 
 ### Server — persists to Couch
 
-| Trigger                                      | Location                                                | Notes                                                                                    |
-| -------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **POST** create survey (from scratch)        | `createNotebook` in `api/src/couchdb/notebooks.ts`      | Body `name`, optional `description` (max 250), `uiSpecification`; legacy wire accepted   |
-| **POST** create survey (from template)       | Copies `template.uiSpecification` only                  | Optional `description` on POST is **not** taken from the template                        |
-| **PUT** `/api/notebooks/:id/uiSpecification` | `updateProjectUiSpecification`                          | Designer save, full JSON replace                                                         |
-| **PUT** `/api/templates/:id/uiSpecification` | Template equivalent                                     |                                                                                          |
-| **POST** create template                     | `createTemplate`                                        | Body `name`, optional `description` (max 250), `uiSpecification`                         |
-| **Projects DB v3 → v4**                      | `projectsV3toV4Migration`                               | Reads metadata DB + `migrateNotebook`                                                    |
-| **Templates DB v4 → v5**                     | `templatesV4toV5Migration`                              | Same pattern for templates                                                               |
-| **API startup** (optional)                   | `validateDatabases` when `MIGRATE_NOTEBOOKS_ON_STARTUP` | Re-writes projects whose inlined spec version is still behind the current schema version |
+| Trigger                                      | Location                                           | Notes                                                                                                                                                                                                                                                                        |
+| -------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **POST** create survey (from scratch)        | `createNotebook` in `api/src/couchdb/notebooks.ts` | Body `name`, optional `description` (max 250), `uiSpecification`; legacy wire accepted                                                                                                                                                                                       |
+| **POST** create survey (from template)       | Copies `template.uiSpecification` only             | Optional `description` on POST is **not** taken from the template                                                                                                                                                                                                            |
+| **PUT** `/api/notebooks/:id/uiSpecification` | `updateProjectUiSpecification`                     | Designer save, full JSON replace                                                                                                                                                                                                                                             |
+| **PUT** `/api/templates/:id/uiSpecification` | Template equivalent                                |                                                                                                                                                                                                                                                                              |
+| **POST** create template                     | `createTemplate`                                   | Body `name`, optional `description` (max 250), `uiSpecification`                                                                                                                                                                                                             |
+| **Projects DB v3 → v4**                      | `projectsV3toV4Migration`                          | Reads metadata DB + `migrateNotebook`                                                                                                                                                                                                                                        |
+| **Templates DB v4 → v5**                     | `templatesV4toV5Migration`                         | Same pattern for templates                                                                                                                                                                                                                                                   |
+| **API startup**                              | `runStartupMigrations` → `validateDatabases`       | After Couch DB init/migrate under the cluster lock, re-writes projects **and templates** whose inlined spec version is still behind the current schema version (including every pre-semver `N.0` design). Designs **newer** than the API build are logged and left untouched |
 
 **Does not migrate on server:**
 
-- **`PUT /api/notebooks/:id`** — only optional `name` / `description` (root metadata, max 250 chars when set).
+- **`PUT /api/notebooks/:id`** — optional `name` / `description` (root metadata, max 250 chars when set) and `disableQuickShare`; this request does not migrate the notebook schema.
 
 ### Web Control Centre / designer — in browser
 
 | Trigger                               | Location                                                        | Persists?                                               |
 | ------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
-| Open designer                         | `toDesignerNotebookWithHistory` → `normalizeApiUiSpecification` | In memory until save                                    |
-| Save designer                         | `PUT …/uiSpecification`                                         | Yes (server normalises again)                           |
+| Open designer                         | `toDesignerNotebookWithHistory` → `normalizeApiUiSpecification` | Local draft until publish                               |
+| Publish designer                      | `PUT …/uiSpecification`                                         | Yes (server normalises again)                           |
 | Create survey/template from JSON file | `prepareNotebookUiSpecificationInputForApi` then POST           | Server migrates on create                               |
 | Replace JSON file                     | `prepareNotebookUiSpecificationInputForApi` then PUT            | Server migrates on replace (same loose input as create) |
 
 ### Mobile app
 
-| Trigger                                   | Location                                        | Persists?                             |
-| ----------------------------------------- | ----------------------------------------------- | ------------------------------------- |
-| **First boot after upgrade**              | `migrateProjectsPersistedState` (redux-persist) | Local cache only                      |
-| **Fetch survey** from API                 | `projectInformationFromGetNotebook`             | Local state; server already canonical |
-| Legacy cached project (no `uiDefinition`) | `notebookDefinitionFromLegacyPersistedProject`  | Local                                 |
+| Trigger                                   | Location                                                                       | Persists?                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------- |
+| **First boot after upgrade**              | `migrateProjectsPersistedState` (redux-persist)                                | Local cache only                      |
+| **Every boot**                            | `reassessSchemaCompatibility` reducer (`initialize()` → before `compileSpecs`) | Local; re-tiers cached designs        |
+| **Fetch survey** from API                 | `projectInformationFromGetNotebook` → `ingestNotebookUiSpecification`          | Local state; server already canonical |
+| Legacy cached project (no `uiDefinition`) | `ingestLegacyPersistedProjectForStore`                                         | Local                                 |
+
+Every app-side path is **fail-soft**: a design the build cannot read is stored as a placeholder (or the last good design is kept) together with a `schemaCompatibility` record — `compatible`, `degraded` (newer minor: renders with a warning) or `incompatible` (newer major, failed migration or invalid: listed with a chip, records read-only, create/edit blocked). Nothing is dropped from the list and the app never hangs on a spinner.
 
 After server migration, apps **refresh** when users sync/open surveys; persisted Redux state is upgraded on rehydrate.
 
@@ -209,7 +213,7 @@ After server migration, apps **refresh** when users sync/open surveys; persisted
 
 ```mermaid
 flowchart TD
-  A[Deploy API + web + ship mobile app] --> B[pnpm run migrate in api]
+  A[Deploy API + web + ship mobile app] --> B[Couch migrate: API boot lock or pnpm migrate-with-keys]
   B --> C[Validate sample projects + API + app]
   C --> D{All OK?}
   D -->|No| E[Fix / re-run migrate; do not delete metadata DBs]

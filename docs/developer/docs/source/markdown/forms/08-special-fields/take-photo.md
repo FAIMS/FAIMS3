@@ -153,7 +153,7 @@ await Exif.setCoordinates({
 ### Actions
 
 - **Take Photo**: Opens camera
-- **Choose from Gallery**: Opens photo picker (native only)
+- **Choose from Gallery**: Opens the photo picker (native system library, or a raster-only file input on web)
 - **Delete**: Removes photo with confirmation dialog
 - **View**: Full-screen image preview
 
@@ -223,15 +223,20 @@ const imageTypes = [
 
 ## Validation
 
+`fieldDataSchemaFunction` is `takePhotoValueSchema` in `valueSchema.ts`.
+
+A bare `z.array()` fails on an untouched field (`undefined` / `null`) with Zod's "expected array" error before the required-length check can run. Accept the empty state with an explicit union (not `.nullish()` / `.optional()`, which skip missing keys in `z.object(...)`), then refine required fields so the user sees the photo-minimum message.
+
 ```typescript
-const takePhotoDataSchemaFunction = (props: TakePhotoProps) => {
+export function takePhotoValueSchema(props: {required?: boolean}) {
+  const ids = z.union([z.array(z.string()), z.null(), z.undefined()]);
   if (props.required) {
-    return z.array(z.string()).min(1, {
+    return ids.refine(val => (val ?? []).length > 0, {
       message: 'At least one photo is required',
     });
   }
-  return z.array(z.string()).optional();
-};
+  return ids;
+}
 ```
 
 ## Example UISpec
@@ -248,7 +253,6 @@ const takePhotoDataSchemaFunction = (props: TakePhotoProps) => {
   },
   "initialValue": null,
   "persistent": true,
-  "displayParent": true,
   "meta": {
     "annotation": {
       "include": true,

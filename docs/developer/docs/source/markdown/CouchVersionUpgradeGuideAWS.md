@@ -7,7 +7,9 @@ Related docs:
 
 - [Deploying AWS Stack](./DeployingAWSStack.md)
 - [CDK README](../../../../../infrastructure/aws-cdk/README.md) — config pull/push,
-  validation, and [EBS snapshot recovery](../../../../../infrastructure/aws-cdk/README.md#recovering-couch-data-volume-from-ebs-snapshot)
+  validation
+- [CouchDB backup recovery on AWS](./CouchBackupRecoveryGuideAWS.md) — restore
+  data volume from `snap-…` / AWS Backup
 - Upstream: <https://docs.couchdb.org/en/stable/install/upgrading.html>
 
 Not covered: notebook JSON migrations.
@@ -44,16 +46,20 @@ The numbered procedure below is AWS-specific but may provide some general guidan
 
 ### CDK config
 
-From `infrastructure/aws-cdk`:
+Pull the env config (from the FAIMS3 repo root; add
+`--config-repo <git clone string>` the first time on a stage), then validate
+from `infrastructure/aws-cdk`:
 
 ```bash
-./config.sh pull <env> # note you may need --config_repo <git clone string> if first time running on a stage
-export CONFIG_FILE_NAME=<env>.json
+./scripts/sync-deployment-config.sh pull <env>
+cd infrastructure/aws-cdk
+export CONFIG_ENV=<env>
 pnpm run validate-config
 ```
 
-Keep `CONFIG_FILE_NAME` set for the whole window. `stackName` / region are in
-`configs/<env>.json`.
+Keep `CONFIG_ENV` (or `CONFIG_DIR`) set for the whole window. `stackName` /
+region are in `config/<env>/aws.json` (beside `core.json`, in the repo-root
+local mirror).
 
 ### Repo revision and build
 
@@ -90,6 +96,50 @@ load). The export script writes this when you pass `--region`; if missing, add:
 AWS_DEFAULT_REGION=ap-southeast-2
 ```
 
+### Local access to VPC-only Couch (placeholder)
+
+`env-from-cdk-stack` copies Conductor task env, so `COUCHDB_INTERNAL_URL` is
+the VPC hostname `http://couchdb.internal.<baseDomain>:5984`. Laptops cannot
+resolve that name.
+
+**Today:** Couch is still on the public ALB. Laptop scripts
+(`dump-user-emails`, `migrate-with-keys`, baseline) can use that public
+endpoint the same way they did before. Manually set `COUCHDB_INTERNAL_URL` to
+the same value as `COUCHDB_PUBLIC_URL` (`https://db.<domain>:443`). Leave
+`COUCHDB_PUBLIC_URL` as the public hostname.
+
+```bash
+# api/.env — override the exported VPC hostname for laptop access
+COUCHDB_INTERNAL_URL=https://db.<your domain>:443
+
+# infrastructure/aws-cdk/scripts/.env (baseline / EC2 helpers)
+COUCH_URL=https://db.<your domain>:443
+```
+
+**When couch-auth-proxy is deployed** (Couch no longer on the public ALB;
+[#2211](https://github.com/FAIMS/FAIMS3/pull/2211) — expected on `main` later),
+the public URL is a proxy, not the Couch Conductor talks to. Laptop scripts
+must then reach the **internal** service (the same one the API uses), not the
+public proxy.
+
+**Fix then:** SSM port-forward Couch `:5984` to localhost, then point both
+`api/.env` and `scripts/.env` at the tunnel (leave `COUCHDB_PUBLIC_URL` as the
+public proxy hostname). Ensure `scripts/.env` has `STACK_NAME` (see Baseline
+below).
+
+```bash
+# from infrastructure/aws-cdk — STACK_NAME from scripts/.env; leave running
+./scripts/ssmCouchTunnel.sh
+```
+
+```bash
+# api/.env
+COUCHDB_INTERNAL_URL=http://127.0.0.1:5984
+
+# infrastructure/aws-cdk/scripts/.env (baseline / EC2 helpers)
+COUCH_URL=http://127.0.0.1:5984
+```
+
 ### Notify users
 
 Dump active user emails (uses `api/.env` above) and send a maintenance notice
@@ -98,8 +148,8 @@ Dump active user emails (uses `api/.env` above) and send a maintenance notice
 ```bash
 cd api
 pnpm run dump-user-emails                 # one address per line (stdout)
-pnpm run dump-user-emails -- --format=bcc # comma-separated for a BCC field
-pnpm run dump-user-emails -- --format=csv > users.csv
+pnpm run dump-user-emails --format=bcc # comma-separated for a BCC field
+pnpm run dump-user-emails --format=csv > users.csv
 ```
 
 Default skip filters drop addresses matching `test`, `demo`, or `example.com`;
@@ -115,7 +165,7 @@ cp scripts/.env.dist scripts/.env
 
 Then use the values from `api/.env` to fill out the first fields (db url,
 username, password) in `scripts/.env`, and set `STACK_NAME` to the CloudFormation
-stack name from `configs/<env>.json` (same as `stackName`).
+stack name from `config/<env>/aws.json` (same as `stackName`).
 
 When ready, run (from `infrastructure/aws-cdk`, with **AWS credentials active**):
 
@@ -127,7 +177,7 @@ pnpm run couch-upgrade-baseline                    # save the JSON output
 
 `--instance-id` looks up the Couch EC2 instance from `STACK_NAME` via
 CloudFormation and writes `EC2_INSTANCE_ID` into `scripts/.env`. With
-`CONFIG_FILE_NAME` set, the script also prints a short config summary.
+`CONFIG_ENV` (or `CONFIG_DIR`) set, the script also prints a short config summary.
 
 ## 2. Backup
 
@@ -144,12 +194,12 @@ point) for this stack’s data volume.
 
 ## 3. Change tag and deploy
 
-In `configs/<env>.json`, set `"couch": { "couchVersionTag": "<new-tag>" }`.
+In `config/<env>/aws.json` (local mirror), set `"couch": { "couchVersionTag": "<new-tag>" }`.
 
-First push up config changes:
+First push up config changes (from the repo root):
 
 ```bash
-./config.sh push <env>   # if you use the private config repo
+./scripts/sync-deployment-config.sh push <env>   # if you use the private config repo
 ```
 
 Then diff CDK to see what is changing (should expect only the instance, volume should be retained)
@@ -166,7 +216,9 @@ Before deploy, stop the instance and detach the data volume. CFN cannot move
 **WARNING**: This will initiate hard down-time. The couchDB will be unavailable from now until the updated CDK deployment, re-run of the user data script, and the migration. Ensure you are ready to follow through the below steps.
 
 ```bash
+# Detaches the volume off the EC2 and shuts it down
 ./scripts/ec2PrepareReplace.sh
+# Runs the deployment to transfer attachment to new instance with user data setting up fresh version of couch
 pnpm cdk deploy
 ```
 
@@ -174,7 +226,7 @@ Watch CloudFormation events and ALB Couch target health until healthy. Refresh
 `EC2_INSTANCE_ID` in `scripts/.env` for the new instance:
 
 ```bash
-pnpm run couch-upgrade-baseline -- --instance-id
+pnpm run couch-upgrade-baseline --instance-id
 ```
 
 ## 4. Re-init keys and migrate
@@ -196,7 +248,7 @@ From `infrastructure/aws-cdk`, refresh the instance id if needed and re-run the
 baseline; compare to the pre-upgrade output (version, markers):
 
 ```bash
-pnpm run couch-upgrade-baseline -- --instance-id
+pnpm run couch-upgrade-baseline --instance-id
 ```
 
 Smoke-test Conductor login, Control Centre, and the collection app.
@@ -208,6 +260,6 @@ Smoke-test Conductor login, Control Centre, and the collection app.
 on-disk state; if auth breaks, use snapshot restore instead.
 
 **Data restore:** follow
-[Recovering couch data volume from EBS Snapshot](../../../../../infrastructure/aws-cdk/README.md#recovering-couch-data-volume-from-ebs-snapshot)
-(`ebsRecoverySnapshotId`). Remove that field from config after a successful
-restore.
+[CouchDB backup recovery on AWS](./CouchBackupRecoveryGuideAWS.md)
+(`ebsRecoverySnapshotId`). Leave that field set after restore — clearing it and
+redeploying replaces the data volume with an empty one.

@@ -10,8 +10,9 @@
 #     https://docs.fastlane.tools/plugins/available-plugins
 #
 
-# Uncomment the line if you want fastlane to automatically update itself
-update_fastlane
+# Keep CI reproducible by using the Bundler-locked fastlane version.
+# Do not auto-update at runtime.
+# update_fastlane
 
 default_platform(:android)
 
@@ -21,7 +22,7 @@ JAVA_KEY = ENV["JAVA_KEY"]
 JAVA_KEY_PASSWORD = ENV["JAVA_KEY_PASSWORD"]
 RELEASE_STATUS = ENV["ANDROID_RELEASE_STATUS"]
 VERSION= `echo "$(($(date +%s)/60))" | tr -d "\n"`
-VERSION_NAME=`echo -n "${serverprefix}.${prnum}" | tr -d " \n"`
+VERSION_NAME=ENV['VERSION_NAME']
 
 # ANDROID_DEPLOY_TRACK - 'internal' or 'production'
 # ANDROID_RELEASE_STATUS - completed, draft, halted, inProgress

@@ -1,23 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: navbar.tsx
  * Description:
  *   This contains the navbar React component, which allows users to navigate
  *   throughout the app.
  */
+
 import AccountCircleIcon from '@mui/icons-material/AccountCircle';
 import AccountTree from '@mui/icons-material/AccountTree';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -25,6 +14,7 @@ import DashboardIcon from '@mui/icons-material/Dashboard';
 import DescriptionIcon from '@mui/icons-material/Description';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
+import FeedbackIcon from '@mui/icons-material/Feedback';
 import MenuIcon from '@mui/icons-material/Menu';
 import SettingsIcon from '@mui/icons-material/Settings';
 import MapIcon from '@mui/icons-material/Map';
@@ -48,7 +38,10 @@ import React, {useState} from 'react';
 import {Link as RouterLink} from 'react-router-dom';
 import {config} from '../../buildconfig';
 import * as ROUTES from '../../constants/routes';
-import {selectIsAuthenticated} from '../../context/slices/authSlice';
+import {
+  selectActiveUser,
+  selectIsAuthenticated,
+} from '../../context/slices/authSlice';
 import {
   Project,
   selectActiveServerProjects,
@@ -57,6 +50,7 @@ import {useAppSelector} from '../../context/store';
 import SystemAlert from '../components/alert';
 import {AppBarHeading} from '../components/app-bar/app-bar-heading';
 import AppBarAuth from '../components/authentication/appbarAuth';
+import FeedbackDialog from '../components/feedback/FeedbackDialog';
 import SyncStatus from '../../sync/sync-state';
 
 const drawerWidth = 240;
@@ -101,11 +95,10 @@ function getNestedProjects(pouchProjectList: Project[]) {
     projectListItems.push({
       title: project_info.name,
       icon: <DescriptionIcon />,
-      to:
-        ROUTES.INDIVIDUAL_NOTEBOOK_ROUTE +
-        project_info.serverId +
-        '/' +
-        project_info.projectId,
+      to: ROUTES.getNotebookRoute({
+        serverId: project_info.serverId,
+        projectId: project_info.projectId,
+      }),
       disabled: false,
     });
   });
@@ -127,9 +120,19 @@ export default function MainAppBar() {
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   //const activeServerId = useAppSelector(selectActiveServerId);
   const projectList = useAppSelector(selectActiveServerProjects);
+  const activeUser = useAppSelector(selectActiveUser);
+  const servers = useAppSelector(state => state.projects.servers);
+  const activeServerInfo = activeUser
+    ? servers[activeUser.serverId]
+    : undefined;
 
   const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [feedbackOpen, setFeedbackOpen] = useState<boolean>(false);
   const toggle = () => setIsOpen(!isOpen);
+  const openFeedback = () => {
+    setIsOpen(false);
+    setFeedbackOpen(true);
+  };
 
   const topMenuItems: Array<MenuItemProps> = [
     {
@@ -165,7 +168,7 @@ export default function MainAppBar() {
   ];
   if (config.offlineMaps)
     bottomMenuItems.push({
-      title: 'Offline Maps',
+      title: 'Manage Maps',
       icon: <MapIcon />,
       to: ROUTES.OFFLINE_MAPS,
       disabled: false,
@@ -231,7 +234,7 @@ export default function MainAppBar() {
               }}
             >
               {isAuthenticated ? <SyncStatus /> : ''}
-              <AppBarAuth />
+              <AppBarAuth onOpenFeedback={openFeedback} />
             </div>
           </Toolbar>
         </MuiAppBar>
@@ -380,6 +383,26 @@ export default function MainAppBar() {
                 py: 2,
               })}
             >
+              {activeUser && (
+                <ListItemButton
+                  data-testid="app-nav-feedback"
+                  onClick={openFeedback}
+                >
+                  <ListItemIcon>
+                    <FeedbackIcon />
+                  </ListItemIcon>
+                  <ListItemText
+                    sx={{
+                      '& .MuiListItemText-primary': {
+                        fontSize: '1.1rem',
+                        fontWeight: 'bold',
+                        color: 'rgba(0, 0, 0, 0.54)',
+                      },
+                    }}
+                    primary="Send feedback"
+                  />
+                </ListItemButton>
+              )}
               {bottomMenuItems.map(
                 (item: {
                   title: string;
@@ -412,6 +435,14 @@ export default function MainAppBar() {
           </Box>
         </Drawer>
       </div>
+      {activeUser && (
+        <FeedbackDialog
+          open={feedbackOpen}
+          onClose={() => setFeedbackOpen(false)}
+          conductorUrl={activeServerInfo?.serverUrl ?? ''}
+          token={activeUser.token}
+        />
+      )}
       <SystemAlert />
     </React.Fragment>
   );

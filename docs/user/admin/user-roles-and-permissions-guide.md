@@ -28,6 +28,7 @@ This guide does **not** cover:
 
 - Template creation or management
 - {{Notebook}} design and form building (see [Quickstart Guide](../authoring/quick-start-researchers.md))
+- Uploading and linking map layers (see [Map layers](map-layers.md))
 - Data collection and record management
 - API access and tokens
 - System configuration and Single Sign-On (SSO) setup
@@ -38,13 +39,13 @@ Before diving into procedures, here's how management differs across the three ar
 
 | Location                  | How to Add User                              | How to Add Role                    | How to Change Role                            | How to Remove                                                                     |
 | ------------------------- | -------------------------------------------- | ---------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------- |
-| **Users** (system)        | Create a global invite (Users → Invites tab) | Click "add" button in Roles column | Click × on role badge, then add new role      | Click × on role badge (removes role only)                                         |
+| **Users** (system)        | Create a global invite (Users → Invites tab) | Click "add" button in Roles column | Click × on role badge, then add new role      | Click × on role badge (removes role only), or **Disable** to disable the account  |
 | **Teams → Users**         | Click "+ Add user" or go to **Invites** tab  | Click "+" on existing member's row | Click × on role badge, then add new role      | Click × on role badge (removes role only), or trash icon (removes user from team) |
 | **{{Notebooks}} → Users** | Go to **Invites** tab                        | N/A (one role per user)            | Remove user, then re-invite with desired role | Click trash icon (removes user from {{notebook}})                                 |
 
 ### The Three-Tier Permission Model
 
-{{FAIMS}} uses a role-based permissions system to control access to different functions and data. The model centres around access to **resources**: teams, user accounts, templates, {{notebooks}}, and the system as a whole.
+{{FAIMS}} uses a role-based permissions system to control access to different functions and data. The model centres around access to **resources**: teams, user accounts, templates, {{notebooks}}, map layers, and the system as a whole.
 
 Roles are assigned at three levels:
 
@@ -75,7 +76,8 @@ This means you can:
 - View all system users and their roles
 - Add or remove system roles (General User, Content Creator, Operations Administrator, Super User)
 - Reset user passwords (for non-SSO configurations)
-- Remove user accounts
+- Impersonate a user to see the {{Dashboard}} as they do
+- Disable user accounts ({{notebooks}} and records they contributed are retained)
 
 **Team management:**
 
@@ -101,11 +103,12 @@ The **Operations Administrator** role handles routine system management without 
 - Create new teams
 - Assign a role for yourself in a team
 - Assign Team Administrator roles
+- View instance-wide usage stats (aggregates only; not record contents)
 
 **Cannot do (by design):**
 
-- Access {{notebooks}}, templates, or research data
-- The {{Notebooks}} and Templates sidebar items are hidden from this role
+- Access {{notebooks}}, templates, map layers, or research data
+- The {{Notebooks}}, Templates, and Map layers sidebar items are hidden from this role
 
 > **Note:** If you need both administrative control and {{notebook}} access, you need the Super User role.
 
@@ -113,12 +116,13 @@ The **Operations Administrator** role handles routine system management without 
 
 During onboarding, enterprise users are typically assigned:
 
-- **Content Creator** system role — they can create {{notebooks}} and templates
+- **Content Creator** system role — they can create {{notebooks}} and templates globally; map layers are created inside a team
 - **Team Administrator** of their assigned team — they have full control over their team (but they can't change their own role in the team)
 
 These roles are granted through invites created by an Operations Administrator or Super User (see "How Users Are Created" below). Once onboarded, a typical user can immediately:
 
 - Create {{notebooks}} (stand-alone or within their team)
+- Upload map layers and link them to {{notebooks}} they administer (see [Map layers](map-layers.md))
 - Invite users to their team and assign team roles
 - Invite users to {{notebooks}} they administer and assign {{notebook}} roles
 - Manage and update roles for their team members
@@ -131,6 +135,7 @@ The most restricted access level is General User, which can:
 
 - List {{notebooks}} they have access to
 - List templates they have access to
+- List map layers they are allowed to see
 
 General Users have to be granted access to a {{notebook}} directly (via {{notebook}} invite) or through relevant team membership to view or use it.
 
@@ -142,16 +147,19 @@ When you log in to the {{FAIMS}} {{Dashboard}}, you'll see a left sidebar with t
 
 ### Content
 
-- **{{Notebooks}}** — View and manage data collection {{notebooks}}
-- **Templates** — View and manage reusable {{notebook}} templates
+- **{{Notebooks}}**: View and manage data collection {{notebooks}}
+- **Templates**: View and manage reusable {{notebook}} templates
+- **Map layers**: Upload georeferenced overlays and link them to {{notebooks}} (see [Map layers](map-layers.md))
 
 ### Management
 
-- **Users** — View all system users and their roles (requires appropriate permissions)
-- **Teams** — View and manage teams
+- **Users**: View all system users and their roles (requires appropriate permissions)
+- **Stats**: Instance-wide usage counts overall, per team, and per person (Operations Administrator and Super User)
+- **Teams**: View and manage teams
+- **Archive**: Archived {{notebooks}}, templates, teams, and disabled users
 
 ```{screenshot} user-roles/01-dashboard-sidebar.png
-:alt: {{FAIMS}} {{Dashboard}} showing left sidebar with Content section ({{Notebooks}}, Templates) and Management section (Users, Teams), plus the Users page with Users and Invites tabs, displaying Name, Email, Roles columns with role badges such as General User and Super User
+:alt: {{FAIMS}} {{Dashboard}} Users page with Users and Invites tabs. The left sidebar has a Content section ({{Notebooks}}, Templates, Map layers) and a Management section; Users, Teams, and Archive appear according to your roles
 :align: right
 :width: 100%
 ```
@@ -175,17 +183,18 @@ In an enterprise deployment, users are created through an invite-based workflow:
 
 You cannot manually create user accounts through the {{Dashboard}} — users must accept an invite and sign in via SSO to create their account.
 
-> **Note:** SSO auto-provisioning (where user accounts are automatically created on first SSO sign-in with default roles) is under development but not yet deployed. Currently, all user creation requires an invite.
+> **Note:** An enterprise deployment can instead be set to create accounts automatically when people first sign in through the institution's SSO, either as general users or each with a personal team. By default it refuses anyone who has not accepted an invite, and the setting is chosen for each deployment. {{FAIMS}} does not synchronise with an institution's directory (through SCIM or LDAP, for example).
 
 ### Viewing Users
 
 1. Click **Users** in the left sidebar (under Management)
 2. You'll see a table with columns:
-   - **Name** — User's display name
-   - **Email** — User's email address
-   - **Roles** — System roles with "add" button and role badges
-   - **Reset Password** — Not applicable for SSO deployments; password management is handled through your institution's identity provider
-   - **Remove** — Remove user from system
+   - **Name**: User's display name
+   - **Email**: User's email address
+   - **Roles**: System roles with "add" button and role badges
+   - **Reset Password**: Not applicable for SSO deployments; password management is handled through your institution's identity provider
+   - **Impersonate**: Sign in as this user to see exactly what they see (not available for your own account or Super Users)
+   - **Disable**: Disable the account so the user can no longer sign in ({{notebooks}} and records they contributed are retained). Disabled users appear under **Archive → Users**, where they can be re-enabled.
 
 The screenshot above shows this view, with the sidebar navigation on the left and the Users table in the main content area.
 
@@ -215,7 +224,7 @@ There are four system roles: **General User** (basic access), **Content Creator*
 
 Each role badge (visible in the {{Dashboard}} screenshot earlier) has a small **×** in the upper-right corner — click this to remove the role.
 
-> ⚠️ **Warning**: Be careful when removing roles. If you remove Content Creator from a user, they will no longer be able to create {{notebooks}} globally. However, they can still create {{notebooks}} within teams where they have the Team Member (Creator), Team Manager, or Team Administrator role.
+> ⚠️ **Warning**: Be careful when removing roles. If you remove Content Creator from a user, they will no longer be able to create {{notebooks}} or templates globally. However, they can still create {{notebooks}} and map layers within teams where they have the Team Member (Creator), Team Manager, or Team Administrator role. Only Super Users can upload a map layer that is not owned by a team.
 
 **See also:** Troubleshooting → Can't Assign Team Administrator Role
 
@@ -240,13 +249,13 @@ Only users with the **Operations Administrator** or **Super User** system role c
    - **Role** — The system role invitees will receive (displayed as a role badge)
    - **Expiry** — When the invitation expires
    - **Uses remaining** — How many more times the invite can be used
-   - **Code** — A short code users can enter manually (click to copy)
-   - **Link** — A URL users can click to accept the invitation (click to copy)
-   - **QR Code** — Click to display a scannable QR code for mobile devices
+   - **QR Code** — Click to display a scannable QR code (preferred share method)
+   - **Link** — Copy a URL users can open to accept the invitation
+   - **Code** — Reveal the invite code for manual entry if needed (button labelled **Show code**)
    - **Remove** — Delete the invitation
 
 ```{screenshot} user-roles/02-users-invites-tab.png
-:alt: Users page Invites tab showing a table of global invitations with columns for Name, Role, Expiry, Uses remaining, Code, Link, QR Code, and Remove
+:alt: Users page Invites tab showing a table of global invitations with columns for Name, Role, Expiry, Uses remaining, QR Code, Link, Code, and Remove
 :align: right
 :width: 100%
 ```
@@ -418,16 +427,16 @@ The **Invites** tab allows you to create invitation links that users can use to 
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Expiry**         | The date/time after which the invite link no longer works. Expired invites cannot be extended — create a new one instead.                            |
 | **Uses remaining** | Limits how many people can use this invite. Use multi-use invites for workshops or group onboarding. Leave unlimited (default) for open invitations. |
-| **Code**           | A short code users can enter manually                                                                                                                |
-| **Link**           | A URL that users can click to accept the invitation                                                                                                  |
-| **QR Code**        | Scannable code for mobile devices — useful for in-person onboarding                                                                                  |
+| **QR Code**        | Scannable invite for mobile devices, preferred for in-person onboarding                                                                              |
+| **Link**           | A URL that users can open to accept the invitation                                                                                                   |
+| **Code**           | Reveal the invite code for manual entry when a QR/link cannot be used (button labelled **Show code**)                                                |
 
 #### Viewing and Managing Invites
 
 The Invites tab shows all active invitations with their status.
 
 ```{screenshot} user-roles/08a-teams-invites-tab.png
-:alt: Team Invites tab showing list of pending invitations with columns for Name, Role, Expiry, Uses remaining, Code, Link, QR Code, and Remove
+:alt: Team Invites tab showing list of pending invitations with columns for Name, Role, Expiry, Uses remaining, QR Code, Link, Code, and Remove
 :align: right
 :width: 100%
 ```
@@ -455,7 +464,7 @@ From here you can:
 1. Click **{{Notebooks}}** in the left sidebar
 
 ```{screenshot} user-roles/09a-notebooks-view.png
-:alt: {{Notebooks}} list view showing sidebar with {{Notebooks}} expanded, and main content area with table columns for Name, Team, Template, {{Notebook}} Lead, and Description (optional short blurb when set)
+:alt: {{Notebooks}} list view showing sidebar with {{Notebooks}} expanded, and main content area with table columns for Name, Team, Template, Created by, Created, and Description (optional short blurb when set)
 :align: right
 :width: 100%
 ```
@@ -475,13 +484,15 @@ From here you can:
 
 ### {{Notebook}} Tabs Overview
 
-| Tab         | Purpose                                                                       |
-| ----------- | ----------------------------------------------------------------------------- |
-| **Details** | {{Notebook}} name, optional description, and metadata                         |
-| **Invites** | Invitation links for adding users                                             |
-| **Users**   | Current {{notebook}} users and their roles                                    |
-| **Export**  | Export {{notebook}} data                                                      |
-| **Actions** | Edit {{notebook}}, assign to team, download/replace JSON, {{notebook}} status |
+| Tab             | Purpose                                                                       |
+| --------------- | ----------------------------------------------------------------------------- |
+| **Details**     | {{Notebook}} name, optional description, and metadata                         |
+| **Invites**     | Invitation links for adding users                                             |
+| **Users**       | Current {{notebook}} users and their roles                                    |
+| **Export**      | Export {{notebook}} data                                                      |
+| **Offline Map** | Configure a base-map region (street tiles) for field use                      |
+| **Map layers**  | Link uploaded overlays from the Map layers library to this {{notebook}}       |
+| **Actions**     | Edit {{notebook}}, assign to team, download/replace JSON, {{notebook}} status |
 
 ### Understanding {{Notebook}} Roles
 
@@ -519,24 +530,34 @@ Unlike Teams, you **cannot add users directly** to a {{notebook}}. Instead, you 
 Once created, invitations appear in the **Invites** tab where you can manage them:
 
 ```{screenshot} user-roles/11-notebooks-invites-active.png
-:alt: {{Notebook}} Invites tab showing list of active invitations with columns for Name, Role, Expiry, Uses remaining, Code, Link, QR Code, and Remove; includes + Create Invite button
+:alt: {{Notebook}} Invites tab showing list of active invitations with columns for Name, Role, Expiry, Uses remaining, QR Code, Link, Code, and Remove; includes + Create Invite button
 :align: right
 :width: 100%
 ```
 
 The Invites tab shows:
 
-| Column             | Description                                                  |
-| ------------------ | ------------------------------------------------------------ |
-| **Name**           | The invitation title/description                             |
-| **Role**           | The {{notebook}} role recipients will receive                |
-| **Expiry**         | When the invite expires — create a new invite if one expires |
-| **Uses remaining** | How many more people can use this invite                     |
-| **Code**           | Short code for manual entry                                  |
-| **Link**           | Clickable URL to share                                       |
-| **QR Code**        | Scannable code for mobile onboarding                         |
+| Column             | Description                                                                   |
+| ------------------ | ----------------------------------------------------------------------------- |
+| **Name**           | The invitation title/description                                              |
+| **Role**           | The {{notebook}} role recipients will receive                                 |
+| **Expiry**         | When the invite expires — create a new invite if one expires                  |
+| **Uses remaining** | How many more people can use this invite                                      |
+| **QR Code**        | Scannable invite for mobile onboarding (preferred)                            |
+| **Link**           | Invite URL to share                                                           |
+| **Code**           | Reveal invite code for manual entry if needed (button labelled **Show code**) |
 
-> **Tip:** Use multi-use invites with QR codes for field team onboarding sessions. Each team member can scan the same code to join with the appropriate role.
+> **Tip:** Use multi-use invites with QR codes for field team onboarding sessions. Each team member can scan the same QR code to join with the appropriate role.
+
+### Quick share
+
+Quick share is a temporary QR code created in the app, not from **+ Create Invite**.
+
+On an activated {{notebook}}, someone who can invite opens **Share** (or **Quick share** in Settings), chooses an access level, and generates a QR code. The other person scans it the same way as any other invite. The code lasts one hour. Each person has one live code for that {{notebook}}. Generating a new one stops the current code. Creating or replacing a code needs a connection to the server.
+
+The code is listed on this **Invites** tab as **Quick share**. Remove it here if it should stop working before it expires.
+
+To stop people creating these codes, open the **Actions** tab and turn **Quick share** off. **Share** is then hidden in the app, and a new code cannot be created. A code that already exists keeps working until it expires or you remove it.
 
 ### Removing a User from a {{Notebook}}
 
@@ -631,7 +652,9 @@ Alternatively, create a team invite (Team → **Invites** tab → **+ Create Tea
    - Navigate to each {{notebook}} → Users tab → trash icon
 2. **Remove from team**:
    - Navigate to team → Users tab → red trash icon
-3. **Note**: You cannot revoke system roles — contact a system administrator (Super User or Operations Administrator)
+3. **Disable the account** (optional, system-wide):
+   - Navigate to **Users** → **Disable** column
+   - Disabled users can be re-enabled later from **Archive → Users**
 
 ---
 
@@ -659,12 +682,12 @@ Alternatively, create a team invite (Team → **Invites** tab → **+ Create Tea
 
 ### {{Notebook}} Roles
 
-| Role                | Permissions                                                         |
-| ------------------- | ------------------------------------------------------------------- |
-| Project Admin       | Full control, manage administrators                                 |
-| Project Manager     | Edit design, close {{notebook}}, export, manage invites/access      |
-| Project Contributor | Edit others' records (plus all Guest permissions)                   |
-| Project Guest       | Activate {{notebook}}, create records, view/edit/delete own records |
+| Role          | Permissions                                                         |
+| ------------- | ------------------------------------------------------------------- |
+| Administrator | Full control, manage administrators                                 |
+| Manager       | Edit design, close {{notebook}}, export, manage invites/access      |
+| Contributor   | Edit others' records (plus all Guest permissions)                   |
+| Guest         | Activate {{notebook}}, create records, view/edit/delete own records |
 
 ### Permission Matrix — {{Notebooks}}
 
@@ -674,8 +697,7 @@ Alternatively, create a team invite (Team → **Invites** tab → **+ Create Tea
 | View/edit/delete own records |  ✅   |     ✅      |   ✅    |      ✅       |
 | View all records             |  ❌   |     ✅      |   ✅    |      ✅       |
 | Edit/delete others' records  |  ❌   |     ✅      |   ✅    |      ✅       |
-| Export own data              |  ✅   |     ✅      |   ✅    |      ✅       |
-| Export all {{notebook}} data |  ❌   |     ❌      |   ✅    |      ✅       |
+| Export {{notebook}} data     |  ❌   |     ❌      |   ✅    |      ✅       |
 | Edit {{notebook}} design     |  ❌   |     ❌      |   ✅    |      ✅       |
 | Close/reopen {{notebook}}    |  ❌   |     ❌      |   ✅    |      ✅       |
 | Reassign to different team   |  ❌   |     ❌      |   ✅    |      ✅       |
@@ -684,23 +706,23 @@ Alternatively, create a team invite (Team → **Invites** tab → **+ Create Tea
 
 ### Permission Matrix — Teams
 
-| Action                                   | Member | Member Creator | Manager |                    Admin                    |
-| ---------------------------------------- | :----: | :------------: | :-----: | :-----------------------------------------: |
-| View team details and members            |   ✅   |       ✅       |   ✅    |                     ✅                      |
-| View team templates                      |   ✅   |       ❌       |   ✅    |                     ✅                      |
-| Access team {{notebooks}} (virtual role) |   ✅   |       ❌       |   ✅    |                     ✅                      |
-| Create {{notebooks}} in team             |   ❌   |       ✅       |   ✅    |                     ✅                      |
-| Create templates in team                 |   ❌   |       ❌       |   ✅    |                     ✅                      |
-| Edit team details                        |   ❌   |       ❌       |   ✅    |                     ✅                      |
-| Add/remove team members                  |   ❌   |       ❌       |   ✅    |                     ✅                      |
-| Manage team invites                      |   ❌   |       ❌       |   ✅    |                     ✅                      |
-| Add/remove team managers                 |   ❌   |       ❌       |   ❌    |                     ✅                      |
-| Add team admins                          |   ❌   |       ❌       |   ❌    | Operations Administrator or Super User only |
-| Delete team                              |   ❌   |       ❌       |   ❌    |                     ✅                      |
+| Action                                   | Team Member (Contributor) | Team Member (Creator) | Team Manager |             Team Administrator              |
+| ---------------------------------------- | :-----------------------: | :-------------------: | :----------: | :-----------------------------------------: |
+| View team details and members            |            ✅             |          ✅           |      ✅      |                     ✅                      |
+| View team templates                      |            ✅             |          ✅           |      ✅      |                     ✅                      |
+| Access team {{notebooks}} (virtual role) |            ✅             |          ❌           |      ✅      |                     ✅                      |
+| Create {{notebooks}} in team             |            ❌             |          ✅           |      ✅      |                     ✅                      |
+| Create templates in team                 |            ❌             |          ❌           |      ✅      |                     ✅                      |
+| Edit team details                        |            ❌             |          ❌           |      ✅      |                     ✅                      |
+| Add/remove team members                  |            ❌             |          ❌           |      ✅      |                     ✅                      |
+| Manage team invites                      |            ❌             |          ❌           |      ✅      |                     ✅                      |
+| Add/remove team managers                 |            ❌             |          ❌           |      ❌      |                     ✅                      |
+| Add team admins                          |            ❌             |          ❌           |      ❌      | Operations Administrator or Super User only |
+| Delete team                              |            ❌             |          ❌           |      ❌      |                     ✅                      |
 
 > ⚠️ **Note**: Team Member (Creator) can create {{notebooks}} but does NOT automatically get access to existing team {{notebooks}}. This is by design for teaching environments where students create isolated {{notebooks}}.
 >
-> Virtual roles: Team Member (Contributor) automatically receives **Contributor** access to team {{notebooks}}. Team Manager automatically receives **Manager** access. Team Administrator inherits Manager's virtual role. Team Member (Creator) receives **no** virtual {{notebook}} access.
+> Virtual roles: Team Member (Contributor) automatically receives **Contributor** access to team {{notebooks}}. Team Manager automatically receives **Manager** access. Team Administrator automatically receives **Administrator** access. Team Member (Creator) receives **no** virtual {{notebook}} access.
 
 ---
 
@@ -759,5 +781,5 @@ Remove from both locations if needed.
 
 ---
 
-_Guide Version: 1.8_
-_Last Updated: 2026-02-24_
+_Guide Version: 1.10_
+_Last Updated: 2026-10-20_

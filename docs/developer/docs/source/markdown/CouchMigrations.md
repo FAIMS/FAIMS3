@@ -15,6 +15,10 @@ Includes:
 
 The system maintains a separate migration metadata database that tracks the version and migration history of each application database, ensuring that migrations are applied exactly once and in the correct sequence.
 
+This page is about **writing** migrations. For how they are **run** (on API startup, from the command line, and under the clustered startup lock), see [How database migrations run](./DatabaseMigrationProcess.md).
+
+Changing a **design document** or **security document** is not a `DB_TARGET_VERSIONS` step. Those have their own per-type versions and hashes (`DB_SETUP_VERSIONS` in `library/data-model/src/data_storage/migrations/dbSetup.ts`). Bump the matching number, update the pinned hashes in `library/data-model/tests/dbSetupHashes.test.ts`, and see the checklist on the process page.
+
 ## Core Concepts
 
 ### Database Types
@@ -25,12 +29,12 @@ The system recognizes several database types, each with its own versioning:
 export enum DatabaseType {
   AUTH = 'AUTH',
   DATA = 'DATA',
-  DIRECTORY = 'DIRECTORY',
   INVITES = 'INVITES',
   PEOPLE = 'PEOPLE',
   PROJECTS = 'PROJECTS',
   TEMPLATES = 'TEMPLATES',
   TEAMS = 'TEAMS',
+  TOMBSTONE = 'TOMBSTONE',
 }
 ```
 
@@ -42,8 +46,12 @@ Per-project **`metadata-{id}`** Couch databases are **not** migrated by this fra
 
 Each database type has:
 
-- A **default version**: The assumed starting point for new databases
+- A **default version**: The assumed starting point for **unknown / legacy** databases discovered at migrate time
 - A **target version**: The latest version that databases should be migrated to
+
+`initDataDB` plus the current write path already emit the target schema. New per-project **data** databases are therefore registered at `targetVersion` when a survey is created (`registerDbAtCurrentVersion`), so a later migrate does not replay historical DATA steps against current-schema documents. `initialiseDataDb` itself does **not** register: restore and startup re-init reuse that helper and may load older documents afterwards.
+
+Deleting a survey removes its migrations document (`unregisterDbMigrationDoc`) so the migrations DB does not keep entries for destroyed data DBs.
 
 ### Migration Path
 
@@ -236,7 +244,7 @@ Add your examples to the `MIGRATION_TEST_CASES` e.g.
 
 ### 5. Run the Migration
 
-To run migrations, you need to ensure your `.env` and other environment is setup to target your deployment properly. This will require having admin credentials in your `.env` so proceed with caution for production environments.
+New steps run automatically the next time the API starts. To run them by hand, use `pnpm run migrate` from `api/` with `.env` targeting your deployment (this needs admin credentials, so take care with production). See [How database migrations run](./DatabaseMigrationProcess.md).
 
 ## Migration Examples
 
@@ -436,11 +444,20 @@ export const exampleDataRestructureMigration: MigrationFunc = doc => {
 
 ## Migration Process Workflow
 
-1. **Initialisation**: The system checks if migration documents exist for each database, creating them if needed
+1. **Initialisation**: The system checks if migration documents exist for each database, creating them if needed (unknown DBs start at `defaultVersion`; new survey data DBs are pre-registered at `targetVersion` on create)
 2. **Version Check**: Each database's current version is compared to its target version
 3. **Migration Planning**: Required migration steps are identified in sequence
 4. **Execution**: Migrations are applied one at a time, with detailed logging
 5. **Completion**: Migration documents are updated with results and status
+
+Steps for a single database always run in order. Across databases, the API
+migrates the global databases one after another in a fixed order, because
+their steps can read other databases. Per-project **data** databases are
+migrated a few at a time (`DATA_DB_MIGRATION_CONCURRENCY` in
+`api/src/couchdb/index.ts`, passed to `migrateDbs` as `concurrency`). A DATA
+migration step must therefore read and write only its own database
+(`context.db`). If a step ever needs another data database, set that constant
+to 1 first.
 
 The migration system handles common challenges like:
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // Error Classes
 // ============================================================================
@@ -99,6 +100,19 @@ export class MalformedParentsError extends Error {
       `Record ${recordId}, revision ${revisionId} had a malformed parents array, details: ${details}`
     );
     this.name = 'MalformedParentsError';
+  }
+}
+
+/**
+ * Thrown when a record's form (viewset) is missing from the notebook's
+ * ui-spec, e.g. after the form was removed, so completion is unmeasurable.
+ */
+export class UnknownFormTypeError extends Error {
+  constructor(recordId: string, formId: string) {
+    super(
+      `Record "${recordId}" has form type "${formId}" which is not in the notebook's ui-spec.`
+    );
+    this.name = 'UnknownFormTypeError';
   }
 }
 

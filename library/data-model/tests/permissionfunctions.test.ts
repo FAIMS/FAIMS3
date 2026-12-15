@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
   extendTokenWithVirtualRoles,
   generateVirtualResourceRoles,
   getUserResourcesForAction,
   isTokenAuthorized,
   necessaryActionToCouchRoleList,
+  projectRolesUserCanInvite,
   ResourceAssociation,
 } from '../src/permission/functions';
 import {
@@ -11,7 +13,13 @@ import {
   drillRoles,
   roleGrantsAction,
 } from '../src/permission/helpers';
-import {Action, actionDetails, Resource, Role} from '../src/permission/model';
+import {
+  Action,
+  actionDetails,
+  getAllActionsForRole,
+  Resource,
+  Role,
+} from '../src/permission/model';
 import {
   DecodedTokenPermissions,
   TokenPermissions,
@@ -1071,6 +1079,84 @@ describe('Virtual Resource Roles', () => {
   });
 });
 
+/**
+ * VIEW_SYSTEM_STATS is a non-resource-specific SYSTEM action granted to
+ * OPERATIONS_ADMIN (and inherited by GENERAL_ADMIN). It is aggregates-only
+ * and must not leak to ordinary users, creators, or team/project admins.
+ */
+describe('VIEW_SYSTEM_STATS permission', () => {
+  it('is granted to OPERATIONS_ADMIN', () => {
+    expect(
+      roleGrantsAction({
+        roles: [Role.OPERATIONS_ADMIN],
+        action: Action.VIEW_SYSTEM_STATS,
+      })
+    ).toBe(true);
+    expect(drillRoleActions({role: Role.OPERATIONS_ADMIN})).toContain(
+      Action.VIEW_SYSTEM_STATS
+    );
+  });
+
+  it('is granted to GENERAL_ADMIN (via inheritance)', () => {
+    expect(
+      roleGrantsAction({
+        roles: [Role.GENERAL_ADMIN],
+        action: Action.VIEW_SYSTEM_STATS,
+      })
+    ).toBe(true);
+    expect(drillRoleActions({role: Role.GENERAL_ADMIN})).toContain(
+      Action.VIEW_SYSTEM_STATS
+    );
+  });
+
+  it('is NOT granted to GENERAL_USER', () => {
+    expect(
+      roleGrantsAction({
+        roles: [Role.GENERAL_USER],
+        action: Action.VIEW_SYSTEM_STATS,
+      })
+    ).toBe(false);
+    expect(drillRoleActions({role: Role.GENERAL_USER})).not.toContain(
+      Action.VIEW_SYSTEM_STATS
+    );
+  });
+
+  it('is NOT granted to GENERAL_CREATOR', () => {
+    expect(
+      roleGrantsAction({
+        roles: [Role.GENERAL_CREATOR],
+        action: Action.VIEW_SYSTEM_STATS,
+      })
+    ).toBe(false);
+    expect(drillRoleActions({role: Role.GENERAL_CREATOR})).not.toContain(
+      Action.VIEW_SYSTEM_STATS
+    );
+  });
+
+  it('is NOT granted to TEAM_ADMIN, TEAM_MEMBER, or PROJECT_ADMIN', () => {
+    for (const role of [
+      Role.TEAM_ADMIN,
+      Role.TEAM_MEMBER,
+      Role.PROJECT_ADMIN,
+    ]) {
+      expect(
+        roleGrantsAction({
+          roles: [role],
+          action: Action.VIEW_SYSTEM_STATS,
+        })
+      ).toBe(false);
+      expect(drillRoleActions({role})).not.toContain(Action.VIEW_SYSTEM_STATS);
+    }
+  });
+
+  it('is a non-resource-specific SYSTEM action', () => {
+    const details = actionDetails[Action.VIEW_SYSTEM_STATS];
+    expect(details).toBeDefined();
+    expect(details.resource).toBe(Resource.SYSTEM);
+    expect(details.resourceSpecific).toBe(false);
+  });
+});
+
 describe('IMPERSONATE_USER permission', () => {
   it('is granted to OPERATIONS_ADMIN', () => {
     expect(
@@ -1113,5 +1199,110 @@ describe('IMPERSONATE_USER permission', () => {
     expect(details).toBeDefined();
     expect(details.resource).toBe(Resource.USER);
     expect(details.resourceSpecific).toBe(true);
+  });
+});
+
+describe('projectRolesUserCanInvite', () => {
+  const projectId = 'survey-1';
+
+  it('lets a survey manager invite up to manager, and not administrator', () => {
+    expect(
+      projectRolesUserCanInvite({
+        decodedToken: {
+          globalRoles: [],
+          resourceRoles: [{resourceId: projectId, role: Role.PROJECT_MANAGER}],
+        },
+        resourceId: projectId,
+      })
+    ).toEqual([
+      Role.PROJECT_GUEST,
+      Role.PROJECT_CONTRIBUTOR,
+      Role.PROJECT_MANAGER,
+    ]);
+  });
+
+  it('lets a survey administrator invite every survey role', () => {
+    expect(
+      projectRolesUserCanInvite({
+        decodedToken: {
+          globalRoles: [],
+          resourceRoles: [{resourceId: projectId, role: Role.PROJECT_ADMIN}],
+        },
+        resourceId: projectId,
+      })
+    ).toEqual([
+      Role.PROJECT_GUEST,
+      Role.PROJECT_CONTRIBUTOR,
+      Role.PROJECT_MANAGER,
+      Role.PROJECT_ADMIN,
+    ]);
+  });
+
+  it('lets a contributor invite nobody', () => {
+    expect(
+      projectRolesUserCanInvite({
+        decodedToken: {
+          globalRoles: [],
+          resourceRoles: [
+            {resourceId: projectId, role: Role.PROJECT_CONTRIBUTOR},
+          ],
+        },
+        resourceId: projectId,
+      })
+    ).toEqual([]);
+  });
+
+  it('does not apply a manager role from a different survey', () => {
+    expect(
+      projectRolesUserCanInvite({
+        decodedToken: {
+          globalRoles: [],
+          resourceRoles: [
+            {resourceId: 'other-survey', role: Role.PROJECT_MANAGER},
+          ],
+        },
+        resourceId: projectId,
+      })
+    ).toEqual([]);
+  });
+});
+
+describe('CHANGE_TEAM_STATUS grants', () => {
+  it('is granted by TEAM_ADMIN (and GENERAL_ADMIN) but not TEAM_MANAGER', () => {
+    expect(getAllActionsForRole(Role.TEAM_ADMIN)).toContain(
+      Action.CHANGE_TEAM_STATUS
+    );
+    expect(getAllActionsForRole(Role.GENERAL_ADMIN)).toContain(
+      Action.CHANGE_TEAM_STATUS
+    );
+    expect(getAllActionsForRole(Role.TEAM_MANAGER)).not.toContain(
+      Action.CHANGE_TEAM_STATUS
+    );
+
+    const teamAdminToken: TokenPermissions = {
+      [COUCHDB_ROLES_PATH]: [],
+      resourceRoles: [`team1${ENCODING_SEPARATOR}${Role.TEAM_ADMIN}`],
+      globalRoles: [],
+    };
+    const teamManagerToken: TokenPermissions = {
+      [COUCHDB_ROLES_PATH]: [],
+      resourceRoles: [`team1${ENCODING_SEPARATOR}${Role.TEAM_MANAGER}`],
+      globalRoles: [],
+    };
+
+    expect(
+      isTokenAuthorized({
+        token: teamAdminToken,
+        action: Action.CHANGE_TEAM_STATUS,
+        resourceId: 'team1',
+      })
+    ).toBe(true);
+    expect(
+      isTokenAuthorized({
+        token: teamManagerToken,
+        action: Action.CHANGE_TEAM_STATUS,
+        resourceId: 'team1',
+      })
+    ).toBe(false);
   });
 });

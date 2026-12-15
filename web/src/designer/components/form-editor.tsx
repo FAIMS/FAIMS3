@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file One notebook form: sections, live preview, delete guards, visibility in tab bar.
@@ -61,7 +49,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {shallowEqual} from 'react-redux';
 import {useLocation, useNavigate} from 'react-router-dom';
 import {useAppDispatch, useAppSelector} from '../state/hooks';
-import {findFormExternalUsage} from '@/lib/conditionUtils';
+import {findFormExternalUsage, getFieldLabel} from '@/lib/conditionUtils';
 import DebouncedTextField from './debounced-text-field';
 import {DeletionWarningDialog} from './deletion-warning-dialog';
 import {FormSettingsContent} from './form-settings';
@@ -95,6 +83,7 @@ import {
   viewSetDeleted,
   viewSetRenamed,
 } from '../store/slices/uiSpec';
+import {selectCustomMetadata} from '../store/selectors';
 
 // Default MUI theme for the live form preview (no custom palette).
 const defaultTheme = createTheme();
@@ -166,6 +155,7 @@ export const FormEditor = ({
 
   const views = useAppSelector(state => state.notebook.uiSpec.present.views);
   const fields = useAppSelector(state => state.notebook.uiSpec.present.fields);
+  const custom = useAppSelector(selectCustomMetadata);
   const dispatch = useAppDispatch();
 
   const [activeStep, setActiveStep] = useState(0);
@@ -351,17 +341,18 @@ export const FormEditor = ({
     );
 
     const relatedRefs: string[] = [];
-    const fieldValues = Object.values(fields);
 
-    fieldValues.forEach(fieldValue => {
+    for (const [storageId, fieldValue] of Object.entries(fields)) {
       if (fieldValue['component-parameters'].related_type === viewSetId) {
-        const relatedFieldName = fieldValue['component-parameters'].name;
-        const sectionRef = findRelatedFieldLocation(relatedFieldName);
-        relatedRefs.push(
-          `Field '${relatedFieldName}' is linked in ${sectionRef}`
-        );
+        const sectionRef = findRelatedFieldLocation(storageId);
+        const label = getFieldLabel(fieldValue);
+        const displayName =
+          (typeof label === 'string' && label.trim() !== ''
+            ? label
+            : fieldValue.exportName) || storageId;
+        relatedRefs.push(`Field '${displayName}' is linked in ${sectionRef}`);
       }
-    });
+    }
 
     const allReferences = [...conditionRefs, ...relatedRefs];
 
@@ -1261,6 +1252,7 @@ export const FormEditor = ({
                     queryClient={queryClient}
                     mapConfig={getMapConfig}
                     previewSectionId={sections[activeStep]}
+                    metadataValues={custom}
                   />
                 </ThemeProvider>
               </Box>

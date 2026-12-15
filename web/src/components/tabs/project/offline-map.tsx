@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {Button} from '@/components/ui/button';
 import {Card} from '@/components/ui/card';
 import {
@@ -436,6 +437,7 @@ export default function ProjectOfflineMap({
             drawingActive={drawingActive}
             onDrawingActiveChange={setDrawingActive}
             drawingInstruction=""
+            mapComponentProps={{autoFlyToCurrentLocation: false}}
           />
         )}
 

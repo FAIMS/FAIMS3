@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-nocheck
 import {convertToCouchDBString} from '../utils';
@@ -280,8 +281,137 @@ export const viewsDocument = {
         }
       }),
     },
+
+    // Token list rows for GET /api/long-lived-tokens?all=true, keyed
+    // `[updatedTimestampMs, _id]`. The value omits `tokenHash`.
+    longLivedTokensListing: {
+      map: convertToCouchDBString(doc => {
+        if (
+          !doc ||
+          doc.documentType !== 'longlived' ||
+          doc._id.indexOf('longlived_') !== 0
+        ) {
+          return;
+        }
+        var row = {...doc};
+        delete row.tokenHash;
+        var updatedMs = doc.updatedTimestampMs;
+        if (!(updatedMs > 0)) {
+          updatedMs = doc.createdTimestampMs;
+        }
+        if (!(updatedMs > 0)) {
+          updatedMs = 0;
+        }
+        emit([updatedMs, doc._id], row);
+      }),
+    },
+    // One user's token list rows, keyed `[userId, updatedTimestampMs, _id]`.
+    longLivedTokensListingByUser: {
+      map: convertToCouchDBString(doc => {
+        if (
+          !doc ||
+          doc.documentType !== 'longlived' ||
+          doc._id.indexOf('longlived_') !== 0 ||
+          !doc.userId
+        ) {
+          return;
+        }
+        var row = {...doc};
+        delete row.tokenHash;
+        var updatedMs = doc.updatedTimestampMs;
+        if (!(updatedMs > 0)) {
+          updatedMs = doc.createdTimestampMs;
+        }
+        if (!(updatedMs > 0)) {
+          updatedMs = 0;
+        }
+        emit([doc.userId, updatedMs, doc._id], row);
+      }),
+    },
+
+    // DOWNLOAD GRANTS
+    // ===============
+
+    // All download grants by _id
+    downloadGrants: {
+      map: convertToCouchDBString(doc => {
+        const DOCUMENT_TYPE = 'downloadgrant';
+        const ID_PREFIX = 'downloadgrant_';
+
+        // Check that document type is defined and that the type is
+        // downloadgrant and the prefix is correct
+        if (
+          doc.documentType &&
+          doc.documentType === DOCUMENT_TYPE &&
+          doc._id.indexOf(ID_PREFIX) === 0
+        ) {
+          // Emit the whole grant object indexed by the _id
+          emit(doc._id, doc);
+        }
+      }),
+    },
+    // Download grants for a specific user (by user id)
+    downloadGrantsByUserId: {
+      map: convertToCouchDBString(doc => {
+        const DOCUMENT_TYPE = 'downloadgrant';
+        const ID_PREFIX = 'downloadgrant_';
+
+        // Check that document type is defined and that the type is
+        // downloadgrant and the prefix is correct
+        if (
+          doc.documentType &&
+          doc.documentType === DOCUMENT_TYPE &&
+          doc._id.indexOf(ID_PREFIX) === 0 &&
+          doc.userId
+        ) {
+          // Emit the record by userId
+          emit(doc.userId, doc);
+        }
+      }),
+    },
+
+    // LOGIN LOCKOUTS
+    // ==============
+
+    // All login lockout counters by _id (TTL sweeper)
+    loginLockouts: {
+      map: convertToCouchDBString(doc => {
+        const DOCUMENT_TYPE = 'loginlockout';
+        const ID_PREFIX = 'loginlockout_';
+
+        if (
+          doc.documentType &&
+          doc.documentType === DOCUMENT_TYPE &&
+          doc._id.indexOf(ID_PREFIX) === 0
+        ) {
+          emit(doc._id, doc);
+        }
+      }),
+    },
   },
 };
+
+/** `db.query` name for the `longLivedTokensListing` view. */
+export const LONG_LIVED_TOKENS_LISTING = 'viewsDocument/longLivedTokensListing';
+/** `db.query` name for the `longLivedTokensListingByUser` view. */
+export const LONG_LIVED_TOKENS_LISTING_BY_USER =
+  'viewsDocument/longLivedTokensListingByUser';
+
+/**
+ * Listing view and key prefix for one long-lived-token page; spread into
+ * `queryListingPage`. The rest of each key is the
+ * `[updatedTimestampMs, tokenId]` cursor. Omit `userId` for every user's
+ * tokens.
+ */
+export function longLivedTokenListingViewAndPrefix({
+  userId,
+}: {
+  userId?: string;
+}): {view: string; prefix: unknown[]} {
+  return userId
+    ? {view: LONG_LIVED_TOKENS_LISTING_BY_USER, prefix: [userId]}
+    : {view: LONG_LIVED_TOKENS_LISTING, prefix: []};
+}
 
 export const permissionDocument = {
   _id: '_design/permissionDocument',

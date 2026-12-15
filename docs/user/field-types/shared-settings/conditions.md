@@ -14,6 +14,14 @@ a dropdown, or reveal a detailed damage assessment section only when a
 checkbox is ticked. Conditions are configured per-field in the {{Notebook}}
 Editor and evaluated dynamically during data collection.
 
+Select single and Select multiple fields can also hide or show
+**individual options** with the same condition builder. Use the
+**condition** control in the option row's Actions column (**Add
+condition** / **Update condition**), not the field-level **Add
+condition** control. Other cannot take a condition. A selected
+option whose condition becomes false stays visible until the collector
+changes it.
+
 ```{screenshot} field-types-design/shared-05-conditions.png
 :alt: An expanded field showing a configured condition banner
 :align: right
@@ -27,9 +35,12 @@ details of creating and editing conditions.
 
 - **Conditions are evaluated dynamically** — fields appear and
   disappear instantly as the controlling field's value changes.
-- **Conditions can only reference fields in the same form.** You
-  cannot reference fields in a different form or in a parent/child
-  record.
+- **Conditions reference fields in the same form** and, beyond it,
+  values from the record's parent, from records linked through a
+  single-link Related Records field, and from the {{notebook}}'s
+  custom metadata. See
+  [Conditions](../../authoring/conditions.md) for the details of
+  each.
 - **Sections hide automatically** when all their fields are hidden
   by conditions, keeping the form tidy.
 - **Hidden fields retain their data.** If a collector fills in a

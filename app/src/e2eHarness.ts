@@ -5,12 +5,16 @@
  * via `window.__FAIMS_E2E__` after login + notebook activation.
  */
 import {selectActiveUser} from './context/slices/authSlice';
-import {selectAllProjects} from './context/slices/projectSlice';
+import {
+  isActivatedProject,
+  selectAllProjects,
+} from './context/slices/projectSlice';
 import {store} from './context/store';
 import {localGetDataDb} from './utils/database';
+import {parseNotebookRouteParams} from './utils/notebookRouteParams';
 
 export type FaimsE2eHarness = {
-  /** Project id from `/surveys/<server>/<projectId>/…` when on a notebook route. */
+  /** Project id from `/<notebook-plural>/<server>/<projectId>/…` when on a notebook route. */
   getActiveProjectId(): string | undefined;
   listLocalDocIds(projectId: string): Promise<string[]>;
   localHasDoc(projectId: string, docId: string): Promise<boolean>;
@@ -48,7 +52,10 @@ function remoteBase(projectId: string): {
   const state = store.getState();
   const user = selectActiveUser(state);
   const project = selectAllProjects(state).find(p => p.projectId === projectId);
-  const conn = project?.database?.remote?.connectionConfiguration;
+  const conn =
+    project && isActivatedProject(project)
+      ? project.database.remote.connectionConfiguration
+      : undefined;
   if (!user?.token || !conn?.couchUrl || !conn.databaseName) {
     return null;
   }
@@ -70,8 +77,7 @@ export function installE2eHarness(): void {
 
   const harness: FaimsE2eHarness = {
     getActiveProjectId() {
-      const match = window.location.pathname.match(/\/surveys\/[^/]+\/([^/]+)/);
-      return match?.[1];
+      return parseNotebookRouteParams(window.location.pathname)?.projectId;
     },
 
     async listLocalDocIds(projectId: string) {

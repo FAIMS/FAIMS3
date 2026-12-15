@@ -1,45 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: appbarAuth.test.tsx
  */
 
+import '@testing-library/jest-dom/vitest';
 import {TestWrapper} from '../../testUtils';
 import {render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {
+  selectActiveUser,
+  selectIsAuthenticated,
+} from '../../../context/slices/authSlice';
+import {useAppSelector} from '../../../context/store';
 import AppBarAuth from './appbarAuth';
-import {describe, expect, it} from 'vitest';
 
 describe('Check appbarAuth', () => {
-  // TODO: work out how to run a test without token, need to
-  // change global state when we render
-  // it('Check without token', () => {
-  //   render(
-  //     <TestWrapper>
-  //       <AppBarAuth />
-  //     </TestWrapper>
-  //   );
-  //   expect(screen.getByText('Sign In')).toBeTruthy();
-  // });
+  const originalUseAppSelector = vi
+    .mocked(useAppSelector)
+    .getMockImplementation();
 
-  it('Check with token', () => {
+  afterEach(() => {
+    if (originalUseAppSelector) {
+      vi.mocked(useAppSelector).mockImplementation(originalUseAppSelector);
+    }
+  });
+
+  it('hides Send feedback when signed out and keeps the Sign In button', () => {
+    vi.mocked(useAppSelector).mockImplementation(
+      (fn: (state: unknown) => unknown) => {
+        if (fn === selectActiveUser) {
+          return undefined;
+        }
+        if (fn === selectIsAuthenticated) {
+          return false;
+        }
+        return fn({
+          auth: {activeUser: undefined, servers: {}, isAuthenticated: false},
+          projects: {servers: {}},
+        });
+      }
+    );
     render(
       <TestWrapper>
         <AppBarAuth />
       </TestWrapper>
     );
-    // look for first initial of our Test User
-    expect(screen.getByText('T')).toBeTruthy();
+    expect(screen.getByText('Sign In')).toBeTruthy();
+    expect(screen.queryByTestId('app-feedback-button')).toBeNull();
+  });
+
+  it('Check with token', async () => {
+    render(
+      <TestWrapper>
+        <AppBarAuth />
+      </TestWrapper>
+    );
+    // look for first initial of the user's name (not their email/username)
+    expect(screen.getByText('A')).toBeTruthy();
+
+    await userEvent.click(screen.getByTestId('app-nav-user-menu'));
+    expect(screen.getByTestId('app-feedback-button')).toBeTruthy();
+    expect(screen.getByText('Send feedback')).toBeTruthy();
+  });
+
+  it('opens the shared feedback workflow from the profile menu', async () => {
+    const onOpenFeedback = vi.fn();
+    render(
+      <TestWrapper>
+        <AppBarAuth onOpenFeedback={onOpenFeedback} />
+      </TestWrapper>
+    );
+
+    await userEvent.click(screen.getByTestId('app-nav-user-menu'));
+    await userEvent.click(screen.getByTestId('app-feedback-button'));
+    expect(onOpenFeedback).toHaveBeenCalledTimes(1);
   });
 });

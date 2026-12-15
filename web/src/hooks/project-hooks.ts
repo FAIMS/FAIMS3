@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {User} from '@/context/auth-provider';
 import {readFileAsText} from '@/lib/utils';
 import {
@@ -5,6 +6,7 @@ import {
   type OfflineMapRegion,
   type ProjectStatus,
   type PutUpdateNotebookMetadataInput,
+  type SetupValues,
 } from '@faims3/data-model';
 import {rootDescriptionForApi} from '@/lib/rootDescriptionField';
 import {config} from '@/constants';
@@ -38,12 +40,16 @@ export const createProjectFromTemplate = async ({
   description,
   template,
   teamId,
+  planConfigs,
+  setupValues,
 }: {
   user: User;
   name: string;
   description?: string;
   template: string;
   teamId?: string;
+  planConfigs?: Record<string, Record<string, unknown>>;
+  setupValues?: SetupValues;
 }) =>
   await fetch(`${config.apiUrl}/api/notebooks`, {
     method: 'POST',
@@ -56,6 +62,8 @@ export const createProjectFromTemplate = async ({
       name,
       ...rootDescriptionForApi(description),
       teamId,
+      ...(planConfigs ? {planConfigs} : {}),
+      ...(setupValues ? {setupValues} : {}),
     }),
   });
 
@@ -111,21 +119,25 @@ export const createProjectFromFile = async ({
   });
 };
 
-/** PUT /api/notebooks/:projectId — merge name and/or description only. */
+/** PUT /api/notebooks/:projectId — merge name, description, and/or disableQuickShare. */
 export const updateNotebookMetadataRequest = async ({
   user,
   projectId,
   name,
   description,
+  disableQuickShare,
 }: {
   user: User;
   projectId: string;
   name?: string;
   description?: string;
+  disableQuickShare?: boolean;
 }) => {
   const body: PutUpdateNotebookMetadataInput = {};
   if (name !== undefined) body.name = name;
   if (description !== undefined) body.description = description;
+  if (disableQuickShare !== undefined)
+    body.disableQuickShare = disableQuickShare;
 
   return await fetch(
     `${config.apiUrl}/api/notebooks/${encodeURIComponent(projectId)}`,
@@ -190,7 +202,7 @@ export const modifyTeamForProject = async ({
   user,
 }: {
   projectId: string;
-  teamId: string;
+  teamId?: string;
   user: User;
 }) =>
   await fetch(`${config.apiUrl}/api/notebooks/${projectId}/team`, {
@@ -199,7 +211,7 @@ export const modifyTeamForProject = async ({
       'Content-Type': 'application/json',
       Authorization: `Bearer ${user.token}`,
     },
-    body: JSON.stringify({teamId}),
+    body: JSON.stringify(teamId ? {teamId} : {}),
   });
 
 export const removeInviteForProject = async ({

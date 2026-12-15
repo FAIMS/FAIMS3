@@ -1,10 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
   AvpUpdateMode,
   attachmentSaveTrace,
   currentlyVisibleMap,
   FormDataEntry,
   getFormLabel,
+  getRelatedRecordFields,
   HydratedRecordDocument,
+  ValuesObject,
 } from '@faims3/data-model';
 import CheckIcon from '@mui/icons-material/Check';
 import {
@@ -21,10 +24,18 @@ import {useForm} from '@tanstack/react-form';
 import {debounce, DebouncedFunc} from 'lodash';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {logError, logInfo, logWarn} from '../../logging';
-import {formDataExtractor} from '../../utils';
+import {
+  formDataExtractor,
+  isBlockedAttachmentContentType,
+  isBlockedAttachmentSource,
+} from '../../utils';
 import {completion, getFieldId} from '../utils';
-import {CompiledFormSchema, FormValidation} from '../../validationModule';
-import {FaimsForm, FaimsFormData} from '../types';
+import {
+  collectFieldErrorMessages,
+  CompiledFormSchema,
+  FormValidation,
+} from '../../validationModule';
+import {ConditionValuesContext, FaimsForm, FaimsFormData} from '../types';
 import {LiveFormProgress} from './components/FormProgress';
 import {FormManager} from './FormManager';
 import {
@@ -33,11 +44,15 @@ import {
   useNavigationLogic,
 } from './navigation';
 import {FormBreadcrumbs} from './navigation/NavigationBreadcrumbs';
+import {onChangeDerivedFields} from './derivedFields';
 import {
+  buildConditionValues,
+  resolveParentValues,
+  resolveRelatedValues,
+  linkedRecordId,
   getRecordContextFromRecord,
-  onChangeTemplatedFields,
-} from './templatedFields';
-import {onChangeComputedFields} from './computedFields';
+  RecordContext,
+} from '@faims3/data-model';
 import {
   FieldVisibilityMap,
   FormNavigationContext,
@@ -55,6 +70,8 @@ import {initializeAutoIncrementFields} from './utils/autoIncrementInitializer';
  * Changes are batched and saved after this delay (in milliseconds).
  */
 const FORM_SYNC_DEBOUNCE_MS = 1000;
+/** Local Pouch writes should succeed; cap retries then show an error. */
+const FLUSH_SAVE_MAX_FAILED_ATTEMPTS = 3;
 
 /** Shorter debounce for responsive UI feedback */
 const VISIBILITY_DEBOUNCE_MS = 150;
@@ -74,6 +91,8 @@ export interface EditableFormManagerProps {
   initialData?: FaimsFormData;
   /** The existing record - this helps build contextual infills */
   existingRecord: HydratedRecordDocument;
+  /** The notebook's custom metadata, referenced as _METADATA.<key> */
+  metadataValues?: Record<string, string>;
   /** The initial revision ID to work on */
   revisionId: string;
   /** The form we are editing */
@@ -124,6 +143,12 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   const [edited, setEdited] = useState(false);
   const [workingRevisionId, setWorkingRevisionId] = useState(props.revisionId);
+  const editedRef = useRef(edited);
+  const workingRevisionIdRef = useRef(workingRevisionId);
+  editedRef.current = edited;
+  workingRevisionIdRef.current = workingRevisionId;
+  /** Shared by overlapping addAttachment calls so parallel photo saves do not create two revisions. */
+  const ensureWorkingRevisionInFlightRef = useRef<Promise<string> | null>(null);
   const autoIncrementInitializedRef = useRef(false);
 
   const validationMode: ValidationMode =
@@ -138,13 +163,44 @@ export const EditableFormManager: React.FC<
   );
 
   // ---------------------------------------------------------------------------
+  // Parent Values (for {{_PARENT.Field-ID}} templates and {_PARENT.Field-ID}
+  // expressions). Resolved once at mount; recompute fires on arrival so
+  // parent-only derived fields fill without waiting for user input.
+  // ---------------------------------------------------------------------------
+  const parentValuesRef = useRef<ValuesObject | null>(null);
+  // Values of records linked through single-link Related Records fields, keyed
+  // by field ID. Re-resolved whenever a link changes (see the effect below).
+  const relatedValuesRef = useRef<Record<string, ValuesObject>>({});
+
+  const buildContext = useCallback(
+    (): RecordContext => ({
+      ...getRecordContextFromRecord({record: props.existingRecord}),
+      parentValues: parentValuesRef.current ?? undefined,
+      relatedValues: relatedValuesRef.current,
+      metadataValues: props.metadataValues,
+    }),
+    [props.existingRecord, props.metadataValues]
+  );
+
+  // ---------------------------------------------------------------------------
   // Visibility Tracking
   // ---------------------------------------------------------------------------
   const [visibleMap, setVisibleMap] = useState<FieldVisibilityMap>(
     currentlyVisibleMap({
-      values: formDataExtractor({fullData: props.initialData ?? {}}),
+      values: buildConditionValues({
+        values: formDataExtractor({fullData: props.initialData ?? {}}),
+        context: buildContext(),
+      }),
       uiSpec: dataEngine.uiSpec,
       viewsetId: props.formId,
+    })
+  );
+  // Same bag currentlyVisibleMap already uses, kept in state because option
+  // conditions need the values — visibleMap is only field/section hide-show.
+  const [conditionValues, setConditionValues] = useState(() =>
+    buildConditionValues({
+      values: formDataExtractor({fullData: props.initialData ?? {}}),
+      context: buildContext(),
     })
   );
 
@@ -161,6 +217,8 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   const pendingValuesRef = useRef(false);
   const isSavingRef = useRef(false);
+  /** True after a successful content save this session — flush then stamps the record. */
+  const contentSavedThisSessionRef = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
   /** Drives save-status UI; refs alone do not trigger re-renders. */
   const [hasPendingSave, setHasPendingSave] = useState(false);
@@ -169,68 +227,84 @@ export const EditableFormManager: React.FC<
   // Revision Management
   // ---------------------------------------------------------------------------
   const ensureWorkingRevision = useCallback(async (): Promise<string> => {
-    attachmentSaveTrace('ensureWorkingRevision:start', {
-      edited,
-      workingRevisionId,
-      mode: props.mode,
-      recordId: props.recordId,
-    });
-    let relevantRevisionId = workingRevisionId;
+    if (ensureWorkingRevisionInFlightRef.current) {
+      return ensureWorkingRevisionInFlightRef.current;
+    }
 
-    if (!edited && props.mode === 'parent') {
-      try {
-        attachmentSaveTrace('ensureWorkingRevision:before-createRevision', {
-          recordId: props.recordId,
-          revisionId: workingRevisionId,
-        });
-        const newRevision = await dataEngine.form.createRevision({
-          recordId: props.recordId,
-          revisionId: workingRevisionId,
-          createdBy: props.activeUser,
-        });
-        setWorkingRevisionId(newRevision._id);
-        relevantRevisionId = newRevision._id;
-        attachmentSaveTrace('ensureWorkingRevision:after-createRevision', {
-          newRevisionId: newRevision._id,
-        });
-      } catch (error) {
-        attachmentSaveTrace('ensureWorkingRevision:createRevision-error', {
-          error: String(error),
-        });
-        logError(new Error('Failed to create revision:'), {error});
-        throw error;
+    const run = (async () => {
+      const wasEdited = editedRef.current;
+      let relevantRevisionId = workingRevisionIdRef.current;
+
+      attachmentSaveTrace('ensureWorkingRevision:start', {
+        edited: wasEdited,
+        workingRevisionId: relevantRevisionId,
+        mode: props.mode,
+        recordId: props.recordId,
+      });
+
+      if (!wasEdited && props.mode === 'parent') {
+        try {
+          attachmentSaveTrace('ensureWorkingRevision:before-createRevision', {
+            recordId: props.recordId,
+            revisionId: relevantRevisionId,
+          });
+          const newRevision = await dataEngine.form.createRevision({
+            recordId: props.recordId,
+            revisionId: relevantRevisionId,
+            createdBy: props.activeUser,
+          });
+          workingRevisionIdRef.current = newRevision._id;
+          setWorkingRevisionId(newRevision._id);
+          relevantRevisionId = newRevision._id;
+          attachmentSaveTrace('ensureWorkingRevision:after-createRevision', {
+            newRevisionId: newRevision._id,
+          });
+        } catch (error) {
+          attachmentSaveTrace('ensureWorkingRevision:createRevision-error', {
+            error: String(error),
+          });
+          logError(new Error('Failed to create revision:'), {error});
+          throw error;
+        }
       }
-    }
 
-    if (!edited) {
-      setEdited(true);
-    }
+      if (!wasEdited) {
+        editedRef.current = true;
+        setEdited(true);
+      }
 
-    attachmentSaveTrace('ensureWorkingRevision:complete', {
-      revisionId: relevantRevisionId,
-    });
-    return relevantRevisionId;
-  }, [
-    edited,
-    workingRevisionId,
-    props.mode,
-    props.recordId,
-    props.activeUser,
-    dataEngine,
-  ]);
+      attachmentSaveTrace('ensureWorkingRevision:complete', {
+        revisionId: relevantRevisionId,
+      });
+      return relevantRevisionId;
+    })();
+
+    ensureWorkingRevisionInFlightRef.current = run;
+    try {
+      return await run;
+    } finally {
+      ensureWorkingRevisionInFlightRef.current = null;
+    }
+  }, [props.mode, props.recordId, props.activeUser, dataEngine]);
 
   // ---------------------------------------------------------------------------
   // Visibility Updates
   // ---------------------------------------------------------------------------
   const updateVisibility = useCallback(() => {
+    const values = buildConditionValues({
+      values: formDataExtractor({fullData: form.state.values}),
+      context: buildContext(),
+    });
+    // Publish both: field/section visibility, and the live bag for option filters.
+    setConditionValues(values);
     setVisibleMap(
       currentlyVisibleMap({
-        values: formDataExtractor({fullData: form.state.values}),
+        values,
         uiSpec: dataEngine.uiSpec,
         viewsetId: props.formId,
       })
     );
-  }, [dataEngine.uiSpec, props.formId]);
+  }, [dataEngine.uiSpec, props.formId, buildContext]);
 
   const debouncedUpdateVisibility = useMemo(
     () => debounce(updateVisibility, VISIBILITY_DEBOUNCE_MS),
@@ -244,7 +318,7 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   // Save Implementation
   // ---------------------------------------------------------------------------
-  const performSave = useCallback(async () => {
+  const performSave = useCallback(async (): Promise<boolean> => {
     attachmentSaveTrace('performSave:start', {
       pendingValues: pendingValuesRef.current,
       isSaving: isSavingRef.current,
@@ -255,22 +329,21 @@ export const EditableFormManager: React.FC<
 
     isSavingRef.current = true;
     setIsSaving(true);
+    // Clear pending at the start so an onChange during this save can re-raise
+    // it. Clearing at the end would drop a location (or other) edit that
+    // landed while the previous snapshot was being written.
+    pendingValuesRef.current = false;
+    setHasPendingSave(false);
 
     try {
       const revisionToUpdate = await ensureWorkingRevision();
 
-      onChangeComputedFields({
+      onChangeDerivedFields({
         form: form as FaimsForm,
         formId: props.formId,
         uiSpec: dataEngine.uiSpec,
         runListeners: false,
-      });
-      onChangeTemplatedFields({
-        form: form as FaimsForm,
-        formId: props.formId,
-        uiSpec: dataEngine.uiSpec,
-        runListeners: false,
-        context: getRecordContextFromRecord({record: props.existingRecord}),
+        context: buildContext(),
       });
 
       attachmentSaveTrace('performSave:before-updateRevision', {
@@ -283,16 +356,20 @@ export const EditableFormManager: React.FC<
         updatedBy: props.activeUser,
         update: form.state.values ?? {},
         mode: props.mode,
+        bumpRevisionUpdatedAt: true,
       });
 
-      pendingValuesRef.current = false;
-      setHasPendingSave(false);
+      contentSavedThisSessionRef.current = true;
       attachmentSaveTrace('performSave:complete', {
         revisionId: revisionToUpdate,
       });
+      return true;
     } catch (error) {
+      pendingValuesRef.current = true;
+      setHasPendingSave(true);
       attachmentSaveTrace('performSave:error', {error: String(error)});
       logError(new Error('Failed to update revision:'), {error});
+      return false;
     } finally {
       isSavingRef.current = false;
       setIsSaving(false);
@@ -309,6 +386,7 @@ export const EditableFormManager: React.FC<
     props.formId,
     props.existingRecord,
     dataEngine,
+    buildContext,
   ]);
 
   const performSaveRef = useRef(performSave);
@@ -364,12 +442,8 @@ export const EditableFormManager: React.FC<
 
     debouncedSave.cancel();
 
-    if (pendingValuesRef.current) {
-      attachmentSaveTrace('flushSave:awaiting-performSave');
-      await performSaveRef.current();
-    }
-
-    // Poll the saving ref
+    // Drain an in-flight autosave first so we can then write the latest
+    // in-memory values (a later location pin can arrive mid-save).
     let waitIterations = 0;
     while (isSavingRef.current) {
       waitIterations += 1;
@@ -380,8 +454,73 @@ export const EditableFormManager: React.FC<
       }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
+
+    // Finish / nav must persist current form state when this session edited.
+    // `pending` alone is not enough: an overlapping save used to clear it
+    // after a newer location change was already in memory.
+    const shouldWriteCurrentValues =
+      pendingValuesRef.current || edited || contentSavedThisSessionRef.current;
+    let failedSaves = 0;
+    const saveOrCountFailure = async () => {
+      const ok = await performSaveRef.current();
+      if (!ok) failedSaves += 1;
+      return ok;
+    };
+
+    if (shouldWriteCurrentValues) {
+      attachmentSaveTrace('flushSave:awaiting-performSave', {
+        pendingValues: pendingValuesRef.current,
+        edited,
+      });
+      await saveOrCountFailure();
+    }
+
+    while (pendingValuesRef.current || isSavingRef.current) {
+      if (failedSaves >= FLUSH_SAVE_MAX_FAILED_ATTEMPTS) {
+        handleError(
+          'Could not save this record. Please try again. If this keeps happening, contact support.'
+        );
+        throw new Error(
+          `flushSave: local save failed after ${failedSaves} attempts`
+        );
+      }
+      waitIterations += 1;
+      if (pendingValuesRef.current && !isSavingRef.current) {
+        attachmentSaveTrace('flushSave:draining-pending-after-save');
+        await saveOrCountFailure();
+        continue;
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+
+    // Stamp record + revision on flush (nav / Finish) when this session wrote
+    // data, or when persisted AVP/revision times are already ahead of the
+    // current stamps. On conflict, stamp uses the head with the latest
+    // updatedAt rather than throwing.
+    try {
+      await dataEngine.form.stampUpdatedAtIfNewer({
+        recordId: props.recordId,
+        force: contentSavedThisSessionRef.current,
+      });
+      contentSavedThisSessionRef.current = false;
+    } catch (error) {
+      logError(new Error('Failed to stamp updatedAt on flush:'), {error});
+      handleError(
+        'Saved the record but could not update its timestamp. Please try again.'
+      );
+      throw error instanceof Error
+        ? error
+        : new Error('Failed to stamp updatedAt on flush');
+    }
     attachmentSaveTrace('flushSave:complete', {waitIterations});
-  }, [debouncedSave, debugMode]);
+  }, [
+    debouncedSave,
+    debugMode,
+    dataEngine,
+    props.recordId,
+    edited,
+    handleError,
+  ]);
 
   const hasPendingChanges = useCallback((): boolean => {
     return pendingValuesRef.current || isSavingRef.current;
@@ -398,7 +537,9 @@ export const EditableFormManager: React.FC<
         existingSchema: validationSchema.current,
         formId: props.formId,
         uiSpec: dataEngine.uiSpec,
-        data,
+        // Merge parent/related values so visibility-aware recompilation
+        // sees conditions on them.
+        data: buildConditionValues({values: data, context: buildContext()}),
         config: {visibleBehaviour: 'ignore'},
       });
 
@@ -420,14 +561,7 @@ export const EditableFormManager: React.FC<
       const res = schema.safeParse(data);
 
       if (!res.success) {
-        const fieldErrors: Record<string, string> = {};
-        for (const issue of res.error.issues) {
-          const fieldPath = issue.path.join('.');
-          if (!fieldErrors[fieldPath]) {
-            fieldErrors[fieldPath] = issue.message;
-          }
-        }
-        return {fields: fieldErrors};
+        return {fields: collectFieldErrorMessages(res.error.issues)};
       }
     },
     [validationMode, props.formId, dataEngine.uiSpec]
@@ -491,6 +625,117 @@ export const EditableFormManager: React.FC<
     },
   });
 
+  // Resolve parent values once at mount, then recompute derived fields so a
+  // template or expression referencing only parent fields fills immediately.
+  useEffect(() => {
+    let cancelled = false;
+    resolveParentValues({
+      engine: dataEngine,
+      recordId: props.recordId,
+      formId: props.formId,
+    }).then(values => {
+      if (cancelled || values === null) return;
+      parentValuesRef.current = values;
+      const derivedChanged = onChangeDerivedFields({
+        form: form as FaimsForm,
+        formId: props.formId,
+        uiSpec: dataEngine.uiSpec,
+        runListeners: false,
+        context: buildContext(),
+      });
+      // The writes above bypass listeners, so the pending-save machinery
+      // never sees them - schedule the save explicitly when anything changed.
+      if (derivedChanged) {
+        pendingValuesRef.current = true;
+        setHasPendingSave(true);
+        debouncedSave();
+      }
+      // Conditions may reference parent values directly - refresh visibility
+      // now that they are resolved.
+      updateVisibility();
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Mount-only: record and form identity are fixed for a mounted manager.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Resolve linked record values at mount and again whenever a single-link
+  // Related Records field's link changes, then recompute derived fields and
+  // schedule a save if anything changed - the same contract as the parent
+  // effect above. Watching a signature of the link IDs keeps this from firing
+  // on unrelated edits.
+  useEffect(() => {
+    const linkFields = [
+      ...getRelatedRecordFields({
+        uiSpecification: dataEngine.uiSpec,
+        formId: props.formId,
+      }),
+    ]
+      .filter(([, info]) => !info.multiple)
+      .map(([id]) => id);
+    if (linkFields.length === 0) return;
+
+    // Read only the link fields off the store - a full extract here would
+    // scale with form size and this runs on every store change.
+    const linkValues = (): ValuesObject => {
+      const values: ValuesObject = {};
+      for (const id of linkFields) {
+        values[id] = (
+          form.state.values as Record<string, {data?: unknown} | undefined>
+        )[id]?.data;
+      }
+      return values;
+    };
+    const signatureOf = (values: ValuesObject) =>
+      linkFields
+        .map(id => `${id}=${linkedRecordId(values[id]) ?? ''}`)
+        .join('|');
+
+    let cancelled = false;
+    let latest = 0;
+    let lastSignature: string | null = null;
+
+    const refresh = () => {
+      const values = linkValues();
+      const signature = signatureOf(values);
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+      const token = ++latest;
+      resolveRelatedValues({
+        engine: dataEngine,
+        values,
+        formId: props.formId,
+      }).then(resolved => {
+        // Drop stale responses if the link changed again mid-flight.
+        if (cancelled || token !== latest) return;
+        relatedValuesRef.current = resolved;
+        const derivedChanged = onChangeDerivedFields({
+          form: form as FaimsForm,
+          formId: props.formId,
+          uiSpec: dataEngine.uiSpec,
+          runListeners: false,
+          context: buildContext(),
+        });
+        if (derivedChanged) {
+          pendingValuesRef.current = true;
+          setHasPendingSave(true);
+          debouncedSave();
+        }
+      });
+    };
+
+    refresh();
+    const subscription = form.store.subscribe(refresh);
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+    // Mount-only, as above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ---------------------------------------------------------------------------
   // Attachment Handlers
   // ---------------------------------------------------------------------------
@@ -512,6 +757,24 @@ export const EditableFormManager: React.FC<
     }) => {
       if (!blob && !base64) {
         throw new Error('Either blob or base64 data must be provided');
+      }
+
+      // Single choke point for every field (FileUploader, TakePhoto,
+      // AudioRecorder, ...): active content types are never stored, whatever
+      // UI produced them. Same type / extension / leading-byte checks as
+      // the field UIs; mirrors the CouchDB validate_doc_update list.
+      const blocked =
+        isBlockedAttachmentContentType(contentType) ||
+        (blob !== undefined &&
+          (await isBlockedAttachmentSource({
+            blob,
+            filename: `${type}.${fileFormat}`,
+            format: fileFormat,
+          })));
+      if (blocked) {
+        throw new Error(
+          `Attachments of type ${contentType} are not allowed (SVG and HTML files cannot be uploaded).`
+        );
       }
 
       attachmentSaveTrace('handleAddAttachment:start', {
@@ -718,8 +981,8 @@ export const EditableFormManager: React.FC<
         try {
           await flushSave();
         } catch (err) {
-          // Best-effort flush — in-memory state is still good enough to check against.
           logWarn('[guardFinish] flushSave failed before issue check', {err});
+          return;
         }
 
         const progress = completion({
@@ -750,7 +1013,7 @@ export const EditableFormManager: React.FC<
         guardInFlightRef.current = false;
       }
     },
-    [flushSave, dataEngine.uiSpec, props.formId, form, visibleMap]
+    [flushSave, dataEngine.uiSpec, form, visibleMap, props.formId]
   );
 
   // Lock nav buttons while an attachment saves; finish buttons go via guardFinish.
@@ -927,22 +1190,26 @@ export const EditableFormManager: React.FC<
       {/* Form Progress */}
       <LiveFormProgress
         form={form as FaimsForm}
-        formId={props.formId}
         uiSpec={dataEngine.uiSpec}
+        formId={props.formId}
         visibilityMap={visibleMap}
       />
 
-      {/* Main Form */}
-      <FormManager
-        key={props.recordId}
-        form={form as FaimsForm}
-        formName={props.formId}
-        uiSpec={dataEngine.uiSpec}
-        config={formManagerConfig}
-        navigationContext={props.navigationContext}
-        fieldVisibilityMap={visibleMap}
-        debugMode={debugMode}
-      />
+      {/* Main Form. Context (not a Field prop) so memo'd fields that do not
+          consume condition values skip bag updates; only ConditionValuesBridge
+          subscribes. */}
+      <ConditionValuesContext.Provider value={conditionValues}>
+        <FormManager
+          key={props.recordId}
+          form={form as FaimsForm}
+          formName={props.formId}
+          uiSpec={dataEngine.uiSpec}
+          config={formManagerConfig}
+          navigationContext={props.navigationContext}
+          fieldVisibilityMap={visibleMap}
+          debugMode={debugMode}
+        />
+      </ConditionValuesContext.Provider>
 
       {/* Navigation Buttons (Bottom) */}
       <NavigationButtonsDisplay
@@ -964,6 +1231,14 @@ export const EditableFormManager: React.FC<
           setConfirmFinishOpen(false);
           const fn = pendingFinishRef.current;
           pendingFinishRef.current = null;
+          // Finish anyway: persist + stamp again in case a location (or other)
+          // edit landed after the first Finish click opened this dialog.
+          try {
+            await flushSave();
+          } catch (err) {
+            logWarn('[Finish anyway] flushSave failed', {err});
+            return;
+          }
           if (fn) await fn();
         }}
         title={`Are you sure you want to finish ${formLabel}?`}

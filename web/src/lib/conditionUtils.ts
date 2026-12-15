@@ -1,23 +1,14 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Helper functions for the condition editor.
  *
  */
 
-import {isFieldUsedInCondition} from '@/designer/domain/conditions/conditionReferences';
+import {
+  getFieldChoiceOptions,
+  isFieldUsedInCondition,
+} from '@/designer/domain/conditions/conditionReferences';
 import {FieldType} from '@/designer/state/initial';
 import {
   ConditionBooleanOperator,
@@ -991,17 +982,12 @@ export const parseDropTarget = (id: string): ParsedDropTarget | null => {
 ///
 
 /**
- * Display label for a field (`InputLabelProps.label` overrides `component-parameters.label`).
+ * Display label for a field (`component-parameters.label`).
  *
  * @param f - Field definition from the UI spec.
  * @returns Human-readable label string.
  */
-export const getFieldLabel = (f: FieldType) => {
-  const params = f['component-parameters'] as TemplatedStringProps;
-  return (
-    (params.InputLabelProps && params.InputLabelProps.label) || params.label
-  );
-};
+export const getFieldLabel = (f: FieldType) => f['component-parameters'].label;
 
 ///
 /// Other common condition helpers
@@ -1384,6 +1370,22 @@ export function findInvalidConditionReferences(
       if (invalidVals.length > 0) {
         invalidVals.forEach(invalidVal => {
           invalidConditions.push(`Section: ${viewDef.label} (${invalidVal})`);
+        });
+      }
+    }
+  }
+
+  // Check option-level conditions
+  for (const [fId, fieldDef] of Object.entries(allFields)) {
+    const fieldLabel = fieldDef['component-parameters']?.label ?? fId;
+    for (const option of getFieldChoiceOptions(fieldDef)) {
+      const cond = option.condition;
+      if (cond && isFieldUsedInCondition(cond, targetFieldName)) {
+        const invalidVals = getInvalidExpectedValue(cond);
+        invalidVals.forEach(invalidVal => {
+          invalidConditions.push(
+            `Option: ${option.label} (Field: ${fieldLabel}) (${invalidVal})`
+          );
         });
       }
     }

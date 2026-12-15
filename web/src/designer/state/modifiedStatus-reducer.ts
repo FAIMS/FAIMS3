@@ -1,20 +1,13 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
- * @file Tracks whether the notebook has unsaved edits. Set `true` by metadata/UI-spec actions;
- * reset via {@link resetFlag} after save.
+ * @file Tracks whether the notebook has local edits. Set `true` by metadata/UI-spec actions;
+ * {@link resetFlag} can clear it but is unused.
+ *
+ * Publish enablement does not use this boolean: unpublished is a stable JSON
+ * compare of the present export against the last published snapshot (see
+ * `useDesignerDraftSession`). Autosave watches the same store changes that
+ * appear in that export, including undo/redo back to the snapshot.
  */
 
 import {createSlice} from '@reduxjs/toolkit';
@@ -24,6 +17,12 @@ import {
   customFieldUpdated,
   informationUpdated,
 } from './metadata-reducer';
+import {
+  planTemplateAdded,
+  planTemplateMoved,
+  planTemplateRemoved,
+  planTemplateSet,
+} from './planTemplates-reducer';
 import {
   fieldAdded,
   fieldDeleted,
@@ -75,7 +74,11 @@ const modifiedStatusReducer = createSlice({
       .addCase(viewSetDeleted, () => true)
       .addCase(viewSetMoved, () => true)
       .addCase(viewSetRenamed, () => true)
-      .addCase(formVisibilityUpdated, () => true);
+      .addCase(formVisibilityUpdated, () => true)
+      .addCase(planTemplateAdded, () => true)
+      .addCase(planTemplateSet, () => true)
+      .addCase(planTemplateRemoved, () => true)
+      .addCase(planTemplateMoved, () => true);
   },
 });
 

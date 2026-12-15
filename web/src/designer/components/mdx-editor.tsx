@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Sandboxed MDX editor with a fixed allow-list of mdast node types.
@@ -86,10 +74,15 @@ const SUPPORTED_NODE_TYPES = new Set([
   'imageReference',
 ]);
 
+// Editor features that can be hidden from the toolbar.
+export type MdxEditorFeature = 'headings' | 'lists' | 'tables' | 'images';
+
 type Props = {
   initialMarkdown: string;
   editorRef: React.Ref<MDXEditorMethods> | undefined;
   handleChange: ((markdown: string) => void) | undefined;
+  // Hide toolbar buttons without disabling Markdown support.
+  hiddenToolbarFeatures?: MdxEditorFeature[];
 };
 
 /** Constrained MDX/Markdown editor for long-form metadata (toolbar + allowed mdast nodes). */
@@ -97,6 +90,7 @@ export const MdxEditor = ({
   initialMarkdown,
   editorRef,
   handleChange,
+  hiddenToolbarFeatures = [],
 }: Props) => {
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -136,6 +130,9 @@ export const MdxEditor = ({
       },
     };
 
+    // Hide selected toolbar buttons while keeping all Markdown plugins enabled.
+    const hidden = new Set(hiddenToolbarFeatures);
+
     const [catchAllPlugin] = realmPlugin({
       id: 'catchAll',
       systemSpec: system(() => ({})),
@@ -166,14 +163,30 @@ export const MdxEditor = ({
             <UndoRedo />
             <Separator />
             <BoldItalicUnderlineToggles />
-            <Separator />
-            <BlockTypeSelect />
-            <Separator />
-            <ListsToggle />
-            <Separator />
-            <InsertTable />
-            <Separator />
-            <InsertImage />
+            {!hidden.has('headings') && (
+              <>
+                <Separator />
+                <BlockTypeSelect />
+              </>
+            )}
+            {!hidden.has('lists') && (
+              <>
+                <Separator />
+                <ListsToggle />
+              </>
+            )}
+            {!hidden.has('tables') && (
+              <>
+                <Separator />
+                <InsertTable />
+              </>
+            )}
+            {!hidden.has('images') && (
+              <>
+                <Separator />
+                <InsertImage />
+              </>
+            )}
           </DiffSourceToggleWrapper>
         ),
       }),

@@ -5,13 +5,16 @@
 import * as cdk from 'aws-cdk-lib';
 import {Match, Template} from 'aws-cdk-lib/assertions';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sm from 'aws-cdk-lib/aws-secretsmanager';
+import {parseBuildConfig} from '@faims3/build-config';
 import {EC2CouchDB} from '../lib/components/couch-db';
 import {CouchAuthProxy} from '../lib/components/couch-auth-proxy';
 import {FaimsConductor} from '../lib/components/conductor';
 import {FaimsNetworking} from '../lib/components/networking';
-import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import {ConductorConfigSchema} from '../lib/config';
 
 type WireOptions = {
   /** When true, deploy proxy and detach Couch from public ALB */
@@ -39,15 +42,18 @@ function wireMinimalStack(options: WireOptions): Template {
   const cookieSecret = new sm.Secret(stack, 'cookie', {
     generateSecretString: {passwordLength: 16, excludePunctuation: true},
   });
+  const mapAssetBucket = new s3.Bucket(stack, 'maps');
 
-  const domainCouch = 'couch.example.com';
-  const domainConductor = 'conductor.example.com';
+  const baseDomain = 'example.com';
+  const domainCouch = `couch.${baseDomain}`;
+  const domainConductor = `conductor.${baseDomain}`;
 
   const couchDb = new EC2CouchDB(stack, 'couch-db', {
     vpc: networking.vpc,
     instanceType: 't3.small',
     certificate: cert,
     domainName: domainCouch,
+    baseDomain,
     hz,
     sharedBalancer: networking.sharedBalancer,
     dataVolumeSize: 20,
@@ -72,10 +78,38 @@ function wireMinimalStack(options: WireOptions): Template {
       cpu: 512,
       memory: 1024,
       desiredCount: 2,
-      couchInternalPort: couchDb.couchInternalPort,
+      couchInternalPort: couchDb.internalPort,
     });
     couchPublicEndpoint = proxy.publicEndpoint;
   }
+
+  const conductorConfig = ConductorConfigSchema.parse({
+    conductorDockerImage: 'ghcr.io/faims/faims3-api',
+    conductorDockerImageTag: 'latest',
+    cpu: 512,
+    memory: 1024,
+    localhostWhitelist: false,
+    autoScaling: {
+      desiredCapacity: 1,
+      minCapacity: 1,
+      maxCapacity: 2,
+      targetCpuUtilization: 70,
+      targetMemoryUtilization: 70,
+      scaleInCooldown: 60,
+      scaleOutCooldown: 60,
+    },
+  });
+
+  const coreConfig = parseBuildConfig({
+    identity: {serverId: 'test-issuer'},
+    auth: {jwtIss: 'https://issuer.example'},
+    email: {
+      emailServiceType: 'SMTP',
+      emailFromAddress: 'notify@example.com',
+      emailFromName: 'FAIMS',
+      testEmailAddress: 'admin@example.com',
+    },
+  });
 
   const conductor = new FaimsConductor(stack, 'conductor', {
     vpc: networking.vpc,
@@ -85,52 +119,26 @@ function wireMinimalStack(options: WireOptions): Template {
       'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:pk-AbCdEf',
     hz,
     couchDbAdminSecret: couchDb.passwordSecret,
-    couchDBPublicEndpoint: couchPublicEndpoint,
-    couchDBInternalEndpoint: couchDb.internalEndpoint,
+    couchDBEndpoint: couchPublicEndpoint,
+    couchDBInternalUrl: couchDb.internalEndpoint,
     couchAuthProxyEnabled: options.proxyEnabled,
     couchDBPort: couchDb.exposedPort,
     webAppPublicUrl: 'https://faims.example.com',
-    androidAppPublicUrl: 'https://play.google.com/store/apps/details?id=x',
-    iosAppPublicUrl: 'https://apps.apple.com/app/x',
     appId: 'FAIMS',
     sharedBalancer: networking.sharedBalancer,
-    config: {
-      name: 'Test',
-      description: 'Test',
-      conductorDockerImage: 'ghcr.io/faims/faims3-api',
-      conductorDockerImageTag: 'latest',
-      shortCodePrefix: 'FAIMS',
-      provisionSSOUsersPolicy: 'reject',
-      cpu: 512,
-      memory: 1024,
-      localhostWhitelist: false,
-      migrateNotebooksOnStartup: true,
-      autoScaling: {
-        desiredCapacity: 1,
-        minCapacity: 1,
-        maxCapacity: 2,
-        targetCpuUtilization: 70,
-        targetMemoryUtilization: 70,
-        scaleInCooldown: 60,
-        scaleOutCooldown: 60,
-      },
-    },
+    config: conductorConfig,
+    coreConfig,
     cookieSecret,
     webUrl: 'https://web.example.com',
     smtpCredsArn:
       'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:smtp-AbCdEf',
-    smtpConfig: {
-      emailServiceType: 'SMTP',
-      fromEmail: 'notify@example.com',
-      fromName: 'FAIMS',
-      testEmailAddress: 'admin@example.com',
-    },
+    mapAssetBucket,
     localhostWhitelist: false,
   });
 
   couchDb.securityGroup.connections.allowFrom(
     conductor.serviceSecurityGroup,
-    ec2.Port.tcp(couchDb.couchInternalPort),
+    ec2.Port.tcp(couchDb.internalPort),
     'Allow Conductor to CouchDB (internal)'
   );
 
@@ -191,6 +199,10 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
         Match.objectLike({
           Image: 'ghcr.io/peterbaker0/couch-auth-proxy:1.7.0',
           Environment: Match.arrayWith([
+            {
+              Name: 'COUCH_URL',
+              Value: 'http://couchdb.internal.example.com:5984',
+            },
             {Name: 'ACL_DB_INCLUDE', Value: '/^data-/'},
             {
               Name: 'ACL_ROUTE_INCLUDE',
@@ -220,13 +232,11 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
   it('sets Conductor PUBLIC vs INTERNAL Couch URLs and proxy enabled', () => {
     const byName = conductorEnv(template);
     expect(byName.COUCHDB_PUBLIC_URL).toBe('https://couch.example.com:443');
-    expect(byName.COUCHDB_INTERNAL_URL).not.toBe(byName.COUCHDB_PUBLIC_URL);
+    expect(byName.COUCHDB_INTERNAL_URL).toBe(
+      'http://couchdb.internal.example.com:5984'
+    );
     expect(byName.COUCH_AUTH_PROXY_ENABLED).toBe('true');
     expect(byName.COUCH_ACL_CLIENT_SCHEMA_VERSION).toBeUndefined();
-    const internal = JSON.stringify(byName.COUCHDB_INTERNAL_URL);
-    expect(internal).toContain('http://');
-    expect(internal).toContain(':5984');
-    expect(internal).not.toContain('https://');
   });
 });
 
@@ -267,9 +277,9 @@ describe('couch-auth-proxy CDK wiring (disabled)', () => {
     const byName = conductorEnv(template);
     expect(byName.COUCHDB_PUBLIC_URL).toBe('https://couch.example.com:443');
     expect(byName.COUCH_AUTH_PROXY_ENABLED).toBe('false');
-    // INTERNAL stays VPC HTTP even when proxy is off
-    const internal = JSON.stringify(byName.COUCHDB_INTERNAL_URL);
-    expect(internal).toContain('http://');
-    expect(internal).toContain(':5984');
+    // INTERNAL stays VPC DNS HTTP even when proxy is off
+    expect(byName.COUCHDB_INTERNAL_URL).toBe(
+      'http://couchdb.internal.example.com:5984'
+    );
   });
 });

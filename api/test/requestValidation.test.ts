@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Description:
  *   Asserts express-zod-safe request validation across body, query, and
  *   params, including the capitalised error envelope and missing-schema
@@ -26,7 +14,7 @@ PouchDB.plugin(require('pouchdb-adapter-memory'));
 PouchDB.plugin(PouchDBFind);
 
 import {PostCreateTeamResponse, Role} from '@faims3/data-model';
-import {expect} from 'chai';
+import {beforeEach, describe, expect, it} from 'vitest';
 import request from 'supertest';
 import {createNotebook} from '../src/couchdb/notebooks';
 import {app} from '../src/expressSetup';
@@ -62,18 +50,22 @@ const expectValidationError = (
   aspect: ValidationAspect,
   messageSubstring?: string | RegExp
 ): ValidationErrorItem => {
-  expect(body).to.be.an('array').that.is.not.empty;
+  expect(Array.isArray(body)).toBe(true);
+  expect((body as unknown[]).length).toBeGreaterThan(0);
   const items = body as ValidationErrorItem[];
   const match = items.find(item => item.type === aspect);
-  expect(match, `expected a ${aspect} validation error`).to.exist;
-  expect(match!.errors).to.include.keys('name', 'message', 'issues');
-  expect(match!.errors.issues).to.be.an('array').that.is.not.empty;
+  expect(match, `expected a ${aspect} validation error`).toBeDefined();
+  expect(Object.keys(match!.errors)).toEqual(
+    expect.arrayContaining(['name', 'message', 'issues'])
+  );
+  expect(Array.isArray(match!.errors.issues)).toBe(true);
+  expect(match!.errors.issues.length).toBeGreaterThan(0);
   if (messageSubstring !== undefined) {
     const messages = match!.errors.issues.map(i => i.message).join('\n');
     if (typeof messageSubstring === 'string') {
-      expect(messages).to.include(messageSubstring);
+      expect(messages).toContain(messageSubstring);
     } else {
-      expect(messages).to.match(messageSubstring);
+      expect(messages).toMatch(messageSubstring);
     }
   }
   return match!;
@@ -97,7 +89,7 @@ describe('Request validation (express-zod-safe)', () => {
         'Body',
         'Team name is required, minimum length 5'
       );
-      expect(response.body).to.have.lengthOf(1);
+      expect(response.body).toHaveLength(1);
     });
 
     it('rejects long-lived token create payloads missing required fields', async () => {
@@ -166,12 +158,64 @@ describe('Request validation (express-zod-safe)', () => {
       ).expect(400);
 
       expectValidationError(response.body, 'Query');
-      expect(response.body).to.have.lengthOf(1);
+      expect(response.body).toHaveLength(1);
+    });
+
+    it('rejects invalid includeByteCount values on notebook list', async () => {
+      const response = await requestAuthAndType(
+        request(app).get('/api/notebooks').query({includeByteCount: 'yes'}),
+        adminToken
+      ).expect(400);
+
+      expectValidationError(response.body, 'Query');
+      expect(response.body).toHaveLength(1);
     });
 
     it('rejects invalid includeArchived values on template list', async () => {
       const response = await requestAuthAndType(
         request(app).get('/api/templates').query({includeArchived: '1'}),
+        adminToken
+      ).expect(400);
+
+      expectValidationError(response.body, 'Query');
+    });
+
+    it('rejects out-of-range and non-numeric limit on template list', async () => {
+      for (const limit of ['0', '501', 'abc']) {
+        const response = await requestAuthAndType(
+          request(app).get('/api/templates').query({limit}),
+          adminToken
+        ).expect(400);
+
+        expectValidationError(
+          response.body,
+          'Query',
+          'limit must be between 1 and 500'
+        );
+      }
+    });
+
+    it('rejects invalid visibility on template list', async () => {
+      const response = await requestAuthAndType(
+        request(app).get('/api/templates').query({visibility: 'all'}),
+        adminToken
+      ).expect(400);
+
+      expectValidationError(response.body, 'Query');
+    });
+
+    it('accepts limit=1 and limit=500 on template list', async () => {
+      for (const limit of ['1', '500']) {
+        await requestAuthAndType(
+          request(app).get('/api/templates').query({limit}),
+          adminToken
+        ).expect(200);
+      }
+    });
+
+    it('rejects invalid includeArchived values on team list', async () => {
+      const response = await requestAuthAndType(
+        request(app).get('/api/teams').query({includeArchived: 'yes'}),
         adminToken
       ).expect(400);
 
@@ -257,8 +301,8 @@ describe('Request validation (express-zod-safe)', () => {
         adminToken
       );
 
-      expect(response.status).to.not.equal(400);
-      expect(response.body).to.not.be.an('array');
+      expect(response.status).not.toBe(400);
+      expect(Array.isArray(response.body)).toBe(false);
     });
   });
 
@@ -280,7 +324,7 @@ describe('Request validation (express-zod-safe)', () => {
       );
       expect(
         (response.body as ValidationErrorItem[]).some(e => e.type === 'Params')
-      ).to.be.false;
+      ).toBe(false);
     });
 
     it('validates query on a params+query route without rejecting valid params', async () => {
@@ -301,7 +345,7 @@ describe('Request validation (express-zod-safe)', () => {
       expectValidationError(response.body, 'Query');
       expect(
         (response.body as ValidationErrorItem[]).some(e => e.type === 'Params')
-      ).to.be.false;
+      ).toBe(false);
     });
   });
 
@@ -316,8 +360,8 @@ describe('Request validation (express-zod-safe)', () => {
         adminToken
       );
 
-      expect(response.status).to.not.equal(400);
-      expect(response.body).to.not.be.an('array');
+      expect(response.status).not.toBe(400);
+      expect(Array.isArray(response.body)).toBe(false);
     });
 
     it('does not reject query strings when only the body schema is declared', async () => {
@@ -329,7 +373,7 @@ describe('Request validation (express-zod-safe)', () => {
         adminToken
       ).expect(200);
 
-      expect(response.body).to.have.property('_id');
+      expect(response.body).toHaveProperty('_id');
     });
   });
 
@@ -344,9 +388,11 @@ describe('Request validation (express-zod-safe)', () => {
       ).expect(400);
 
       const item = expectValidationError(response.body, 'Body');
-      expect(item.type).to.equal('Body');
-      expect(item.errors.name).to.equal('ZodError');
-      expect(item.errors.issues[0]).to.include.keys('message', 'code');
+      expect(item.type).toBe('Body');
+      expect(item.errors.name).toBe('ZodError');
+      expect(Object.keys(item.errors.issues[0])).toEqual(
+        expect.arrayContaining(['message', 'code'])
+      );
     });
   });
 });

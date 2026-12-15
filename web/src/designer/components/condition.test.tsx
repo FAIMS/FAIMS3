@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Interaction tests for {@link ConditionControl} against a hydrated store.
@@ -133,6 +121,36 @@ describe('ConditionControl', () => {
     // expect(document.querySelector(`[data-value="${theField}"]`)).toBeNull();
     // // but another field is there
     // expect(document.querySelector('[data-value="Sample-Location"]')).not.toBeNull();
+  });
+
+  test('MultiSelect option condition picker includes the parent field', () => {
+    const store = createDesignerStore();
+    const {migrated: notebook} = migrateNotebook(sampleNotebook);
+    store.dispatch(loaded(notebook.uiSpec as NotebookUISpec));
+
+    render(
+      <WithProviders store={store}>
+        <ConditionControl
+          onChange={vi.fn()}
+          field="New-Text-Field"
+          includeField
+        />
+      </WithProviders>
+    );
+
+    const input = within(screen.getByTestId('field-input')).getByRole(
+      'combobox'
+    ) as HTMLInputElement;
+    act(() => {
+      input.focus();
+      fireEvent.keyDown(input, {key: 'ArrowDown'});
+    });
+    const optionLabels = screen
+      .getAllByRole('option')
+      .map(option => option.textContent ?? '');
+    expect(
+      optionLabels.some(label => label.includes('Location Description'))
+    ).toBe(true);
   });
 
   test('field condition omits all view fields in select', () => {
@@ -580,6 +598,86 @@ describe('ConditionControl', () => {
       expect(normaliseConditionForCompare(updatedCondition)).toStrictEqual(
         normaliseConditionForCompare(remainingCondition)
       );
+    });
+  });
+
+  test('single-select offers is-one-of and coerces the value to an array', async () => {
+    const store = createDesignerStore();
+    const {migrated: notebook} = migrateNotebook(sampleNotebook);
+    store.dispatch(loaded(notebook.uiSpec as NotebookUISpec));
+
+    const condition: ConditionType = {
+      operator: 'equal',
+      field: 'Type',
+      value: 'Igneous',
+    };
+
+    const onChangeFn = vi.fn();
+    render(
+      <WithProviders store={store}>
+        <ConditionControl initial={condition} onChange={onChangeFn} />
+      </WithProviders>
+    );
+
+    const operatorControl = screen.getByTestId('operator-input');
+    fireEvent.mouseDown(within(operatorControl).getByRole('combobox'));
+
+    expect(screen.getByRole('option', {name: /is one of/i})).toBeDefined();
+    expect(screen.getByRole('option', {name: /is not one of/i})).toBeDefined();
+
+    fireEvent.click(screen.getByRole('option', {name: /is one of/i}));
+
+    await waitFor(() => {
+      expect(onChangeFn.mock.lastCall).toStrictEqual([
+        {
+          field: 'Type',
+          operator: 'is-one-of',
+          value: ['Igneous'],
+        },
+      ]);
+    });
+
+    fireEvent.mouseDown(
+      within(screen.getByTestId('value-input')).getByRole('combobox')
+    );
+    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(1);
+  });
+
+  test('single-select coerces is-one-of values back to a scalar for equal', async () => {
+    const store = createDesignerStore();
+    const {migrated: notebook} = migrateNotebook(sampleNotebook);
+    store.dispatch(loaded(notebook.uiSpec as NotebookUISpec));
+
+    const condition: ConditionType = {
+      operator: 'is-one-of',
+      field: 'Type',
+      value: ['Igneous', 'Metamorphic'],
+    };
+
+    const onChangeFn = vi.fn();
+    render(
+      <WithProviders store={store}>
+        <ConditionControl initial={condition} onChange={onChangeFn} />
+      </WithProviders>
+    );
+
+    fireEvent.mouseDown(
+      within(screen.getByTestId('operator-input')).getByRole('combobox')
+    );
+    fireEvent.click(
+      screen.getByRole('option', {
+        name: (label: string) => label.startsWith('Equal to'),
+      })
+    );
+
+    await waitFor(() => {
+      expect(onChangeFn.mock.lastCall).toStrictEqual([
+        {
+          field: 'Type',
+          operator: 'equal',
+          value: 'Igneous',
+        },
+      ]);
     });
   });
 });

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
   Dialog,
   DialogContent,
@@ -20,7 +21,7 @@ export const PhotoExportDialog = () => {
   return (
     <Dialog>
       <DialogTrigger asChild className="w-fit">
-        <Button>Photo Export</Button>
+        <Button data-testid="web-export-photos-button">Photo Export</Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

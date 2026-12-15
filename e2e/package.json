@@ -1,10 +1,11 @@
 {
   "name": "@faims3/e2e",
-  "version": "1.6.2",
+  "version": "1.11.0",
   "private": true,
   "type": "module",
   "scripts": {
     "lint": "oxlint -c ../.oxlintrc.json .",
+    "test": "tsx --test test/helpers/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
     "fix": "oxlint -c ../.oxlintrc.json --fix . && oxfmt -c ../.oxfmtrc.json .",
@@ -39,6 +40,7 @@
   },
   "devDependencies": {
     "@testing-library/webdriverio": "^3.2.1",
+    "@types/pluralize": "^0.0.33",
     "@wdio/appium-service": "^9.27.2",
     "@wdio/cli": "^9.27.2",
     "@wdio/globals": "^9.27.2",
@@ -52,8 +54,9 @@
     "chromedriver": "^138.0.4",
     "dotenv": "^16.6.1",
     "expect-webdriverio": "^5.6.8",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.8.3",
+    "pluralize": "^8.0.0",
+    "tsx": "^4.20.3",
+    "typescript": "^7.0.2",
     "wdio-wait-for": "^3.1.0"
   }
 }

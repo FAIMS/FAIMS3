@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: overview_map.tsx
  * Description:
  *   Display an overview map of the records in the notebook.
@@ -20,15 +8,27 @@
 
 import {
   CompiledNotebookUiSpec,
-  DatabaseInterface,
-  DataDocument,
   DataEngine,
   getOverviewMapTypes,
   MinimalRecordMetadata,
   NotebookUiSpec,
   ProjectID,
+  formatTimestamp,
 } from '@faims3/data-model';
-import {GeoJSONFeatureOrCollectionSchema, MapComponent} from '@faims3/forms';
+import {
+  applyRecordFormLayerPaint,
+  applyRecordFormLayerPatch,
+  buildRecordFormLayers,
+  contextualVectorStyle,
+  defaultRecordFormLayerPrefs,
+  formIdFromRecordFormLayerId,
+  MapComponent,
+  prefsFromRecordFormLayer,
+  readRecordFormLayerPrefs,
+  selectedVectorStyle,
+  writeRecordFormLayerPrefs,
+  type RecordFormLayerPatch,
+} from '@faims3/forms';
 import {
   Alert,
   Box,
@@ -47,66 +47,31 @@ import VectorLayer from 'ol/layer/Vector';
 import Map from 'ol/Map';
 import {transformExtent} from 'ol/proj';
 import VectorSource from 'ol/source/Vector';
-import {Fill, Stroke, Style} from 'ol/style';
-import CircleStyle from 'ol/style/Circle';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {Link as RouterLink} from 'react-router-dom';
+import {useNotebookRoute} from '../../../context/notebookRoute';
 import {getMapConfig} from '../../../buildconfig';
 import * as ROUTES from '../../../constants/routes';
-import {localGetDataDb} from '../../../utils/database';
-import {formatTimestamp} from '../../../utils/formUtilities';
+import {
+  groupRecordFeaturesByForm,
+  recordFeatureSyncKey,
+  useRecordFeatures,
+  type RecordFeatureProps,
+} from './recordFeatures';
 
 interface OverviewMapProps {
   /** Notebook UI spec (compiled fields/views + settings / schemaVersion for {@link DataEngine}). */
   uiSpec: CompiledNotebookUiSpec;
   project_id: ProjectID;
-  serverId: string;
   records: {allRecords: MinimalRecordMetadata[]};
 }
-
-interface FeatureProps {
-  name: string;
-  record_id: string;
-  revision_id: string;
-  form_id: string;
-}
-
-/** Distinct colors for form types on the map */
-const FORM_TYPE_COLORS = [
-  '#2171b5', // blue
-  '#cb181d', // red
-  '#238b45', // green
-  '#6a51a3', // purple
-  '#d94801', // orange
-  '#0c2c84', // dark blue
-  '#e7298a', // magenta
-  '#006d2c', // dark green
-  '#8856a7', // violet
-  '#dd3497', // pink
-];
-
-interface GeoJSONFeature {
-  type: string;
-  geometry?: unknown;
-  properties?: FeatureProps;
-}
-
-interface FeatureCollection {
-  type: 'FeatureCollection';
-  features: GeoJSONFeature[];
-}
-
-/**
- * Get the names of all GIS fields in a UI Specification
- */
-const getGISFields = (uiSpec: NotebookUiSpec): string[] => {
-  const fields = Object.getOwnPropertyNames(uiSpec.fields);
-  return fields.filter(
-    (field: string) =>
-      uiSpec.fields[field]['component-name'] === 'MapFormField' ||
-      uiSpec.fields[field]['component-name'] === 'TakePoint'
-  );
-};
 
 /** Query key prefix for overview map record hydration (data engine) */
 const OVERVIEW_MAP_RECORD_KEY_PREFIX = 'overview-map-record';
@@ -116,9 +81,8 @@ const OVERVIEW_MAP_RECORD_KEY_PREFIX = 'overview-map-record';
  * via the data engine's hydration module (React Query) and shows key metadata.
  */
 interface SelectedRecordPopoverContentProps {
-  feature: FeatureProps;
+  feature: RecordFeatureProps;
   project_id: ProjectID;
-  serverId: string;
   uiSpec: NotebookUiSpec;
   dataEngine: DataEngine;
 }
@@ -127,13 +91,36 @@ interface SelectedRecordPopoverContentProps {
  * the popover button, and for tap detection. */
 const SHORT_WAIT_CONSTANT = 400;
 
+/**
+ * True when two form-id → bbox maps have the same keys and extents.
+ * Used to skip overview-map recentering when the record set did not move.
+ */
+function formExtentsEqual(
+  left: Record<string, [number, number, number, number]>,
+  right: Record<string, [number, number, number, number]>
+): boolean {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  return leftKeys.every(key => {
+    const a = left[key];
+    const b = right[key];
+    return (
+      !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3]
+    );
+  });
+}
+
 const SelectedRecordPopoverContent = ({
   feature,
   project_id,
-  serverId,
   uiSpec,
   dataEngine,
 }: SelectedRecordPopoverContentProps) => {
+  const {notebook} = useNotebookRoute();
+
   // Prevent the same tap that opened the popover from immediately activating the
   // view record button (which would navigate away).
   const [buttonInteractionAllowed, setButtonInteractionAllowed] =
@@ -187,8 +174,7 @@ const SelectedRecordPopoverContent = ({
         <Button
           component={RouterLink}
           to={ROUTES.getViewRecordRoute({
-            serverId,
-            projectId: project_id,
+            ...notebook,
             recordId: feature.record_id,
           })}
           size="small"
@@ -217,8 +203,7 @@ const SelectedRecordPopoverContent = ({
     hydrated.record.created;
 
   const viewUrl = ROUTES.getViewRecordRoute({
-    serverId,
-    projectId: project_id,
+    ...notebook,
     recordId: feature.record_id,
     revisionId: feature.revision_id,
   });
@@ -274,313 +259,316 @@ const SelectedRecordPopoverContent = ({
  * Create an overview map of the records in the notebook.
  */
 export const OverviewMap = (props: OverviewMapProps) => {
-  const {uiSpec, project_id, serverId, records} = props;
-  const [map, setMap] = useState<Map | undefined>(undefined);
-  const [selectedFeature, setSelectedFeature] = useState<FeatureProps | null>(
-    null
+  const {uiSpec, project_id, records} = props;
+
+  // Reflects the fullscreen state owned by MapComponent.
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Block fullscreen immediately when a marker is tapped, before React commits.
+  const blockFullscreenRef = useRef(false);
+  const [popoverReady, setPopoverReady] = useState(false);
+
+  /** Allow fullscreen changes after the popover releases its scroll lock. */
+  const canChangeFullscreen = useCallback(
+    () => !blockFullscreenRef.current,
+    []
   );
+
+  const [map, setMap] = useState<Map | undefined>(undefined);
+  const [selectedFeature, setSelectedFeature] =
+    useState<RecordFeatureProps | null>(null);
   /** Popover anchor in viewport coordinates (set when opening so position is reliable on first open) */
   const [popoverAnchorPosition, setPopoverAnchorPosition] = useState<{
     left: number;
     top: number;
   } | null>(null);
-  const [featuresExtent, setFeaturesExtent] = useState<Extent | undefined>();
 
-  // Keep ref in sync so vector layer style can highlight selected feature
-  useEffect(() => {
-    selectedFeatureRef.current = selectedFeature;
-    const layer = vectorLayerRef.current;
-    if (layer) {
-      layer.changed();
+  // Prepare the popover using the committed fullscreen state.
+  useLayoutEffect(() => {
+    if (popoverAnchorPosition) {
+      blockFullscreenRef.current = true;
     }
-  }, [selectedFeature]);
+    setPopoverReady(!!popoverAnchorPosition);
+  }, [popoverAnchorPosition]);
 
-  // Track if we've added the layer to prevent duplicates
-  const layerAddedRef = useRef(false);
-  const vectorLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  // Allow fullscreen changes after MUI releases its scroll lock
+  useEffect(() => {
+    if (!popoverAnchorPosition) {
+      // MUI's child effect releases the lock before this parent effect runs.
+      blockFullscreenRef.current = false;
+    }
+  }, [popoverAnchorPosition]);
+
+  const [featuresExtent, setFeaturesExtent] = useState<Extent | undefined>();
+  const [formExtents, setFormExtents] = useState<
+    Record<string, [number, number, number, number]>
+  >({});
+  const [recordLayerPrefs, setRecordLayerPrefs] = useState(() =>
+    readRecordFormLayerPrefs(project_id)
+  );
+
   // When the popover was opened (timestamp). Used to ignore immediate backdropClick from the same touch.
   const popoverOpenedAtRef = useRef<number>(0);
   // Ref so the vector layer style function can read current selection and highlight it
-  const selectedFeatureRef = useRef<FeatureProps | null>(null);
+  const selectedFeatureRef = useRef<RecordFeatureProps | null>(null);
+  const layersByFormRef = useRef(
+    new globalThis.Map<string, VectorLayer<VectorSource>>()
+  );
 
   const mapConfig = getMapConfig();
 
-  // Memoize the data engine to prevent recreation on every render
-  const dataEngine = useMemo(() => {
-    const dataDb = localGetDataDb(project_id);
-    return new DataEngine({
-      dataDb: dataDb as DatabaseInterface<DataDocument>,
-      uiSpec,
-    });
-  }, [project_id, uiSpec]);
-
-  // Memoize GIS fields
-  const gisFields = useMemo(() => getGISFields(uiSpec), [uiSpec]);
-
+  // Only forms configured to display on the overview map: this tab's own scope
   const overviewMapTypes = useMemo(() => getOverviewMapTypes(uiSpec), [uiSpec]);
 
-  const mapRecords = useMemo(
-    () =>
-      records.allRecords?.filter(record =>
-        overviewMapTypes.includes(record.type)
-      ) ?? [],
-    [records.allRecords, overviewMapTypes]
-  );
+  useEffect(() => {
+    setRecordLayerPrefs(readRecordFormLayerPrefs(project_id));
+  }, [project_id]);
 
-  /**
-   * Extract features from a single record for the given GIS fields
-   */
-  const extractFeaturesFromRecord = useCallback(
-    async (
-      record: MinimalRecordMetadata,
-      fields: string[]
-    ): Promise<GeoJSONFeature[]> => {
-      const features: GeoJSONFeature[] = [];
-
-      // TODO this is not optimal for efficiency
-      const revision = await dataEngine.core.getRevision(record.revisionId);
-
-      await Promise.all(
-        fields.map(async field => {
-          try {
-            const avpId = revision.avps[field];
-            if (!avpId) return;
-
-            const avpData = await dataEngine.core.getAvp(avpId);
-            const dataRaw = avpData?.data;
-            if (!dataRaw) return;
-
-            const {data: geoJson, success} =
-              GeoJSONFeatureOrCollectionSchema.safeParse(dataRaw);
-
-            if (!success) {
-              return;
-            }
-
-            const baseProperties: FeatureProps = {
-              // TODO bring back HRID - or maybe only on records we click on?
-              name: record.recordId,
-              record_id: record.recordId,
-              revision_id: record.revisionId,
-              form_id: record.type,
-            };
-
-            if (geoJson.type === 'FeatureCollection') {
-              // Handle FeatureCollection with multiple features
-              geoJson.features?.forEach(feature => {
-                if (feature && feature.geometry) {
-                  features.push({
-                    ...feature,
-                    properties: baseProperties,
-                  });
-                }
-              });
-            } else if (geoJson.type === 'Feature') {
-              // Handle single Feature or geometry object
-              features.push({
-                ...geoJson,
-                properties: baseProperties,
-              });
-            }
-          } catch (error) {
-            // Log but don't fail - skip this field/record combination
-            console.warn(
-              `Failed to extract GIS data for record ${record.recordId}, field ${field}:`,
-              error
-            );
-          }
-        })
-      );
-
-      return features;
-    },
-    [dataEngine]
-  );
-
-  /**
-   * Query function to fetch all features from all records
-   */
-  const fetchAllFeatures = useCallback(async (): Promise<FeatureCollection> => {
-    if (gisFields.length === 0 || mapRecords.length === 0) {
-      return {type: 'FeatureCollection', features: []};
-    }
-
-    // Process records in parallel with concurrency limit to avoid overwhelming the DB
-    const BATCH_SIZE = 10;
-    const allFeatures: GeoJSONFeature[] = [];
-
-    for (let i = 0; i < mapRecords.length; i += BATCH_SIZE) {
-      const batch = mapRecords.slice(i, i + BATCH_SIZE);
-      const batchResults = await Promise.all(
-        batch.map(record => extractFeaturesFromRecord(record, gisFields))
-      );
-      allFeatures.push(...batchResults.flat());
-    }
-
-    return {
-      type: 'FeatureCollection',
-      features: allFeatures,
-    };
-  }, [gisFields, mapRecords, extractFeaturesFromRecord]);
-
-  // Use React Query to manage the async feature fetching
+  // The records' GIS features, plus the hook's memoized data engine and GIS
+  // field list
   const {
     data: featureCollection,
     isLoading,
     isError,
     error,
-  } = useQuery({
-    queryKey: [
-      'overview-map-features',
-      project_id,
-      mapRecords.map(r => `${r.recordId}:${r.revisionId}`).join(','),
-      gisFields.join(','),
-      overviewMapTypes.join(','),
-    ],
-    queryFn: fetchAllFeatures,
-    enabled: gisFields.length > 0 && mapRecords.length > 0,
-    staleTime: 5 * 60 * 1000, // Consider data fresh for 5 minutes
-    gcTime: 10 * 60 * 1000, // Keep in cache for 10 minutes
-    retry: 2,
-    retryDelay: attemptIndex => Math.min(1000 * 2 ** attemptIndex, 10000),
+    dataEngine,
+  } = useRecordFeatures({
+    projectId: project_id,
+    uiSpec,
+    records: records.allRecords,
+    recordTypes: overviewMapTypes,
   });
 
-  /**
-   * Build a map from form_id to color for styling features by form type.
-   */
-  const getFormIdToColor = useCallback(
-    (features: FeatureCollection): Record<string, string> => {
-      const formIds = [
-        ...new Set(
-          features.features
-            .map(f => (f.properties?.form_id as string) ?? '')
-            .filter(Boolean)
-        ),
-      ].sort();
-      const map: Record<string, string> = {};
-      formIds.forEach((id, i) => {
-        map[id] = FORM_TYPE_COLORS[i % FORM_TYPE_COLORS.length];
-      });
-      return map;
-    },
-    []
-  );
+  // Keep the last plotted collection while a newly synced record hydrates
+  // (or one record fails) so this tree is not swapped for a spinner and
+  // the OpenLayers view is not recreated.
+  const lastCollectionRef = useRef(featureCollection);
+  if (featureCollection?.features.length) {
+    lastCollectionRef.current = featureCollection;
+  }
+  const plottedCollection = featureCollection?.features.length
+    ? featureCollection
+    : isLoading || isError
+      ? lastCollectionRef.current
+      : featureCollection;
 
-  /**
-   * Add the features to the map and set the map view to encompass the features.
-   */
-  const addFeaturesToMap = useCallback(
-    (theMap: Map, features: FeatureCollection) => {
-      // Remove existing layer if present
-      if (vectorLayerRef.current) {
-        theMap.removeLayer(vectorLayerRef.current);
-        vectorLayerRef.current = null;
-      }
+  const showMapError = isError && !plottedCollection?.features.length;
 
-      const source = new VectorSource();
-      const geoJson = new GeoJSON();
-      const formIdToColor = getFormIdToColor(features);
-
-      const layer = new VectorLayer({
-        source: source,
-        style: (olFeature: FeatureLike) => {
-          const formId = (olFeature.get('form_id') as string) ?? '';
-          const color = formIdToColor[formId] ?? FORM_TYPE_COLORS[0];
-          const recordId = olFeature.get('record_id') as string | undefined;
-          const revisionId = olFeature.get('revision_id') as string | undefined;
-          const selected = selectedFeatureRef.current;
-          const isSelected =
-            selected &&
-            recordId === selected.record_id &&
-            revisionId === selected.revision_id;
-
-          if (isSelected) {
-            return new Style({
-              stroke: new Stroke({
-                color: '#ffffff',
-                width: 5,
-              }),
-              fill: new Fill({color: color + 'cc'}),
-              image: new CircleStyle({
-                radius: 10,
-                fill: new Fill({color}),
-                stroke: new Stroke({color: '#ffffff', width: 4}),
-              }),
-            });
-          }
-
-          return new Style({
-            stroke: new Stroke({
-              color,
-              width: 4,
-            }),
-            fill: new Fill({color: color + '80'}), // 50% opacity for polygons
-            image: new CircleStyle({
-              radius: 7,
-              fill: new Fill({color}),
-              stroke: new Stroke({color: '#fff', width: 2}),
-            }),
-          });
-        },
-      });
-
-      if (features.features.length > 0) {
-        try {
-          const parsedFeatures = geoJson.readFeatures(features, {
-            dataProjection: 'EPSG:4326',
-            featureProjection: theMap.getView().getProjection(),
-          });
-          source.addFeatures(parsedFeatures);
-
-          // Calculate and set extent
-          const sourceExtent = source.getExtent();
-          if (sourceExtent && !sourceExtent.some(val => !isFinite(val))) {
-            const extent = transformExtent(
-              sourceExtent,
-              theMap.getView().getProjection(),
-              'EPSG:4326'
-            );
-            if (!extent.some(val => !isFinite(val))) {
-              setFeaturesExtent(extent);
-            }
-          }
-        } catch (error) {
-          console.error('Failed to parse GeoJSON features:', error);
-        }
-      }
-
-      theMap.addLayer(layer);
-      vectorLayerRef.current = layer;
-      layerAddedRef.current = true;
-    },
-    [getFormIdToColor]
-  );
-
-  // Effect to add features to map when both are ready
   useEffect(() => {
-    if (!map || !featureCollection || featureCollection.features.length === 0) {
+    if (!showMapError) return;
+
+    // Discard the selection when the error view unmounts the popover.
+    blockFullscreenRef.current = false;
+    setPopoverReady(false);
+    setSelectedFeature(null);
+    setPopoverAnchorPosition(null);
+  }, [showMapError]);
+
+  const recordFormDescriptors = useMemo(() => {
+    if (!plottedCollection) {
+      return [];
+    }
+    const formIds = [
+      ...new Set(
+        plottedCollection.features
+          .map(feature => feature.properties.form_id)
+          .filter(Boolean)
+      ),
+    ].sort();
+    return formIds.map(formId => ({
+      formId,
+      name: uiSpec.viewsets[formId]?.label ?? formId,
+      extent4326: formExtents[formId],
+    }));
+  }, [formExtents, plottedCollection, uiSpec]);
+
+  const recordLayers = useMemo(
+    () =>
+      buildRecordFormLayers(
+        recordFormDescriptors,
+        recordLayerPrefs,
+        overviewMapTypes
+      ),
+    [overviewMapTypes, recordFormDescriptors, recordLayerPrefs]
+  );
+  const recordLayersRef = useRef(recordLayers);
+  recordLayersRef.current = recordLayers;
+
+  const updateRecordLayer = useCallback(
+    (id: string, patch: RecordFormLayerPatch) => {
+      setRecordLayerPrefs(current => {
+        const layer = recordLayersRef.current.find(item => item.id === id);
+        const formId = layer?.formId ?? formIdFromRecordFormLayerId(id) ?? id;
+        const fallback = layer
+          ? prefsFromRecordFormLayer(layer)
+          : defaultRecordFormLayerPrefs(formId, overviewMapTypes, 0);
+        const next = applyRecordFormLayerPatch(current, id, patch, fallback);
+        writeRecordFormLayerPrefs(project_id, next);
+        return next;
+      });
+    },
+    [overviewMapTypes, project_id]
+  );
+
+  const resetRecordLayers = useCallback(() => {
+    writeRecordFormLayerPrefs(project_id, {});
+    setRecordLayerPrefs({});
+  }, [project_id]);
+
+  useEffect(() => {
+    selectedFeatureRef.current = selectedFeature;
+    for (const layer of layersByFormRef.current.values()) {
+      layer.changed();
+    }
+  }, [selectedFeature]);
+
+  const plottedCollectionRef = useRef(plottedCollection);
+  plottedCollectionRef.current = plottedCollection;
+  const plottedSyncKey = recordFeatureSyncKey(plottedCollection);
+
+  useEffect(() => {
+    const collection = plottedCollectionRef.current;
+    if (!map || !collection || collection.features.length === 0) {
       return;
     }
 
-    addFeaturesToMap(map, featureCollection);
+    const grouped = groupRecordFeaturesByForm(collection);
+    const formIds = new Set(grouped.keys());
+    const geoJson = new GeoJSON();
+    const nextExtents: Record<string, [number, number, number, number]> = {};
+    let overallExtent: Extent | undefined;
 
-    // Resolve feature at pixel and open popover if found
+    for (const [formId, layer] of layersByFormRef.current) {
+      if (!formIds.has(formId)) {
+        map.removeLayer(layer);
+        layersByFormRef.current.delete(formId);
+      }
+    }
+
+    for (const [formId, collection] of grouped) {
+      let layer = layersByFormRef.current.get(formId);
+      if (!layer) {
+        layer = new VectorLayer({
+          source: new VectorSource(),
+          style: (olFeature: FeatureLike) => {
+            const spec =
+              recordLayersRef.current.find(item => item.formId === formId) ??
+              defaultRecordFormLayerPrefs(formId, overviewMapTypes, 0);
+            const recordId = olFeature.get('record_id') as string | undefined;
+            const revisionId = olFeature.get('revision_id') as
+              | string
+              | undefined;
+            const selected = selectedFeatureRef.current;
+            const isSelected = Boolean(
+              selected &&
+              recordId === selected.record_id &&
+              revisionId === selected.revision_id
+            );
+            return isSelected
+              ? selectedVectorStyle(spec)
+              : contextualVectorStyle(spec);
+          },
+        });
+        map.addLayer(layer);
+        layersByFormRef.current.set(formId, layer);
+      }
+
+      const source = layer.getSource();
+      if (!source) {
+        continue;
+      }
+      source.clear();
+      try {
+        const parsedFeatures = geoJson.readFeatures(collection, {
+          dataProjection: 'EPSG:4326',
+          featureProjection: map.getView().getProjection(),
+        });
+        source.addFeatures(parsedFeatures);
+        const sourceExtent = source.getExtent();
+        if (
+          sourceExtent &&
+          !sourceExtent.some((val: number) => !isFinite(val))
+        ) {
+          const extent = transformExtent(
+            sourceExtent,
+            map.getView().getProjection(),
+            'EPSG:4326'
+          );
+          if (!extent.some((val: number) => !isFinite(val))) {
+            nextExtents[formId] = extent as [number, number, number, number];
+            overallExtent = overallExtent
+              ? [
+                  Math.min(overallExtent[0], extent[0]),
+                  Math.min(overallExtent[1], extent[1]),
+                  Math.max(overallExtent[2], extent[2]),
+                  Math.max(overallExtent[3], extent[3]),
+                ]
+              : extent;
+          }
+        }
+      } catch (error) {
+        console.error('Failed to parse GeoJSON features:', error);
+      }
+
+      const spec = recordLayersRef.current.find(item => item.formId === formId);
+      if (spec) {
+        applyRecordFormLayerPaint(layer, spec);
+      }
+    }
+
+    setFormExtents(current =>
+      formExtentsEqual(current, nextExtents) ? current : nextExtents
+    );
+    // Fit the view only the first time features exist. Later syncs refresh
+    // the vector sources above; re-fitting here is what makes the map jump.
+    if (overallExtent) {
+      setFeaturesExtent(current => current ?? overallExtent);
+    }
+  }, [map, overviewMapTypes, plottedSyncKey]);
+
+  useEffect(() => {
+    return () => {
+      if (!map) {
+        return;
+      }
+      for (const layer of layersByFormRef.current.values()) {
+        map.removeLayer(layer);
+      }
+      layersByFormRef.current.clear();
+    };
+  }, [map]);
+
+  useEffect(() => {
+    for (const spec of recordLayers) {
+      const layer = layersByFormRef.current.get(spec.formId);
+      if (layer) {
+        applyRecordFormLayerPaint(layer, spec);
+        layer.changed();
+      }
+    }
+  }, [recordLayers]);
+
+  useEffect(() => {
+    if (!map) {
+      return;
+    }
+
     const selectFeatureAtPixel = (pixel: number[]) => {
       const feature = map.forEachFeatureAtPixel(
         pixel,
         olFeature => {
           const props = olFeature.getProperties();
           if (props.record_id) {
-            return props as FeatureProps;
+            return props as RecordFeatureProps;
           }
           return undefined;
         },
         {hitTolerance: 10}
       );
       if (feature) {
+        // Guard fullscreen transitions before opening the popover.
+        blockFullscreenRef.current = true;
         popoverOpenedAtRef.current = Date.now();
-        // Anchor popover to click position so it's reliable on first open (map container
-        // rect can be wrong before layout has settled)
         const mapEl = map.getTargetElement();
         const rect = mapEl.getBoundingClientRect();
         setPopoverAnchorPosition({
@@ -629,18 +617,11 @@ export const OverviewMap = (props: OverviewMapProps) => {
     const mapEl = map.getTargetElement();
     mapEl.addEventListener('pointerdown', handlePointerDown);
     mapEl.addEventListener('pointerup', handlePointerUp);
-
-    // Cleanup
     return () => {
       mapEl.removeEventListener('pointerdown', handlePointerDown);
       mapEl.removeEventListener('pointerup', handlePointerUp);
-      if (vectorLayerRef.current) {
-        map.removeLayer(vectorLayerRef.current);
-        vectorLayerRef.current = null;
-      }
-      layerAddedRef.current = false;
     };
-  }, [map, featureCollection, addFeaturesToMap]);
+  }, [map]);
 
   const handlePopoverClose = (
     _event: object,
@@ -657,49 +638,15 @@ export const OverviewMap = (props: OverviewMapProps) => {
     setPopoverAnchorPosition(null);
   };
 
-  // Render states
-  if (gisFields.length === 0) {
-    return (
-      <Box sx={{p: 2}}>
-        <Alert severity="info">
-          No GIS fields found in this project's form definition.
-        </Alert>
-      </Box>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '400px',
-          gap: 2,
-        }}
-      >
-        <CircularProgress size={24} />
-        <span>Loading map data...</span>
-      </Box>
-    );
-  }
-
-  if (isError) {
+  // Show the map even when no records have geometry — map-asset layers are
+  // still useful. Only a failed hydration with nothing to plot stays an alert.
+  if (showMapError) {
     return (
       <Box sx={{p: 2}}>
         <Alert severity="error">
           Failed to load map data:{' '}
           {error instanceof Error ? error.message : 'Unknown error'}
         </Alert>
-      </Box>
-    );
-  }
-
-  if (!featureCollection || featureCollection.features.length === 0) {
-    return (
-      <Box sx={{p: 2}}>
-        <Alert severity="info">No records with location data found.</Alert>
       </Box>
     );
   }
@@ -722,9 +669,21 @@ export const OverviewMap = (props: OverviewMapProps) => {
         parentSetMap={setMap}
         extent={featuresExtent}
         config={mapConfig}
+        autoFlyToCurrentLocation={false}
+        enableFullscreen
+        onFullscreenChange={setIsFullscreen}
+        canChangeFullscreen={canChangeFullscreen}
+        recordLayers={recordLayers}
+        onUpdateRecordLayer={updateRecordLayer}
+        onResetRecordLayers={resetRecordLayers}
       />
       <Popover
-        open={!!selectedFeature && !!popoverAnchorPosition}
+        // Fullscreen already locks body scrolling. Overlapping scroll locks
+        // can restore a stale overflow value when cleaned up out of order.
+        disableScrollLock={isFullscreen}
+        open={!!selectedFeature && !!popoverAnchorPosition && popoverReady}
+        // Release the scroll lock without waiting for the exit animation.
+        closeAfterTransition={false}
         onClose={handlePopoverClose}
         anchorReference="anchorPosition"
         anchorPosition={popoverAnchorPosition ?? {left: 0, top: 0}}
@@ -747,7 +706,6 @@ export const OverviewMap = (props: OverviewMapProps) => {
             <SelectedRecordPopoverContent
               feature={selectedFeature}
               project_id={project_id}
-              serverId={serverId}
               uiSpec={uiSpec}
               dataEngine={dataEngine}
             />

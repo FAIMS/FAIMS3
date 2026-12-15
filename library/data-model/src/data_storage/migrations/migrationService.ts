@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
 import {DatabaseInterface} from '../../types';
+import {mapWithConcurrencyLimit} from '../../utils';
 import {
+  isMigrationVersionRecord,
   MigrationLog,
+  MIGRATION_VERSION_RECORD_KIND,
   MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
   MigrationsDB,
   MigrationsDBDocument,
@@ -29,9 +33,124 @@ function generateErrorLog({
   return `Issue with migration for db type: ${migrationDoc.dbType}, name: ${migrationDoc.dbName}. Reason: ${reason}. Database is at version: ${migrationDoc.version}.`;
 }
 
+function migrateAudit(message: string, details?: Record<string, unknown>) {
+  if (IS_TESTING) {
+    return;
+  }
+  if (details) {
+    console.log(`[migrate] ${message}`, details);
+  } else {
+    console.log(`[migrate] ${message}`);
+  }
+}
+
+/** Handle passed to {@link migrateDbs}. */
+export type MigrationDbHandle = {
+  dbType: DATABASE_TYPE;
+  dbName: string;
+  db: DatabaseInterface;
+};
+
+/**
+ * Minimal project shape needed to name and open a per-project data DB.
+ * Supports current `dataDb` and legacy `data_db`.
+ */
+export type ProjectDataDbRef = {
+  _id: string;
+  dataDb?: {db_name?: string};
+  data_db?: {db_name?: string};
+};
+
+export type QueuedProjectDataDb = MigrationDbHandle & {projectId: string};
+
+/**
+ * Couch database name for a project's data DB.
+ *
+ * Prefer the project document's `db_name` over `db.name`: Pouch handles opened
+ * with a full Couch URL expose the URL as `.name`, which would key the
+ * migration document incorrectly.
+ */
+export function dataDbNameForProject({
+  project,
+  fallbackName,
+}: {
+  project: ProjectDataDbRef;
+  fallbackName: string;
+}): string {
+  return project.dataDb?.db_name ?? project.data_db?.db_name ?? fallbackName;
+}
+
+/**
+ * Build the DATA migration queue from project documents.
+ *
+ * Must accumulate with push/reassign. `Array.concat` without assignment
+ * silently discards every database and `migrateDbs` becomes a no-op.
+ *
+ * `concurrency` bounds how many `openDataDb` calls are in flight (default 1,
+ * i.e. sequential). `queued` and `skipped` keep the order of `projects`
+ * whatever the concurrency.
+ */
+export async function collectProjectDataDbs({
+  projects,
+  openDataDb,
+  concurrency = 1,
+}: {
+  projects: ProjectDataDbRef[];
+  openDataDb: (projectId: string) => Promise<DatabaseInterface>;
+  concurrency?: number;
+}): Promise<{
+  queued: QueuedProjectDataDb[];
+  skipped: {projectId: string; error: unknown}[];
+}> {
+  const queued: QueuedProjectDataDb[] = [];
+  const skipped: {projectId: string; error: unknown}[] = [];
+
+  // A failed open is an outcome, not a rejection, so one bad project never
+  // stops the others from being opened.
+  const outcomes = await mapWithConcurrencyLimit({
+    items: projects,
+    concurrency,
+    mapper: async (
+      project
+    ): Promise<
+      | {queued: QueuedProjectDataDb}
+      | {skipped: {projectId: string; error: unknown}}
+    > => {
+      const projectId = project._id;
+      try {
+        const dataDb = await openDataDb(projectId);
+        return {
+          queued: {
+            projectId,
+            db: dataDb,
+            dbType: DatabaseType.DATA,
+            dbName: dataDbNameForProject({
+              project,
+              fallbackName: dataDb.name,
+            }),
+          },
+        };
+      } catch (error) {
+        return {skipped: {projectId, error}};
+      }
+    },
+  });
+
+  for (const outcome of outcomes) {
+    if ('queued' in outcome) {
+      queued.push(outcome.queued);
+    } else {
+      skipped.push(outcome.skipped);
+    }
+  }
+
+  return {queued, skipped};
+}
+
 /**
  * Builds a default migration document for a given database type and name.
- * This is used when initializing a database for the first time.
+ * Used when migrate discovers an unknown/legacy database with no migration document
+ * (create-time registration uses {@link buildCurrentVersionMigrationDoc} instead).
  *
  * @param {Object} params - The parameters object.
  * @param {DATABASE_TYPE} params.dbType - The type of database to create a migration document for.
@@ -47,6 +166,7 @@ export function buildDefaultMigrationDoc({
 }): MigrationsDBFields {
   const version = DB_TARGET_VERSIONS[dbType].defaultVersion;
   return {
+    kind: MIGRATION_VERSION_RECORD_KIND,
     dbType: dbType,
     dbName: dbName,
     version,
@@ -64,6 +184,138 @@ export function buildDefaultMigrationDoc({
       },
     ],
   };
+}
+
+/** Log note written when a new database is registered at the current schema. */
+export const REGISTERED_AT_CREATION_NOTES =
+  'Registered at creation. Database is assumed to already match the current schema. No migration was performed.';
+
+/**
+ * Looks up the migration document for a database, if one exists.
+ */
+export async function findMigrationDoc({
+  dbType,
+  dbName,
+  migrationDb,
+}: {
+  dbType: DATABASE_TYPE;
+  dbName: string;
+  migrationDb: MigrationsDB;
+}): Promise<MigrationsDBDocument | undefined> {
+  const migrationDocs = await migrationDb.query<MigrationsDBFields>(
+    MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+    {
+      key: [dbType, dbName],
+      include_docs: true,
+    }
+  );
+  const match = migrationDocs.rows.find(row =>
+    isMigrationVersionRecord(row.doc)
+  );
+  return match?.doc;
+}
+
+/**
+ * Builds a migration document that records a newly created database as already
+ * at the current target version. Used at create time so later migrate runs do
+ * not replay historical steps against current-schema documents.
+ */
+export function buildCurrentVersionMigrationDoc({
+  dbType,
+  dbName,
+  launchedBy = 'system',
+}: {
+  dbType: DATABASE_TYPE;
+  dbName: string;
+  launchedBy?: string;
+}): MigrationsDBFields {
+  const version = DB_TARGET_VERSIONS[dbType].targetVersion;
+  const now = Date.now();
+  return {
+    kind: MIGRATION_VERSION_RECORD_KIND,
+    dbType,
+    dbName,
+    version,
+    status: 'healthy',
+    migrationLog: [
+      {
+        from: 0,
+        to: version,
+        startedAtTimestampMs: now,
+        completedAtTimestampMs: now,
+        launchedBy,
+        status: 'success',
+        notes: REGISTERED_AT_CREATION_NOTES,
+      },
+    ],
+  };
+}
+
+/**
+ * Registers a database as already at the current target version.
+ *
+ * Idempotent: if a migration document already exists it is left unchanged
+ * (including documents at an older version). Missing documents only — that is
+ * the create-time path. Discovery of unknown/legacy DBs still goes through
+ * {@link buildDefaultMigrationDoc} inside {@link migrateDbs}.
+ */
+export async function registerDbAtCurrentVersion({
+  dbType,
+  dbName,
+  migrationDb,
+  launchedBy = 'system',
+}: {
+  dbType: DATABASE_TYPE;
+  dbName: string;
+  migrationDb: MigrationsDB;
+  launchedBy?: string;
+}): Promise<{
+  created: boolean;
+  migrationDoc: MigrationsDBDocument;
+}> {
+  const existing = await findMigrationDoc({dbType, dbName, migrationDb});
+  if (existing) {
+    return {created: false, migrationDoc: existing};
+  }
+
+  const fields = buildCurrentVersionMigrationDoc({
+    dbType,
+    dbName,
+    launchedBy,
+  });
+
+  try {
+    const response = await migrationDb.post(fields);
+    const migrationDoc = await migrationDb.get(response.id);
+    return {created: true, migrationDoc};
+  } catch (error) {
+    const raced = await findMigrationDoc({dbType, dbName, migrationDb});
+    if (raced) {
+      return {created: false, migrationDoc: raced};
+    }
+    throw error;
+  }
+}
+
+/**
+ * Removes the migration document for a database that has been deleted.
+ * No-op if none exists (surveys created before create-time registration).
+ */
+export async function unregisterDbMigrationDoc({
+  dbType,
+  dbName,
+  migrationDb,
+}: {
+  dbType: DATABASE_TYPE;
+  dbName: string;
+  migrationDb: MigrationsDB;
+}): Promise<{removed: boolean}> {
+  const existing = await findMigrationDoc({dbType, dbName, migrationDb});
+  if (!existing) {
+    return {removed: false};
+  }
+  await migrationDb.remove(existing);
+  return {removed: true};
 }
 
 /**
@@ -293,9 +545,18 @@ export async function performMigration({
     }
   }
 
+  const processedCount = processedIds.size;
+  migrateAudit('Document scan complete', {
+    processedCount,
+    writtenCount,
+    deletedCount,
+    skippedCount: processedCount - writtenCount - deletedCount,
+    issueCount: issues.length,
+  });
+
   return {
     issues,
-    processedCount: processedIds.size,
+    processedCount,
     writtenCount,
     deletedCount,
   };
@@ -317,6 +578,13 @@ export async function performMigration({
  * @param userId - The user ID to record for the migration log
  * @param getDbById - Opens other databases by type and id for cross-db migrations
  * @param migrationCreatedBy - Username for migrated `createdBy` audit fields on project/template docs
+ * @param concurrency - How many databases to migrate at once. Defaults to 1:
+ *   strictly one after the other, in `dbs` order. Only raise it when every
+ *   queued database is independent of the others — no migration step reads or
+ *   writes another queued database, and no step relies on an earlier entry in
+ *   `dbs` having finished. Each database keeps its own migration document, so
+ *   the bookkeeping itself never contends. Steps for a single database always
+ *   run in order.
  */
 export async function migrateDbs({
   dbs,
@@ -324,40 +592,59 @@ export async function migrateDbs({
   userId = 'system',
   getDbById,
   migrationCreatedBy = DEFAULT_MIGRATION_CREATED_BY,
+  concurrency = 1,
 }: {
-  dbs: {dbType: DatabaseType; dbName: string; db: DatabaseInterface}[];
+  dbs: MigrationDbHandle[];
   migrationDb: MigrationsDB;
   userId?: string;
   getDbById: GetDbById;
   migrationCreatedBy?: string;
+  concurrency?: number;
 }): Promise<void> {
   const migrationContext: MigrationContext = buildMigrationContext({
     getDbById,
     migrationCreatedBy,
   });
-  // Process each database one by one
-  for (const {dbType, dbName, db} of dbs) {
+
+  migrateAudit('Starting migrateDbs', {
+    databaseCount: dbs.length,
+    databases: dbs.map(d => `${d.dbType}:${d.dbName}`),
+  });
+
+  let skippedUpToDate = 0;
+  let migratedOk = 0;
+  let migratedFailed = 0;
+
+  // Migrate one database. Never rejects: every failure is caught, counted and
+  // logged below, so one bad database does not stop the rest.
+  const migrateOne = async ({
+    dbType,
+    dbName,
+    db,
+  }: MigrationDbHandle): Promise<void> => {
     // Track migration start time
     const migrationStartTime = Date.now();
 
     try {
       // Try to find an existing migration document for this database
-      const migrationDocs = await migrationDb.query<MigrationsDBFields>(
-        MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
-        {
-          key: [dbType, dbName],
-          include_docs: true,
-        }
-      );
+      let migrationDoc = await findMigrationDoc({
+        dbType,
+        dbName,
+        migrationDb,
+      });
 
-      // Determine if we have an existing migration document or need to create one
-      let migrationDoc: MigrationsDBDocument;
-
-      if (migrationDocs.rows.length === 0) {
+      if (!migrationDoc) {
         // No existing migration document found, create a new one
         const defaultMigrationFields = buildDefaultMigrationDoc({
           dbType,
           dbName,
+        });
+
+        migrateAudit('No migration document; creating at defaultVersion', {
+          dbType,
+          dbName,
+          defaultVersion: defaultMigrationFields.version,
+          targetVersion: DB_TARGET_VERSIONS[dbType].targetVersion,
         });
 
         // Save the new migration document
@@ -366,18 +653,24 @@ export async function migrateDbs({
         // Retrieve the created document with its _id and _rev
         migrationDoc = await migrationDb.get(response.id);
       } else {
-        // Use the existing migration document
-        migrationDoc = migrationDocs.rows[0].doc!;
+        migrateAudit('Found existing migration document', {
+          dbType,
+          dbName,
+          version: migrationDoc.version,
+          status: migrationDoc.status,
+          targetVersion: DB_TARGET_VERSIONS[dbType].targetVersion,
+        });
       }
 
       // Check if the database is already up to date
       if (isDbUpToDate({migrationDoc})) {
-        if (!IS_TESTING) {
-          console.log(
-            `Database ${dbName} (${dbType}) is already up to date at version ${migrationDoc.version}`
-          );
-        }
-        continue; // Skip to the next database
+        migrateAudit('Database already at target version; skipping', {
+          dbType,
+          dbName,
+          version: migrationDoc.version,
+        });
+        skippedUpToDate++;
+        return; // Nothing to do for this database
       }
 
       // Database needs migration - identify required migration details
@@ -385,7 +678,14 @@ export async function migrateDbs({
 
       // If no migrations are needed (this should not happen due to isDbUpToDate check, but as a safeguard)
       if (migrationsToApply.length === 0) {
-        continue;
+        migrateAudit('No migration steps despite version mismatch; skipping', {
+          dbType,
+          dbName,
+          version: migrationDoc.version,
+          targetVersion: DB_TARGET_VERSIONS[dbType].targetVersion,
+        });
+        skippedUpToDate++;
+        return;
       }
 
       // Create a migration log entry to track this migration process
@@ -404,12 +704,13 @@ export async function migrateDbs({
       let currentVersion = migrationDoc.version;
 
       for (const migrationDetail of migrationsToApply) {
-        // Start migration for this step
-        if (!IS_TESTING) {
-          console.log(
-            `Applying migration for ${dbType} from v${migrationDetail.from} to v${migrationDetail.to}: ${migrationDetail.description}`
-          );
-        }
+        migrateAudit('Applying migration step', {
+          dbType,
+          dbName,
+          from: migrationDetail.from,
+          to: migrationDetail.to,
+          description: migrationDetail.description,
+        });
 
         // Add the migration description to the notes
         if (!migrationLogEntry.notes) {
@@ -427,10 +728,20 @@ export async function migrateDbs({
           beforeDatabase: migrationDetail.beforeDatabase,
         });
 
-        // Log stats about this migration step
-        if (!IS_TESTING) {
-          console.log(
-            `Migration step completed. Processed ${result.processedCount} documents, updated ${result.writtenCount} documents.`
+        migrateAudit('Migration step finished', {
+          dbType,
+          dbName,
+          from: migrationDetail.from,
+          to: migrationDetail.to,
+          processedCount: result.processedCount,
+          writtenCount: result.writtenCount,
+          deletedCount: result.deletedCount,
+          issueCount: result.issues.length,
+        });
+        if (result.issues.length > 0 && !IS_TESTING) {
+          console.warn(
+            `[migrate] Issues during ${dbType}:${dbName} v${migrationDetail.from}→v${migrationDetail.to}:`,
+            result.issues
           );
         }
 
@@ -468,38 +779,39 @@ export async function migrateDbs({
       // Save the updated migration document
       await migrationDb.put(migrationDoc);
 
-      // Log completion status
       if (migrationLogEntry.status === 'success') {
-        if (!IS_TESTING) {
-          console.log(
-            `Successfully migrated database ${dbName} (${dbType}) from version ${migrationLogEntry.from} to ${migrationLogEntry.to}`
-          );
-        }
+        migratedOk++;
+        migrateAudit('Database migration succeeded', {
+          dbType,
+          dbName,
+          from: migrationLogEntry.from,
+          to: currentVersion,
+        });
       } else {
+        migratedFailed++;
         if (!IS_TESTING) {
           console.error(
-            `Migration of database ${dbName} (${dbType}) completed with issues. Check migration logs for details.`
+            `[migrate] Database ${dbName} (${dbType}) completed with issues (now at v${currentVersion}; target v${DB_TARGET_VERSIONS[dbType].targetVersion})`
           );
         }
       }
     } catch (error) {
+      migratedFailed++;
       // Handle any unexpected errors in the migration process
-      console.error(`Failed to migrate database ${dbName} (${dbType}):`, error);
+      console.error(
+        `[migrate] Failed to migrate database ${dbName} (${dbType}):`,
+        error
+      );
 
       // Try to update the migration document to reflect the failure if possible
       try {
-        // Try to find the migration document
-        const migrationDocs = await migrationDb.query<MigrationsDBFields>(
-          MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
-          {
-            key: [dbType, dbName],
-            include_docs: true,
-          }
-        );
+        const migrationDoc = await findMigrationDoc({
+          dbType,
+          dbName,
+          migrationDb,
+        });
 
-        if (migrationDocs.rows.length > 0) {
-          const migrationDoc = migrationDocs.rows[0].doc!;
-
+        if (migrationDoc) {
           // Create a failure log entry
           const failureLogEntry: MigrationLog = {
             from: migrationDoc.version,
@@ -525,10 +837,24 @@ export async function migrateDbs({
       } catch (logError) {
         // At this point, we've failed to migrate and also failed to log the failure
         console.error(
-          `Failed to log migration failure for ${dbName} (${dbType}):`,
+          `[migrate] Failed to log migration failure for ${dbName} (${dbType}):`,
           logError
         );
       }
     }
-  }
+  };
+
+  // Sequential by default (concurrency 1); see the `concurrency` param.
+  await mapWithConcurrencyLimit({
+    items: dbs,
+    concurrency,
+    mapper: migrateOne,
+  });
+
+  migrateAudit('migrateDbs finished', {
+    queued: dbs.length,
+    skippedUpToDate,
+    migratedOk,
+    migratedFailed,
+  });
 }

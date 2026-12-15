@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import PouchDB from 'pouchdb';
 import PouchDBMemoryAdapter from 'pouchdb-adapter-memory';
 import {
@@ -13,16 +14,22 @@ import {
   MigrationsDBDocument,
   MigrationsDBFields,
   PeopleV1Fields,
+  buildCurrentVersionMigrationDoc,
   buildDefaultMigrationDoc,
+  collectProjectDataDbs,
   couchInitialiser,
+  dataDbNameForProject,
   identifyMigrations,
   initMigrationsDB,
   initPeopleDB,
   isDbUpToDate,
-  dataV1toV2BeforeDatabase,
-  dataV1toV2Migration,
+  dataV2toV3BeforeDatabase,
+  dataV2toV3Migration,
   migrateDbs,
   performMigration,
+  registerDbAtCurrentVersion,
+  REGISTERED_AT_CREATION_NOTES,
+  unregisterDbMigrationDoc,
 } from '../src/data_storage';
 import {DatabaseInterface} from '../src';
 
@@ -104,6 +111,7 @@ describe('Migration System Tests', () => {
             DB_TARGET_VERSIONS[dbType].defaultVersion
           );
           expect(migrationDoc.status).toBe('healthy');
+          expect(migrationDoc.kind).toBe('db-version');
 
           // Check log entry
           expect(migrationDoc.migrationLog.length).toBe(1);
@@ -115,6 +123,169 @@ describe('Migration System Tests', () => {
           expect(migrationDoc.migrationLog[0].launchedBy).toBe('system');
         }
       });
+    });
+  });
+
+  describe('registerDbAtCurrentVersion / unregisterDbMigrationDoc', () => {
+    let testMigrationDb: DatabaseInterface;
+
+    beforeEach(async () => {
+      testMigrationDb = new PouchDB('test-register-migrations-db', {
+        adapter: 'memory',
+      }) as DatabaseInterface;
+      await couchInitialiser({
+        db: testMigrationDb,
+        content: initMigrationsDB({}),
+        config: {applyPermissions: false, forceWrite: true},
+      });
+    });
+
+    afterEach(async () => {
+      await testMigrationDb.destroy();
+    });
+
+    it('buildCurrentVersionMigrationDoc stamps targetVersion', () => {
+      const doc = buildCurrentVersionMigrationDoc({
+        dbType: DatabaseType.DATA,
+        dbName: 'data-new-survey',
+        launchedBy: 'alice',
+      });
+      expect(doc.version).toBe(
+        DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion
+      );
+      expect(doc.status).toBe('healthy');
+      expect(doc.kind).toBe('db-version');
+      expect(doc.migrationLog[0].from).toBe(0);
+      expect(doc.migrationLog[0].to).toBe(doc.version);
+      expect(doc.migrationLog[0].launchedBy).toBe('alice');
+      expect(doc.migrationLog[0].notes).toBe(REGISTERED_AT_CREATION_NOTES);
+    });
+
+    it('registers a new data DB at the current target version', async () => {
+      const result = await registerDbAtCurrentVersion({
+        dbType: DatabaseType.DATA,
+        dbName: 'data-new-survey',
+        migrationDb: testMigrationDb as unknown as MigrationsDB,
+        launchedBy: 'alice',
+      });
+
+      expect(result.created).toBe(true);
+      expect(result.migrationDoc.version).toBe(
+        DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion
+      );
+      expect(result.migrationDoc.status).toBe('healthy');
+      expect(isDbUpToDate({migrationDoc: result.migrationDoc})).toBe(true);
+    });
+
+    it('does not overwrite an existing migration document', async () => {
+      const first = await registerDbAtCurrentVersion({
+        dbType: DatabaseType.DATA,
+        dbName: 'data-existing',
+        migrationDb: testMigrationDb as unknown as MigrationsDB,
+      });
+      expect(first.created).toBe(true);
+
+      const older = {
+        ...first.migrationDoc,
+        version: DB_TARGET_VERSIONS[DatabaseType.DATA].defaultVersion,
+      };
+      await testMigrationDb.put(older);
+
+      const second = await registerDbAtCurrentVersion({
+        dbType: DatabaseType.DATA,
+        dbName: 'data-existing',
+        migrationDb: testMigrationDb as unknown as MigrationsDB,
+        launchedBy: 'should-not-write',
+      });
+
+      expect(second.created).toBe(false);
+      expect(second.migrationDoc.version).toBe(
+        DB_TARGET_VERSIONS[DatabaseType.DATA].defaultVersion
+      );
+      expect(second.migrationDoc.migrationLog).toHaveLength(1);
+    });
+
+    it('lets migrateDbs skip a DB registered at current version', async () => {
+      const dataDb = new PouchDB('data-registered-skip', {
+        adapter: 'memory',
+      }) as DatabaseInterface;
+      const getDbById: GetDbById = async () => dataDb;
+      try {
+        await registerDbAtCurrentVersion({
+          dbType: DatabaseType.DATA,
+          dbName: 'data-registered-skip',
+          migrationDb: testMigrationDb as unknown as MigrationsDB,
+        });
+
+        await dataDb.put({
+          _id: 'rec-1',
+          record_format_version: 1,
+          heads: ['frev-head'],
+          updatedAt: '2024-01-01T00:00:00.000Z',
+        });
+
+        await migrateDbs({
+          dbs: [
+            {
+              dbType: DatabaseType.DATA,
+              dbName: 'data-registered-skip',
+              db: dataDb,
+            },
+          ],
+          migrationDb: testMigrationDb as unknown as MigrationsDB,
+          getDbById,
+        });
+
+        const docs = await testMigrationDb.query(
+          MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+          {
+            key: [DatabaseType.DATA, 'data-registered-skip'],
+            include_docs: true,
+          }
+        );
+        expect(docs.rows).toHaveLength(1);
+        const migrationDoc = docs.rows[0].doc as MigrationsDBDocument;
+        expect(migrationDoc.version).toBe(
+          DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion
+        );
+        expect(migrationDoc.migrationLog).toHaveLength(1);
+
+        const record = await dataDb.get<{updatedAt?: string}>('rec-1');
+        expect(record.updatedAt).toBe('2024-01-01T00:00:00.000Z');
+      } finally {
+        await dataDb.destroy();
+      }
+    });
+
+    it('unregisters a migration document and is a no-op if missing', async () => {
+      await registerDbAtCurrentVersion({
+        dbType: DatabaseType.DATA,
+        dbName: 'data-to-delete',
+        migrationDb: testMigrationDb as unknown as MigrationsDB,
+      });
+
+      const removed = await unregisterDbMigrationDoc({
+        dbType: DatabaseType.DATA,
+        dbName: 'data-to-delete',
+        migrationDb: testMigrationDb as unknown as MigrationsDB,
+      });
+      expect(removed.removed).toBe(true);
+
+      const afterRemove = await testMigrationDb.query(
+        MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+        {
+          key: [DatabaseType.DATA, 'data-to-delete'],
+          include_docs: true,
+        }
+      );
+      expect(afterRemove.rows).toHaveLength(0);
+
+      const again = await unregisterDbMigrationDoc({
+        dbType: DatabaseType.DATA,
+        dbName: 'data-to-delete',
+        migrationDb: testMigrationDb as unknown as MigrationsDB,
+      });
+      expect(again.removed).toBe(false);
     });
   });
 
@@ -220,6 +391,152 @@ describe('Migration System Tests', () => {
       // Restore original target version
       DB_TARGET_VERSIONS[DatabaseType.PEOPLE].targetVersion =
         originalTargetVersion;
+    });
+  });
+
+  /**
+   * Queue construction for per-project DATA DBs.
+   *
+   * The production bug was `dbs.concat([{...}])` without assignment: concat
+   * does not mutate, so every project data DB was discarded and migrateDbs
+   * ran on []. These tests fail if that pattern returns.
+   */
+  describe('collectProjectDataDbs', () => {
+    it('prefers dataDb.db_name over the Pouch handle name', () => {
+      expect(
+        dataDbNameForProject({
+          project: {_id: 'p1', dataDb: {db_name: 'data-p1'}},
+          fallbackName: 'http://localhost:5984/data-p1',
+        })
+      ).toBe('data-p1');
+    });
+
+    it('falls back to legacy data_db.db_name', () => {
+      expect(
+        dataDbNameForProject({
+          project: {_id: 'p1', data_db: {db_name: 'legacy-data-p1'}},
+          fallbackName: 'pouch-name',
+        })
+      ).toBe('legacy-data-p1');
+    });
+
+    it('queues one DATA handle per project (concat without assign drops every DB)', async () => {
+      const projects = [
+        {_id: 'proj-a', dataDb: {db_name: 'data-proj-a'}},
+        {_id: 'proj-b', dataDb: {db_name: 'data-proj-b'}},
+        {_id: 'proj-c', dataDb: {db_name: 'data-proj-c'}},
+      ];
+      const opened = new Map(
+        projects.map(project => [
+          project._id,
+          {
+            name: `http://couch.example/${project.dataDb.db_name}`,
+          } as DatabaseInterface,
+        ])
+      );
+
+      const {queued, skipped} = await collectProjectDataDbs({
+        projects,
+        openDataDb: async projectId => {
+          const db = opened.get(projectId);
+          if (!db) {
+            throw new Error(`no db for ${projectId}`);
+          }
+          return db;
+        },
+      });
+
+      expect(skipped).toEqual([]);
+      expect(queued).toHaveLength(projects.length);
+      expect(queued.map(entry => entry.projectId)).toEqual([
+        'proj-a',
+        'proj-b',
+        'proj-c',
+      ]);
+      expect(queued.map(entry => entry.dbName)).toEqual([
+        'data-proj-a',
+        'data-proj-b',
+        'data-proj-c',
+      ]);
+      expect(queued.every(entry => entry.dbType === DatabaseType.DATA)).toBe(
+        true
+      );
+      expect(queued[0].db).toBe(opened.get('proj-a'));
+    });
+
+    it('skips a project whose data DB cannot be opened and still queues the rest', async () => {
+      const projects = [
+        {_id: 'ok-1', dataDb: {db_name: 'data-ok-1'}},
+        {_id: 'broken', dataDb: {db_name: 'data-broken'}},
+        {_id: 'ok-2', dataDb: {db_name: 'data-ok-2'}},
+      ];
+
+      const {queued, skipped} = await collectProjectDataDbs({
+        projects,
+        openDataDb: async projectId => {
+          if (projectId === 'broken') {
+            throw new Error('data DB missing');
+          }
+          return {name: `pouch-${projectId}`} as DatabaseInterface;
+        },
+      });
+
+      expect(queued.map(entry => entry.projectId)).toEqual(['ok-1', 'ok-2']);
+      expect(skipped).toHaveLength(1);
+      expect(skipped[0].projectId).toBe('broken');
+      expect(String(skipped[0].error)).toContain('data DB missing');
+    });
+
+    it('keeps project order in queued and skipped when opening concurrently', async () => {
+      const projects = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'].map(id => ({
+        _id: id,
+        dataDb: {db_name: `data-${id}`},
+      }));
+      let inFlight = 0;
+      let peak = 0;
+
+      const {queued, skipped} = await collectProjectDataDbs({
+        projects,
+        concurrency: 3,
+        openDataDb: async projectId => {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          // Earlier projects take longer, so completion order is reversed.
+          const index = Number(projectId.slice(1));
+          await new Promise(resolve => setTimeout(resolve, (6 - index) * 3));
+          inFlight -= 1;
+          if (projectId === 'p1' || projectId === 'p4') {
+            throw new Error(`cannot open ${projectId}`);
+          }
+          return {name: `pouch-${projectId}`} as DatabaseInterface;
+        },
+      });
+
+      expect(peak).toBe(3);
+      expect(queued.map(entry => entry.projectId)).toEqual([
+        'p0',
+        'p2',
+        'p3',
+        'p5',
+      ]);
+      expect(queued.map(entry => entry.dbName)).toEqual([
+        'data-p0',
+        'data-p2',
+        'data-p3',
+        'data-p5',
+      ]);
+      expect(skipped.map(entry => entry.projectId)).toEqual(['p1', 'p4']);
+    });
+
+    it('returns an empty queue when there are no projects', async () => {
+      const {queued, skipped} = await collectProjectDataDbs({
+        projects: [],
+        openDataDb: async () => {
+          throw new Error('openDataDb should not be called');
+        },
+      });
+      expect(queued).toEqual([]);
+      expect(skipped).toEqual([]);
     });
   });
 
@@ -950,6 +1267,242 @@ describe('Migration System Tests', () => {
       }
     });
 
+    async function seedUnmigratedDataDb(dbName: string) {
+      const dataDb = new PouchDB(dbName, {
+        adapter: 'memory',
+      }) as DatabaseInterface;
+      await dataDb.bulkDocs([
+        {
+          _id: 'frev-head',
+          revision_format_version: 1,
+          avps: {},
+          record_id: 'rec-1',
+          parents: [],
+          created: '2020-06-01T00:00:00.000Z',
+          created_by: 'user',
+          type: 'A',
+        },
+        {
+          _id: 'rec-1',
+          record_format_version: 1,
+          created: '2020-01-01T00:00:00.000Z',
+          created_by: 'user',
+          revisions: ['frev-head'],
+          heads: ['frev-head'],
+          type: 'A',
+        },
+      ]);
+      return dataDb;
+    }
+
+    it('does nothing when the dbs list is empty (the concat-bug symptom)', async () => {
+      const orphaned = await seedUnmigratedDataDb('orphaned-data-db');
+      try {
+        await migrateDbs({
+          dbs: [],
+          migrationDb: testMigrationDb as unknown as MigrationsDB,
+          getDbById,
+        });
+
+        const record = await orphaned.get<{updatedAt?: string}>('rec-1');
+        expect(record.updatedAt).toBeUndefined();
+
+        const allDocs = await testMigrationDb.allDocs({include_docs: true});
+        const migrationDocs = allDocs.rows.filter(
+          row => !row.id.startsWith('_design/')
+        );
+        expect(migrationDocs).toHaveLength(0);
+      } finally {
+        await orphaned.destroy();
+      }
+    });
+
+    it('migrates every DATA database included in the dbs list', async () => {
+      const dataA = await seedUnmigratedDataDb('data-db-a');
+      const dataB = await seedUnmigratedDataDb('data-db-b');
+      try {
+        const {queued} = await collectProjectDataDbs({
+          projects: [
+            {_id: 'proj-a', dataDb: {db_name: 'data-db-a'}},
+            {_id: 'proj-b', dataDb: {db_name: 'data-db-b'}},
+          ],
+          openDataDb: async projectId =>
+            projectId === 'proj-a' ? dataA : dataB,
+        });
+
+        expect(queued).toHaveLength(2);
+
+        await migrateDbs({
+          dbs: queued,
+          migrationDb: testMigrationDb as unknown as MigrationsDB,
+          getDbById,
+        });
+
+        for (const dbName of ['data-db-a', 'data-db-b']) {
+          const migrationDocs = await testMigrationDb.query(
+            MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+            {
+              key: [DatabaseType.DATA, dbName],
+              include_docs: true,
+            }
+          );
+          expect(migrationDocs.rows).toHaveLength(1);
+          expect(
+            (migrationDocs.rows[0].doc as MigrationsDBDocument).version
+          ).toBe(DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion);
+        }
+
+        const recordA = await dataA.get<{updatedAt?: string}>('rec-1');
+        const revisionA = await dataA.get<{updatedAt?: string}>('frev-head');
+        expect(recordA.updatedAt).toBe('2020-06-01T00:00:00.000Z');
+        expect(revisionA.updatedAt).toBe('2020-06-01T00:00:00.000Z');
+
+        const recordB = await dataB.get<{updatedAt?: string}>('rec-1');
+        expect(recordB.updatedAt).toBe('2020-06-01T00:00:00.000Z');
+      } finally {
+        await dataA.destroy();
+        await dataB.destroy();
+      }
+    });
+
+    it('migrates every DATA database when run with concurrency', async () => {
+      const dbNames = ['c-0', 'c-1', 'c-2', 'c-3', 'c-4'].map(
+        suffix => `data-db-${suffix}`
+      );
+      const dataDbs = await Promise.all(dbNames.map(seedUnmigratedDataDb));
+      try {
+        await migrateDbs({
+          dbs: dataDbs.map((db, index) => ({
+            dbType: DatabaseType.DATA,
+            dbName: dbNames[index],
+            db,
+          })),
+          migrationDb: testMigrationDb as unknown as MigrationsDB,
+          getDbById,
+          concurrency: 3,
+        });
+
+        for (const [index, dbName] of dbNames.entries()) {
+          const migrationDocs = await testMigrationDb.query(
+            MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+            {
+              key: [DatabaseType.DATA, dbName],
+              include_docs: true,
+            }
+          );
+          // Exactly one migration document per database, at the target.
+          expect(migrationDocs.rows).toHaveLength(1);
+          const migrationDoc = migrationDocs.rows[0]
+            .doc as MigrationsDBDocument;
+          expect(migrationDoc.version).toBe(
+            DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion
+          );
+          expect(migrationDoc.status).toBe('healthy');
+
+          const record = await dataDbs[index].get<{updatedAt?: string}>(
+            'rec-1'
+          );
+          expect(record.updatedAt).toBe('2020-06-01T00:00:00.000Z');
+        }
+      } finally {
+        await Promise.all(dataDbs.map(db => db.destroy()));
+      }
+    });
+
+    it('a failing database does not stop the others when run with concurrency', async () => {
+      const healthyNames = ['data-db-ok-0', 'data-db-ok-1', 'data-db-ok-2'];
+      const healthyDbs = await Promise.all(
+        healthyNames.map(seedUnmigratedDataDb)
+      );
+      const brokenDb = {
+        allDocs: async () => {
+          throw new Error('data DB unreachable');
+        },
+      } as unknown as DatabaseInterface;
+
+      try {
+        await migrateDbs({
+          dbs: [
+            {
+              dbType: DatabaseType.DATA,
+              dbName: 'data-db-broken',
+              db: brokenDb,
+            },
+            ...healthyDbs.map((db, index) => ({
+              dbType: DatabaseType.DATA,
+              dbName: healthyNames[index],
+              db,
+            })),
+          ],
+          migrationDb: testMigrationDb as unknown as MigrationsDB,
+          getDbById,
+          concurrency: 2,
+        });
+
+        const migrationDocFor = async (dbName: string) => {
+          const result = await testMigrationDb.query(
+            MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+            {key: [DatabaseType.DATA, dbName], include_docs: true}
+          );
+          expect(result.rows).toHaveLength(1);
+          return result.rows[0].doc as MigrationsDBDocument;
+        };
+
+        const broken = await migrationDocFor('data-db-broken');
+        expect(broken.status).toBe('not-healthy');
+        expect(broken.version).toBe(
+          DB_TARGET_VERSIONS[DatabaseType.DATA].defaultVersion
+        );
+
+        for (const dbName of healthyNames) {
+          const healthy = await migrationDocFor(dbName);
+          expect(healthy.status).toBe('healthy');
+          expect(healthy.version).toBe(
+            DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion
+          );
+        }
+      } finally {
+        await Promise.all(healthyDbs.map(db => db.destroy()));
+      }
+    });
+
+    it('does not migrate a DATA database that was not included in the dbs list', async () => {
+      const queuedDb = await seedUnmigratedDataDb('data-db-queued');
+      const omittedDb = await seedUnmigratedDataDb('data-db-omitted');
+      try {
+        await migrateDbs({
+          dbs: [
+            {
+              dbType: DatabaseType.DATA,
+              dbName: 'data-db-queued',
+              db: queuedDb,
+            },
+          ],
+          migrationDb: testMigrationDb as unknown as MigrationsDB,
+          getDbById,
+        });
+
+        const queuedRecord = await queuedDb.get<{updatedAt?: string}>('rec-1');
+        const omittedRecord = await omittedDb.get<{updatedAt?: string}>(
+          'rec-1'
+        );
+        expect(queuedRecord.updatedAt).toBe('2020-06-01T00:00:00.000Z');
+        expect(omittedRecord.updatedAt).toBeUndefined();
+
+        const omittedMigration = await testMigrationDb.query(
+          MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+          {
+            key: [DatabaseType.DATA, 'data-db-omitted'],
+            include_docs: true,
+          }
+        );
+        expect(omittedMigration.rows).toHaveLength(0);
+      } finally {
+        await queuedDb.destroy();
+        await omittedDb.destroy();
+      }
+    });
+
     it('DATA migrations stamp docs, ensure faims_acl_shape, and patch dbacl when proxy ddoc exists', async () => {
       const projectId = `mig-acl-${Date.now()}`;
       const dataDbName = `data-${projectId}`;
@@ -973,8 +1526,8 @@ describe('Migration System Tests', () => {
           record_format_version: 1,
           created_by: 'alice',
           created: new Date().toISOString(),
-          revisions: [],
-          heads: [],
+          revisions: ['frev-legacy'],
+          heads: ['frev-legacy'],
           type: 'FormA',
         });
         await testDataDb.put({
@@ -1011,13 +1564,20 @@ describe('Migration System Tests', () => {
         const shape = await testDataDb.get('_design/faims_acl_shape');
         expect(shape).toBeDefined();
 
-        const record = await testDataDb.get<{creator: string}>('rec-legacy');
+        const record = await testDataDb.get<{
+          creator: string;
+          updatedAt: string;
+        }>('rec-legacy');
         expect(record.creator).toBe('alice');
-        const rev = await testDataDb.get<{creator: string; parent: string}>(
-          'frev-legacy'
-        );
+        expect(record.updatedAt).toBeDefined();
+        const rev = await testDataDb.get<{
+          creator: string;
+          parent: string;
+          updatedAt: string;
+        }>('frev-legacy');
         expect(rev.creator).toBe('alice');
         expect(rev.parent).toBe('rec-legacy');
+        expect(rev.updatedAt).toBeDefined();
 
         const migrationDocs = await testMigrationDb.query<MigrationsDBFields>(
           MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
@@ -1117,8 +1677,8 @@ describe('Migration System Tests', () => {
         });
         const result = await performMigration({
           db: testDataDb,
-          migrationFunc: dataV1toV2Migration,
-          beforeDatabase: dataV1toV2BeforeDatabase,
+          migrationFunc: dataV2toV3Migration,
+          beforeDatabase: dataV2toV3BeforeDatabase,
           getDbById: async () => testDataDb,
           // Omit dbName to exercise URL parsing of db.name
         });

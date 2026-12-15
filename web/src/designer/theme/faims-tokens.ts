@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {colors} from '@mui/material';
 import {fieldmarkBrand} from '@faims3/data-model';
 import type {DesignerThemeTokens} from './tokens';
@@ -45,4 +46,17 @@ export const faimsTokens: DesignerThemeTokens = {
   darkGrey: colors.blueGrey[700],
   midGrey: colors.blueGrey[500],
   lightGrey: colors.blueGrey[100],
+
+  // ── Outlined input appearance ───────────────────────────────────────────
+  outlinedInputSurface: '#FFFFFF',
+  outlinedInputWash: colors.lightGreen[100],
+  outlinedInputBorder: colors.blueGrey[700],
+  outlinedInputHoverBorder: colors.blueGrey[800],
+  outlinedInputFocusBorder: fieldmarkBrand.primaryDark,
+  outlinedInputFocusRing: colors.blueGrey[800],
+  outlinedInputDisabledSurface: colors.blueGrey[50],
+
+  // ── Expression chips ────────────────────────────────────────────────────
+  chipWashNeutral: colors.blueGrey[600],
+  chipWashParent: colors.blueGrey[800],
 };

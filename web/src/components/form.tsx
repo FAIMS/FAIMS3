@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {zodResolver} from '@hookform/resolvers/zod';
 import {
   DefaultValues,
@@ -9,6 +10,7 @@ import {
 } from 'react-hook-form';
 import {z} from 'zod';
 import {Button, ButtonProps} from '@/components/ui/button';
+import {Progress} from '@/components/ui/progress';
 import {
   Form as FormProvider,
   FormControl,
@@ -20,9 +22,10 @@ import {
   useFormField,
 } from '@/components/ui/form';
 import {Input} from '@/components/ui/input';
+import {Textarea} from '@/components/ui/textarea';
 import {Checkbox} from '@/components/ui/checkbox';
 import {Label} from '@/components/ui/label';
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Alert, AlertTitle, AlertDescription} from './ui/alert';
 import {
   Select,
@@ -38,6 +41,8 @@ export interface Field {
   name: string;
   label?: string;
   description?: string;
+  /** Draws a required marker after the label. Validation is still the schema's job. */
+  required?: boolean;
   schema: z.ZodSchema;
   type?: string;
   options?: {label: string; value: string; description?: string}[];
@@ -55,15 +60,49 @@ export interface Field {
   maxLength?: number;
   /** Optional stable selector for e2e tests. */
   testId?: string;
+  /** When `type` is `file`, allow choosing more than one file. The value is `File[]`. */
+  multiple?: boolean;
+  /** When `type` is `file`, the input `accept` attribute. */
+  accept?: string;
   /** Inline label beside the control when `type` is `checkbox` (defaults to `label`) */
   checkboxLabel?: string;
-  /** When true, optional select fields show a clear button to reset the value. */
+  /**
+   * When true, a select with a value shows a button that resets it. Defaults
+   * to true for optional selects (schema accepts empty). Team fields that use
+   * "No team" as the empty choice set this false — picking that option is
+   * the clear action.
+   */
   clearable?: boolean;
+  /**
+   * Watcher: called when this field's value changes (including the initial
+   * value). Does not replace RHF's input handler.
+   */
+  onChange?: (value: unknown) => void;
+  /** Replace the default input/select with a custom control. */
+  renderControl?: (props: {
+    value: unknown;
+    onChange: (value: unknown) => void;
+    disabled: boolean;
+  }) => React.ReactNode;
 }
 
 interface Divider {
   index: number;
   component: React.ReactNode;
+}
+
+/**
+ * Optional selects can be emptied; required ones cannot. An explicit
+ * `clearable` flag wins, so a required-looking team field can still opt in
+ * (map-layer upload) and a field with a "No team" sentinel can opt out.
+ */
+function selectIsClearable({
+  clearable,
+  options,
+  schema,
+}: Pick<Field, 'clearable' | 'options' | 'schema'>): boolean {
+  if (clearable !== undefined) return clearable;
+  return Boolean(options) && schema.safeParse(undefined).success;
 }
 
 /** Checkbox row wired to react-hook-form field id for accessible labelling. */
@@ -106,6 +145,7 @@ function CheckboxControlRow({
  * @param {string} props.submitButtonText - The text to display on the submit button.
  * @param {DefaultValues<TSchema>} props.defaultValues - Default values for form fields.
  * @param {{disabled: boolean | ((data: TSchema) => boolean); reason: string}} props.disableSubmission - Optional object to disable form submission with a reason.
+ * @param {Partial<Record<string, (value: unknown) => void>>} props.watch - Optional per-field watchers, same contract as {@link Field.onChange}.
  * @returns {JSX.Element} The rendered Form component.
  */
 export function Form<
@@ -124,6 +164,8 @@ export function Form<
   defaultValues,
   footer = undefined,
   disableSubmission,
+  watch,
+  submitProgress,
 }: {
   fields: TFields;
   dividers?: Divider[];
@@ -138,6 +180,13 @@ export function Form<
     disabled: boolean | ((data: TSchema) => boolean);
     reason: string;
   };
+  /** Per-field watchers; merged with each field's `onChange`. */
+  watch?: Partial<Record<string, (value: unknown) => void>>;
+  /**
+   * 0–1 while `onSubmit` is uploading a file. Shows a bar and percent on the
+   * submit button. Omit for requests that have no byte progress.
+   */
+  submitProgress?: number | null;
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -170,6 +219,33 @@ export function Form<
     ) as Resolver<TSchema>,
     defaultValues,
   });
+
+  // Field.onChange + Form.watch share one RHF subscription. Callbacks live
+  // in a ref so a new fields/watch identity does not resubscribe.
+  const watchersRef = useRef<Record<string, (value: unknown) => void>>({});
+  watchersRef.current = {};
+  for (const field of fields) {
+    if (field.onChange) watchersRef.current[field.name] = field.onChange;
+  }
+  if (watch) {
+    for (const [name, callback] of Object.entries(watch)) {
+      if (callback) watchersRef.current[name] = callback;
+    }
+  }
+
+  useEffect(() => {
+    const notify = (name: string, value: unknown) => {
+      watchersRef.current[name]?.(value);
+    };
+    for (const name of Object.keys(watchersRef.current)) {
+      notify(name, form.getValues(name as Path<TSchema>));
+    }
+    const {unsubscribe} = form.watch((values, info) => {
+      if (!info.name) return;
+      notify(info.name, values[info.name as Path<TSchema>]);
+    });
+    return unsubscribe;
+  }, [form]);
 
   const isSubmitDisabled =
     isSubmitting ||
@@ -206,6 +282,8 @@ export function Form<
                 name,
                 label,
                 description,
+                required,
+                schema,
                 type,
                 options,
                 excludedBy,
@@ -218,9 +296,17 @@ export function Form<
                 checkboxLabel,
                 clearable,
                 testId,
+                multiple,
+                accept,
+                renderControl,
               },
               index
             ) => {
+              const isClearable = selectIsClearable({
+                clearable,
+                options,
+                schema,
+              });
               const fieldName = name as Path<TSchema>;
               const isDisabled =
                 (excludedBy !== undefined &&
@@ -245,7 +331,20 @@ export function Form<
                     render={({field}) =>
                       type === 'checkbox' ? (
                         <FormItem>
-                          {label && <FormLabel>{label}</FormLabel>}
+                          {label && (
+                            <FormLabel>
+                              {label}
+                              {required && (
+                                <span
+                                  aria-hidden="true"
+                                  className="text-destructive"
+                                >
+                                  {' '}
+                                  *
+                                </span>
+                              )}
+                            </FormLabel>
+                          )}
                           {description && (
                             <FormDescription>{description}</FormDescription>
                           )}
@@ -264,113 +363,160 @@ export function Form<
                         </FormItem>
                       ) : (
                         <FormItem>
-                          {label && <FormLabel>{label}</FormLabel>}
+                          {label && (
+                            <FormLabel>
+                              {label}
+                              {required && (
+                                <span
+                                  aria-hidden="true"
+                                  className="text-destructive"
+                                >
+                                  {' '}
+                                  *
+                                </span>
+                              )}
+                            </FormLabel>
+                          )}
                           {description && (
                             <FormDescription>{description}</FormDescription>
                           )}
-                          <FormControl>
-                            {options ? (
-                              <div className="flex w-full items-center gap-2">
-                                <Select
-                                  // Radix Select does not reliably return to an
-                                  // empty state after clear; remount when cleared.
-                                  key={
-                                    clearable
-                                      ? `${name}-${field.value ?? 'empty'}`
-                                      : name
-                                  }
-                                  onValueChange={field.onChange}
-                                  value={field.value || undefined}
-                                  disabled={isDisabled}
-                                >
-                                  <SelectTrigger className="w-full">
-                                    <SelectValue
-                                      placeholder={
-                                        placeholder ?? `Select ${label ?? name}`
-                                      }
-                                    />
-                                  </SelectTrigger>
-                                  <SelectContent className="max-w-md">
-                                    {options.map(
-                                      ({label, value, description}) => (
-                                        <SelectItem
-                                          key={value}
-                                          value={value}
-                                          description={description}
-                                        >
-                                          {label}
-                                        </SelectItem>
-                                      )
-                                    )}
-                                  </SelectContent>
-                                </Select>
-                                {clearable && field.value ? (
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="shrink-0"
-                                    aria-label={`Clear ${label ?? name}`}
+                          {renderControl ? (
+                            renderControl({
+                              value: field.value,
+                              // Empty string, not undefined: RHF treats
+                              // undefined as "fall back to defaultValues".
+                              onChange: next => field.onChange(next ?? ''),
+                              disabled: isDisabled,
+                            })
+                          ) : (
+                            <FormControl>
+                              {options ? (
+                                <div className="flex w-full items-center gap-2">
+                                  <Select
+                                    // Radix Select does not reliably return to an
+                                    // empty state after clear; remount when cleared.
+                                    key={
+                                      isClearable
+                                        ? `${name}-${field.value ?? 'empty'}`
+                                        : name
+                                    }
+                                    onValueChange={field.onChange}
+                                    value={field.value || undefined}
                                     disabled={isDisabled}
-                                    onClick={() => field.onChange(undefined)}
                                   >
-                                    <X className="h-4 w-4" />
-                                  </Button>
-                                ) : null}
-                              </div>
-                            ) : type === 'file' ? (
-                              <Input
-                                type="file"
-                                min={min}
-                                max={max}
-                                step={step}
-                                disabled={isDisabled}
-                                className="cursor-pointer"
-                                placeholder={placeholder}
-                                data-testid={testId}
-                                onChange={event =>
-                                  event.target.files &&
-                                  field.onChange(event.target.files[0])
-                                }
-                              />
-                            ) : (
-                              <Input
-                                {...field}
-                                type={type || 'text'}
-                                min={
-                                  type === 'number' || type === 'datetime-local'
-                                    ? min
-                                    : undefined
-                                }
-                                max={
-                                  type === 'number' || type === 'datetime-local'
-                                    ? max
-                                    : undefined
-                                }
-                                maxLength={
-                                  type !== 'number' &&
-                                  type !== 'datetime-local' &&
-                                  maxLength !== undefined
-                                    ? maxLength
-                                    : undefined
-                                }
-                                step={type === 'number' ? step : undefined}
-                                disabled={isDisabled}
-                                value={field.value ?? ''}
-                                placeholder={placeholder}
-                                data-testid={testId}
-                                onChange={event =>
-                                  type === 'number'
-                                    ? field.onChange(
-                                        event.target.value === ''
-                                          ? undefined
-                                          : Number(event.target.value)
-                                      )
-                                    : field.onChange(event)
-                                }
-                              />
-                            )}
-                          </FormControl>
+                                    <SelectTrigger
+                                      className="w-full"
+                                      data-testid={testId}
+                                    >
+                                      <SelectValue
+                                        placeholder={
+                                          placeholder ??
+                                          `Select ${label ?? name}`
+                                        }
+                                      />
+                                    </SelectTrigger>
+                                    <SelectContent className="max-w-md">
+                                      {options.map(
+                                        ({label, value, description}) => (
+                                          <SelectItem
+                                            key={value}
+                                            value={value}
+                                            description={description}
+                                          >
+                                            {label}
+                                          </SelectItem>
+                                        )
+                                      )}
+                                    </SelectContent>
+                                  </Select>
+                                  {isClearable && field.value ? (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="shrink-0"
+                                      aria-label={`Clear ${label ?? name}`}
+                                      disabled={isDisabled}
+                                      onClick={() => field.onChange('')}
+                                    >
+                                      <X className="h-4 w-4" />
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              ) : type === 'file' ? (
+                                <Input
+                                  type="file"
+                                  multiple={multiple}
+                                  accept={accept}
+                                  min={min}
+                                  max={max}
+                                  step={step}
+                                  disabled={isDisabled}
+                                  className="cursor-pointer"
+                                  placeholder={placeholder}
+                                  data-testid={testId}
+                                  onChange={event => {
+                                    const chosen = event.target.files;
+                                    if (!chosen || chosen.length === 0) {
+                                      field.onChange(multiple ? [] : undefined);
+                                      return;
+                                    }
+                                    field.onChange(
+                                      multiple ? Array.from(chosen) : chosen[0]
+                                    );
+                                  }}
+                                />
+                              ) : type === 'textarea' ? (
+                                <Textarea
+                                  {...field}
+                                  disabled={isDisabled}
+                                  value={field.value ?? ''}
+                                  placeholder={placeholder}
+                                  maxLength={maxLength}
+                                  rows={4}
+                                  data-testid={testId}
+                                />
+                              ) : (
+                                <Input
+                                  {...field}
+                                  type={type || 'text'}
+                                  min={
+                                    type === 'number' ||
+                                    type === 'datetime-local'
+                                      ? min
+                                      : undefined
+                                  }
+                                  max={
+                                    type === 'number' ||
+                                    type === 'datetime-local'
+                                      ? max
+                                      : undefined
+                                  }
+                                  maxLength={
+                                    type !== 'number' &&
+                                    type !== 'datetime-local' &&
+                                    maxLength !== undefined
+                                      ? maxLength
+                                      : undefined
+                                  }
+                                  step={type === 'number' ? step : undefined}
+                                  disabled={isDisabled}
+                                  value={field.value ?? ''}
+                                  placeholder={placeholder}
+                                  data-testid={testId}
+                                  onChange={event =>
+                                    type === 'number'
+                                      ? field.onChange(
+                                          event.target.value === ''
+                                            ? undefined
+                                            : Number(event.target.value)
+                                        )
+                                      : field.onChange(event)
+                                  }
+                                />
+                              )}
+                            </FormControl>
+                          )}
                           {showExclusionWarning && (
                             <p className="text-sm text-amber-600 dark:text-amber-500 mt-1.5">
                               {excludedByFunction.explanation}
@@ -385,6 +531,12 @@ export function Form<
               );
             }
           )}
+          {/* A divider past the last field heads a section with nothing under it */}
+          {dividers
+            ?.filter(divider => divider.index >= fields.length)
+            .map((divider, i) => (
+              <div key={`${divider.index}-${i}`}>{divider.component}</div>
+            ))}
         </div>
         {footer ?? null}
         {warningMessage && (
@@ -399,6 +551,20 @@ export function Form<
             {disableSubmission.reason}
           </p>
         )}
+        {isSubmitting &&
+        submitProgress !== undefined &&
+        submitProgress !== null ? (
+          <div className="flex flex-col gap-1.5">
+            <Progress
+              value={Math.round(Math.min(1, Math.max(0, submitProgress)) * 100)}
+              label="Upload progress"
+            />
+            <p className="text-xs text-muted-foreground">
+              {Math.round(Math.min(1, Math.max(0, submitProgress)) * 100)}%
+              complete
+            </p>
+          </div>
+        ) : null}
         <Button
           type="submit"
           variant={submitButtonVariant}
@@ -406,7 +572,13 @@ export function Form<
           disabled={isSubmitDisabled}
           data-testid={submitButtonTestId}
         >
-          {submitButtonText}
+          {isSubmitting &&
+          submitProgress !== undefined &&
+          submitProgress !== null
+            ? submitProgress > 0
+              ? `Uploading… ${Math.round(submitProgress * 100)}%`
+              : 'Preparing upload…'
+            : submitButtonText}
         </Button>
       </form>
     </FormProvider>

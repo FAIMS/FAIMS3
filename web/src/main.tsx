@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {Toaster} from '@/components/ui/sonner';
 import {ThemeProvider} from '@/context/theme-provider';
 import Bugsnag from '@bugsnag/js';
@@ -7,12 +8,16 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {RouterProvider, createRouter} from '@tanstack/react-router';
 import {StrictMode, useEffect} from 'react';
 import ReactDOM from 'react-dom/client';
+import {toast} from 'sonner';
 import {config} from './constants';
 import {AuthProvider, useAuth} from './context/auth-provider';
 import {BreadcrumbProvider} from './context/breadcrumb-provider';
 import './index.css';
+import {evictStaleMapAssetPreviewCache} from './lib/map-asset-preview-cache';
 import {getThemeClass} from './lib/theme';
 import {routeTree} from './routeTree.gen';
+
+void evictStaleMapAssetPreviewCache();
 
 // Initialize Bugsnag if API key is configured
 const bugsnagEnabled = config.bugsnagApiKey !== undefined;
@@ -47,9 +52,6 @@ declare module '@tanstack/react-router' {
   }
 }
 
-/* Initialise offline Map database */
-initialiseMaps();
-
 /**
  * App component renders the main application layout.
  * It includes the main navigation and the main content.
@@ -59,10 +61,30 @@ initialiseMaps();
 function App() {
   const auth = useAuth();
 
-  // Set the website title
+  // Set the website title. Brand class is applied without replacing light/dark.
   useEffect(() => {
-    document.title = config.websiteTitle ?? 'Control Centre';
-    document.documentElement.className = getThemeClass();
+    document.title = config.documentTitle;
+    const root = document.documentElement;
+    const brandClass = getThemeClass();
+    root.classList.remove('theme-default', 'theme-bss');
+    root.classList.add(brandClass);
+  }, []);
+
+  /* Initialise offline Map database */
+  useEffect(() => {
+    initialiseMaps()
+      .then(({databaseReset}) => {
+        if (databaseReset) {
+          toast.warning(
+            'An error occurred while upgrading your offline maps. ' +
+              'You may need to re-download your offline map regions.'
+          );
+        }
+      })
+      .catch(error => {
+        console.error('Failed to initialise offline maps', error);
+        toast.error('Failed to initialise offline maps.');
+      });
   }, []);
 
   /**

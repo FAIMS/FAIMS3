@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * @file Builds searchable field entries and resolves which fields are in scope for pickers.
  */
 
 import {getFieldLabel} from '@/lib/conditionUtils';
+import {fieldIdsForViewset} from '@faims3/data-model';
 import type {FieldType} from '../../state/initial';
 import type {
   FieldSearchEntry,
@@ -56,17 +58,6 @@ export const buildFieldSearchEntry = (
   };
 };
 
-/** Collects field ids belonging to every section in a viewset. */
-export const getViewsetFieldIds = (
-  viewsetId: string,
-  views: ViewMap,
-  viewsets: ViewSetMap
-): string[] => {
-  const viewset = viewsets[viewsetId];
-  if (!viewset) return [];
-  return viewset.views.flatMap(sectionId => views[sectionId]?.fields ?? []);
-};
-
 /**
  * Resolves which field ids are in scope for selection.
  *
@@ -75,6 +66,8 @@ export const getViewsetFieldIds = (
  * - `context`: same form as the editing target, excluding either the current field
  *   (`fieldId`) or all fields in the current section (`sectionId`) — mirrors
  *   condition-editor rules so a field cannot reference itself or its section peers.
+ *   Pass `includeFieldId` to keep `fieldId` in the list (MultiSelect option
+ *   conditions that cascade inside one list).
  */
 export const resolveFieldIdsInScope = (
   allFields: Record<string, FieldType>,
@@ -87,7 +80,7 @@ export const resolveFieldIdsInScope = (
   }
 
   if (scope.kind === 'viewset') {
-    return getViewsetFieldIds(scope.viewsetId, views, viewsets);
+    return fieldIdsForViewset({views, viewsets}, scope.viewsetId);
   }
 
   // Resolve the anchor section from either explicit sectionId or the field's section.
@@ -115,7 +108,9 @@ export const resolveFieldIdsInScope = (
     : [];
 
   if (scope.fieldId) {
-    return formFields.filter(id => id !== scope.fieldId);
+    return scope.includeFieldId
+      ? formFields
+      : formFields.filter(id => id !== scope.fieldId);
   }
   // Section condition: reference fields from other sections in the same form only.
   return formFields.filter(id => !ownSectionFields.includes(id));

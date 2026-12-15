@@ -24,7 +24,7 @@ import {
   FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE,
   buildFaimsAclShapeDesignDoc,
 } from '../src/data_storage/dataDB/faimsAclShape';
-import {dataV1toV2Migration, initDataDB} from '../src/data_storage';
+import {dataV2toV3Migration, initDataDB} from '../src/data_storage';
 
 PouchDB.plugin(PouchDBMemoryAdapter);
 
@@ -244,9 +244,9 @@ describe('couch-auth-proxy ACL helpers', () => {
   });
 });
 
-describe('dataV1toV2Migration', () => {
+describe('dataV2toV3Migration', () => {
   test('stamps unstamped record', async () => {
-    const result = await dataV1toV2Migration({
+    const result = await dataV2toV3Migration({
       _id: 'rec-1',
       _rev: '1-abc',
       record_format_version: 1,
@@ -263,7 +263,7 @@ describe('dataV1toV2Migration', () => {
   });
 
   test('stamps unstamped child and repairs parent', async () => {
-    const result = await dataV1toV2Migration({
+    const result = await dataV2toV3Migration({
       _id: 'frev-1',
       _rev: '1-abc',
       revision_format_version: 1,
@@ -282,7 +282,7 @@ describe('dataV1toV2Migration', () => {
   });
 
   test('idempotent when already stamped', async () => {
-    const result = await dataV1toV2Migration({
+    const result = await dataV2toV3Migration({
       _id: 'frev-2',
       _rev: '1-abc',
       revision_format_version: 1,
@@ -299,7 +299,7 @@ describe('dataV1toV2Migration', () => {
   });
 
   test('repairs wrong parent', async () => {
-    const result = await dataV1toV2Migration({
+    const result = await dataV2toV3Migration({
       _id: 'avp-1',
       _rev: '1-abc',
       avp_format_version: 1,
@@ -320,7 +320,7 @@ describe('dataV1toV2Migration', () => {
   });
 
   test('fail-closed orphan creator when created_by missing', async () => {
-    const result = await dataV1toV2Migration({
+    const result = await dataV2toV3Migration({
       _id: 'rec-orphan',
       _rev: '1-abc',
       record_format_version: 1,

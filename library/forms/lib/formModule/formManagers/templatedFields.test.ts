@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type {UiSpecModel} from '@faims3/data-model';
 import {describe, expect, it} from 'vitest';
 import {recomputeDerivedFields} from './templatedFields';
@@ -14,6 +15,7 @@ function makeAddressTemplateSpec(): UiSpecModel {
         'component-namespace': 'faims-custom',
         'component-name': 'AddressField',
         'type-returned': 'faims-core::JSON',
+        exportName: 'addr',
         'component-parameters': {
           label: 'Address',
           name: 'addr',
@@ -24,12 +26,12 @@ function makeAddressTemplateSpec(): UiSpecModel {
         meta,
         condition: null,
         persistent: false,
-        displayParent: false,
       },
       derived: {
         'component-namespace': 'faims-custom',
         'component-name': 'TemplatedStringField',
         'type-returned': 'faims-core::String',
+        exportName: 'derived',
         'component-parameters': {
           label: 'Derived',
           name: 'derived',
@@ -41,7 +43,6 @@ function makeAddressTemplateSpec(): UiSpecModel {
         meta,
         condition: null,
         persistent: false,
-        displayParent: false,
       },
     },
     views: {

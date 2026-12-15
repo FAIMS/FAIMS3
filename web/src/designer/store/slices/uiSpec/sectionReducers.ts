@@ -1,20 +1,13 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 import {PayloadAction} from '@reduxjs/toolkit';
-import {cloneField} from '../../../domain/notebook/fieldFactory';
-import {buildUniqueFieldName, slugify} from '../../../domain/notebook/ids';
+import {cloneFieldWithDesignerIdentifier} from '../../../domain/notebook/fieldFactory';
+import {
+  buildUniqueExportName,
+  mintFieldStorageId,
+  sanitizeUserLabel,
+  slugify,
+} from '../../../domain/notebook/ids';
 import {NotebookUISpec} from '../../../state/initial';
 import {ConditionType} from '../../../types/condition';
 
@@ -27,7 +20,7 @@ export const sectionReducers = {
   ) => {
     const {viewId, label} = action.payload;
     if (viewId in state.views) {
-      state.views[viewId].label = label;
+      state.views[viewId].label = sanitizeUserLabel(label);
     } else {
       throw new Error(
         `Can't update unknown section ${viewId} via sectionRenamed action`
@@ -40,9 +33,10 @@ export const sectionReducers = {
     action: PayloadAction<{viewSetId: string; sectionLabel: string}>
   ) => {
     const {viewSetId, sectionLabel} = action.payload;
-    const sectionId = viewSetId + '-' + slugify(sectionLabel);
+    const safeSectionLabel = sanitizeUserLabel(sectionLabel);
+    const sectionId = viewSetId + '-' + slugify(safeSectionLabel);
     const newSection = {
-      label: sectionLabel,
+      label: safeSectionLabel,
       fields: [],
     };
     if (sectionId in state.views) {
@@ -83,17 +77,18 @@ export const sectionReducers = {
       }
     }
 
-    const newSectionId = destViewSetId + '-' + slugify(newSectionLabel);
+    const safeSectionLabel = sanitizeUserLabel(newSectionLabel);
+    const newSectionId = destViewSetId + '-' + slugify(safeSectionLabel);
     if (newSectionId in state.views) {
       throw new Error(
-        `Section ${newSectionLabel} already exists in form ${destViewSetId}.`
+        `Section ${safeSectionLabel} already exists in form ${destViewSetId}.`
       );
     }
 
     const sourceSection = state.views[sourceViewId];
 
     const newSection = {
-      label: newSectionLabel,
+      label: safeSectionLabel,
       fields: [] as string[],
       condition: sourceSection.condition,
     };
@@ -101,20 +96,20 @@ export const sectionReducers = {
     for (const originalFieldName of sourceSection.fields) {
       if (!(originalFieldName in state.fields)) continue;
       const originalField = state.fields[originalFieldName];
-      const baseLabel =
+      const newFieldLabel =
         originalField['component-parameters'].label || originalFieldName;
-      const newFieldLabel = baseLabel;
-      const fieldSlug = buildUniqueFieldName(
-        newFieldLabel,
-        Object.keys(state.fields)
+      const storageId = mintFieldStorageId(Object.keys(state.fields));
+      const exportName = buildUniqueExportName(
+        originalField.exportName || newFieldLabel,
+        Object.values(state.fields).map(f => f.exportName)
       );
-      const newField = cloneField(originalField);
+      const newField = cloneFieldWithDesignerIdentifier(originalField);
       newField['component-parameters'].label = newFieldLabel;
-      newField['component-parameters'].name = fieldSlug;
-      newField.designerIdentifier = crypto.randomUUID();
+      newField['component-parameters'].name = storageId;
+      newField.exportName = exportName;
 
-      state.fields[fieldSlug] = newField;
-      newSection.fields.push(fieldSlug);
+      state.fields[storageId] = newField;
+      newSection.fields.push(storageId);
     }
 
     state.views[newSectionId] = newSection;

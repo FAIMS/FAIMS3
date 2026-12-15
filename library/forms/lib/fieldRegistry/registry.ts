@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {FullFieldProps} from '../formModule/types';
 import {addressFieldSpec} from './fields/AddressField';
 import {advancedSelectFieldSpec} from './fields/AdvancedSelect';
@@ -15,10 +16,9 @@ import {multiSelectFieldSpec} from './fields/MultiSelect';
 import {numberFieldSpec} from './fields/NumberField';
 import {percentageSliderFieldSpec} from './fields/PercentageSlider';
 import {qrCodeFieldSpec} from './fields/QRCodeFormField';
-import {radioGroupFieldSpec} from './fields/RadioGroup';
+import {radioGroupFieldSpec, selectFieldSpec} from './fields/RadioGroup';
 import {relatedRecordFieldSpec} from './fields/RelatedRecord';
 import {richTextFieldSpec} from './fields/RichText';
-import {selectFieldSpec} from './fields/SelectField';
 import {takePhotoFieldSpec} from './fields/TakePhoto';
 import {takePointFieldSpec} from './fields/TakePoint';
 import {templatedStringFieldSpec} from './fields/TemplatedStringField';
@@ -29,6 +29,7 @@ import {
   splitRegistryKey,
 } from './registryApi';
 import {FieldInfo} from './types';
+import {parentFieldDisplaySpec} from './fields/ParentFieldDisplay';
 
 // Re-export the lookup API so existing `from './registry'` imports keep working.
 export {FORCE_IGNORED_FIELDS, getFieldInfo} from './registryApi';
@@ -60,6 +61,7 @@ const FieldSpecList: FieldInfo<FullFieldProps & any>[] = [
   computedTextSpec,
   addressFieldSpec,
   audioRecorderFieldSpec,
+  parentFieldDisplaySpec,
 ];
 
 /**

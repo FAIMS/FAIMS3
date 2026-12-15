@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Pure helpers for walking and rewriting visibility conditions (field + option refs).
@@ -86,6 +74,26 @@ type ViewConditionMap = Record<
   }
 >;
 
+type ChoiceOptionWithCondition = {
+  label: string;
+  value: string;
+  condition?: ConditionType | null;
+};
+
+/**
+ * Choice options on a field, if it has an `ElementProps.options` list.
+ */
+export const getFieldChoiceOptions = (
+  field: FieldType
+): ChoiceOptionWithCondition[] => {
+  const elementProps = (
+    field['component-parameters'] as {
+      ElementProps?: {options?: ChoiceOptionWithCondition[]};
+    }
+  ).ElementProps;
+  return elementProps?.options ?? [];
+};
+
 /**
  * Whether a condition tree references `fieldName` with `expectedValue` (scalar or array member).
  *
@@ -158,6 +166,19 @@ export const findOptionReferences = (
       )
     ) {
       references.push(`Section: ${allFviews[sectionId].label}`);
+    }
+  }
+
+  // Option-level conditions on any choice field
+  for (const [fieldId, fieldDefinition] of Object.entries(allFields)) {
+    const fieldLabel = fieldDefinition['component-parameters'].label ?? fieldId;
+    for (const option of getFieldChoiceOptions(fieldDefinition)) {
+      if (
+        option.condition &&
+        doesConditionContainValue(option.condition, fieldName, oldValue)
+      ) {
+        references.push(`Option: ${option.label} (Field: ${fieldLabel})`);
+      }
     }
   }
 

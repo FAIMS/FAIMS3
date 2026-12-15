@@ -1,22 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /*
- * Copyright 2021, 2022 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
- *
  * Filename: couchdb.tests.ts
  * Description:
  *   Tests for the interface to couchDB
  */
+
 import PouchDB from 'pouchdb';
 import PouchDBFind from 'pouchdb-find';
 PouchDB.plugin(require('pouchdb-adapter-memory')); // enable memory adapter for testing
@@ -25,22 +14,38 @@ PouchDB.plugin(PouchDBFind);
 import {
   Action,
   addProjectRole,
+  CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
+  DatabaseType,
+  DB_SETUP_DOC_KIND,
+  DB_SETUP_VERSIONS,
+  dbSetupDocId,
+  DB_TARGET_VERSIONS,
   FieldDefinition,
+  MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+  MigrationsDBDocument,
   removeProjectRole,
   resourceRoles,
   Role,
   userHasProjectRole,
 } from '@faims3/data-model';
-import {expect} from 'chai';
+import {beforeEach, describe, expect, it} from 'vitest';
 import {upgradeCouchUserToExpressUser} from '../src/auth/keySigning/create';
-import {config} from '../src/buildconfig';
-import {getDirectoryDB, initialiseDbAndKeys} from '../src/couchdb';
+import {
+  DB_INIT_CONCURRENCY,
+  getDataDb,
+  getMigrationDb,
+  initialiseDbAndKeys,
+  localGetProjectsDb,
+  migrateAllProjectDataDbs,
+} from '../src/couchdb';
+import {migrateProjectUiSpecificationsOnStartup} from '../src/couchdb/validateDatabases';
 import {
   createNotebook,
+  deleteNotebook,
   getUiSpecModel,
   getProjectById,
   getRolesForNotebook,
-  getUserProjectsDetailed,
+  getUserProjectsListing,
   updateProjectMetadata,
   updateProjectUiSpecification,
   validateNotebookID,
@@ -48,6 +53,7 @@ import {
 import {
   createNotebookFromSampleFile,
   EMPTY_UI_SPECIFICATION,
+  readLegacyNotebookFile,
   readSampleNotebookFile,
 } from './sampleNotebook';
 import {
@@ -80,18 +86,8 @@ describe('notebook api', () => {
   it('check initialise', async () => {
     await initialiseDbAndKeys({});
 
-    const directoryDB = getDirectoryDB();
-    expect(directoryDB).not.to.equal(undefined);
-    if (directoryDB) {
-      const default_document = (await directoryDB.get('default')) as any;
-      expect(default_document.name).to.equal(config.conductorInstanceName);
-
-      // This actually doesn't exist anymore as this record is redundant now
-      //const permissions_document = (await directoryDB.get(
-      //  '_design/permissions'
-      //)) as any;
-      //expect(permissions_document['_id']).to.equal('_design/permissions');
-    }
+    const projectsIndex = await localGetProjectsDb().get('_design/index');
+    expect(projectsIndex._id).toBe('_design/index');
   });
 
   it('project roles', async () => {
@@ -126,14 +122,14 @@ describe('notebook api', () => {
           projectId: nb1,
           role: Role.PROJECT_GUEST,
         })
-      ).to.equal(true);
+      ).toBe(true);
       expect(
         userCanDo({
           user: bobalooba,
           resourceId: nb1,
           action: Action.READ_MY_PROJECT_RECORDS,
         })
-      ).to.equal(true);
+      ).toBe(true);
 
       addProjectRole({
         user: bobalooba,
@@ -150,7 +146,7 @@ describe('notebook api', () => {
           projectId: nb2,
           role: Role.PROJECT_ADMIN,
         })
-      ).to.equal(true);
+      ).toBe(true);
 
       // And inheritance
       expect(
@@ -159,14 +155,14 @@ describe('notebook api', () => {
           projectId: nb2,
           role: Role.PROJECT_MANAGER,
         })
-      ).to.equal(false);
+      ).toBe(false);
       expect(
         userHasProjectRole({
           user: bobalooba,
           projectId: nb2,
           role: Role.PROJECT_GUEST,
         })
-      ).to.equal(false);
+      ).toBe(false);
 
       // Permanent survey destroy: survey administrators (PROJECT_ADMIN) may delete.
       expect(
@@ -175,7 +171,7 @@ describe('notebook api', () => {
           resourceId: nb2,
           action: Action.DELETE_PROJECT,
         })
-      ).to.equal(true);
+      ).toBe(true);
 
       // check role inheritance too
       expect(
@@ -184,7 +180,7 @@ describe('notebook api', () => {
           resourceId: nb2,
           action: Action.READ_PROJECT_METADATA,
         })
-      ).to.equal(true);
+      ).toBe(true);
 
       removeProjectRole({
         user: bobalooba,
@@ -201,7 +197,7 @@ describe('notebook api', () => {
           resourceId: nb1,
           action: Action.READ_MY_PROJECT_RECORDS,
         })
-      ).to.equal(false);
+      ).toBe(false);
 
       // but still has admin on nb2
       expect(
@@ -210,7 +206,7 @@ describe('notebook api', () => {
           resourceId: nb2,
           action: Action.DELETE_PROJECT,
         })
-      ).to.equal(true);
+      ).toBe(true);
     }
   });
 
@@ -258,10 +254,10 @@ describe('notebook api', () => {
       // Update permissions
       bobalooba = await upgradeCouchUserToExpressUser({dbUser: bobalooba});
 
-      const notebooks = await getUserProjectsDetailed(bobalooba);
-      expect(notebooks.length).to.equal(2);
+      const notebooks = await getUserProjectsListing(bobalooba);
+      expect(notebooks.length).toBe(2);
       for (const notebook of notebooks) {
-        expect(notebook).to.not.have.property('uiSpecification');
+        expect(notebook).not.toHaveProperty('uiSpecification');
       }
     } else {
       throw new Error('could not make test notebooks');
@@ -274,14 +270,14 @@ describe('notebook api', () => {
 
     const projectID = await createNotebookFromSampleFile(' Test   Nõtebõõk');
 
-    expect(projectID).not.to.equal(undefined);
-    expect(user).not.to.be.null;
+    expect(projectID).not.toBe(undefined);
+    expect(user).not.toBeNull();
 
     if (projectID && user) {
-      expect(projectID.substring(13)).to.equal('-test-notebook');
+      expect(projectID.substring(13)).toBe('-test-notebook');
 
-      const notebooks = await getUserProjectsDetailed(user);
-      expect(notebooks.length).to.equal(1);
+      const notebooks = await getUserProjectsListing(user);
+      expect(notebooks.length).toBe(1);
     }
   });
 
@@ -296,13 +292,13 @@ describe('notebook api', () => {
       description: sample.description,
       createdBy: 'admin',
     });
-    expect(projectID).not.to.equal(undefined);
+    expect(projectID).not.toBe(undefined);
     if (projectID) {
       const project = await getProjectById(projectID);
-      expect(
-        project.uiSpecification.metadata.information.leadInstitution
-      ).to.equal(sample.uiSpecification.metadata.information.leadInstitution);
-      expect(project.name).to.equal(name);
+      expect(project.uiSpecification.metadata.information.leadInstitution).toBe(
+        sample.uiSpecification.metadata.information.leadInstitution
+      );
+      expect(project.name).toBe(name);
     }
   });
 
@@ -315,13 +311,13 @@ describe('notebook api', () => {
       description: sample.description,
       createdBy: 'admin',
     });
-    expect(projectID).not.to.equal(undefined);
+    expect(projectID).not.toBe(undefined);
     if (projectID) {
       const valid = await validateNotebookID(projectID);
-      expect(valid).to.be.true;
+      expect(valid).toBe(true);
 
       const invalid = await validateNotebookID('invalid');
-      expect(invalid).to.be.false;
+      expect(invalid).toBe(false);
     }
   });
 
@@ -337,16 +333,16 @@ describe('notebook api', () => {
       createdBy: 'admin',
     });
 
-    expect(projectID).not.to.equal(undefined);
+    expect(projectID).not.toBe(undefined);
     if (projectID) {
       const retrieved = await getUiSpecModel(projectID);
 
-      expect(retrieved).not.to.be.null;
+      expect(retrieved).not.toBeNull();
       if (retrieved) {
-        expect(Object.keys(retrieved.views).length).to.equal(
+        expect(Object.keys(retrieved.views).length).toBe(
           Object.keys(sample.uiSpecification.uiSpec.views).length
         );
-        expect(retrieved.fields).not.to.equal(undefined);
+        expect(retrieved.fields).not.toBe(undefined);
       }
     }
   });
@@ -363,10 +359,10 @@ describe('notebook api', () => {
       createdBy: 'admin',
     });
 
-    expect(projectID).not.to.equal(undefined);
+    expect(projectID).not.toBe(undefined);
     if (projectID) {
       const roles = getRolesForNotebook();
-      expect(roles.length).to.equal(resourceRoles.PROJECT.length);
+      expect(roles.length).toBe(resourceRoles.PROJECT.length);
     }
   });
 
@@ -379,8 +375,8 @@ describe('notebook api', () => {
 
     const projectID = await createNotebookFromSampleFile(' Test   Nõtebõõk');
 
-    expect(projectID).not.to.equal(undefined);
-    expect(user).not.to.be.null;
+    expect(projectID).not.toBe(undefined);
+    expect(user).not.toBeNull();
 
     if (projectID && user) {
       uiSpecification.metadata.information.projectLeadLabel = 'Bob Bobalooba';
@@ -390,6 +386,7 @@ describe('notebook api', () => {
         'component-namespace': 'faims-custom',
         'component-name': 'BasicAutoIncrementer',
         'type-returned': 'faims-core::String',
+        exportName: 'newincrementor',
         'component-parameters': {
           name: 'newincrementor',
           id: 'newincrementor',
@@ -417,21 +414,267 @@ describe('notebook api', () => {
       await updateProjectUiSpecification(projectID, uiSpecification);
       await updateProjectMetadata(projectID, {name: 'Updated Test Notebook'});
 
-      expect(projectID.substring(13)).to.equal('-test-notebook');
+      expect(projectID.substring(13)).toBe('-test-notebook');
 
-      const notebooks = await getUserProjectsDetailed(user);
-      expect(notebooks.length).to.equal(1);
+      const notebooks = await getUserProjectsListing(user);
+      expect(notebooks.length).toBe(1);
       const newUISpec = await getUiSpecModel(projectID);
       if (newUISpec) {
-        expect(newUISpec.views['FORM1SECTION1'].label).to.equal(
-          'Updated Label'
-        );
+        expect(newUISpec.views['FORM1SECTION1'].label).toBe('Updated Label');
       }
       const project = await getProjectById(projectID);
-      expect(project.name).to.equal('Updated Test Notebook');
+      expect(project.name).toBe('Updated Test Notebook');
       expect(
         project.uiSpecification.metadata.information.projectLeadLabel
-      ).to.equal('Bob Bobalooba');
+      ).toBe('Bob Bobalooba');
     }
+  });
+
+  it('registers a new survey data DB at the current migration version', async () => {
+    const projectID = await createNotebook({
+      projectName: 'Migration Registered',
+      uiSpecification: EMPTY_UI_SPECIFICATION,
+      description: '',
+      createdBy: 'admin',
+    });
+    expect(projectID).toBeDefined();
+    if (!projectID) {
+      return;
+    }
+
+    const project = await getProjectById(projectID);
+    const dbName = project.dataDb?.db_name ?? `data-${projectID}`;
+    const migrationDocs = await getMigrationDb().query(
+      MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+      {
+        key: [DatabaseType.DATA, dbName],
+        include_docs: true,
+      }
+    );
+
+    expect(migrationDocs.rows).toHaveLength(1);
+    const migrationDoc = migrationDocs.rows[0].doc as MigrationsDBDocument;
+    expect(migrationDoc.version).toBe(
+      DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion
+    );
+    expect(migrationDoc.status).toBe('healthy');
+
+    const setup = (await getMigrationDb().get(
+      dbSetupDocId('DATA', dbName)
+    )) as {
+      kind?: string;
+      dbType?: string;
+      dbName?: string;
+      design?: {version: number};
+    };
+    expect(setup.kind).toBe(DB_SETUP_DOC_KIND);
+    expect(setup.dbType).toBe(DatabaseType.DATA);
+    expect(setup.dbName).toBe(dbName);
+    expect(setup.design?.version).toBe(DB_SETUP_VERSIONS.DATA.design);
+  });
+
+  it('removes the migration document when a survey is deleted', async () => {
+    const projectID = await createNotebook({
+      projectName: 'Migration Unregister',
+      uiSpecification: EMPTY_UI_SPECIFICATION,
+      description: '',
+      createdBy: 'admin',
+    });
+    expect(projectID).toBeDefined();
+    if (!projectID) {
+      return;
+    }
+
+    const project = await getProjectById(projectID);
+    const dbName = project.dataDb?.db_name ?? `data-${projectID}`;
+
+    await deleteNotebook(projectID);
+
+    const migrationDocs = await getMigrationDb().query(
+      MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+      {
+        key: [DatabaseType.DATA, dbName],
+        include_docs: true,
+      }
+    );
+    expect(migrationDocs.rows).toHaveLength(0);
+    await expect(
+      getMigrationDb().get(dbSetupDocId('DATA', dbName))
+    ).rejects.toMatchObject({status: 404});
+  });
+
+  describe('startup init with more projects than the concurrency limit', () => {
+    const PERMISSIONS_DESIGN_DOC = '_design/permissions';
+    // Enough projects that every worker slot is reused more than once.
+    const projectCount = DB_INIT_CONCURRENCY * 2 + 3;
+
+    const createProjects = async (): Promise<string[]> => {
+      const projectIds: string[] = [];
+      for (let i = 0; i < projectCount; i++) {
+        const projectId = await createNotebook({
+          projectName: `Bulk Init ${i}`,
+          uiSpecification: EMPTY_UI_SPECIFICATION,
+          description: '',
+          createdBy: 'admin',
+        });
+        if (!projectId) {
+          throw new Error('could not make test notebook');
+        }
+        projectIds.push(projectId);
+      }
+      return projectIds;
+    };
+
+    /** Drop a design doc from every data DB so a re-init has work to do. */
+    const removePermissionsDesignDocs = async (projectIds: string[]) => {
+      for (const projectId of projectIds) {
+        const dataDb = await getDataDb(projectId);
+        await dataDb.remove(await dataDb.get(PERMISSIONS_DESIGN_DOC));
+        await expect(dataDb.get(PERMISSIONS_DESIGN_DOC)).rejects.toMatchObject({
+          status: 404,
+        });
+      }
+    };
+
+    const expectPermissionsDesignDocs = async (projectIds: string[]) => {
+      for (const projectId of projectIds) {
+        const dataDb = await getDataDb(projectId);
+        const designDoc = await dataDb.get(PERMISSIONS_DESIGN_DOC);
+        expect(designDoc._id).toBe(PERMISSIONS_DESIGN_DOC);
+      }
+    };
+
+    it('initialiseDbAndKeys re-initialises every project data DB', async () => {
+      const projectIds = await createProjects();
+      await removePermissionsDesignDocs(projectIds);
+      for (const projectId of projectIds) {
+        const project = await getProjectById(projectId);
+        const dbName = project.dataDb?.db_name ?? `data-${projectId}`;
+        const setupId = dbSetupDocId('DATA', dbName);
+        const setup = await getMigrationDb().get(setupId);
+        await getMigrationDb().remove(setup);
+      }
+
+      await initialiseDbAndKeys({force: true});
+
+      await expectPermissionsDesignDocs(projectIds);
+    });
+
+    it('does not restore deleted design docs while the setup record is current', async () => {
+      const projectIds = await createProjects();
+      await removePermissionsDesignDocs(projectIds);
+
+      await initialiseDbAndKeys({force: true});
+
+      for (const projectId of projectIds) {
+        const dataDb = await getDataDb(projectId);
+        await expect(dataDb.get(PERMISSIONS_DESIGN_DOC)).rejects.toMatchObject({
+          status: 404,
+        });
+      }
+    });
+
+    it('initialiseDbAndKeys does not rewrite design docs that already match', async () => {
+      const projectIds = await createProjects();
+      const designDocRevs = async () => {
+        const revs: Record<string, string> = {};
+        for (const projectId of projectIds) {
+          const dataDb = await getDataDb(projectId);
+          revs[projectId] = (await dataDb.get(PERMISSIONS_DESIGN_DOC))._rev;
+        }
+        // A global DB too: every design doc in the projects DB.
+        const projectsDesignDocs = await localGetProjectsDb().allDocs({
+          startkey: '_design/',
+          endkey: '_design/\ufff0',
+        });
+        for (const row of projectsDesignDocs.rows) {
+          revs[`projects/${row.id}`] = row.value.rev;
+        }
+        return revs;
+      };
+      const before = await designDocRevs();
+      // One per data DB, plus at least one from the projects DB.
+      expect(Object.keys(before).length).toBeGreaterThan(projectCount);
+
+      await initialiseDbAndKeys({force: true});
+
+      expect(await designDocRevs()).toEqual(before);
+    });
+
+    it('the startup project walk visits every project once and leaves data DBs alone', async () => {
+      const projectIds = await createProjects();
+      await removePermissionsDesignDocs(projectIds);
+
+      const walk = await migrateProjectUiSpecificationsOnStartup();
+
+      expect(walk.count).toBe(projectCount);
+      // Every project is counted exactly once across the outcomes.
+      expect(
+        Object.values(walk.outcomes).reduce((sum, count) => sum + count, 0)
+      ).toBe(projectCount);
+      expect(walk.outcomes.up_to_date).toBe(projectCount);
+      // Data DB init belongs to initialiseDbAndKeys, not the uiSpec walk.
+      for (const projectId of projectIds) {
+        const dataDb = await getDataDb(projectId);
+        await expect(dataDb.get(PERMISSIONS_DESIGN_DOC)).rejects.toMatchObject({
+          status: 404,
+        });
+      }
+    });
+
+    it('the startup project walk migrates every stale uiSpec', async () => {
+      const projectIds = await createProjects();
+      const projectsDb = localGetProjectsDb();
+      const staleIds = projectIds.filter((_, index) => index % 2 === 0);
+      // Pre-semver wire is not a typed project document; write it raw so the
+      // walk has to migrate it and rebuild uiSpecProperties.
+      for (const projectId of staleIds) {
+        const project = await projectsDb.get(projectId);
+        await projectsDb.put({
+          ...project,
+          uiSpecification: readLegacyNotebookFile(),
+          uiSpecProperties: {schemaVersion: '7.0', hash: '0'.repeat(64)},
+        } as unknown as typeof project);
+      }
+
+      const walk = await migrateProjectUiSpecificationsOnStartup();
+
+      expect(walk.count).toBe(projectCount);
+      expect(walk.outcomes.migrated).toBe(staleIds.length);
+      expect(walk.outcomes.up_to_date).toBe(projectCount - staleIds.length);
+      for (const projectId of staleIds) {
+        const project = await getProjectById(projectId);
+        expect(project.uiSpecProperties.schemaVersion).toBe(
+          CURRENT_NOTEBOOK_UI_SCHEMA_VERSION
+        );
+        expect(project.uiSpecProperties.hash).not.toBe('0'.repeat(64));
+        expect(project.uiSpecification.uiSpec.schemaVersion).toBe(
+          CURRENT_NOTEBOOK_UI_SCHEMA_VERSION
+        );
+      }
+    });
+
+    it('migrateAllProjectDataDbs leaves one current migration document per data DB', async () => {
+      const projectIds = await createProjects();
+
+      await migrateAllProjectDataDbs();
+
+      for (const projectId of projectIds) {
+        const project = await getProjectById(projectId);
+        const migrationDocs = await getMigrationDb().query(
+          MIGRATIONS_BY_DB_TYPE_AND_NAME_INDEX,
+          {
+            key: [DatabaseType.DATA, project.dataDb.db_name],
+            include_docs: true,
+          }
+        );
+        expect(migrationDocs.rows).toHaveLength(1);
+        const migrationDoc = migrationDocs.rows[0].doc as MigrationsDBDocument;
+        expect(migrationDoc.version).toBe(
+          DB_TARGET_VERSIONS[DatabaseType.DATA].targetVersion
+        );
+        expect(migrationDoc.status).toBe('healthy');
+      }
+    });
   });
 });

@@ -52,18 +52,24 @@ To run the Conductor server you first need to install dependencies:
 pnpm install
 ```
 
-### GeoPackage export (optional)
+### GDAL, tippecanoe, and pmtiles (GeoPackage export and map-layer ingest)
 
-GeoPackage (`.gpkg`) export uses GDAL's `ogr2ogr` at runtime. It is included in the
-API Docker image and devcontainer. For native Node development, install GDAL on your
-host:
+GeoPackage (`.gpkg`) export uses `ogr2ogr`. Map-layer ingest uses `ogrinfo`,
+`gdalinfo`, `gdalwarp`, `gdal_translate`, `gdaladdo`, `tippecanoe`, and
+`pmtiles`. Every layer is stored as one PMTiles archive. Vector zips may be a
+shapefile or an ESRI File Geodatabase (`OpenFileGDB`). Georeferenced PDFs need
+the PDF driver (Poppler). Raster tiles need the MBTiles and WEBP drivers.
+These are included in the API Docker image and devcontainer. For native Node
+development, install them on the host:
 
 ```bash
 # Ubuntu / Debian
-sudo apt-get install gdal-bin
+sudo apt-get install gdal-bin poppler-utils unzip tippecanoe
 ```
 
-Pipeline and module layout: [Geospatial export pipeline](../docs/developer/docs/source/markdown/GeospatialExport.md).
+Install the `pmtiles` CLI from the [go-pmtiles releases](https://github.com/protomaps/go-pmtiles/releases) (v1.28.1). `go install github.com/protomaps/go-pmtiles@v1.28.1` produces `go-pmtiles`, which ingest also accepts. `PMTILES_BIN` and `TIPPECANOE_BIN` override the executable names. Spatial-worker GDAL/tippecanoe thread and memory knobs (`GDAL_NUM_THREADS`, `GDAL_CACHEMAX`, `GDAL_WARP_MEMORY_MB`, `GDAL_WARP_MULTI`, `TIPPECANOE_MAX_THREADS`) are documented in `api/.env.dist` and CDK `spatialCapacity`. File Geodatabase zips also need `unzip` on the worker image.
+
+Pipeline and module layout: [Geospatial export pipeline](../docs/developer/docs/source/markdown/GeospatialExport.md) and [Map Layers](../docs/developer/docs/source/markdown/MapLayers.md).
 
 You should then be able to run the server with:
 
@@ -78,6 +84,21 @@ pnpm run watch
 ```
 
 instead, which will monitor for changes with `nodemon`.
+
+## Service entrypoints
+
+The HTTP API (`src/index.ts`, `pnpm start`) is one of three long-running
+processes. The other two live in [`src/entrypoints/`](src/entrypoints/) so it
+is obvious they are valid runnable services, not one-off CLI scripts (those
+stay in `src/scripts/`).
+
+| Process          | Role                                                                                                                          | Local                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| HTTP API         | Auth, Couch, map-asset HTTP. Does **not** run GDAL ingest.                                                                    | `pnpm start` / `pnpm run watch` |
+| Capacity manager | Reads the Couch map-asset queue and asks the capacity provider for workers. Never stops a worker.                             | `pnpm run capacity-manager`     |
+| Spatial worker   | Claims one job at a time, runs GDAL / tippecanoe / pmtiles, exits after `SPATIAL_WORKER_IDLE_EXIT_MS` idle (`0` never exits). | `pnpm run spatial-worker`       |
+
+Local compose starts both extras (`docker compose up -d capacity-manager spatial-worker`) with `CAPACITY_PROVIDER=FIXED` and idle-exit disabled. Without the worker, map-layer uploads stay `pending`. Production uses the same compiled files (`node entrypoints/capacityManager.js` and `node entrypoints/spatialWorker.js --poll` from `WORKDIR` `/app/api/build/src`). See [`src/entrypoints/README.md`](src/entrypoints/README.md) and [Map Layers](../docs/developer/docs/source/markdown/MapLayers.md).
 
 ## Initialisation and migration
 
@@ -97,6 +118,11 @@ configuration, then exclude this flag
 pnpm run migrate
 ```
 
+`migrate` does everything API boot does, but forcefully: it pushes design and
+security documents regardless of their `db-setup` records, then walks notebook
+designs and raises the notebook marker. Add `--skip-notebooks` to skip the
+notebook walk.
+
 **Note** If you are running inside a container, then the above command needs to be
 run in the container rather than from your local environment:
 
@@ -106,6 +132,33 @@ docker compose exec conductor pnpm run migrate
 
 This ensures that the correct CouchDB URL is used to access the database. The same
 applies for the commands below.
+
+### Startup migrations (API boot)
+
+The API migrates every database when it starts, before attaching the full
+API, so you normally do not need to run `migrate` by hand. Failures are
+logged and the API still starts.
+
+- **Local / `pnpm run dev`:** leave the `.env.dist` defaults (migrate on,
+  lock off).
+- **Clustered / multi-replica production:** set
+  `STARTUP_MIGRATION_LOCK_ENABLED=true` so only one replica migrates.
+- The CLI `migrate` does **not** take the startup lock. Do not run it
+  against a live cluster that is also starting up.
+
+To inspect or repair migration state (the lock, per-DB versions, the
+notebook marker):
+
+```bash
+pnpm run debug-migration-lock
+pnpm run debug-migration-lock --help
+```
+
+Older builds also created a Couch database named `directory`. This build does not. After upgrading, stop the API and remove the leftover database with `pnpm run delete-directory-database` (`--dry-run` lists it first). See `api/doc/DATABASE.md`.
+
+The full explanation (what a run does, settings, the lock, rolling deploys
+and rollbacks, failure handling, and every debugger command) is in the
+developer docs: `docs/developer/docs/source/markdown/DatabaseMigrationProcess.md`.
 
 For development, there is also a script that will populate the database with projects (notebooks
 or surveys) that are
@@ -140,6 +193,27 @@ By default skips addresses matching `test` or `demo` (anywhere) or
 `--no-skip`. Disabled accounts are omitted unless `--include-disabled`. Counts
 go to stderr.
 
+## TTL cleanup (ops)
+
+One-shot job that deletes expired ephemeral CouchDB documents in `auth` and
+`invites` (refresh tokens, email codes, verification challenges, expired
+invites; optionally long-lived tokens). Rate-limit retention windows for email
+codes / verification challenges are respected. Survey tombstones and
+people/project/`data-*` docs are never touched.
+
+```bash
+pnpm run ttl-cleanup --dry-run
+pnpm run ttl-cleanup
+pnpm run ttl-cleanup --include-longlived --compact
+```
+
+Exhausted-but-unexpired invites are kept by default (uses may be raised later).
+Pass `--delete-exhausted-invites` only if you intentionally want those removed
+too. Prefer `--dry-run` first against the target Couch.
+
+Retention rules, flags, and AWS scheduling notes:
+[TtlCleanup.md](../docs/developer/docs/source/markdown/TtlCleanup.md).
+
 ## Development
 
 There is an alternate docker compose file for development that mounts the
@@ -161,10 +235,24 @@ docker compose -f docker-compose.dev.yml up
 
 ## Tests
 
-Run tests inside the conductor instance:
+API unit tests use [Vitest](https://vitest.dev/) (Node environment), matching
+`app` / `web` / `forms`. Assertions use Vitest `expect`; cross-module
+dependencies are mocked with `vi.mock` / `vi.spyOn` (Mocha/Chai/Sinon removed).
+Tests run serially (`fileParallelism: false`, single fork) because they share
+in-memory PouchDB and the Express app singleton. `test/setup.ts` registers the
+PouchDB memory adapter and applies the Express async-error Layer patch before
+route modules load (see comments in that file and `vitest.config.ts`).
 
 ```bash
+# From repo root or api/
+pnpm --filter=@faims3/api test
+pnpm --filter=@faims3/api test:watch
+pnpm --filter=@faims3/api coverage
+```
 
+Inside Docker:
+
+```bash
 docker compose exec conductor pnpm run test
 ```
 

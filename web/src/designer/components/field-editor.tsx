@@ -1,16 +1,4 @@
-// Copyright 2023 FAIMS Project
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * @file Per-field accordion in the section list: actions, conflicts, and type-specific editor.
@@ -28,7 +16,6 @@ import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 
 import DuplicateIcon from '@mui/icons-material/ContentCopy';
 
-import {TemplatedStringProps} from '@faims3/forms';
 import {config} from '../buildconfig';
 
 import {
@@ -61,11 +48,16 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import {
+  useShouldWarnOnExistingRecordData,
+  useDesignerEditingContext,
+} from '../state/editing-context';
 import {useAppDispatch, useAppSelector} from '../state/hooks';
 import {
   findFieldDependencyReferences,
   type FieldDependencyReference,
   findInvalidConditionReferences,
+  getFieldLabel,
 } from '@/lib/conditionUtils';
 import DebouncedTextField from './debounced-text-field';
 import {keyframes} from '@emotion/react';
@@ -190,9 +182,13 @@ const FieldEditorComponent = ({
     fieldComponentLabelMap[fieldComponent] || fieldComponent;
 
   const [deleteWarningOpen, setDeleteWarningOpen] = useState(false);
+  const [recordDataWarningOpen, setRecordDataWarningOpen] = useState(false);
   const [conditionsAffected, setConditionsAffected] = useState<
     FieldDependencyReference[]
   >([]);
+  const {existingRecordCount} = useDesignerEditingContext();
+  const shouldWarnOnExistingRecordData =
+    useShouldWarnOnExistingRecordData(designerIdentifier);
 
   const [conflictError, setConflictError] = useState<ConflictError | null>(
     null
@@ -204,6 +200,11 @@ const FieldEditorComponent = ({
   onLabelFocusedRef.current = onLabelFocused;
   // Runs the autofocus once per activation, not on every render.
   const didAutoFocusRef = useRef(false);
+
+  const commitFieldDelete = () => {
+    dispatch(fieldDeleted({fieldName, viewId}));
+    setRecordDataWarningOpen(false);
+  };
 
   const deleteField = (evt: React.SyntheticEvent) => {
     evt.stopPropagation();
@@ -218,9 +219,13 @@ const FieldEditorComponent = ({
     if (usage.length > 0) {
       setConditionsAffected(usage);
       setDeleteWarningOpen(true);
-    } else {
-      dispatch(fieldDeleted({fieldName, viewId}));
+      return;
     }
+    if (shouldWarnOnExistingRecordData) {
+      setRecordDataWarningOpen(true);
+      return;
+    }
+    commitFieldDelete();
   };
   const protection =
     config.templateProtections && field['component-parameters'].protection
@@ -240,16 +245,10 @@ const FieldEditorComponent = ({
     isDerivedFromSet &&
     (protection === 'protected' || protection === 'allow-hiding');
 
-  const getFieldLabel = () => {
-    const params = field['component-parameters'] as TemplatedStringProps;
-    return (
-      params.label ||
-      (params.InputLabelProps && params.InputLabelProps.label) ||
-      params.name
-    );
-  };
+  const getLabel = () =>
+    getFieldLabel(field) || field['component-parameters'].name;
 
-  const label = getFieldLabel();
+  const label = getLabel();
 
   const moveFieldDown = (event: React.SyntheticEvent) => {
     event.stopPropagation();
@@ -279,7 +278,7 @@ const FieldEditorComponent = ({
     if (expanded) {
       event.stopPropagation();
     }
-    const currentLabel = getFieldLabel();
+    const currentLabel = getLabel();
     setDuplicateTitle(currentLabel + ' Copy');
     setOpenDuplicateDialog(true);
   };
@@ -711,6 +710,26 @@ const FieldEditorComponent = ({
                     }}
                   />
                 )}
+                {field.condition && (
+                  <Chip
+                    label="Conditional"
+                    size="small"
+                    variant="outlined"
+                    sx={{
+                      fontWeight: 650,
+                      fontSize: '0.68rem',
+                      height: 23,
+                      '& .MuiChip-label': {
+                        px: 1,
+                      },
+                      borderColor: theme =>
+                        alpha(theme.palette.warning.main, 0.82),
+                      color: 'warning.main',
+                      backgroundColor: theme =>
+                        alpha(theme.palette.warning.main, 0.06),
+                    }}
+                  />
+                )}
               </Stack>
             </Stack>
           </Grid>
@@ -1047,6 +1066,43 @@ const FieldEditorComponent = ({
           </DialogActions>
         </Dialog>
       </AccordionSummary>
+
+      <Dialog
+        open={recordDataWarningOpen}
+        onClose={() => setRecordDataWarningOpen(false)}
+        fullWidth
+        maxWidth="xs"
+        aria-labelledby="record-data-delete-dialog-title"
+        onClick={e => e.stopPropagation()}
+      >
+        <DialogTitle
+          id="record-data-delete-dialog-title"
+          sx={designerDialogTitleSx}
+        >
+          Delete field?
+        </DialogTitle>
+        <DialogContent sx={designerDialogContentSx}>
+          <Typography variant="body2" sx={designerDialogBodyTextSx}>
+            This notebook has{' '}
+            {(existingRecordCount ?? 0) === 1
+              ? '1 existing record'
+              : `${existingRecordCount ?? 0} existing records`}
+            . Deleting this field will permanently remove its collected values
+            from those records.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={designerDialogActionsSx}>
+          <Button
+            sx={designerCancelButtonSx}
+            onClick={() => setRecordDataWarningOpen(false)}
+          >
+            Cancel
+          </Button>
+          <Button variant="contained" color="error" onClick={commitFieldDelete}>
+            Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog
         open={openMoveDialog}

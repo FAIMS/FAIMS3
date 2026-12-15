@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
   Box,
   FormControl,
@@ -155,6 +156,9 @@ export const NumberFieldEditor = ({fieldName}: {fieldName: string}) => {
                   variant="outlined"
                   size="small"
                   fullWidth
+                  slotProps={{
+                    htmlInput: {step: numberType === 'integer' ? 1 : 'any'},
+                  }}
                 />
               </SimpleFieldWrapper>
             </Box>
@@ -168,6 +172,9 @@ export const NumberFieldEditor = ({fieldName}: {fieldName: string}) => {
                   variant="outlined"
                   size="small"
                   fullWidth
+                  slotProps={{
+                    htmlInput: {step: numberType === 'integer' ? 1 : 'any'},
+                  }}
                 />
               </SimpleFieldWrapper>
             </Box>

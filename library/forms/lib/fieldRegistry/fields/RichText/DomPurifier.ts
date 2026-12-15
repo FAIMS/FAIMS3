@@ -1,18 +1,6 @@
-/*
- * Copyright 2021 Macquarie University
- *
- * Licensed under the Apache License Version 2.0 (the, "License");
- * you may not use, this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing software
- * distributed under the License is distributed on an "AS IS" BASIS
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND either express or implied.
- * See, the License, for the specific language governing permissions and
- * limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
 
+/*
 /**
  * Security Features:
  * 1. HTML Sanitization using DOMPurify
@@ -89,6 +77,14 @@ const purifyConfig: Config = {
     'ul',
     'ol',
     'li',
+
+    // Tables - Markdown table structure
+    'table',
+    'thead',
+    'tbody',
+    'tr',
+    'th',
+    'td',
 
     // Media - Only images are allowed
     'img',
@@ -178,11 +174,20 @@ const purify = createSanitizer();
 /**
  * Takes markdown content with HTML and produces a sanitized HTML string
  * @param content
+ * @param inline Whether to render the content as inline Markdown or full Markdown
  * @returns Sanitized content suitable for injection into div
  */
-export const contentToSanitizedHtml = (content: string): string => {
+export const contentToSanitizedHtml = ({
+  content,
+  inline = true,
+}: {
+  content: string;
+  inline: boolean;
+}): string => {
   try {
-    const renderedContent = md.render(content);
+    const renderedContent = inline
+      ? md.renderInline(content)
+      : md.render(content);
     const sanitizedContent = purify.sanitize(renderedContent, purifyConfig);
     return sanitizedContent;
   } catch (e) {

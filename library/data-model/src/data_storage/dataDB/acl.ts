@@ -181,7 +181,7 @@ function dbAclListsEqual(a: unknown, b: DbAclOverlay): boolean {
 /**
  * Apply DATA ACL stamp fields to a document (pure).
  *
- * Used by DATA v1→v2 (`dataV1toV2Migration`) and backup restore so unstamped
+ * Used by DATA v2→v3 (`dataV2toV3Migration`) and backup restore so unstamped
  * corpus cannot re-enter after couch-auth-proxy cutover:
  * - record docs (`rec-*` / `record_format_version`): set `creator` from
  *   `created_by`, else {@link ACL_ORPHAN_CREATOR}
