@@ -103,8 +103,8 @@ export const ApiEnvSchema = z
     /**
      * When true, Conductor warms couch-auth-proxy via `COUCHDB_PUBLIC_URL`
      * before patching `dbacl`. When false, skip all proxy HTTP (proxy not
-     * deployed) while still stamping `creator`/`parent` and running DATA
-     * migrations.
+     * deployed) while still stamping `acl:creator`/`acl:inherit` and running
+     * DATA migrations.
      */
     COUCH_AUTH_PROXY_ENABLED: boolWithDefault(true),
     COUCHDB_USER: requiredEnvString('COUCHDB_USER'),

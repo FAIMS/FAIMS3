@@ -62,7 +62,7 @@ describe('DataEngine', () => {
           record_format_version: 1,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
+          'acl:creator': 'test-user',
           updatedAt: new Date().toISOString(),
           revisions: [revisionId],
           heads: [revisionId],
@@ -85,7 +85,7 @@ describe('DataEngine', () => {
           record_format_version: 1,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
+          'acl:creator': 'test-user',
           updatedAt: new Date().toISOString(),
           revisions: [revisionId],
           heads: [revisionId],
@@ -108,7 +108,7 @@ describe('DataEngine', () => {
           record_format_version: 1,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
+          'acl:creator': 'test-user',
           updatedAt: new Date().toISOString(),
           revisions: [revisionId],
           heads: [revisionId],
@@ -138,7 +138,7 @@ describe('DataEngine', () => {
           record_format_version: 1,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
+          'acl:creator': 'test-user',
           updatedAt: new Date().toISOString(),
           revisions: [revisionId],
           heads: [revisionId],
@@ -165,8 +165,8 @@ describe('DataEngine', () => {
           parents: [],
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
           updatedAt: new Date().toISOString(),
           type: 'A',
           relationship: {},
@@ -191,8 +191,8 @@ describe('DataEngine', () => {
           parents: [],
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
           updatedAt: new Date().toISOString(),
           type: 'A',
           relationship: {},
@@ -221,8 +221,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
         };
 
         const created = await engine.core.createAvp(newAvp);
@@ -246,8 +246,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
         };
 
         await engine.core.createAvp(newAvp);
@@ -271,8 +271,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
         };
 
         const created = await engine.core.createAvp(newAvp);
@@ -351,8 +351,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
         };
 
         const created = await engine.core.createAvp(newAvp);
@@ -375,8 +375,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
           annotations: {
             annotation: 'This is a test annotation',
             uncertainty: true,
@@ -412,8 +412,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
         };
 
         const created = await engine.core.createAvp(newAvp);
@@ -439,8 +439,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
           filename: 'test.txt',
           _attachments: {
             'test.txt': {
@@ -474,8 +474,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
           filename: 'test.txt',
           _attachments: {
             'test.txt': {
@@ -510,8 +510,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
           filename: 'test.txt',
           _attachments: {
             'test.txt': {
@@ -550,8 +550,8 @@ describe('DataEngine', () => {
           record_id: recordId,
           created: new Date().toISOString(),
           created_by: 'test-user',
-          creator: 'test-user',
-          parent: recordId,
+          'acl:creator': 'test-user',
+          'acl:inherit': recordId,
           filename: 'test.txt',
           _attachments: {
             'test.txt': {
@@ -579,7 +579,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId],
         heads: [revisionId],
@@ -596,8 +596,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {
@@ -757,7 +757,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId],
         heads: [revisionId],
@@ -775,8 +775,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
       };
       await engine.core.createAvp(avp1);
 
@@ -789,8 +789,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
       };
       await engine.core.createAvp(avp2);
 
@@ -806,8 +806,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -837,7 +837,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revision1Id, revision2Id],
         heads: [revision1Id, revision2Id], // Multiple heads = conflict
@@ -854,8 +854,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -870,8 +870,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -901,7 +901,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId1],
         heads: [revisionId1],
@@ -917,8 +917,8 @@ describe('DataEngine', () => {
         record_id: recordId1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId1,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId1,
       });
 
       await engine.core.createRevision({
@@ -929,8 +929,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId1,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId1,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -942,7 +942,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId2],
         heads: [revisionId2],
@@ -958,8 +958,8 @@ describe('DataEngine', () => {
         record_id: recordId2,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId2,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId2,
       });
 
       await engine.core.createRevision({
@@ -970,8 +970,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId2,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId2,
         updatedAt: new Date().toISOString(),
         type: 'B',
         relationship: {},
@@ -1011,7 +1011,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revision1Id, revision2Id],
         heads: [revision2Id], // revision2 is the head
@@ -1028,8 +1028,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
       });
 
       await engine.core.createRevision({
@@ -1040,8 +1040,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -1057,8 +1057,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
       });
 
       await engine.core.createRevision({
@@ -1069,8 +1069,8 @@ describe('DataEngine', () => {
         parents: [revision1Id],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -1110,8 +1110,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         filename: 'test.txt',
         _attachments: {
           'test.txt': {
@@ -1127,7 +1127,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId],
         heads: [revisionId],
@@ -1144,8 +1144,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         faims_attachments: [
           {
             attachment_id: attachmentId,
@@ -1163,8 +1163,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -1196,7 +1196,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId],
         heads: [revisionId],
@@ -1213,8 +1213,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
       });
 
       // Create revision without relationship
@@ -1226,8 +1226,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -1285,7 +1285,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId],
         heads: [revisionId],
@@ -1302,8 +1302,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
       });
 
       // Create revision without relationship
@@ -1315,8 +1315,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {},
@@ -1373,7 +1373,7 @@ describe('DataEngine', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
+        'acl:creator': 'test-user',
         updatedAt: new Date().toISOString(),
         revisions: [revisionId],
         heads: [revisionId],
@@ -1390,8 +1390,8 @@ describe('DataEngine', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
       });
 
       // Create revision with existing parent relationship
@@ -1403,8 +1403,8 @@ describe('DataEngine', () => {
         parents: [],
         created: new Date().toISOString(),
         created_by: 'test-user',
-        creator: 'test-user',
-        parent: recordId,
+        'acl:creator': 'test-user',
+        'acl:inherit': recordId,
         updatedAt: new Date().toISOString(),
         type: 'A',
         relationship: {

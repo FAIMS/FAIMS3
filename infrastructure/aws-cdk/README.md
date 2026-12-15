@@ -50,7 +50,7 @@ Fargate on the shared ALB:
   `CORS_ORIGINS` from faims + web HTTPS hosts plus Capacitor WebView origins
   (`https://localhost`, `capacitor://localhost`, `{appId}://localhost` for
   FAIMS `iosScheme: appId`).
-- **Image pin**: Default `ghcr.io/peterbaker0/couch-auth-proxy:1.7.0`
+- **Image pin**: Default `ghcr.io/peterbaker0/couch-auth-proxy:2.0.0`
   (must match `docker-compose.yml` — image is source of truth for ACL map/validate_doc_update).
 - **Conductor**: `COUCH_AUTH_PROXY_ENABLED=true`, `COUCHDB_PUBLIC_URL` → proxy,
   `COUCHDB_INTERNAL_URL` → `http://couchdb.internal.<baseDomain>:5984`.
@@ -58,7 +58,7 @@ Fargate on the shared ALB:
 When **`enabled: false`**, the proxy service is **not** deployed; ALB → Couch
 as before. Conductor still gets `COUCHDB_INTERNAL_URL` (VPC DNS) and
 `COUCH_AUTH_PROXY_ENABLED=false` so it never HTTP-calls a missing proxy.
-Creator stamps and DATA migrations still run — safe to enable later.
+`acl:creator`/`acl:inherit` stamps and DATA migrations still run — safe to enable later.
 
 **Cutover:** Set `enabled: true` in `aws.json`, deploy, migrate DATA DBs to
 version **3**, then **check** ACL overlays
@@ -420,7 +420,7 @@ The **`aws`** fields are documented below.
 - `couchAuthProxy`: Public Pouch sync ACL proxy (**optional**, in `aws.json`). Defaults keep legacy ALB → Couch. Set `enabled: true` for cutover; migrate DATA DBs to v3 promptly afterward — see `CouchAuthProxyCutover.md`.
   - `enabled`: (default `false`) Deploy proxy on ALB `couch.*` and wire Conductor `COUCH_AUTH_PROXY_ENABLED`. When false, ALB → Couch and no proxy service.
   - `image`: (default `ghcr.io/peterbaker0/couch-auth-proxy`) Image repository
-  - `imageTag`: (default `1.7.0`) Pin matching `docker-compose.yml`
+  - `imageTag`: (default `2.0.0`) Pin matching `docker-compose.yml`
   - `cpu`: (default `512`) Fargate CPU units
   - `memory`: (default `1024`) Fargate memory MiB
   - `desiredCount`: (default `2`) Desired task count

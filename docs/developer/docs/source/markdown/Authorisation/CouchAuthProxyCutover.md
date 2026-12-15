@@ -25,7 +25,7 @@ Prefer a simple cutover over a multi-phase flip so code and ops stay clear.
 **Recommended order**
 
 1. **Prepare** with proxy still off if needed: deploy FAIMS that stamps
-   `creator`/`parent` and runs DATA v3 migrations while
+   `acl:creator`/`acl:inherit` and runs DATA v3 migrations while
    `COUCH_AUTH_PROXY_ENABLED=false` / CDK `aws.json` `couchAuthProxy.enabled=false`
    (no proxy HTTP; ALB → Couch).
 2. **Enable** the proxy: compose already runs it locally with
@@ -41,13 +41,13 @@ Prefer a simple cutover over a multi-phase flip so code and ops stay clear.
 
 ## What changes at cutover
 
-| Concern                             | Before                    | After                                                       |
-| ----------------------------------- | ------------------------- | ----------------------------------------------------------- |
-| App sync URL (`COUCHDB_PUBLIC_URL`) | Direct Couch              | couch-auth-proxy                                            |
-| Conductor (`COUCHDB_INTERNAL_URL`)  | Direct Couch (admin)      | Unchanged — still direct Couch                              |
-| Guest sync reads                    | Entire project data DB    | Own record graph only (`creator` / `parent`), after migrate |
-| Contributor+ sync reads             | Entire DB                 | Entire DB via `_design/acl` `dbacl`                         |
-| Client IndexedDB                    | May hold pre-proxy corpus | Not wiped — see [Local leftovers](#local-leftovers)         |
+| Concern                             | Before                    | After                                                                |
+| ----------------------------------- | ------------------------- | -------------------------------------------------------------------- |
+| App sync URL (`COUCHDB_PUBLIC_URL`) | Direct Couch              | couch-auth-proxy                                                     |
+| Conductor (`COUCHDB_INTERNAL_URL`)  | Direct Couch (admin)      | Unchanged — still direct Couch                                       |
+| Guest sync reads                    | Entire project data DB    | Own record graph only (`acl:creator` / `acl:inherit`), after migrate |
+| Contributor+ sync reads             | Entire DB                 | Entire DB via `_design/acl` `dbacl`                                  |
+| Client IndexedDB                    | May hold pre-proxy corpus | Not wiped — see [Local leftovers](#local-leftovers)                  |
 
 ---
 
@@ -59,15 +59,15 @@ Wired in `docker-compose.yml` + `api/.env`:
 
 1. `couchdb` on host port `COUCHDB_EXTERNAL_PORT` (default **5984**)
 2. `couch-auth-proxy` on `COUCH_AUTH_PROXY_EXTERNAL_PORT` (default **5985**),
-   image **`ghcr.io/peterbaker0/couch-auth-proxy:1.7.0`** (same pin as CDK)
+   image **`ghcr.io/peterbaker0/couch-auth-proxy:2.0.0`** (same pin as CDK)
 3. `api/.env`: `COUCH_AUTH_PROXY_ENABLED=true`,
    `COUCHDB_INTERNAL_URL=http://localhost:5984`,
    `COUCHDB_PUBLIC_URL=http://localhost:5985`
 
 To run **without** the proxy locally: stop the `couch-auth-proxy` service,
 set `COUCH_AUTH_PROXY_ENABLED=false` and
-`COUCHDB_PUBLIC_URL=http://localhost:5984`. Creator stamps and migrations
-still run; Conductor will not call the proxy.
+`COUCHDB_PUBLIC_URL=http://localhost:5984`. `acl:creator`/`acl:inherit` stamps
+and migrations still run; Conductor will not call the proxy.
 
 `./localdev.sh` starts Couch + proxy and waits on
 `/_couch-auth-proxy/health` before migrate/dev.
@@ -94,7 +94,7 @@ needed if check reports missing/mismatched overlays.
 DigitalOcean still sketches a raw Couch target — treat proxy wiring as a
 **required follow-up**. You need:
 
-1. Run `ghcr.io/peterbaker0/couch-auth-proxy:1.7.0` (match compose / CDK pin;
+1. Run `ghcr.io/peterbaker0/couch-auth-proxy:2.0.0` (match compose / CDK pin;
    image owns `_design/acl` map/validate_doc_update).
 2. Proxy env (minimum):
 
@@ -149,8 +149,9 @@ pnpm --filter=@faims3/api run repair-data-db-acl --check   # confirm clean
 
 DATA **v2→v3** for each project data DB:
 
-- Stamps `creator` / `parent` on legacy docs (orphan docs without `created_by`
-  get synthetic creator `__faims_acl_orphan__` — fail-closed for guests)
+- Stamps `acl:creator` / `acl:inherit` on legacy docs (orphan docs without
+  `created_by` get synthetic `acl:creator` `__faims_acl_orphan__` — fail-closed
+  for guests)
 - Patches `dbacl` when proxy `_design/acl` is present
 - Ensures `_design/faims_acl_shape`
 
@@ -211,9 +212,10 @@ they refresh, re-activate the notebook, or clear site data. On AWS, the public
 hostname often stays the same, so this is especially likely — the app may only
 swap the remote handle, not rebuild the local DB.
 
-Read schemas keep `creator` / `parent` optional so those leftover docs do not
-crash Zod parse. Do not treat “app still shows an old local record” as a proxy
-ACL failure; confirm isolation with a clean client or the integration suite.
+Read schemas keep `acl:creator` / `acl:inherit` optional so those leftover docs
+do not crash Zod parse. Do not treat “app still shows an old local record” as a
+proxy ACL failure; confirm isolation with a clean client or the integration
+suite.
 
 ---
 
@@ -226,8 +228,8 @@ ACL failure; confirm isolation with a clean client or the integration suite.
 | Bad `dbacl` after permission-model change | `pnpm --filter=@faims3/api run repair-data-db-acl --check`, then `--write` if mismatched                                                                                                                                            |
 | One DB missing stamps                     | Re-run migrate (idempotent); ACL overlay check/write if needed. Until fixed, that DB’s unstamped docs stay member-readable (`r-*`) — same as today’s public Couch.                                                                  |
 
-Rolling back does **not** remove stamped `creator`/`parent` fields. Returning
-to the proxy later is safe if ddocs are still present.
+Rolling back does **not** remove stamped `acl:creator`/`acl:inherit` fields.
+Returning to the proxy later is safe if ddocs are still present.
 
 ---
 
@@ -240,7 +242,7 @@ to the proxy later is safe if ddocs are still present.
 | Write/fix ACL overlays  | `pnpm --filter=@faims3/api run repair-data-db-acl --write` (only if check fails)                                                                 |
 | Proxy health            | `curl -f "$COUCHDB_PUBLIC_URL/_couch-auth-proxy/health"`                                                                                         |
 | Integration proof       | `pnpm --filter=@faims3/api run test:couch-auth-proxy`                                                                                            |
-| Image pin               | compose + CDK `1.7.0` + `ACL_REQUIRE_CREATOR=true` + `COUCH_PRELOAD_DB_INCLUDE=/^data-/` (see [AclValidationLayering](AclValidationLayering.md)) |
+| Image pin               | compose + CDK `2.0.0` + `ACL_REQUIRE_CREATOR=true` + `COUCH_PRELOAD_DB_INCLUDE=/^data-/` (see [AclValidationLayering](AclValidationLayering.md)) |
 | When proxy writes ddocs | [CouchAuthProxyAclInstallBrief](CouchAuthProxyAclInstallBrief.md)                                                                                |
 
 ---
@@ -260,10 +262,10 @@ to the proxy later is safe if ddocs are still present.
    `data-{projectId}`, not a full Couch URL. Current Conductor enqueue does
    this; if you see URL-shaped keys in `migrations`, treat as a bug / re-run
    with a fixed build.
-5. **Orphan docs** (`creator === __faims_acl_orphan__`) — invisible to guests;
-   visible to ALL roles via `dbacl`. Investigate source docs missing
+5. **Orphan docs** (`acl:creator === __faims_acl_orphan__`) — invisible to
+   guests; visible to ALL roles via `dbacl`. Investigate source docs missing
    `created_by` if that is unexpected.
-6. **Compose vs CDK image drift** — both must pin **`1.7.0`** (or the same
+6. **Compose vs CDK image drift** — both must pin **`2.0.0`** (or the same
    digest/tag); the image is the source of truth for `_design/acl` map/validate_doc_update.
 7. **Couch version** — proxy CI/docs target CouchDB **3.5**; local FAIMS
    compose still runs **3.2.2**. Behaviour matches for ACL sync. Upstream

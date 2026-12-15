@@ -1369,7 +1369,7 @@ const AUTH_MIGRATION_TEST_CASES: MigrationTestCase[] = [
  */
 const MIGRATION_TEST_CASES: MigrationTestCase[] = [
   {
-    name: 'dataV2toV3Migration - stamp record creator',
+    name: 'dataV2toV3Migration - stamp record acl:creator',
     dbType: DatabaseType.DATA,
     from: 2,
     to: 3,
@@ -1391,7 +1391,7 @@ const MIGRATION_TEST_CASES: MigrationTestCase[] = [
         record_format_version: 1,
         created: '2024-01-01T00:00:00.000Z',
         created_by: 'alice',
-        creator: 'alice',
+        'acl:creator': 'alice',
         revisions: ['frev-1'],
         heads: ['frev-1'],
         type: 'FormA',
@@ -1399,7 +1399,7 @@ const MIGRATION_TEST_CASES: MigrationTestCase[] = [
     },
   },
   {
-    name: 'dataV2toV3Migration - stamp child creator and parent',
+    name: 'dataV2toV3Migration - stamp child acl:creator and acl:inherit',
     dbType: DatabaseType.DATA,
     from: 2,
     to: 3,
@@ -1425,8 +1425,8 @@ const MIGRATION_TEST_CASES: MigrationTestCase[] = [
         parents: [],
         created: '2024-01-01T00:00:00.000Z',
         created_by: 'alice',
-        creator: 'alice',
-        parent: 'rec-legacy-1',
+        'acl:creator': 'alice',
+        'acl:inherit': 'rec-legacy-1',
         type: 'FormA',
       },
     },
@@ -1446,8 +1446,8 @@ const MIGRATION_TEST_CASES: MigrationTestCase[] = [
       record_id: 'rec-1',
       created: '2024-01-01T00:00:00.000Z',
       created_by: 'bob',
-      creator: 'bob',
-      parent: 'rec-1',
+      'acl:creator': 'bob',
+      'acl:inherit': 'rec-1',
     },
     expectedResult: {
       action: 'none',

@@ -30,16 +30,17 @@ export type NewPouchDocument = z.infer<typeof newPouchDBDocumentSchema>;
 // On-disk `record_format_version` remains a numeric format marker; ACL fields
 // are added by DATA v2→v3 + clean write stamps (`faims_acl_shape` in that step).
 //
-// `creator` / `parent` stay **optional on parse** even for the post-ACL shape.
-// Write paths always stamp via `stampRecordAcl` / `stampChildAcl`. With
-// `ACL_REQUIRE_CREATOR=true`, the proxy `_design/acl` validate_doc_update rejects unstamped
-// non-admin creates — but read schemas must still accept:
+// `acl:creator` / `acl:inherit` stay **optional on parse** even for the
+// post-ACL shape. Write paths always stamp via `stampRecordAcl` /
+// `stampChildAcl`. With `ACL_REQUIRE_CREATOR=true`, the proxy `_design/acl`
+// validate_doc_update rejects unstamped non-admin creates — but read schemas
+// must still accept:
 //   - pre-migration fixtures and server docs mid-migrate
 //   - leftover IndexedDB docs after public-URL cutover (no automatic local wipe)
 // Making these required would throw in engine `.parse()` on those leftovers.
 // See Authorisation/AclValidationLayering.md.
 
-/** Pre-ACL record fields (no couch-auth-proxy `creator`). */
+/** Pre-ACL record fields (no couch-auth-proxy `acl:creator`). */
 export const v1RecordDBFieldsSchema = z
   .object({
     record_format_version: z.number(),
@@ -60,12 +61,12 @@ export const v1RecordDBFieldsSchema = z
 export type V1RecordDBFields = z.infer<typeof v1RecordDBFieldsSchema>;
 
 /**
- * Post-ACL record fields. Keep in sync with DATA v1→v2 migration /
- * `stampRecordAcl`. `creator` optional on parse — see module note above.
+ * Post-ACL record fields. Keep in sync with DATA v2→v3 migration /
+ * `stampRecordAcl`. `acl:creator` optional on parse — see module note above.
  */
 export const v2RecordDBFieldsSchema = v1RecordDBFieldsSchema.extend({
   /** couch-auth-proxy ACL owner (r/w/d). Stamped on write; optional on read. */
-  creator: z.string().min(1).optional(),
+  'acl:creator': z.string().min(1).optional(),
 });
 
 export type V2RecordDBFields = z.infer<typeof v2RecordDBFieldsSchema>;
@@ -144,7 +145,7 @@ export const relationshipSchema = z.object({
 });
 export type RecordRelationship = z.infer<typeof relationshipSchema>;
 
-/** Pre-ACL revision fields (no couch-auth-proxy `creator` / ACL `parent`). */
+/** Pre-ACL revision fields (no couch-auth-proxy `acl:creator` / `acl:inherit`). */
 export const v1RevisionDBFieldsSchema = z
   .object({
     revision_format_version: z.number(),
@@ -165,17 +166,18 @@ export const v1RevisionDBFieldsSchema = z
 export type V1RevisionDBFields = z.infer<typeof v1RevisionDBFieldsSchema>;
 
 /**
- * Post-ACL revision fields. Keep in sync with DATA v1→v2 migration /
+ * Post-ACL revision fields. Keep in sync with DATA v2→v3 migration /
  * `stampChildAcl`. ACL fields optional on parse — see record schema note.
  */
 export const v2RevisionDBFieldsSchema = v1RevisionDBFieldsSchema.extend({
   /** couch-auth-proxy ACL creator. Stamped on write; optional on read. */
-  creator: z.string().min(1).optional(),
+  'acl:creator': z.string().min(1).optional(),
   /**
-   * couch-auth-proxy ACL parent (record doc id). Distinct from `parents`
-   * (revision DAG) and `relationship.parent` (form links). Optional on read.
+   * couch-auth-proxy ACL inherit-from doc id (record doc id). Distinct from
+   * `parents` (revision DAG) and `relationship.parent` (form links). Optional
+   * on read.
    */
-  parent: z.string().min(1).optional(),
+  'acl:inherit': z.string().min(1).optional(),
 });
 
 export type V2RevisionDBFields = z.infer<typeof v2RevisionDBFieldsSchema>;
@@ -217,7 +219,7 @@ export const attachmentSchema = z.object({
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
 
-/** Pre-ACL AVP fields (no couch-auth-proxy `creator` / ACL `parent`). */
+/** Pre-ACL AVP fields (no couch-auth-proxy `acl:creator` / `acl:inherit`). */
 export const v1AvpDBFieldsSchema = z
   .object({
     avp_format_version: z.number(),
@@ -235,14 +237,14 @@ export const v1AvpDBFieldsSchema = z
 export type V1AvpDBFields = z.infer<typeof v1AvpDBFieldsSchema>;
 
 /**
- * Post-ACL AVP fields. Keep in sync with DATA v1→v2 migration /
+ * Post-ACL AVP fields. Keep in sync with DATA v2→v3 migration /
  * `stampChildAcl`. ACL fields optional on parse — see record schema note.
  */
 export const v2AvpDBFieldsSchema = v1AvpDBFieldsSchema.extend({
   /** couch-auth-proxy ACL creator. Stamped on write; optional on read. */
-  creator: z.string().min(1).optional(),
-  /** couch-auth-proxy ACL parent (record doc id). Optional on read. */
-  parent: z.string().min(1).optional(),
+  'acl:creator': z.string().min(1).optional(),
+  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
+  'acl:inherit': z.string().min(1).optional(),
 });
 
 export type V2AvpDBFields = z.infer<typeof v2AvpDBFieldsSchema>;
@@ -304,14 +306,14 @@ const v1AttachmentDBFieldsBaseSchema = z.object({
 });
 
 /**
- * Post-ACL attachment base. Keep in sync with DATA v1→v2 migration /
+ * Post-ACL attachment base. Keep in sync with DATA v2→v3 migration /
  * `stampChildAcl`. ACL fields optional on parse — see record schema note.
  */
 const v2AttachmentDBFieldsBaseSchema = v1AttachmentDBFieldsBaseSchema.extend({
   /** couch-auth-proxy ACL creator. Stamped on write; optional on read. */
-  creator: z.string().min(1).optional(),
-  /** couch-auth-proxy ACL parent (record doc id). Optional on read. */
-  parent: z.string().min(1).optional(),
+  'acl:creator': z.string().min(1).optional(),
+  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
+  'acl:inherit': z.string().min(1).optional(),
 });
 
 /** Pre-ACL encoded attachment document fields. */

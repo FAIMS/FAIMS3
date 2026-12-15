@@ -1565,18 +1565,18 @@ describe('Migration System Tests', () => {
         expect(shape).toBeDefined();
 
         const record = await testDataDb.get<{
-          creator: string;
+          'acl:creator': string;
           updatedAt: string;
         }>('rec-legacy');
-        expect(record.creator).toBe('alice');
+        expect(record['acl:creator']).toBe('alice');
         expect(record.updatedAt).toBeDefined();
         const rev = await testDataDb.get<{
-          creator: string;
-          parent: string;
+          'acl:creator': string;
+          'acl:inherit': string;
           updatedAt: string;
         }>('frev-legacy');
-        expect(rev.creator).toBe('alice');
-        expect(rev.parent).toBe('rec-legacy');
+        expect(rev['acl:creator']).toBe('alice');
+        expect(rev['acl:inherit']).toBe('rec-legacy');
         expect(rev.updatedAt).toBeDefined();
 
         const migrationDocs = await testMigrationDb.query<MigrationsDBFields>(

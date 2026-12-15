@@ -67,7 +67,7 @@ import {
 } from '../dataDB/acl';
 
 /**
- * DATA DB v1 → v2 once-per-DB setup ({@link MigrationDetails.beforeDatabase}).
+ * DATA DB v2 → v3 once-per-DB setup ({@link MigrationDetails.beforeDatabase}).
  *
  * Patches project-scoped `dbacl` onto an existing proxy-managed `_design/acl`
  * when present, and ensures FAIMS `_design/faims_acl_shape`. Does not invent
@@ -75,7 +75,7 @@ import {
  *
  * Runs even for empty / design-doc-only DBs (the document migrator alone would
  * never fire). Does **not** warm the proxy — Conductor `initialiseDataDb` /
- * `ensureProjectDataDbAcl` (or ops `repair-data-db-acl -- --write`) must ping
+ * `ensureProjectDataDbAcl` (or ops `repair-data-db-acl --write`) must ping
  * via `COUCHDB_PUBLIC_URL` so `ACL_AUTO_INSTALL` can create `_design/acl`
  * before `dbacl` can be patched. `context.dbName` must be the logical name
  * `data-{projectId}` (or a remote Pouch URL ending in that form).
@@ -98,9 +98,9 @@ export const dataV2toV3BeforeDatabase: MigrationBeforeDatabase =
  *
  * Stamps legacy docs for couch-auth-proxy sync ACL via
  * {@link stampDataDocumentAclFields}:
- * - `rec-*`: `creator = created_by` (or {@link ACL_ORPHAN_CREATOR} if missing
- *   — fail-closed for guests; ALL roles still reach via `dbacl`)
- * - docs with `record_id` (frev/avp/att): `creator` + `parent = record_id`
+ * - `rec-*`: `acl:creator = created_by` (or {@link ACL_ORPHAN_CREATOR} if
+ *   missing — fail-closed for guests; ALL roles still reach via `dbacl`)
+ * - docs with `record_id` (frev/avp/att): `acl:creator` + `acl:inherit = record_id`
  * - Idempotent for already-stamped docs; design docs skipped
  *
  * DB-scoped ACL overlay / `faims_acl_shape` lives in
@@ -116,13 +116,13 @@ export const dataV2toV3Migration: MigrationFunc = doc => {
   }
 
   if (
-    updated.creator === ACL_ORPHAN_CREATOR &&
+    updated['acl:creator'] === ACL_ORPHAN_CREATOR &&
     !(typeof doc.created_by === 'string' && doc.created_by.length > 0) &&
     !IS_TESTING
   ) {
     console.warn(
       `[dataV2toV3Migration] Doc ${String(doc._id ?? '<unknown>')} has no created_by; ` +
-        `stamping creator=${ACL_ORPHAN_CREATOR} (fail-closed for guests).`
+        `stamping acl:creator=${ACL_ORPHAN_CREATOR} (fail-closed for guests).`
     );
   }
 
@@ -906,7 +906,7 @@ export const DB_MIGRATIONS: MigrationDetails[] = [
     from: 2,
     to: 3,
     description:
-      'DATA ACL cutover: stamp creator/parent, patch dbacl when proxy _design/acl exists, ensure _design/faims_acl_shape',
+      'DATA ACL cutover: stamp acl:creator/acl:inherit, patch dbacl when proxy _design/acl exists, ensure _design/faims_acl_shape',
     migrationFunction: dataV2toV3Migration,
     beforeDatabase: dataV2toV3BeforeDatabase,
   },

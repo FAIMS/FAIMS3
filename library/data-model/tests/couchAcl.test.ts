@@ -48,14 +48,14 @@ async function seedProxyAclStub(
 describe('couch-auth-proxy ACL helpers', () => {
   const projectId = 'proj-acl-test';
 
-  test('stampRecordAcl sets creator from createdBy', () => {
-    expect(stampRecordAcl('alice')).toEqual({creator: 'alice'});
+  test('stampRecordAcl sets acl:creator from createdBy', () => {
+    expect(stampRecordAcl('alice')).toEqual({'acl:creator': 'alice'});
   });
 
-  test('stampChildAcl sets creator and parent record id', () => {
+  test('stampChildAcl sets acl:creator and acl:inherit record id', () => {
     expect(stampChildAcl({createdBy: 'bob', recordId: 'rec-123'})).toEqual({
-      creator: 'bob',
-      parent: 'rec-123',
+      'acl:creator': 'bob',
+      'acl:inherit': 'rec-123',
     });
   });
 
@@ -92,12 +92,12 @@ describe('couch-auth-proxy ACL helpers', () => {
     );
   });
 
-  test('FAIMS shape validate_doc_update requires child parent only; require-creator is proxy env', () => {
+  test('FAIMS shape validate_doc_update requires child acl:inherit only; require-creator is proxy env', () => {
     expect(FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE).not.toContain(
       'Document must have a creator'
     );
     expect(FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE).toContain(
-      'Child document parent must equal record_id'
+      'Child document acl:inherit must equal record_id.'
     );
     const shape = buildFaimsAclShapeDesignDoc();
     expect(shape._id).toBe(FAIMS_ACL_SHAPE_DDOC_ID);
@@ -114,7 +114,7 @@ describe('couch-auth-proxy ACL helpers', () => {
         created_by: 'alice',
         record_format_version: 1,
       })
-    ).toEqual(expect.objectContaining({_id: 'rec-1', creator: 'alice'}));
+    ).toEqual(expect.objectContaining({_id: 'rec-1', 'acl:creator': 'alice'}));
     expect(
       stampDataDocumentAclFields({
         _id: 'frev-1',
@@ -123,8 +123,8 @@ describe('couch-auth-proxy ACL helpers', () => {
       })
     ).toEqual(
       expect.objectContaining({
-        creator: 'bob',
-        parent: 'rec-1',
+        'acl:creator': 'bob',
+        'acl:inherit': 'rec-1',
       })
     );
     expect(
@@ -132,14 +132,14 @@ describe('couch-auth-proxy ACL helpers', () => {
         _id: 'rec-orphan',
         record_format_version: 1,
       })
-    ).toEqual(expect.objectContaining({creator: ACL_ORPHAN_CREATOR}));
+    ).toEqual(expect.objectContaining({'acl:creator': ACL_ORPHAN_CREATOR}));
     expect(
       stampDataDocumentAclFields({
         _id: 'frev-ok',
         record_id: 'rec-1',
         created_by: 'bob',
-        creator: 'bob',
-        parent: 'rec-1',
+        'acl:creator': 'bob',
+        'acl:inherit': 'rec-1',
       })
     ).toBeNull();
   });
@@ -155,7 +155,7 @@ describe('couch-auth-proxy ACL helpers', () => {
     expect(shapeDoc).toBeDefined();
     expect(
       (shapeDoc as {validate_doc_update?: string}).validate_doc_update
-    ).toContain('Child document parent must equal record_id');
+    ).toContain('Child document acl:inherit must equal record_id.');
     expect(
       (shapeDoc as {validate_doc_update?: string}).validate_doc_update
     ).not.toContain('Document must have a creator');
@@ -258,11 +258,11 @@ describe('dataV2toV3Migration', () => {
     });
     expect(result.action).toBe('update');
     if (result.action === 'update') {
-      expect(result.updatedRecord.creator).toBe('alice');
+      expect(result.updatedRecord['acl:creator']).toBe('alice');
     }
   });
 
-  test('stamps unstamped child and repairs parent', async () => {
+  test('stamps unstamped child and repairs acl:inherit', async () => {
     const result = await dataV2toV3Migration({
       _id: 'frev-1',
       _rev: '1-abc',
@@ -276,8 +276,8 @@ describe('dataV2toV3Migration', () => {
     });
     expect(result.action).toBe('update');
     if (result.action === 'update') {
-      expect(result.updatedRecord.creator).toBe('bob');
-      expect(result.updatedRecord.parent).toBe('rec-1');
+      expect(result.updatedRecord['acl:creator']).toBe('bob');
+      expect(result.updatedRecord['acl:inherit']).toBe('rec-1');
     }
   });
 
@@ -288,8 +288,8 @@ describe('dataV2toV3Migration', () => {
       revision_format_version: 1,
       record_id: 'rec-1',
       created_by: 'bob',
-      creator: 'bob',
-      parent: 'rec-1',
+      'acl:creator': 'bob',
+      'acl:inherit': 'rec-1',
       parents: [],
       avps: {},
       type: 'FormA',
@@ -298,15 +298,15 @@ describe('dataV2toV3Migration', () => {
     expect(result.action).toBe('none');
   });
 
-  test('repairs wrong parent', async () => {
+  test('repairs wrong acl:inherit', async () => {
     const result = await dataV2toV3Migration({
       _id: 'avp-1',
       _rev: '1-abc',
       avp_format_version: 1,
       record_id: 'rec-9',
       created_by: 'carol',
-      creator: 'carol',
-      parent: 'rec-wrong',
+      'acl:creator': 'carol',
+      'acl:inherit': 'rec-wrong',
       type: 'faims-core::String',
       data: 'x',
       revision_id: 'frev-1',
@@ -314,12 +314,12 @@ describe('dataV2toV3Migration', () => {
     });
     expect(result.action).toBe('update');
     if (result.action === 'update') {
-      expect(result.updatedRecord.parent).toBe('rec-9');
-      expect(result.updatedRecord.creator).toBe('carol');
+      expect(result.updatedRecord['acl:inherit']).toBe('rec-9');
+      expect(result.updatedRecord['acl:creator']).toBe('carol');
     }
   });
 
-  test('fail-closed orphan creator when created_by missing', async () => {
+  test('fail-closed orphan acl:creator when created_by missing', async () => {
     const result = await dataV2toV3Migration({
       _id: 'rec-orphan',
       _rev: '1-abc',
@@ -331,7 +331,7 @@ describe('dataV2toV3Migration', () => {
     });
     expect(result.action).toBe('update');
     if (result.action === 'update') {
-      expect(result.updatedRecord.creator).toBe(ACL_ORPHAN_CREATOR);
+      expect(result.updatedRecord['acl:creator']).toBe(ACL_ORPHAN_CREATOR);
     }
   });
 });

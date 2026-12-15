@@ -7,7 +7,7 @@ import {convertToCouchDBString} from '../utils';
 import {buildFaimsAclShapeDesignDoc} from './faimsAclShape';
 
 /**
- * FAIMS ACL stamp shape (`record_id` → `parent`).
+ * FAIMS ACL stamp shape (`record_id` → `acl:inherit`).
  * Proxy-owned `_design/acl` (map/protocol validate_doc_update + optional
  * require-creator) is installed by couch-auth-proxy on first ACL-scoped access
  * through the proxy. FAIMS only patches `dbacl` onto it after a **warm**

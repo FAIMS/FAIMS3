@@ -28,7 +28,7 @@ export function initDataDB({
       dataDbDesignDocuments.indexDocument,
       dataDbDesignDocuments.permissionsDocument(projectId),
       dataDbDesignDocuments.recordAuditDocument,
-      // FAIMS stamp shape (record_id ↔ parent); require-creator is proxy env
+      // FAIMS stamp shape (record_id ↔ acl:inherit); require-creator is proxy env
       faimsAclShapeDocument(),
     ],
     securityDocument: DataDBSecurityDocument({projectId}),

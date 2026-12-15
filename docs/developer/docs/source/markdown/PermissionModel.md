@@ -51,13 +51,13 @@ Role/action lists stay in `@faims3/data-model`. FAIMS stamps docs and patches
 project `dbacl`; the proxy image owns `_design/acl` map/validate_doc_update. Full split:
 [AclValidationLayering](Authorisation/AclValidationLayering.md).
 
-| Grant                        | Source                                                                                                                      |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Own record graph             | Doc `creator` on `rec-*`; children set ACL `parent` to the record id                                                        |
-| Read/edit/delete all         | `_design/acl` `dbacl` from `necessaryActionToCouchRoleList` (`*_ALL_*`) — FAIMS patches; proxy owns map/validate_doc_update |
-| Write my/all on `created_by` | `_design/permissions` `validate_doc_update`                                                                                 |
-| Require `creator` on create  | Proxy `_design/acl` validate_doc_update when `ACL_REQUIRE_CREATOR=true`                                                     |
-| Child stamp shape            | `_design/faims_acl_shape` — `parent` must equal `record_id` when set                                                        |
+| Grant                           | Source                                                                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Own record graph                | Doc `acl:creator` on `rec-*`; children set `acl:inherit` to the record id                                                   |
+| Read/edit/delete all            | `_design/acl` `dbacl` from `necessaryActionToCouchRoleList` (`*_ALL_*`) — FAIMS patches; proxy owns map/validate_doc_update |
+| Write my/all on `created_by`    | `_design/permissions` `validate_doc_update`                                                                                 |
+| Require `acl:creator` on create | Proxy `_design/acl` validate_doc_update when `ACL_REQUIRE_CREATOR=true`                                                     |
+| Child stamp shape               | `_design/faims_acl_shape` — `acl:inherit` must equal `record_id` when set                                                   |
 
 Conductor keeps `COUCHDB_INTERNAL_URL` (admin, bypasses the proxy). API
 `canReadRecord` and app `shouldDisplayRecord` remain defense-in-depth / UX.

@@ -5,10 +5,10 @@
  *
  * | Piece | Owner | Role |
  * | ----- | ----- | ---- |
- * | `_design/acl` map + protocol `validate_doc_update` | **couch-auth-proxy** | Sync filter + ACL-field protocol (`creator`/`owners`/`acl`/`parent`; optional require-creator). Auto-install/migrate when `ACL_AUTO_INSTALL=true`. |
+ * | `_design/acl` map + protocol `validate_doc_update` | **couch-auth-proxy** | Sync filter + ACL-field protocol (`acl:creator`/`acl:rwd`/`acl:rw`/`acl:r`/`acl:inherit`; optional require-creator). Auto-install/migrate when `ACL_AUTO_INSTALL=true`. |
  * | `_design/acl` → `dbacl` | **FAIMS** (this module) | Project-wide ALL-role grants (`_r`/`_w`/`_d`). Patched after warm; never vendors the map/VDU. |
- * | Doc stamps `creator` / `parent` | **FAIMS** | Per-doc ownership / inheritance for the proxy filter. |
- * | `_design/faims_acl_shape` | **FAIMS** | `record_id` ⇒ `parent === record_id`. |
+ * | Doc stamps `acl:creator` / `acl:inherit` | **FAIMS** | Per-doc ownership / inheritance for the proxy filter. |
+ * | `_design/faims_acl_shape` | **FAIMS** | `record_id` ⇒ `acl:inherit === record_id`. |
  * | `_design/permissions` | **FAIMS** | my/all write/delete on `created_by` (not this file). |
  *
  * Pin the proxy **image** in compose/CDK — it is the source of truth for the
@@ -32,7 +32,8 @@
  *
  * Built via `necessaryActionToCouchRoleList` → `toProxyRoleGrant` (proxy treats
  * bare strings as `u-…`, so roles must be `r-…`). Guest/my-only access is
- * **not** in `dbacl` — those users sync via doc `creator` / `parent` only.
+ * **not** in `dbacl` — those users sync via doc `acl:creator` / `acl:inherit`
+ * only.
  *
  * ## Docs
  *
@@ -47,7 +48,7 @@ import {isConflictError, isNotFoundError} from '../utils';
 import {ensureFaimsAclShapeDesignDoc} from './faimsAclShape';
 
 /**
- * Synthetic ACL creator stamped by DATA v1→v2 when a legacy doc has no
+ * Synthetic `acl:creator` stamped by DATA v2→v3 when a legacy doc has no
  * `created_by`. Ensures the document is not left open (`r-*`) after cutover;
  * ALL-capable roles still reach it via `dbacl`.
  */
@@ -70,13 +71,13 @@ export type DbAclOverlay = {
   _d: string[];
 };
 
-/** Proxy ACL owner on a `rec-*` doc (`creator` ≠ FAIMS `created_by`). */
-export type RecordAclStamp = {creator: string};
+/** Proxy ACL owner on a `rec-*` doc (`acl:creator` ≠ FAIMS `created_by`). */
+export type RecordAclStamp = {'acl:creator': string};
 /**
- * Child-graph stamp: `parent` is the `rec-*` id the proxy inherits grants from
- * (not FAIMS `relationship.parent` / revision `parents[]`).
+ * Child-graph stamp: `acl:inherit` is the `rec-*` id the proxy inherits grants
+ * from (not FAIMS `relationship.parent` / revision `parents[]`).
  */
-export type ChildAclStamp = {creator: string; parent: string};
+export type ChildAclStamp = {'acl:creator': string; 'acl:inherit': string};
 
 export type EnsureDataDbAclOverlayResult =
   | {status: 'unchanged'}
@@ -121,19 +122,19 @@ export function buildDbAclOverlay(projectId: string): DbAclOverlay {
 
 /** ACL stamp for a `rec-*` document (record owner lifecycle). */
 export function stampRecordAcl(createdBy: string): RecordAclStamp {
-  return {creator: createdBy};
+  return {'acl:creator': createdBy};
 }
 
 /**
  * ACL stamp for child docs in the record graph (`frev-*`, `avp-*`, attachments).
- * `parent` is the record document id (proxy inheritance), not FAIMS
+ * `acl:inherit` is the record document id (proxy inheritance), not FAIMS
  * `relationship.parent` / revision `parents[]`.
  */
 export function stampChildAcl(args: {
   createdBy: string;
   recordId: string;
 }): ChildAclStamp {
-  return {creator: args.createdBy, parent: args.recordId};
+  return {'acl:creator': args.createdBy, 'acl:inherit': args.recordId};
 }
 
 /**
@@ -183,10 +184,10 @@ function dbAclListsEqual(a: unknown, b: DbAclOverlay): boolean {
  *
  * Used by DATA v2→v3 (`dataV2toV3Migration`) and backup restore so unstamped
  * corpus cannot re-enter after couch-auth-proxy cutover:
- * - record docs (`rec-*` / `record_format_version`): set `creator` from
+ * - record docs (`rec-*` / `record_format_version`): set `acl:creator` from
  *   `created_by`, else {@link ACL_ORPHAN_CREATOR}
- * - child graph docs with `record_id`: set `creator` the same way and
- *   `parent = record_id` (proxy inheritance; not FAIMS relationship.parent)
+ * - child graph docs with `record_id`: set `acl:creator` the same way and
+ *   `acl:inherit = record_id` (proxy inheritance; not FAIMS relationship.parent)
  * - `_design/*` and already-correct docs: no-op (`null`)
  *
  * Returns a shallow-cloned updated doc, or `null` when already correct.
@@ -213,17 +214,26 @@ export function stampDataDocumentAclFields(
   };
 
   if (isRecord) {
-    if (typeof doc.creator !== 'string' || doc.creator.length === 0) {
-      updated.creator = resolveCreator();
+    if (
+      typeof doc['acl:creator'] !== 'string' ||
+      doc['acl:creator'].length === 0
+    ) {
+      updated['acl:creator'] = resolveCreator();
       needsUpdate = true;
     }
   } else if (typeof doc.record_id === 'string' && doc.record_id.length > 0) {
-    if (typeof doc.creator !== 'string' || doc.creator.length === 0) {
-      updated.creator = resolveCreator();
+    if (
+      typeof doc['acl:creator'] !== 'string' ||
+      doc['acl:creator'].length === 0
+    ) {
+      updated['acl:creator'] = resolveCreator();
       needsUpdate = true;
     }
-    if (typeof doc.parent !== 'string' || doc.parent !== doc.record_id) {
-      updated.parent = doc.record_id;
+    if (
+      typeof doc['acl:inherit'] !== 'string' ||
+      doc['acl:inherit'] !== doc.record_id
+    ) {
+      updated['acl:inherit'] = doc.record_id;
       needsUpdate = true;
     }
   }

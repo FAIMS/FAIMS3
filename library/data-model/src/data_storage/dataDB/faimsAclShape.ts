@@ -7,7 +7,7 @@
  * intentionally separate from `_design/acl` (couch-auth-proxy) so FAIMS field
  * semantics stay out of the standalone proxy product.
  *
- * Owns: when `record_id` is set, ACL `parent` must equal `record_id`.
+ * Owns: when `record_id` is set, `acl:inherit` must equal `record_id`.
  *
  * Require-creator is owned by couch-auth-proxy via `ACL_REQUIRE_CREATOR`
  * (baked into `_design/acl` validate_doc_update). See Authorisation/AclValidationLayering.md.
@@ -23,13 +23,13 @@ export const FAIMS_ACL_SHAPE_DDOC_ID = '_design/faims_acl_shape';
 
 /**
  * Bump when the validate_doc_update body changes so ensure/repair rewrites existing ddocs.
- * 1.3.0: typed `convertToCouchDBString` validate (same semantics as 1.2.0).
+ * 2.0.0: namespaced `acl:inherit` (couch-auth-proxy 2.0.0 schema).
  */
-export const FAIMS_ACL_SHAPE_DDOC_VERSION = '1.3.0';
+export const FAIMS_ACL_SHAPE_DDOC_VERSION = '2.0.0';
 
 /**
  * Rejects non-admin writes where a child-shaped doc (`record_id` set) does not
- * point ACL `parent` at that record. Design docs and `_admin` are exempt.
+ * point `acl:inherit` at that record. Design docs and `_admin` are exempt.
  *
  * Written as a JS function and stringified via {@link convertToCouchDBString}
  * (same pattern as authDB / dataDB design docs). Body must stay Couch-safe:
@@ -44,10 +44,10 @@ export const FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE =
       if (/^_design/.test(newDoc._id || '')) return;
       if (typeof newDoc.record_id === 'string' && newDoc.record_id) {
         if (
-          typeof newDoc.parent !== 'string' ||
-          newDoc.parent !== newDoc.record_id
+          typeof newDoc['acl:inherit'] !== 'string' ||
+          newDoc['acl:inherit'] !== newDoc.record_id
         ) {
-          throw {forbidden: 'Child document parent must equal record_id.'};
+          throw {forbidden: 'Child document acl:inherit must equal record_id.'};
         }
       }
     }

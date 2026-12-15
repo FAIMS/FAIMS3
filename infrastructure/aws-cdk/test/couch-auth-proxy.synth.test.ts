@@ -74,7 +74,7 @@ function wireMinimalStack(options: WireOptions): Template {
       couchSecurityGroup: couchDb.securityGroup,
       corsOrigins: ['https://faims.example.com', 'https://web.example.com'],
       image: 'ghcr.io/peterbaker0/couch-auth-proxy',
-      imageTag: '1.7.0',
+      imageTag: '2.0.0',
       cpu: 512,
       memory: 1024,
       desiredCount: 2,
@@ -197,7 +197,7 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
       ContainerDefinitions: Match.arrayWith([
         Match.objectLike({
-          Image: 'ghcr.io/peterbaker0/couch-auth-proxy:1.7.0',
+          Image: 'ghcr.io/peterbaker0/couch-auth-proxy:2.0.0',
           Environment: Match.arrayWith([
             {
               Name: 'COUCH_URL',

@@ -927,7 +927,7 @@ legacy ALB → Couch). Tune via `couchAuthProxy` in your `aws.json` (see
 "couchAuthProxy": {
   "enabled": true,
   "image": "ghcr.io/peterbaker0/couch-auth-proxy",
-  "imageTag": "1.7.0",
+  "imageTag": "2.0.0",
   "cpu": 512,
   "memory": 1024,
   "desiredCount": 2
@@ -942,7 +942,7 @@ When enabled:
 - Couch `:5984` is **not** registered on the internet-facing ALB (SG: proxy + Conductor + spatial workers only)
 
 When disabled: ALB → Couch; Conductor `COUCH_AUTH_PROXY_ENABLED=false` (no proxy
-HTTP); creator stamps and DATA migrations still run.
+HTTP); `acl:creator`/`acl:inherit` stamps and DATA migrations still run.
 
 **After enabling:** migrate DATA DBs to target version **3** promptly, then
 **check** ACL overlays with

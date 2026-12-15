@@ -35,7 +35,7 @@ export const PINNED_DB_SETUP_HASHES: Record<DbSetupType, PinnedSetup> = {
     design: 2,
     security: 1,
     designHash:
-      'a87246f284ca0768074a1b73a9d6beec36e69d283058305ceff391a54b41644b',
+      '5a4a2491a4fed67eaa59cb5cb402b85516db57448b2d252fc43a68513b79e7a0',
     securityHash:
       'd4a5100ecaef3df6de1443124bb5ed20f1ec1529dde8cee9bdc1b1a0a3879643',
   },

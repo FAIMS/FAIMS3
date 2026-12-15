@@ -174,9 +174,9 @@ services:
   # COUCH_AUTH_PROXY_ENABLED=false and COUCHDB_PUBLIC_URL=http://localhost:5984.
   # Pin must match CDK `couchAuthProxy.imageTag` (image owns `_design/acl`
   # map/validate_doc_update + ACL_REQUIRE_CREATOR). FAIMS patches `dbacl` only; stamp shape is
-  # `_design/faims_acl_shape` (record_id ↔ parent). Prefer digest pins in prod.
+  # `_design/faims_acl_shape` (record_id ↔ acl:inherit). Prefer digest pins in prod.
   couch-auth-proxy:
-    image: ghcr.io/peterbaker0/couch-auth-proxy:1.7.0
+    image: ghcr.io/peterbaker0/couch-auth-proxy:2.0.0
     environment:
       COUCH_URL: http://couchdb:5984
       # Must match Couch admin in api/.env (COUCHDB_USER / COUCHDB_PASSWORD).
@@ -189,7 +189,7 @@ services:
       ACL_ROUTE_INCLUDE: pouch-sync,session,root
       # Proxy installs/migrates `_design/acl`; FAIMS only patches `dbacl`.
       ACL_AUTO_INSTALL: 'true'
-      # Fail-closed: non-admin creates must stamp creator (validate_doc_update in _design/acl).
+      # Fail-closed: non-admin creates must stamp acl:creator (validate_doc_update in _design/acl).
       ACL_REQUIRE_CREATOR: 'true'
       # Boot-warm matching DBs (1.6.0+): at start, /_all_dbs → ensureDb so
       # `_design/acl` is installed without waiting for a Conductor/client ping

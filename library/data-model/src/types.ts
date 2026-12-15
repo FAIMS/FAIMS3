@@ -122,7 +122,7 @@ export type EncodedRecord = PouchDB.Core.Document<{
    * and by DATA v2→v3; optional here so pre-migration / leftover local docs
    * still type-check (no automatic IndexedDB wipe on cutover).
    */
-  creator?: string;
+  'acl:creator'?: string;
   revisions: RevisionID[];
   heads: RevisionID[];
   type: FAIMSTypeName;
@@ -145,14 +145,15 @@ export interface Revision {
   updatedAt: string;
   /**
    * couch-auth-proxy ACL creator. Stamped on write; optional for legacy /
-   * leftover local docs (see EncodedRecord.creator).
+   * leftover local docs (see EncodedRecord['acl:creator']).
    */
-  creator?: string;
+  'acl:creator'?: string;
   /**
-   * couch-auth-proxy ACL parent (record doc id). Distinct from `parents`
-   * (revision DAG) and `relationship.parent` (form links). Optional on read.
+   * couch-auth-proxy ACL inherit-from doc id (record doc id). Distinct from
+   * `parents` (revision DAG) and `relationship.parent` (form links). Optional
+   * on read.
    */
-  parent?: string;
+  'acl:inherit'?: string;
   type: FAIMSTypeName;
   deleted?: boolean;
   ugc_comment?: string;
@@ -177,11 +178,11 @@ export interface AttributeValuePair {
   created_by: string;
   /**
    * couch-auth-proxy ACL creator. Stamped on write; optional for legacy /
-   * leftover local docs (see EncodedRecord.creator).
+   * leftover local docs (see EncodedRecord['acl:creator']).
    */
-  creator?: string;
-  /** couch-auth-proxy ACL parent (record doc id). Optional on read. */
-  parent?: string;
+  'acl:creator'?: string;
+  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
+  'acl:inherit'?: string;
   faims_attachments?: FAIMSAttachmentReference[];
 }
 
@@ -207,11 +208,11 @@ export interface FAIMSAttachment {
   created_by: string;
   /**
    * couch-auth-proxy ACL creator. Stamped on write; optional for legacy /
-   * leftover local docs (see EncodedRecord.creator).
+   * leftover local docs (see EncodedRecord['acl:creator']).
    */
-  creator?: string;
-  /** couch-auth-proxy ACL parent (record doc id). Optional on read. */
-  parent?: string;
+  'acl:creator'?: string;
+  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
+  'acl:inherit'?: string;
 }
 
 /**

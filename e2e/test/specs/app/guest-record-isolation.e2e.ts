@@ -190,7 +190,7 @@ describe('App — Auth-proxy guest record isolation', () => {
     await logoutApp();
   });
 
-  it('contributor edit is pulled by guest A (parent inheritance) but not guest B', async () => {
+  it('contributor edit is pulled by guest A (acl:inherit) but not guest B', async () => {
     expect(recordId).toBeTruthy();
     const editedNotes = `${guestANotes}-edited-by-contributor`;
 
