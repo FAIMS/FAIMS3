@@ -20,11 +20,11 @@ export default defineConfig(({command}) => {
       build: {
         emptyOutDir: false, // don't remove tsc artifacts
         lib: {
-          entry: resolve(__dirname, 'lib/index.ts'),
+          entry: resolve(import.meta.dirname, 'lib/index.ts'),
           formats: ['es'],
           fileName: 'index',
         },
-        rollupOptions: {
+        rolldownOptions: {
           external: [
             'react',
             'react-dom',

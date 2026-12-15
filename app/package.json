@@ -125,7 +125,7 @@
     "@types/pouchdb-adapter-memory": "^6.1.6",
     "@types/pouchdb-browser": "^6.1.5",
     "@vitejs/plugin-react-swc": "^4.0.1",
-    "@vitest/coverage-v8": "^2.1.8",
+    "@vitest/coverage-v8": "4.1.11",
     "env-cmd": "^10.1.0",
     "esbuild": "^0.28.1",
     "fast-check": "2.25.0",
@@ -137,7 +137,7 @@
     "node-gyp": "^9.3.1",
     "type-fest": "^4.20.0",
     "typescript": "^7.0.2",
-    "vite": "^7.3.2",
+    "vite": "^8.4.1",
     "vite-plugin-svgr": "^4.3.0",
     "vite-tsconfig-paths": "^5.1.4",
     "vitest": "^4.1.11"

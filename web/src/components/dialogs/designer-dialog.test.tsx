@@ -5,7 +5,7 @@ import {describe, expect, it, vi} from 'vitest';
 import type {NotebookWithHistory} from '../../designer/state/initial';
 import {DesignerDialog} from './designer-dialog';
 
-vi.mock('@/context/auth-provider', () => ({
+vi.mock('../../context/auth-provider', () => ({
   useAuth: () => ({user: {token: 'test-token'}}),
 }));
 

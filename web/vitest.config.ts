@@ -9,7 +9,7 @@ import {
 } from '../scripts/vitest-helpers.mjs';
 
 const distEnv = loadEnvDistIfUnset(process.cwd());
-const rootDir = __dirname;
+const rootDir = import.meta.dirname;
 const browserEnabled = process.argv.some(arg => arg.includes('--browser'));
 
 export default defineConfig(async () => {
