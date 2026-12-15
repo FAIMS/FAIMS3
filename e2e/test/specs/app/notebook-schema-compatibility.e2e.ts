@@ -15,7 +15,7 @@
  * Covers the list chip → skeleton → copy report flow, the last-good path, and
  * that the persisted tier survives a reload.
  */
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {
   nextMajorSchemaVersion,
   readNotebookSchemaVersion,
@@ -41,7 +41,7 @@ describe('App — Notebook schema compatibility (fail-soft)', () => {
   let newerMajorVersion: string | undefined;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('schemaTester');
     await AppNotebooksPage.open();
     await AppNotebooksPage.waitForWorkspace();
@@ -146,7 +146,7 @@ describe('App — Notebook schema compatibility (last-good after upgrade)', () =
   let originalSchemaVersion = '';
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('schemaTester');
     await AppNotebooksPage.open();
     await AppNotebooksPage.waitForWorkspace();

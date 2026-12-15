@@ -67,9 +67,14 @@ class AppRecordsPage extends Page {
       }
     }
 
-    await AppNotebooksPage.activateFirstAvailable();
-    await waitForTestId('app-notebook-activate-confirm', {timeout: 10000});
-    await byTestId('app-notebook-activate-confirm').click();
+    // Prefer the seeded Red notebook so concurrent disposable surveys cannot be
+    // picked ahead of it; fall back to the first available notebook otherwise.
+    const activatedRed = await AppNotebooksPage.tryActivateNotebookNamed('Red');
+    if (!activatedRed) {
+      await AppNotebooksPage.activateFirstAvailable();
+      await waitForTestId('app-notebook-activate-confirm', {timeout: 10000});
+      await byTestId('app-notebook-activate-confirm').click();
+    }
 
     // Activation switches to Active tab
     await browser.waitUntil(

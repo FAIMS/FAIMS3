@@ -2,7 +2,11 @@
  * Users admin: list, password-reset link, disable dialog, global invite.
  * Impersonation is covered in app/impersonation.e2e.ts.
  */
-import {loginWebPersona, persona} from '../../helpers/auth.ts';
+import {
+  loginWebPersona,
+  persona,
+  resetBrowserSession,
+} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {findTableRow} from '../../helpers/table.ts';
@@ -66,7 +70,7 @@ describe('Web — Users admin', () => {
   const inviteName = `E2E Global Invite ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('operationsAdmin');
   });
 

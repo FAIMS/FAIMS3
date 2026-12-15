@@ -1,7 +1,7 @@
 /**
  * Open designer from a seeded template Actions tab when possible.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {getWebUrl} from '../../helpers/env.ts';
@@ -9,7 +9,7 @@ import WebDesignerPage from '../../pageobjects/web/web-designer.ts';
 
 describe('Web Dashboard — Designer basic', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('redMemberCreator');
   });
 

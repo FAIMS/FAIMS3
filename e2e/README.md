@@ -158,8 +158,10 @@ Reviewers: download the `e2e-artifacts-*` Action artifact and open
 Failures are listed first with screenshot, error, and `page.html` / `meta.json`
 links; the gallery groups step shots by spec/test.
 
-Keep `maxInstances: 1` for auth-heavy suites (token-exchange races). Optional
-Chrome override env vars: `CHROME_BIN` / `CHROMEDRIVER_PATH`.
+Headless suites run up to `min(4, cpus)` balanced worker groups in parallel
+(pinning specs that mutate shared seeded state into the same group; override
+with `E2E_MAX_INSTANCES=1` for serial execution). Optional Chrome override env
+vars: `CHROME_BIN` / `CHROMEDRIVER_PATH`.
 
 Local equivalent after the stack is up:
 

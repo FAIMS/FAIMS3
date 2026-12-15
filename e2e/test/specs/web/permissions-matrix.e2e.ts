@@ -1,19 +1,17 @@
 /**
  * Permission-filtered UI: invite role options and create controls by persona.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 
 async function openBlueTeam() {
   await browser.url(`${getWebUrl()}/teams`);
   await waitForTestId('web-teams-heading');
-  const row = await findTableRow('Blue');
-  await row.waitForClickable({timeout: 10000});
-  await row.click();
+  await clickTableRow('Blue', {timeout: 10000});
   await browser.waitUntil(
     async () => (await browser.getUrl()).includes('/teams/'),
     {timeout: 10000}
@@ -74,7 +72,7 @@ async function readNativeSelectRoleValues(): Promise<string[]> {
 
 describe('Web — Permissions matrix', () => {
   it('managerBlue: team invite roles exclude Team Admin', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('managerBlue');
     await openBlueTeam();
     const invitesTab = await $('button*=Invites');
@@ -93,7 +91,7 @@ describe('Web — Permissions matrix', () => {
   });
 
   it('operationsAdmin: team invite roles include Team Admin', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('operationsAdmin');
     await openBlueTeam();
     const invitesTab = await $('button*=Invites');
@@ -110,7 +108,7 @@ describe('Web — Permissions matrix', () => {
   });
 
   it('memberBoth: Invites tab is hidden (no VIEW_TEAM_INVITES)', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('memberBoth');
     await openBlueTeam();
     await waitForTestId('web-main');
@@ -123,7 +121,7 @@ describe('Web — Permissions matrix', () => {
   });
 
   it('projectGuest: no projects create / users nav', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('projectGuest');
     await browser.url(`${getWebUrl()}/projects`);
     await waitForTestId('web-main', {timeout: 15000});

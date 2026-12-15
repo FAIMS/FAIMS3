@@ -2,14 +2,14 @@
  * Fieldmark app login smoke (trimmed from app/login.e2e.ts).
  */
 import LoginPage from '../../pageobjects/app-signin.ts';
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersonaViaUi, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 
 describe('Smoke — App login', () => {
   beforeEach(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
   });
 
   it('should display the sign-in page', async () => {
@@ -20,7 +20,7 @@ describe('Smoke — App login', () => {
   });
 
   it('should login as project contributor', async () => {
-    await loginAppPersona('projectContributor');
+    await loginAppPersonaViaUi('projectContributor');
     const url = await browser.getUrl();
     expect(url.includes('/login')).toBe(false);
     await captureStep({

@@ -13,27 +13,32 @@
  * - trimming (a spaces-only name): WebDriver does not deliver a spaces-only
  *   value into this input, so the case cannot be driven reliably here.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 
 /** Mirrors INPUT_LIMITS.RESOURCE_NAME_MIN_LENGTH. */
 const MIN_LENGTH = 5;
 
+let blueProjectUrl = '';
+
 /** Open the Blue project and switch to its Actions tab. */
 async function openBlueProjectActions() {
-  await browser.url(`${getWebUrl()}/projects`);
-  await waitForTestId('web-projects-heading', {timeout: 15000});
-  const row = await findTableRow('Blue');
-  await row.waitForClickable({timeout: 15000});
-  await row.click();
-  await browser.waitUntil(
-    async () => (await browser.getUrl()).match(/\/projects\/[^/]+/) !== null,
-    {timeout: 10000}
-  );
+  if (blueProjectUrl) {
+    await browser.url(blueProjectUrl);
+  } else {
+    await browser.url(`${getWebUrl()}/projects`);
+    await waitForTestId('web-projects-heading', {timeout: 15000});
+    await clickTableRow('Blue', {timeout: 15000});
+    await browser.waitUntil(
+      async () => (await browser.getUrl()).match(/\/projects\/[^/]+/) !== null,
+      {timeout: 10000}
+    );
+    blueProjectUrl = await browser.getUrl();
+  }
   const actionsTab = await $('button*=Actions');
   await actionsTab.waitForClickable({timeout: 10000});
   await actionsTab.click();
@@ -116,7 +121,7 @@ describe('Web — Project edit details name length', () => {
   let originalName = '';
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('managerBlue');
     const input = await openEditDetailsDialog();
     originalName = await input.getValue();

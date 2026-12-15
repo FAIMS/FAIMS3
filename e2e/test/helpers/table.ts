@@ -53,9 +53,27 @@ export async function findTableRow(
     },
     {
       timeout,
-      interval: 250,
+      interval: 100,
       timeoutMsg: `Expected a table row containing "${text}" (read ${pagesRead} page(s))`,
     }
   );
   return $(rowSelector);
+}
+
+/**
+ * Find the table row matching `text` and click its first cell (the Name column)
+ * to trigger the row's `onRowClick` handler. Clicking `<tr>` directly hits its
+ * horizontal center, which can land inside nested link cells (e.g. Team or
+ * Template) that call `e.stopPropagation()`.
+ */
+export async function clickTableRow(
+  text: string,
+  options: {timeout?: number} = {}
+): Promise<void> {
+  const timeout = options.timeout ?? 15000;
+  const row = await findTableRow(text, {timeout});
+  const firstCell = row.$('td:first-child');
+  const target = (await firstCell.isExisting()) ? firstCell : row;
+  await target.waitForClickable({timeout});
+  await target.click();
 }
