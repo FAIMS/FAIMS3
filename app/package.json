@@ -9,7 +9,7 @@
     "force-start": "vite --force",
     "dev": "pnpm run start",
     "prebuild": "pnpm run runconfig",
-    "build": "tsc && vite build",
+    "build": "vite build",
     "build-sourcemap": "pnpm run build -- --mode sourcemap",
     "bugsnag-upload": "env-cmd ./bin/bugsnag-sourcemaps.sh",
     "test": "vitest run",

@@ -1,7 +1,9 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
-    "lint": {},
+    "lint": {
+      "outputs": []
+    },
     "typecheck": {
       "dependsOn": ["^build"],
       "outputs": []
@@ -12,18 +14,21 @@
     },
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["build", "dist"]
+      "inputs": ["$TURBO_DEFAULT$", ".env"],
+      "env": ["VITE_*"],
+      "outputs": ["build/**", "dist/**"]
+    },
+    "@faims3/infra-aws-cdk#build": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@faims3/e2e#build": {
+      "dependsOn": ["^build"],
+      "outputs": []
     },
     "test": {
-      "dependsOn": ["build"],
-      "inputs": [
-        "src/**/*.ts",
-        "lib/**/*.ts",
-        "scripts/**/*.ts",
-        "test/**/*.ts",
-        "config/**",
-        "package.json"
-      ],
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "!README.md", "!**/*.md"],
       "outputs": [],
       "cache": true
     },
