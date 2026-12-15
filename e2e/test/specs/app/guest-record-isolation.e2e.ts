@@ -72,10 +72,13 @@ async function openOtherRecordsTab(): Promise<void> {
   await otherTab.waitForClickable({timeout: 10000});
   await otherTab.click();
   await browser.waitUntil(
-    async () => (await browser.getUrl()).includes('tab=other_records'),
+    async () =>
+      (await byTestId('app-notebook-tab-other-records').getAttribute(
+        'aria-selected'
+      )) === 'true',
     {
       timeout: 10000,
-      timeoutMsg: 'Expected notebook tab=other_records after clicking Other',
+      timeoutMsg: 'Expected Other records tab to be selected after clicking it',
     }
   );
 }
