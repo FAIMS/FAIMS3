@@ -211,6 +211,18 @@ export const getTemplateIdsByTeamId = async ({
  * @param id The ID of the template to retrieve
  * @returns The document if available
  */
+export const getTemplateOwnedByTeamId = async (
+  id: string
+): Promise<string | undefined> => {
+  const templatesDb = getTemplatesDb();
+  try {
+    const doc = await templatesDb.get<ExistingTemplateDocument>(id);
+    return doc.ownedByTeamId;
+  } catch {
+    return undefined;
+  }
+};
+
 export const getTemplate = async (
   id: string
 ): Promise<ExistingTemplateDocument> => {

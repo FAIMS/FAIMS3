@@ -25,7 +25,6 @@ import {
 } from '@faims3/data-model';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {addLocalPasswordForUser} from '../src/auth/helpers';
-import {upgradeCouchUserToExpressUser} from '../src/auth/keySigning/create';
 import {validateLocalUser} from '../src/auth/strategies/localStrategy';
 import {getUsersDB, initialiseDbAndKeys} from '../src/couchdb';
 import {
@@ -221,7 +220,7 @@ describe('user creation', () => {
     if (!dbUser) {
       throw new Error('Failed to create user! Error: ' + error);
     }
-    let user = await upgradeCouchUserToExpressUser({dbUser});
+    const user = dbUser;
 
     // Use userCanDo with proper Action enums instead of the old userHasPermission
     expect(
@@ -245,8 +244,7 @@ describe('user creation', () => {
     addGlobalRole({user, role: Role.GENERAL_ADMIN});
     // Now user should have read/modify permissions for all projects
 
-    // Recompile permissions
-    user = await upgradeCouchUserToExpressUser({dbUser: user});
+    // Permissions are evaluated lazily from live user roles
 
     // Now user should have read/modify permissions for all projects
     expect(
@@ -274,8 +272,7 @@ describe('user creation', () => {
       projectId: project_id,
       role: Role.PROJECT_GUEST,
     });
-    // Recompile permissions
-    user = await upgradeCouchUserToExpressUser({dbUser: user});
+    // Permissions are evaluated lazily from live user roles
 
     // Should have read but not modify permission for this project
     expect(
@@ -318,8 +315,7 @@ describe('user creation', () => {
       role: Role.PROJECT_ADMIN,
     });
 
-    // Recompile permissions
-    user = await upgradeCouchUserToExpressUser({dbUser: user});
+    // Permissions are evaluated lazily from live user roles
 
     // Now should have full permissions for this project
     expect(

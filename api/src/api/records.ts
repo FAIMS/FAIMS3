@@ -44,7 +44,10 @@ import {z} from 'zod';
 import validate from '../middleware/validate';
 import {config} from '../buildconfig';
 import {getDataDb} from '../couchdb';
-import {getCompiledUiSpecModel} from '../couchdb/notebooks';
+import {
+  getCompiledUiSpecModel,
+  getProjectOwnedByTeamId,
+} from '../couchdb/notebooks';
 import * as Exceptions from '../exceptions';
 import {isAllowedToMiddleware, requireAuthenticationAPI} from '../middleware';
 import {canDeleteRecord, canEditRecord, canReadRecord} from '../recordAuth';
@@ -190,6 +193,10 @@ recordsRouter.get(
         uiSpec,
       });
 
+      const ownedByTeamId =
+        req.user.teamRoles.length > 0
+          ? await getProjectOwnedByTeamId(projectId)
+          : undefined;
       const result = await engine.query.listMinimalRecordMetadata({
         projectId,
         filterDeleted,
@@ -197,6 +204,7 @@ recordsRouter.get(
           canReadRecord({
             user: req.user!,
             projectId,
+            ownedByTeamId,
             createdBy: rec.createdBy,
           }),
         limit: limitNum,
@@ -274,6 +282,10 @@ recordsRouter.get(
         uiSpec,
       });
 
+      const ownedByTeamId =
+        req.user.teamRoles.length > 0
+          ? await getProjectOwnedByTeamId(projectId)
+          : undefined;
       const result = await engine.form.listHydratedRecords({
         projectId,
         filterDeleted,
@@ -281,6 +293,7 @@ recordsRouter.get(
           canReadRecord({
             user: req.user!,
             projectId,
+            ownedByTeamId,
             createdBy: rec.createdBy,
           }),
         limit: limitNum,
@@ -339,11 +352,16 @@ if (ENABLE_RECORDS_CRUD_MUTATIONS) {
           uiSpec,
         });
 
+        const ownedByTeamId =
+          req.user.teamRoles.length > 0
+            ? await getProjectOwnedByTeamId(projectId)
+            : undefined;
         const record = await engine.core.getRecord(recordId);
         if (
           !canEditRecord({
             user: req.user,
             projectId,
+            ownedByTeamId,
             createdBy: record.created_by,
           })
         ) {
@@ -396,11 +414,16 @@ recordsRouter.get(
         uiSpec,
       });
 
+      const ownedByTeamId =
+        req.user.teamRoles.length > 0
+          ? await getProjectOwnedByTeamId(projectId)
+          : undefined;
       const record = await engine.core.getRecord(recordId);
       if (
         !canReadRecord({
           user: req.user,
           projectId,
+          ownedByTeamId,
           createdBy: record.created_by,
         })
       ) {
@@ -454,11 +477,16 @@ if (ENABLE_RECORDS_CRUD_MUTATIONS) {
           uiSpec,
         });
 
+        const ownedByTeamId =
+          req.user.teamRoles.length > 0
+            ? await getProjectOwnedByTeamId(projectId)
+            : undefined;
         const record = await engine.core.getRecord(recordId);
         if (
           !canEditRecord({
             user: req.user,
             projectId,
+            ownedByTeamId,
             createdBy: record.created_by,
           })
         ) {
@@ -513,11 +541,16 @@ if (ENABLE_RECORDS_CRUD_MUTATIONS) {
           uiSpec,
         });
 
+        const ownedByTeamId =
+          req.user.teamRoles.length > 0
+            ? await getProjectOwnedByTeamId(projectId)
+            : undefined;
         const record = await engine.core.getRecord(recordId);
         if (
           !canDeleteRecord({
             user: req.user,
             projectId,
+            ownedByTeamId,
             createdBy: record.created_by,
           })
         ) {

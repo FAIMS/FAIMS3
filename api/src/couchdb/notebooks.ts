@@ -15,6 +15,7 @@ PouchDB.plugin(SecurityPlugin);
 import {
   Action,
   APINotebookList,
+  effectiveRolesForProject,
   ExistingProjectDocument,
   file_attachments_to_data,
   file_data_to_attachments,
@@ -28,6 +29,7 @@ import {
   ProjectDBFields,
   ProjectDocument,
   ProjectID,
+  PROJECTS_AUTH_META_BY_ID,
   PROJECTS_BY_TEAM_ID,
   PROJECTS_LISTING_BY_PROJECT_ID,
   PROJECTS_LISTING_BY_TEAM_ID,
@@ -48,6 +50,7 @@ import {
   setAttachmentLoaderForType,
   slugify,
   toPaginatedList,
+  userCanDoAction,
   NotebookUiSpec,
   normalizeNotebookUiSpecification,
   normalizeRootDescriptionForStore,
@@ -72,7 +75,6 @@ import {
 import {config} from '../buildconfig';
 import * as Exceptions from '../exceptions';
 import {logError} from '../logging';
-import {userCanDo} from '../middleware';
 import {assertTeamIdNotArchived, assertTeamNotArchived} from './teams';
 import {nowIso} from '../time';
 
@@ -252,6 +254,55 @@ export type GetUserProjectsListingOptions = {
  * pages with {@link getUserProjectsPage} instead. Uses listing views
  * (`include_docs: false`) so the form payload is never loaded.
  */
+/** Minimal project auth metadata read from {@link PROJECTS_AUTH_META_BY_ID}. */
+export type ProjectAuthMeta = {
+  status?: ProjectStatus;
+  ownedByTeamId?: string;
+};
+
+/**
+ * Batch-fetches `{status, ownedByTeamId}` for up to N project IDs in a single
+ * CouchDB view query without loading `uiSpecification`.
+ */
+export const getProjectsAuthMetaByIds = async (
+  projectIds: string[]
+): Promise<Map<string, ProjectAuthMeta>> => {
+  const uniqueIds = [...new Set(projectIds)];
+  const map = new Map<string, ProjectAuthMeta>();
+  if (uniqueIds.length === 0) {
+    return map;
+  }
+  const projectsDb = localGetProjectsDb();
+  const result = await projectsDb.query<ProjectAuthMeta>(
+    PROJECTS_AUTH_META_BY_ID,
+    {
+      keys: uniqueIds,
+      include_docs: false,
+    }
+  );
+  for (const row of result.rows) {
+    if (row.id && row.value && typeof row.value === 'object') {
+      map.set(row.id, {
+        status: row.value.status,
+        ownedByTeamId: row.value.ownedByTeamId,
+      });
+    }
+  }
+  return map;
+};
+
+/** Returns `ownedByTeamId` for a single project without loading `uiSpecification`. */
+export const getProjectOwnedByTeamId = async (
+  projectId: string
+): Promise<string | undefined> => {
+  try {
+    const meta = await getProjectsAuthMetaByIds([projectId]);
+    return meta.get(projectId)?.ownedByTeamId;
+  } catch {
+    return undefined;
+  }
+};
+
 export const getUserProjectsListing = async (
   user: Express.User,
   options: GetUserProjectsListingOptions = {}
@@ -285,12 +336,21 @@ export const getUserProjectsListing = async (
       if (!includeArchived && project.status === ProjectStatus.ARCHIVED) {
         return false;
       }
-      return userCanDo({
+      return userCanDoAction({
         action: Action.READ_PROJECT_METADATA,
         resourceId: project._id,
+        ownedByTeamId: project.ownedByTeamId,
         user,
       });
-    });
+    })
+    .map(project => ({
+      ...project,
+      effectiveRoles: effectiveRolesForProject({
+        user,
+        projectId: project._id,
+        ownedByTeamId: project.ownedByTeamId,
+      }),
+    }));
 
   return attachContextualLayers(userProjects);
 };
@@ -356,9 +416,10 @@ export const getUserProjectsPage = async (
     if (templateId && teamId && project.ownedByTeamId !== teamId) {
       return false;
     }
-    return userCanDo({
+    return userCanDoAction({
       action: Action.READ_PROJECT_METADATA,
       resourceId: project._id,
+      ownedByTeamId: project.ownedByTeamId,
       user,
     });
   };
@@ -401,7 +462,14 @@ export const getUserProjectsPage = async (
     );
   }
 
-  const projects = page.items.map(project => stampListingCouchUrl(project));
+  const projects = page.items.map(project => ({
+    ...stampListingCouchUrl(project),
+    effectiveRoles: effectiveRolesForProject({
+      user,
+      projectId: project._id,
+      ownedByTeamId: project.ownedByTeamId,
+    }),
+  }));
   return toPaginatedList(
     {
       ...page,
@@ -445,9 +513,10 @@ export const getTeamNotebookStorage = async (
   const readable = rows
     .map(row => row.value)
     .filter(project =>
-      userCanDo({
+      userCanDoAction({
         action: Action.READ_PROJECT_METADATA,
         resourceId: project._id,
+        ownedByTeamId: project.ownedByTeamId ?? teamId,
         user,
       })
     );

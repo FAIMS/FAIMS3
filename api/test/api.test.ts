@@ -29,10 +29,7 @@ import {
 } from '@faims3/data-model';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import request from 'supertest';
-import {
-  generateJwtFromUser,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {
   attachmentStorageService,
   config,
@@ -761,9 +758,7 @@ describe('API tests', () => {
     if (!adminDbUser) {
       throw Error('Admin db user missing!');
     }
-    const adminUser = await upgradeCouchUserToExpressUser({
-      dbUser: adminDbUser,
-    });
+    const adminUser = adminDbUser;
 
     const project_id = await createNotebookFromSampleFile('test-notebook');
     let notebooks = await getUserProjectsListing(adminUser);
@@ -967,7 +962,7 @@ describe('API tests', () => {
       if (!bobbyDb) {
         throw new Error('Bobby gone-a missin!');
       }
-      const bobby = await upgradeCouchUserToExpressUser({dbUser: bobbyDb});
+      const bobby = bobbyDb;
       const signingKey = await keyService.getSigningKey();
       const bobbyToken = await generateJwtFromUser({user: bobby, signingKey});
 

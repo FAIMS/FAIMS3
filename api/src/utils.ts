@@ -14,7 +14,11 @@ import {config} from './buildconfig';
 export const mockTokenContentsForUser = (user: Express.User): TokenContents => {
   return {
     globalRoles: user.globalRoles,
-    resourceRoles: user.resourceRoles,
+    resourceRoles: [
+      ...user.projectRoles,
+      ...user.teamRoles,
+      ...user.templateRoles,
+    ],
     server: config.conductorServerId,
     username: user.user_id,
     // Five minutes from now

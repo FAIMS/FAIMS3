@@ -14,7 +14,6 @@ import {
   GetProjectInvitesResponse,
   GetTeamInvitesResponse,
   IdInputSchema,
-  isAuthorized,
   PostCreateResourceInviteInputSchema,
   PostCreateProjectInviteResponse,
   PostCreateTeamInviteResponse,
@@ -50,15 +49,13 @@ import {getProjectById} from '../couchdb/notebooks';
 import {assertTeamNotArchived} from '../couchdb/teams';
 import {getCouchUserFromEmailOrUserId, saveCouchUser} from '../couchdb/users';
 import {validateAndApplyInviteToUser} from '../auth/helpers';
-import {
-  generateUserToken,
-  upgradeCouchUserToExpressUser,
-} from '../auth/keySigning/create';
+import {generateUserToken} from '../auth/keySigning/create';
 import * as Exceptions from '../exceptions';
 import {
   isAllowedToMiddleware,
   requireAuthenticationAPI,
   userCanDo,
+  userCanDoAsync,
 } from '../middleware';
 import patch from '../utils/patchExpressAsync';
 import {inviteAuditFromRequest, logInviteAudit} from '../logging';
@@ -69,21 +66,24 @@ patch();
 
 export const api: express.Router = express.Router();
 
-function userCanProjectInvite({
+async function userCanProjectInvite({
   user,
   projectId,
+  ownedByTeamId,
   action,
   role,
 }: {
   user: NonNullable<Request['user']>;
   projectId: string;
+  ownedByTeamId?: string;
   action: 'create' | 'delete';
   role: ExistingInvitesDBDocument['role'];
-}): boolean {
-  return userCanDo({
+}): Promise<boolean> {
+  return await userCanDoAsync({
     user,
     action: projectInviteToAction({action, role}),
     resourceId: projectId,
+    ownedByTeamId,
   });
 }
 
@@ -142,14 +142,11 @@ api.get(
 
     // Check if user has permission to view project invites
     if (
-      !isAuthorized({
+      !(await userCanDoAsync({
         action: Action.VIEW_PROJECT_INVITES,
-        decodedToken: {
-          globalRoles: user.globalRoles,
-          resourceRoles: user.resourceRoles,
-        },
+        user,
         resourceId: projectId,
-      })
+      }))
     ) {
       throw new Exceptions.UnauthorizedException(
         'You are not authorized to view invites for this project'
@@ -191,12 +188,9 @@ api.get(
 
     // Check if user has permission to view team invites
     if (
-      !isAuthorized({
+      !userCanDo({
         action: Action.VIEW_TEAM_INVITES,
-        decodedToken: {
-          globalRoles: user.globalRoles,
-          resourceRoles: user.resourceRoles,
-        },
+        user,
         resourceId: teamId,
       })
     ) {
@@ -243,14 +237,11 @@ api.post(
     });
 
     if (
-      !isAuthorized({
+      !(await userCanDoAsync({
         action: actionNeeded,
-        decodedToken: {
-          globalRoles: user.globalRoles,
-          resourceRoles: user.resourceRoles,
-        },
+        user,
         resourceId: projectId,
-      })
+      }))
     ) {
       throw new Exceptions.UnauthorizedException(
         'You are not authorized to create this invite'
@@ -292,12 +283,12 @@ api.post(
     }
 
     if (
-      !userCanProjectInvite({
+      !(await userCanProjectInvite({
         user,
         projectId,
         action: 'create',
         role: body.role,
-      })
+      }))
     ) {
       throw new Exceptions.UnauthorizedException(
         `You are not authorized to share this ${config.notebookName} at that level`
@@ -323,33 +314,34 @@ api.post(
     )
       .filter(invite => isInviteValid({invite}).isValid)
       .sort((a, b) => b.createdAt - a.createdAt);
-    if (
-      live.some(
-        invite =>
-          !userCanProjectInvite({
-            user,
-            projectId,
-            action: 'create',
-            role: invite.role,
-          })
-      )
-    ) {
-      // The invite id is the redemption secret, so it stays out of this body.
-      // The creator revokes it with DELETE .../quick-share.
-      throw new Exceptions.ForbiddenException(
-        'A quick share above your current access is still active. It must be revoked before a new code can be issued.'
-      );
+    for (const invite of live) {
+      if (
+        !(await userCanProjectInvite({
+          user,
+          projectId,
+          ownedByTeamId: project.ownedByTeamId,
+          action: 'create',
+          role: invite.role,
+        }))
+      ) {
+        // The invite id is the redemption secret, so it stays out of this body.
+        // The creator revokes it with DELETE .../quick-share.
+        throw new Exceptions.ForbiddenException(
+          'A quick share above your current access is still active. It must be revoked before a new code can be issued.'
+        );
+      }
     }
     const [existing, ...older] = live;
     if (existing) {
       for (const extra of older) {
         if (
-          !userCanProjectInvite({
+          !(await userCanProjectInvite({
             user,
             projectId,
+            ownedByTeamId: project.ownedByTeamId,
             action: 'delete',
             role: extra.role,
-          })
+          }))
         ) {
           continue;
         }
@@ -395,12 +387,9 @@ api.post(
     });
 
     if (
-      !isAuthorized({
+      !userCanDo({
         action: actionNeeded,
-        decodedToken: {
-          globalRoles: user.globalRoles,
-          resourceRoles: user.resourceRoles,
-        },
+        user,
         resourceId: teamId,
       })
     ) {
@@ -501,14 +490,11 @@ api.delete(
     });
 
     if (
-      !isAuthorized({
+      !(await userCanDoAsync({
         action: actionNeeded,
-        decodedToken: {
-          globalRoles: user.globalRoles,
-          resourceRoles: user.resourceRoles,
-        },
+        user,
         resourceId: projectId,
-      })
+      }))
     ) {
       throw new Exceptions.UnauthorizedException(
         'You are not authorized to delete this invite'
@@ -559,12 +545,9 @@ api.delete(
     });
 
     if (
-      !isAuthorized({
+      !userCanDo({
         action: actionNeeded,
-        decodedToken: {
-          globalRoles: user.globalRoles,
-          resourceRoles: user.resourceRoles,
-        },
+        user,
         resourceId: teamId,
       })
     ) {
@@ -720,9 +703,6 @@ api.post(
     }
     await saveCouchUser(updatedUser);
 
-    const expressUser = await upgradeCouchUserToExpressUser({
-      dbUser: updatedUser,
-    });
     // Keep the replacement access token's lifetime equal to the token that
     // authorised this request. A fresh `accessTokenExpiryMinutes` window
     // would let repeated redemptions chain into a longer session.
@@ -731,7 +711,7 @@ api.post(
         'Access token is missing an expiry and cannot be reissued.'
       );
     }
-    const {token} = await generateUserToken(expressUser, false, {
+    const {token} = await generateUserToken(updatedUser, false, {
       expiresAtSeconds: req.accessTokenExpiresAt,
     });
 

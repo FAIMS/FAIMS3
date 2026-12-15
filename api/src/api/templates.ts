@@ -9,11 +9,11 @@
 import {
   Action,
   addTemplateRole,
+  effectiveRolesForTemplate,
   GetListTemplatesQuerySchema,
   GetListTemplatesResponse,
   GetTemplateByIdResponse,
   GetTemplateSurveyReferencesResponse,
-  isAuthorized,
   PostCreateTemplateInput,
   PostCreateTemplateInputSchema,
   PostCreateTemplateResponse,
@@ -25,7 +25,7 @@ import {
   Role,
   resolveListLimit,
   resolveListStartKey,
-  userCanReadTemplateDocument,
+  userCanReadTemplateWithOwnership,
 } from '@faims3/data-model';
 import express, {Response} from 'express';
 import {z} from 'zod';
@@ -51,6 +51,7 @@ import {
   isAllowedToMiddleware,
   requireAuthenticationAPI,
   userCanDo,
+  userCanDoAsync,
 } from '../middleware';
 
 import {saveExpressUser} from '../couchdb/users';
@@ -101,17 +102,22 @@ api.get(
       startKey,
       visibility,
       canRead: template =>
-        userCanReadTemplateDocument({
-          decodedToken: {
-            globalRoles: req.user!.globalRoles,
-            resourceRoles: req.user!.resourceRoles,
-          },
+        userCanReadTemplateWithOwnership({
+          user: req.user!,
           template,
         }),
     });
 
+    const namedTemplates = await withOwnedByTeamDisplayNames(page.templates);
     res.json({
-      templates: await withOwnedByTeamDisplayNames(page.templates),
+      templates: namedTemplates.map(template => ({
+        ...template,
+        effectiveRoles: effectiveRolesForTemplate({
+          user: req.user!,
+          templateId: template._id,
+          ownedByTeamId: template.ownedByTeamId,
+        }),
+      })),
       ...(page.nextStartKey !== undefined
         ? {nextStartKey: page.nextStartKey}
         : {}),
@@ -134,11 +140,8 @@ api.get(
     }
     const template = await getTemplate(req.params.id);
     if (
-      !userCanReadTemplateDocument({
-        decodedToken: {
-          globalRoles: req.user.globalRoles,
-          resourceRoles: req.user.resourceRoles,
-        },
+      !userCanReadTemplateWithOwnership({
+        user: req.user,
         template,
       })
     ) {
@@ -167,11 +170,8 @@ api.get(
     }
     const template = await getTemplate(req.params.id);
     if (
-      !userCanReadTemplateDocument({
-        decodedToken: {
-          globalRoles: req.user.globalRoles,
-          resourceRoles: req.user.resourceRoles,
-        },
+      !userCanReadTemplateWithOwnership({
+        user: req.user,
         template,
       })
     ) {
@@ -179,7 +179,15 @@ api.get(
         'You are not authorized to perform this action.'
       );
     }
-    res.json(await withOwnedByTeamDisplayName(template));
+    const named = await withOwnedByTeamDisplayName(template);
+    res.json({
+      ...named,
+      effectiveRoles: effectiveRolesForTemplate({
+        user: req.user,
+        templateId: template._id,
+        ownedByTeamId: template.ownedByTeamId,
+      }),
+    });
   }
 );
 
@@ -225,11 +233,8 @@ api.post(
     const body = req.body as PostCreateTemplateInput;
     if (
       body.isPublic === true &&
-      !isAuthorized({
-        decodedToken: {
-          globalRoles: req.user.globalRoles,
-          resourceRoles: req.user.resourceRoles,
-        },
+      !userCanDo({
+        user: req.user,
         action: Action.CREATE_PUBLIC_TEMPLATE,
       })
     ) {
@@ -307,11 +312,11 @@ api.put(
     }
     if (
       !req.body.teamId &&
-      !userCanDo({
+      !(await userCanDoAsync({
         user: req.user,
         action: Action.REMOVE_TEMPLATE_FROM_TEAM,
         resourceId: req.params.id,
-      })
+      }))
     ) {
       throw new Exceptions.UnauthorizedException(
         'You are not authorized to remove team ownership from this template.'

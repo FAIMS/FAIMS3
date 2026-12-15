@@ -7,7 +7,7 @@
  *   uses in relation to third-party code.
  */
 
-import {PeopleDBDocument, ResourceRole} from '@faims3/data-model';
+import {PeopleDBDocument} from '@faims3/data-model';
 
 export type AuthAction = 'register' | 'login';
 export interface CustomSessionData {
@@ -39,8 +39,6 @@ declare global {
 
   namespace Express {
     interface User extends PeopleDBDocument {
-      // The drilled resource roles which pre-compute the teams membership etc
-      resourceRoles: ResourceRole[];
       // Set when this session was created via impersonation; holds the user id
       // of the admin who initiated the impersonation (for auditing).
       impersonatingUserId?: string;

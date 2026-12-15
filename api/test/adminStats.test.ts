@@ -37,10 +37,15 @@ import {
   Role,
 } from '@faims3/data-model';
 import request from 'supertest';
+// Import notebooks before modules that pull in ../src/couchdb so Vitest binds
+// notebooks.ts's `getNanoDataDb` import to the mocked couchdb module.
 import {
-  generateJwtFromUser,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+  applyNotebookLifecycleStatus,
+  countRecordsInNotebook,
+  createNotebook,
+  getProjectById,
+} from '../src/couchdb/notebooks';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {keyService} from '../src/buildconfig';
 import {getAuthDB, getDataDb, getMapAssetsDB} from '../src/couchdb';
 import {resetAdminStatsCache} from '../src/couchdb/adminStats';
@@ -48,12 +53,6 @@ import {
   createNewRefreshToken,
   invalidateToken,
 } from '../src/couchdb/refreshTokens';
-import {
-  applyNotebookLifecycleStatus,
-  countRecordsInNotebook,
-  createNotebook,
-  getProjectById,
-} from '../src/couchdb/notebooks';
 import {createTeamDocument} from '../src/couchdb/teams';
 import {createTemplate} from '../src/couchdb/templates';
 import {createUser, saveCouchUser} from '../src/couchdb/users';
@@ -93,8 +92,7 @@ const createUserWithRolesAndToken = async ({
     addGlobalRole({user: dbUser!, role});
   }
   await saveCouchUser(dbUser!);
-  const expressUser = await upgradeCouchUserToExpressUser({dbUser: dbUser!});
-  return await generateJwtFromUser({user: expressUser, signingKey});
+  return await generateJwtFromUser({user: dbUser!, signingKey});
 };
 
 /**

@@ -16,7 +16,9 @@ function makeUser(userId: string, projectRole: Role): globalThis.Express.User {
   return {
     user_id: userId,
     globalRoles: [],
-    resourceRoles: [{role: projectRole, resourceId: projectId}],
+    projectRoles: [{role: projectRole, resourceId: projectId}],
+    teamRoles: [],
+    templateRoles: [],
   } as unknown as globalThis.Express.User;
 }
 

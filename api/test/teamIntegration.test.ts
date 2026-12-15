@@ -17,22 +17,18 @@ import {
   addProjectRole,
   addTeamRole,
   addTemplateRole,
-  generateVirtualResourceRoles,
+  effectiveRolesForProject,
+  effectiveRolesForTemplate,
   PostCreateTemplateInput,
   registerClient,
   removeTeamRole,
   Resource,
-  ResourceAssociation,
   Role,
 } from '@faims3/data-model';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Express} from 'express';
 import request from 'supertest';
-import {
-  generateJwtFromUser,
-  getRelevantUserAssociations,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {keyService} from '../src/buildconfig';
 import {getDataDb, localGetProjectsDb} from '../src/couchdb';
 import {
@@ -51,7 +47,7 @@ import {
   getExpressUserFromEmailOrUserId,
   saveCouchUser,
 } from '../src/couchdb/users';
-import {userCanDo} from '../src/middleware';
+import {userCanDo, userCanDoAsync} from '../src/middleware';
 import {app} from '../src/expressSetup';
 import {callbackObject} from './mocks';
 import {adminToken, beforeApiTests, requestAuthAndType} from './utils';
@@ -248,13 +244,12 @@ describe('Team integration with templates and projects', () => {
     await addLocalPasswordForUser(user, password);
     // Generate token for this user
     const signingKey = await keyService.getSigningKey();
-    const upgraded = await upgradeCouchUserToExpressUser({dbUser: user});
-    const memberToken = await generateJwtFromUser({user: upgraded, signingKey});
+    const memberToken = await generateJwtFromUser({user, signingKey});
 
     // Test permissions - this user should NOT be allowed to create projects globally
     expect(
       userCanDo({
-        user: upgraded,
+        user,
         action: Action.CREATE_PROJECT,
         resourceId: undefined,
       })
@@ -263,7 +258,7 @@ describe('Team integration with templates and projects', () => {
     // But should also not be allowed to create projects in their team (only managers and admins can)
     expect(
       userCanDo({
-        user: upgraded,
+        user,
         action: Action.CREATE_PROJECT_IN_TEAM,
         resourceId: team._id,
       })
@@ -304,15 +299,14 @@ describe('Team integration with templates and projects', () => {
       role: Role.TEAM_MANAGER,
     });
     await saveCouchUser(user);
-    const upgradedManager = await upgradeCouchUserToExpressUser({dbUser: user});
     const managerToken = await generateJwtFromUser({
-      user: upgradedManager,
+      user,
       signingKey,
     });
     // Now should be allowed to create projects in their team
     expect(
       userCanDo({
-        user: upgradedManager,
+        user,
         action: Action.CREATE_PROJECT_IN_TEAM,
         resourceId: team._id,
       })
@@ -503,13 +497,12 @@ describe('Team integration with templates and projects', () => {
 
     // Generate token for this user
     const signingKey = await keyService.getSigningKey();
-    const upgraded = await upgradeCouchUserToExpressUser({dbUser: user});
-    const userToken = await generateJwtFromUser({user: upgraded, signingKey});
+    const userToken = await generateJwtFromUser({user, signingKey});
 
     // Test permissions - this user SHOULD be allowed to create projects globally
     expect(
       userCanDo({
-        user: upgraded,
+        user,
         action: Action.CREATE_PROJECT,
         resourceId: undefined,
       })
@@ -518,7 +511,7 @@ describe('Team integration with templates and projects', () => {
     // But should NOT be allowed to create projects in a team they don't belong to
     expect(
       userCanDo({
-        user: upgraded,
+        user,
         action: Action.CREATE_PROJECT_IN_TEAM,
         resourceId: team._id,
       })
@@ -741,53 +734,24 @@ describe('Team integration with templates and projects', () => {
 
     await saveCouchUser(user);
 
-    const upgradeToExpress = await upgradeCouchUserToExpressUser({
-      dbUser: user,
-    });
+    // Check lazy effective roles for team member
+    expect(
+      effectiveRolesForProject({
+        user,
+        projectId: projectId!,
+        ownedByTeamId: team._id,
+      })
+    ).toContain(Role.PROJECT_CONTRIBUTOR);
 
-    // Set up resource associations
-    const resourceAssociations: ResourceAssociation[] = [
-      {
-        resource: {
-          resourceId: team._id,
-          resourceType: Resource.TEAM,
-        },
-        associatedResources: [
-          {
-            resourceId: projectId!,
-            resourceType: Resource.PROJECT,
-          },
-          {
-            resourceId: template._id,
-            resourceType: Resource.TEMPLATE,
-          },
-        ],
-      },
-    ];
+    expect(
+      effectiveRolesForTemplate({
+        user,
+        templateId: template._id,
+        ownedByTeamId: team._id,
+      })
+    ).toContain(Role.TEMPLATE_GUEST);
 
-    // Get virtual roles
-    const virtualRoles = generateVirtualResourceRoles({
-      resourceRoles: upgradeToExpress.resourceRoles,
-      resourceAssociations,
-    });
-
-    // Check that virtual roles include project contributor role
-    const hasProjectContributorVirtual = virtualRoles.some(
-      role =>
-        role.resourceId === projectId && role.role === Role.PROJECT_CONTRIBUTOR
-    );
-
-    expect(hasProjectContributorVirtual).toBe(true);
-
-    // Check that virtual roles include template guest role
-    const hasTemplateGuestVirtual = virtualRoles.some(
-      role =>
-        role.resourceId === template._id && role.role === Role.TEMPLATE_GUEST
-    );
-
-    expect(hasTemplateGuestVirtual).toBe(true);
-
-    // Test with team manager role (should grant PROJECT_MANAGER virtually)
+    // Test with team manager role (should grant PROJECT_MANAGER lazily)
     removeTeamRole({
       user,
       teamId: team._id,
@@ -802,33 +766,23 @@ describe('Team integration with templates and projects', () => {
 
     await saveCouchUser(user);
 
-    const upgradeToExpressManager = await upgradeCouchUserToExpressUser({
-      dbUser: user,
-    });
+    expect(
+      effectiveRolesForProject({
+        user,
+        projectId: projectId!,
+        ownedByTeamId: team._id,
+      })
+    ).toContain(Role.PROJECT_MANAGER);
 
-    // Get virtual roles for manager
-    const virtualRolesManager = generateVirtualResourceRoles({
-      resourceRoles: upgradeToExpressManager.resourceRoles,
-      resourceAssociations,
-    });
+    expect(
+      effectiveRolesForTemplate({
+        user,
+        templateId: template._id,
+        ownedByTeamId: team._id,
+      })
+    ).toContain(Role.TEMPLATE_MANAGER);
 
-    // Check that virtual roles include project manager role
-    const hasProjectManagerVirtual = virtualRolesManager.some(
-      role =>
-        role.resourceId === projectId && role.role === Role.PROJECT_MANAGER
-    );
-
-    expect(hasProjectManagerVirtual).toBe(true);
-
-    // Check that virtual roles include template manager role
-    const hasTemplateManagerVirtual = virtualRolesManager.some(
-      role =>
-        role.resourceId === template._id && role.role === Role.TEMPLATE_MANAGER
-    );
-
-    expect(hasTemplateManagerVirtual).toBe(true);
-
-    // Test with team admin role (should grant PROJECT_ADMIN and TEMPLATE_ADMIN virtually)
+    // Test with team admin role (should grant PROJECT_ADMIN and TEMPLATE_ADMIN lazily)
     removeTeamRole({
       user,
       teamId: team._id,
@@ -843,30 +797,21 @@ describe('Team integration with templates and projects', () => {
 
     await saveCouchUser(user);
 
-    const upgradeToExpressAdmin = await upgradeCouchUserToExpressUser({
-      dbUser: user,
-    });
+    expect(
+      effectiveRolesForProject({
+        user,
+        projectId: projectId!,
+        ownedByTeamId: team._id,
+      })
+    ).toContain(Role.PROJECT_ADMIN);
 
-    // Get virtual roles for admin
-    const virtualRolesAdmin = generateVirtualResourceRoles({
-      resourceRoles: upgradeToExpressAdmin.resourceRoles,
-      resourceAssociations,
-    });
-
-    // Check that virtual roles include project admin role
-    const hasProjectAdminVirtual = virtualRolesAdmin.some(
-      role => role.resourceId === projectId && role.role === Role.PROJECT_ADMIN
-    );
-
-    expect(hasProjectAdminVirtual).toBe(true);
-
-    // Check that virtual roles include template admin role
-    const hasTemplateAdminVirtual = virtualRolesAdmin.some(
-      role =>
-        role.resourceId === template._id && role.role === Role.TEMPLATE_ADMIN
-    );
-
-    expect(hasTemplateAdminVirtual).toBe(true);
+    expect(
+      effectiveRolesForTemplate({
+        user,
+        templateId: template._id,
+        ownedByTeamId: team._id,
+      })
+    ).toContain(Role.TEMPLATE_ADMIN);
   });
 
   it('can update templates and projects with teamId', async () => {
@@ -1064,28 +1009,28 @@ describe('Team integration with templates and projects', () => {
     });
 
     expect(
-      userCanDo({
+      await userCanDoAsync({
         user: manager!,
         action: Action.CHANGE_TEMPLATE_TEAM,
         resourceId: template._id,
       })
     ).toBe(true);
     expect(
-      userCanDo({
+      await userCanDoAsync({
         user: manager!,
         action: Action.REMOVE_TEMPLATE_FROM_TEAM,
         resourceId: template._id,
       })
     ).toBe(false);
     expect(
-      userCanDo({
+      await userCanDoAsync({
         user: manager!,
         action: Action.CHANGE_PROJECT_TEAM,
         resourceId: project.notebook,
       })
     ).toBe(true);
     expect(
-      userCanDo({
+      await userCanDoAsync({
         user: manager!,
         action: Action.REMOVE_PROJECT_FROM_TEAM,
         resourceId: project.notebook,
@@ -1173,14 +1118,14 @@ describe('Team integration with templates and projects', () => {
       })
     ).toBe(false);
     expect(
-      userCanDo({
+      await userCanDoAsync({
         user: admin!,
         action: Action.REMOVE_TEMPLATE_FROM_TEAM,
         resourceId: template._id,
       })
     ).toBe(true);
     expect(
-      userCanDo({
+      await userCanDoAsync({
         user: admin!,
         action: Action.REMOVE_PROJECT_FROM_TEAM,
         resourceId: project.notebook,
@@ -1206,303 +1151,7 @@ describe('Team integration with templates and projects', () => {
     ).toBeUndefined();
   });
 
-  it('getRelevantUserAssociations with no teams returns empty array', async () => {
-    // Create test user with no team roles
-    const [user, err] = await createUser({
-      username: 'noTeams',
-      name: 'User Without Teams',
-    });
-
-    expect(err).toBe('');
-    expect(user).not.toBeNull();
-
-    if (!user) {
-      throw new Error('User create failed ' + err);
-    }
-
-    const associations = await getRelevantUserAssociations({dbUser: user});
-    expect(associations).toBeInstanceOf(Array);
-    expect(associations).toHaveLength(0);
-  });
-
-  it('getRelevantUserAssociations for team with no resources returns empty associated resources', async () => {
-    // Create a team
-    const team = await createTeamDocument({
-      name: 'Empty Team',
-      description: 'Team with no resources',
-      createdBy: 'test',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-
-    // Create test user with team role
-    const [user, err] = await createUser({
-      username: 'emptyTeamUser',
-      name: 'User In Empty Team',
-    });
-
-    expect(err).toBe('');
-    expect(user).not.toBeNull();
-
-    if (!user) {
-      throw new Error('User create failed ' + err);
-    }
-
-    addTeamRole({
-      user,
-      teamId: team._id,
-      role: Role.TEAM_MEMBER,
-    });
-
-    await saveCouchUser(user);
-
-    const associations = await getRelevantUserAssociations({dbUser: user});
-    expect(associations).toBeInstanceOf(Array);
-    // Will have two entries - one for Project associations and one for Template associations
-    expect(associations).toHaveLength(2);
-
-    // Both should have empty associated resources arrays
-    associations.forEach(association => {
-      expect(association.resource.resourceId).toBe(team._id);
-      expect(association.resource.resourceType).toBe(Resource.TEAM);
-      expect(association.associatedResources).toBeInstanceOf(Array);
-      expect(association.associatedResources).toHaveLength(0);
-    });
-  });
-
-  it('getRelevantUserAssociations for team with mixed resources', async () => {
-    // Create a team
-    const team = await createTeamDocument({
-      name: 'Mixed Resources Team',
-      description: 'Team with both projects and templates',
-      createdBy: 'test',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-
-    // Create projects owned by the team
-    const project1 = await createTestNotebook('Team Project 1', team._id);
-    const project2 = await createTestNotebook('Team Project 2', team._id);
-
-    const template1 = await createTemplate({
-      payload: {
-        ...sampleCreateTemplatePayload('template 1'),
-        teamId: team._id,
-      },
-      createdBy: 'admin',
-    });
-    const template2 = await createTemplate({
-      payload: {
-        ...sampleCreateTemplatePayload('template 2'),
-        teamId: team._id,
-      },
-      createdBy: 'admin',
-    });
-
-    // Create test user with team role
-    const [user, err] = await createUser({
-      username: 'mixedTeamUser',
-      name: 'User In Mixed Team',
-    });
-
-    expect(err).toBe('');
-    expect(user).not.toBeNull();
-
-    if (!user) {
-      throw new Error('User create failed ' + err);
-    }
-
-    addTeamRole({
-      user,
-      teamId: team._id,
-      role: Role.TEAM_MEMBER,
-    });
-
-    await saveCouchUser(user);
-
-    const associations = await getRelevantUserAssociations({dbUser: user});
-    expect(associations).toBeInstanceOf(Array);
-    expect(associations).toHaveLength(2);
-
-    // Find the project and template associations
-    const projectAssociation = associations.find(
-      a =>
-        a.associatedResources.length > 0 &&
-        a.associatedResources[0].resourceType === Resource.PROJECT
-    );
-
-    const templateAssociation = associations.find(
-      a =>
-        a.associatedResources.length > 0 &&
-        a.associatedResources[0].resourceType === Resource.TEMPLATE
-    );
-
-    // Verify project associations
-    expect(projectAssociation).not.toBeUndefined();
-    if (projectAssociation) {
-      expect(projectAssociation.resource.resourceId).toBe(team._id);
-      expect(projectAssociation.resource.resourceType).toBe(Resource.TEAM);
-      expect(projectAssociation.associatedResources).toHaveLength(2);
-
-      const projectIds = projectAssociation.associatedResources.map(
-        r => r.resourceId
-      );
-      expect(projectIds).toContain(project1);
-      expect(projectIds).toContain(project2);
-    }
-
-    // Verify template associations
-    expect(templateAssociation).not.toBeUndefined();
-    if (templateAssociation) {
-      expect(templateAssociation.resource.resourceId).toBe(team._id);
-      expect(templateAssociation.resource.resourceType).toBe(Resource.TEAM);
-      expect(templateAssociation.associatedResources).toHaveLength(2);
-
-      const templateIds = templateAssociation.associatedResources.map(
-        r => r.resourceId
-      );
-      expect(templateIds).toContain(template1._id);
-      expect(templateIds).toContain(template2._id);
-    }
-  });
-
-  it('getRelevantUserAssociations handles user with multiple teams', async () => {
-    // Create multiple teams
-    const team1 = await createTeamDocument({
-      name: 'Team One',
-      description: 'First team',
-      createdBy: 'test',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-
-    const team2 = await createTeamDocument({
-      name: 'Team Two',
-      description: 'Second team',
-      createdBy: 'test',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-
-    const team3 = await createTeamDocument({
-      name: 'Team Three',
-      description: 'Third team - no resources',
-      createdBy: 'test',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-
-    // Create resources for team 1
-    const project1 = await createTestNotebook('Team 1 Project', team1._id);
-    await createTemplate({
-      payload: {
-        ...sampleCreateTemplatePayload('test template'),
-        name: 'template 1',
-        teamId: team1._id,
-      },
-      createdBy: 'admin',
-    });
-
-    // Create resources for team 2
-    const project2a = await createTestNotebook('Team 2 Project A', team2._id);
-    const project2b = await createTestNotebook('Team 2 Project B', team2._id);
-    await createTemplate({
-      payload: {
-        ...sampleCreateTemplatePayload('test template'),
-        name: 'template 1',
-        teamId: team2._id,
-      },
-      createdBy: 'admin',
-    });
-
-    // Create test user with multiple team roles
-    const [user, err] = await createUser({
-      username: 'multiTeamUser',
-      name: 'User In Multiple Teams',
-    });
-
-    expect(err).toBe('');
-    expect(user).not.toBeNull();
-
-    if (!user) {
-      throw new Error('User create failed ' + err);
-    }
-
-    // Add user to all three teams with different roles
-    addTeamRole({
-      user,
-      teamId: team1._id,
-      role: Role.TEAM_MEMBER,
-    });
-
-    addTeamRole({
-      user,
-      teamId: team2._id,
-      role: Role.TEAM_MANAGER,
-    });
-
-    addTeamRole({
-      user,
-      teamId: team3._id,
-      role: Role.TEAM_ADMIN,
-    });
-
-    await saveCouchUser(user);
-
-    const associations = await getRelevantUserAssociations({dbUser: user});
-    expect(associations).toBeInstanceOf(Array);
-
-    // Should have 6 associations: 2 resource types × 3 teams
-    expect(associations).toHaveLength(6);
-
-    // Group associations by team
-    const team1Assocs = associations.filter(
-      a => a.resource.resourceId === team1._id
-    );
-    const team2Assocs = associations.filter(
-      a => a.resource.resourceId === team2._id
-    );
-    const team3Assocs = associations.filter(
-      a => a.resource.resourceId === team3._id
-    );
-
-    // Each team should have 2 associations (one for projects, one for templates)
-    expect(team1Assocs).toHaveLength(2);
-    expect(team2Assocs).toHaveLength(2);
-    expect(team3Assocs).toHaveLength(2);
-
-    // Check team 1 associations
-    const team1ProjectAssoc = team1Assocs.find(
-      a =>
-        a.associatedResources.length > 0 &&
-        a.associatedResources[0].resourceType === Resource.PROJECT
-    );
-
-    if (team1ProjectAssoc) {
-      expect(team1ProjectAssoc.associatedResources).toHaveLength(1);
-      expect(team1ProjectAssoc.associatedResources[0].resourceId).toBe(
-        project1
-      );
-    }
-
-    // Check team 2 associations
-    const team2ProjectAssoc = team2Assocs.find(
-      a =>
-        a.associatedResources.length > 0 &&
-        a.associatedResources[0].resourceType === Resource.PROJECT
-    );
-
-    if (team2ProjectAssoc) {
-      expect(team2ProjectAssoc.associatedResources).toHaveLength(2);
-      const projectIds = team2ProjectAssoc.associatedResources.map(
-        r => r.resourceId
-      );
-      expect(projectIds).toContain(project2a);
-      expect(projectIds).toContain(project2b);
-    }
-  });
-
-  it('upgradeDbUserToExpressUser correctly adds virtual roles', async () => {
+  it('lazy userCanDoAsync resolves team virtual roles', async () => {
     // Create a team
     const team = await createTeamDocument({
       name: 'Virtual Role Team',
@@ -1578,53 +1227,42 @@ describe('Team integration with templates and projects', () => {
     await saveCouchUser(managerUser);
     await saveCouchUser(adminUser);
 
-    // Upgrade users
-    const upgradedMember = await upgradeCouchUserToExpressUser({
-      dbUser: memberUser,
-    });
-    const upgradedManager = await upgradeCouchUserToExpressUser({
-      dbUser: managerUser,
-    });
-    const upgradedAdmin = await upgradeCouchUserToExpressUser({
-      dbUser: adminUser,
-    });
-
-    // Check member permissions
+    // Check member permissions lazily
     expect(
-      userCanDo({
-        user: upgradedMember,
+      await userCanDoAsync({
+        user: memberUser,
         action: Action.READ_PROJECT_METADATA,
         resourceId: projectId,
       })
     ).toBe(true);
 
     expect(
-      userCanDo({
-        user: upgradedMember,
+      await userCanDoAsync({
+        user: memberUser,
         action: Action.READ_ALL_PROJECT_RECORDS,
         resourceId: projectId,
       })
     ).toBe(true);
 
     expect(
-      userCanDo({
-        user: upgradedMember,
+      await userCanDoAsync({
+        user: memberUser,
         action: Action.DELETE_PROJECT,
         resourceId: projectId,
       })
     ).toBe(false);
 
     expect(
-      userCanDo({
-        user: upgradedMember,
+      await userCanDoAsync({
+        user: memberUser,
         action: Action.READ_TEMPLATE_DETAILS,
         resourceId: template._id,
       })
     ).toBe(true);
 
     expect(
-      userCanDo({
-        user: upgradedMember,
+      await userCanDoAsync({
+        user: memberUser,
         action: Action.DELETE_TEMPLATE,
         resourceId: template._id,
       })
@@ -1632,16 +1270,16 @@ describe('Team integration with templates and projects', () => {
 
     // Check manager permissions
     expect(
-      userCanDo({
-        user: upgradedManager,
+      await userCanDoAsync({
+        user: managerUser,
         action: Action.UPDATE_PROJECT_DETAILS,
         resourceId: projectId,
       })
     ).toBe(true);
 
     expect(
-      userCanDo({
-        user: upgradedManager,
+      await userCanDoAsync({
+        user: managerUser,
         action: Action.DELETE_PROJECT,
         resourceId: projectId,
       })
@@ -1649,23 +1287,23 @@ describe('Team integration with templates and projects', () => {
 
     // Team admin has virtual PROJECT_ADMIN on team projects — may permanently destroy.
     expect(
-      userCanDo({
-        user: upgradedAdmin,
+      await userCanDoAsync({
+        user: adminUser,
         action: Action.DELETE_PROJECT,
         resourceId: projectId,
       })
     ).toBe(true);
 
     expect(
-      userCanDo({
-        user: upgradedAdmin,
+      await userCanDoAsync({
+        user: adminUser,
         action: Action.DELETE_TEMPLATE,
         resourceId: template._id,
       })
     ).toBe(true);
   });
 
-  it('upgradeDbUserToExpressUser with complex resource hierarchy', async () => {
+  it('lazy userCanDoAsync resolves complex resource hierarchy', async () => {
     // Create test user with mixed team roles
     const [user, err] = await createUser({
       username: 'complexUser',
@@ -1766,21 +1404,18 @@ describe('Team integration with templates and projects', () => {
 
     await saveCouchUser(user);
 
-    // Upgrade user
-    const upgradedUser = await upgradeCouchUserToExpressUser({dbUser: user});
-
     // Team admin has virtual PROJECT_ADMIN on team-owned surveys — may delete permanently.
     expect(
-      userCanDo({
-        user: upgradedUser,
+      await userCanDoAsync({
+        user,
         action: Action.DELETE_PROJECT,
         resourceId: project1a,
       })
     ).toBe(true);
 
     expect(
-      userCanDo({
-        user: upgradedUser,
+      await userCanDoAsync({
+        user,
         action: Action.DELETE_TEMPLATE,
         resourceId: template1._id,
       })
@@ -1788,16 +1423,16 @@ describe('Team integration with templates and projects', () => {
 
     // Test permissions on team 2 resources (should have contributor access)
     expect(
-      userCanDo({
-        user: upgradedUser,
+      await userCanDoAsync({
+        user,
         action: Action.READ_ALL_PROJECT_RECORDS,
         resourceId: project2,
       })
     ).toBe(true);
 
     expect(
-      userCanDo({
-        user: upgradedUser,
+      await userCanDoAsync({
+        user,
         action: Action.DELETE_PROJECT,
         resourceId: project2,
       })
@@ -1805,8 +1440,8 @@ describe('Team integration with templates and projects', () => {
 
     // Test permissions on independent project (direct role)
     expect(
-      userCanDo({
-        user: upgradedUser,
+      await userCanDoAsync({
+        user,
         action: Action.UPDATE_PROJECT_DETAILS,
         resourceId: independentProject,
       })
@@ -1815,8 +1450,8 @@ describe('Team integration with templates and projects', () => {
     // Test permissions on independent template - since user created it - they
     // should have admin
     expect(
-      userCanDo({
-        user: upgradedUser,
+      await userCanDoAsync({
+        user,
         action: Action.READ_TEMPLATE_DETAILS,
         resourceId: independentTemplate._id,
       })
@@ -1825,7 +1460,7 @@ describe('Team integration with templates and projects', () => {
     // Test global permissions
     expect(
       userCanDo({
-        user: upgradedUser,
+        user,
         action: Action.CREATE_PROJECT,
         resourceId: undefined,
       })
@@ -1833,7 +1468,7 @@ describe('Team integration with templates and projects', () => {
 
     expect(
       userCanDo({
-        user: upgradedUser,
+        user,
         action: Action.CREATE_TEMPLATE,
         resourceId: undefined,
       })

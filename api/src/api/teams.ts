@@ -8,7 +8,9 @@
 
 import {
   Action,
+  actionDetails,
   addTeamRole,
+  effectiveRolesForTeam,
   GetListTeamsQuerySchema,
   GetListTeamsResponse,
   GetMapAssetListResponse,
@@ -93,25 +95,45 @@ api.get(
     }
     const user = req.user;
     const includeArchived = req.query.includeArchived === 'true';
-    res.json(
-      await getTeamsPage({
-        includeArchived,
-        search: resolveListSearch(req.query.q, {
-          unavailable: includeArchived
-            ? 'q cannot be combined with includeArchived=true.'
-            : undefined,
-        }),
-        limit: resolveListLimit(req.query.limit),
-        startKey: resolveListStartKey(req.query.startKey),
-        // Only teams the caller can see count towards the page.
-        canView: team =>
+    const filterAction = req.query.action;
+    if (
+      filterAction !== undefined &&
+      actionDetails[filterAction].resource !== Resource.TEAM
+    ) {
+      throw new Exceptions.ValidationException(
+        `Action ${filterAction} is not a team-scoped action.`
+      );
+    }
+    const page = await getTeamsPage({
+      includeArchived,
+      search: resolveListSearch(req.query.q, {
+        unavailable: includeArchived
+          ? 'q cannot be combined with includeArchived=true.'
+          : undefined,
+      }),
+      limit: resolveListLimit(req.query.limit),
+      startKey: resolveListStartKey(req.query.startKey),
+      // Only teams the caller can see (and perform `action` on, if given) count towards the page.
+      canView: team =>
+        userCanDo({
+          action: Action.VIEW_TEAM_DETAILS,
+          user,
+          resourceId: team._id,
+        }) &&
+        (filterAction === undefined ||
           userCanDo({
-            action: Action.VIEW_TEAM_DETAILS,
+            action: filterAction,
             user,
             resourceId: team._id,
-          }),
-      })
-    );
+          })),
+    });
+    res.json({
+      ...page,
+      teams: page.teams.map(team => ({
+        ...team,
+        effectiveRoles: effectiveRolesForTeam({user, teamId: team._id}),
+      })),
+    });
   }
 );
 
@@ -133,7 +155,13 @@ api.get(
   }),
   async (req, res: Response<GetTeamByIdResponse>) => {
     const team = await getTeamById(req.params.id);
-    res.json(team);
+    res.json({
+      ...team,
+      effectiveRoles: effectiveRolesForTeam({
+        user: req.user!,
+        teamId: team._id,
+      }),
+    });
   }
 );
 

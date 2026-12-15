@@ -27,7 +27,6 @@ import {
   safeWriteDocument,
 } from '@faims3/data-model';
 import {getUsersDB} from '.';
-import {upgradeCouchUserToExpressUser} from '../auth/keySigning/create';
 import {config} from '../buildconfig';
 import * as Exceptions from '../exceptions';
 import {registerLocalUser, addLocalPasswordForUser} from '../auth/helpers';
@@ -363,12 +362,7 @@ export async function getCouchUserFromEmailOrUserId(
 export async function getExpressUserFromEmailOrUserId(
   identifier: string
 ): Promise<Express.User | null> {
-  const dbUser = await getCouchUserFromEmailOrUserId(identifier);
-  if (dbUser === null) {
-    return dbUser;
-  }
-
-  return await upgradeCouchUserToExpressUser({dbUser});
+  return await getCouchUserFromEmailOrUserId(identifier);
 }
 
 /**
@@ -450,7 +444,7 @@ export async function saveCouchUser(
  */
 export async function saveExpressUser(user: Express.User): Promise<void> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const {resourceRoles, ...dbUser} = user;
+  const {impersonatingUserId, ...dbUser} = user;
   await saveCouchUser(dbUser);
 }
 

@@ -30,10 +30,7 @@ import {
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Express} from 'express';
 import request from 'supertest';
-import {
-  generateJwtFromUser,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {keyService} from '../src/buildconfig';
 import {
   createResourceInvite,
@@ -634,11 +631,11 @@ describe('Teams API tests', () => {
     await saveCouchUser(admin!);
 
     const managerToken = await generateJwtFromUser({
-      user: await upgradeCouchUserToExpressUser({dbUser: manager!}),
+      user: manager!,
       signingKey,
     });
     const adminUserToken = await generateJwtFromUser({
-      user: await upgradeCouchUserToExpressUser({dbUser: admin!}),
+      user: admin!,
       signingKey,
     });
 

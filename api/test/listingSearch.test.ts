@@ -25,10 +25,7 @@ import {
 } from '@faims3/data-model';
 import request from 'supertest';
 import {beforeEach, describe, expect, it} from 'vitest';
-import {
-  generateJwtFromUser,
-  upgradeCouchUserToExpressUser,
-} from '../src/auth/keySigning/create';
+import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {keyService} from '../src/buildconfig';
 import {getMapAssetsDB, getTemplatesDb} from '../src/couchdb';
 import {createMapAsset, linkMapAsset} from '../src/couchdb/mapAssets/store';
@@ -184,9 +181,7 @@ async function requireUser(username: string) {
 /** A fresh token for `username`, carrying the roles saved so far. */
 async function tokenFor(username: string) {
   return generateJwtFromUser({
-    user: await upgradeCouchUserToExpressUser({
-      dbUser: await requireUser(username),
-    }),
+    user: await requireUser(username),
     signingKey: await keyService.getSigningKey(),
   });
 }

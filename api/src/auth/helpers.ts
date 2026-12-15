@@ -29,7 +29,6 @@ import {
   validatePasswordStrength,
   getPasswordErrorMessage,
 } from './passwordStrength';
-import {upgradeCouchUserToExpressUser} from './keySigning/create';
 import {createTeamDocument} from '../couchdb/teams';
 import * as Exceptions from '../exceptions';
 import {inviteAuditFromRequest, logInviteAudit} from '../logging';
@@ -613,10 +612,9 @@ export async function completePostAuth({
   delete sessionData.inviteId;
   delete sessionData.action;
 
-  // Upgrade to express user (resolves resource roles) and redirect with token
   return redirectWithToken({
     res,
-    user: await upgradeCouchUserToExpressUser({dbUser}),
+    user: dbUser,
     redirect,
   });
 }

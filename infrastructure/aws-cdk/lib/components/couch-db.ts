@@ -152,7 +152,7 @@ file = ${this.couchDataPath}/couch.log
 level = info
 
 [jwt_auth]
-required_claims = exp
+required_claims = exp, {aud, "faims:couchdb"}
 
 [cors]
 origins = *

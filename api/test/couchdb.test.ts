@@ -29,7 +29,6 @@ import {
   userHasProjectRole,
 } from '@faims3/data-model';
 import {beforeEach, describe, expect, it} from 'vitest';
-import {upgradeCouchUserToExpressUser} from '../src/auth/keySigning/create';
 import {
   DB_INIT_CONCURRENCY,
   getDataDb,
@@ -76,7 +75,7 @@ describe('notebook api', () => {
       const [user, error] = await createUser({username, name: username});
       if (user) {
         await saveCouchUser(user);
-        bobalooba = await upgradeCouchUserToExpressUser({dbUser: user});
+        bobalooba = user;
       } else {
         throw new Error(error);
       }
@@ -113,8 +112,7 @@ describe('notebook api', () => {
         role: Role.PROJECT_GUEST,
       });
 
-      // Update permissions
-      bobalooba = await upgradeCouchUserToExpressUser({dbUser: bobalooba});
+      // Lazy authz evaluates directly from bobalooba's roles
 
       expect(
         userHasProjectRole({
@@ -137,8 +135,7 @@ describe('notebook api', () => {
         role: Role.PROJECT_ADMIN,
       });
 
-      // Update permissions
-      bobalooba = await upgradeCouchUserToExpressUser({dbUser: bobalooba});
+      // Lazy authz evaluates directly from bobalooba's roles
 
       expect(
         userHasProjectRole({
@@ -188,8 +185,7 @@ describe('notebook api', () => {
         role: Role.PROJECT_GUEST,
       });
 
-      // Update permissions
-      bobalooba = await upgradeCouchUserToExpressUser({dbUser: bobalooba});
+      // Lazy authz evaluates directly from bobalooba's roles
 
       expect(
         userCanDo({
@@ -251,8 +247,7 @@ describe('notebook api', () => {
       });
       await saveExpressUser(bobalooba);
 
-      // Update permissions
-      bobalooba = await upgradeCouchUserToExpressUser({dbUser: bobalooba});
+      // Lazy authz evaluates directly from bobalooba's roles
 
       const notebooks = await getUserProjectsListing(bobalooba);
       expect(notebooks.length).toBe(2);

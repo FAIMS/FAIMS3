@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+import {DB_TOKEN_AUDIENCE} from '@faims3/data-model';
 import {config, keyService} from '../../buildconfig';
 import {jwtCouchKeyName} from '../../couchdb/startupMigrationFingerprint';
+
+export const COUCHDB_JWT_REQUIRED_CLAIMS = `exp, {aud, "${DB_TOKEN_AUDIENCE}"}`;
 
 export async function initialiseJWTKey(): Promise<void> {
   // don't try to do this if we're testing
@@ -16,7 +19,7 @@ export async function initialiseJWTKey(): Promise<void> {
 
     // _local means referencing the specific node to which this URL references -
     // if in clustering situation would need to be more careful
-    const couchdbConfigUrl = `${config.couchdbInternalUrl}/_node/_local/_config/jwt_keys/`;
+    const couchdbConfigBase = `${config.couchdbInternalUrl}/_node/_local/_config`;
 
     // rsa:kid format
     const keyName = jwtCouchKeyName(signingKey.kid);
@@ -28,7 +31,7 @@ export async function initialiseJWTKey(): Promise<void> {
 
     // use the couch DB config API to put the updated jwt_keys/rsa:kid value
     const response = await fetch(
-      `${couchdbConfigUrl}${encodeURIComponent(keyName)}`,
+      `${couchdbConfigBase}/jwt_keys/${encodeURIComponent(keyName)}`,
       {
         method: 'PUT',
         headers: {
@@ -39,7 +42,6 @@ export async function initialiseJWTKey(): Promise<void> {
       }
     );
 
-    // unlike axios, fetch does not throw on HTTP error status codes
     if (!response.ok) {
       const body = await response.text();
       throw new Error(
@@ -47,7 +49,30 @@ export async function initialiseJWTKey(): Promise<void> {
       );
     }
 
-    console.log('[db-initialisation] JWT public key configured in CouchDB');
+    // Enforce Mode 2 DB token audience at the CouchDB JWT auth layer so Mode 1
+    // application tokens are always rejected even if local.ini predates this build.
+    const claimsResponse = await fetch(
+      `${couchdbConfigBase}/jwt_auth/required_claims`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: authHeader,
+        },
+        body: JSON.stringify(COUCHDB_JWT_REQUIRED_CLAIMS),
+      }
+    );
+
+    if (!claimsResponse.ok) {
+      const body = await claimsResponse.text();
+      throw new Error(
+        `CouchDB jwt_auth/required_claims update failed with status ${claimsResponse.status}: ${body}`
+      );
+    }
+
+    console.log(
+      '[db-initialisation] JWT public key and required_claims configured in CouchDB'
+    );
   } catch (error) {
     console.error('[db-initialisation] JWT key configuration error:', error);
     throw new Error('Failed to configure JWT public key in CouchDB');

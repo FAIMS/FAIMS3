@@ -8,6 +8,7 @@
 import {
   Action,
   addGlobalRole,
+  computeUserCapabilities,
   GetCurrentUserResponse,
   GetListAllUsersQuerySchema,
   GetListAllUsersResponse,
@@ -28,10 +29,7 @@ import express, {Response} from 'express';
 import {z} from 'zod';
 import validate from '../middleware/validate';
 import {resolveListSearch} from './listSearch';
-import {
-  generateUserToken,
-  upgradeCouchUserToExpressUser,
-} from '../auth/keySigning/create';
+import {generateUserToken} from '../auth/keySigning/create';
 import {config} from '../buildconfig';
 import {revokeUnusedGrantsForUser} from '../couchdb/downloadGrants';
 import {
@@ -120,7 +118,7 @@ api.get(
         throw new Exceptions.UnauthorizedException('Not authenticated.');
       }
 
-      const {_id: id, name, emails, user_id, profiles} = req.user;
+      const {_id: id, name, emails, user_id, profiles, globalRoles} = req.user;
 
       return res.json({
         id,
@@ -129,6 +127,8 @@ api.get(
         email: emails[0]?.email ?? user_id,
         isVerified: emails[0]?.verified ?? false,
         hasLocalProfile: !!profiles?.local,
+        globalRoles,
+        capabilities: computeUserCapabilities(req.user),
       });
     } catch (e) {
       console.error(e);
@@ -301,8 +301,7 @@ api.post(
 
     // Build a token as the target user, tagged with the acting admin id and
     // given a short-lived refresh token.
-    const expressTarget = await upgradeCouchUserToExpressUser({dbUser: target});
-    const {token, refreshToken} = await generateUserToken(expressTarget, true, {
+    const {token, refreshToken} = await generateUserToken(target, true, {
       impersonatingUserId: user.user_id,
       refreshExpiryMs: config.impersonationSessionExpiryMinutes * 60 * 1000,
     });

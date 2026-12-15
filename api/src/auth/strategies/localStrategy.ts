@@ -7,7 +7,6 @@
  */
 import {pbkdf2Sync} from 'crypto';
 import {Strategy, VerifyFunction} from 'passport-local';
-import {upgradeCouchUserToExpressUser} from '../keySigning/create';
 import {
   isPeopleUserAccountDisabled,
   PeopleDBDocument,
@@ -135,11 +134,7 @@ export const validateLocalUser: VerifyFunction = async (
   const result = await verifyUserCredentials({username: email, password});
 
   if (result.success && result.user) {
-    // If verification succeeded, upgrade to Express user and authenticate
-    return done(
-      null,
-      await upgradeCouchUserToExpressUser({dbUser: result.user})
-    );
+    return done(null, result.user);
   } else {
     // If verification failed, pass the error message
     return done(result.error, false);
