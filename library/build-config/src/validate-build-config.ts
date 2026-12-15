@@ -146,7 +146,7 @@ function successSummary(
   config: SharedBuildConfig,
   secretsMerged: boolean
 ): string {
-  const appName = config.branding.appName;
+  const appName = config.branding.defaults.longTitle;
   return secretsMerged
     ? `Configuration is valid (core + secrets overlay). App: ${appName}.`
     : `Configuration is valid. App: ${appName}.`;

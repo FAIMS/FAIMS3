@@ -177,9 +177,19 @@ export const TestWrapper: React.FC<{children: React.ReactNode}> = ({
 
   return (
     <Router
-      location={''}
+      location={{
+        pathname: '/',
+        search: '',
+        hash: '',
+        state: null,
+        key: 'default',
+      }}
       navigator={{
-        createHref: vi.fn(),
+        createHref: vi.fn(to =>
+          typeof to === 'string'
+            ? to
+            : `${to.pathname ?? ''}${to.search ?? ''}${to.hash ?? ''}`
+        ),
         push: vi.fn(),
         replace: vi.fn(),
         go: vi.fn(),

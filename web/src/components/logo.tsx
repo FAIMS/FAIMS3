@@ -13,15 +13,15 @@ export default function Logo() {
       <div className="flex flex-col text-left text-sm leading-none min-w-0 flex-1 gap-1">
         <span
           className="whitespace-normal break-words font-semibold"
-          title={config.appName}
+          title={config.logoTitle}
         >
-          {config.appName}
+          {config.logoTitle}
         </span>
         <span
           className="whitespace-normal break-words text-xs"
-          title={config.websiteTitle}
+          title={config.logoSubtitle}
         >
-          {config.websiteTitle}
+          {config.logoSubtitle}
         </span>
       </div>
     </div>

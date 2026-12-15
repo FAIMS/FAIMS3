@@ -10,36 +10,27 @@ For the **notebook definition model** (inlined `uiSpecification`, typed metadata
 All databases have a default `_security` document that contains empty entries
 for admins and members.
 
-### `directory`
+### Legacy `directory` (removed)
 
-The `directory` database holds a default document as follows:
+Older builds created a Couch database named `directory`. It held one admin-only document, `_id: default`, with the server display name, a description, the public Conductor URL, and the names of the `people` and `projects` databases. Nothing in the API or the field app read that document. Clients learn the server's name, description, and id from `GET /api/info`.
 
-```json
-{
-  "_id": "default",
-  "name": "Default instance",
-  "description": "Default FAIMS instance on hostname",
-  "people_db": {
-    "db_name": "people"
-  },
-  "projects_db": {
-    "db_name": "projects"
-  },
-  "conductor_url": "https://dev.conductor.faims.edu.au/"
-}
+This build does not create `directory`. After upgrading, stop the API and delete the leftover database plus its migration records:
+
+```bash
+cd api
+pnpm run delete-directory-database --dry-run
+pnpm run delete-directory-database
 ```
 
-`conductor_url` is the URL of the Conductor instance we will use for authentication etc.
+The script is `api/scripts/deleteDirectoryDatabase.ts`. It destroys only a database named `directory`, and only after checking that the database is the retired one. An older API process recreates `directory` the next time it starts, so run the script on the upgraded build with the API stopped.
 
 ### `people`
 
-Database referenced in `directory` as `people_db`.
-
-Used to store records of users with the username as the record `_id`.
+Stores records of users with the username as the record `_id`.
 
 ### `projects`
 
-Database referenced in `directory` as `projects_db` contains one document per survey (notebook).
+Contains one document per survey (notebook).
 
 Document `_design/permissions` implements a permissions check that restricts access to users with the `_admin` role.
 

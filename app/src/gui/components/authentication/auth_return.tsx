@@ -10,7 +10,7 @@
 
 import {Button, Stack} from '@mui/material';
 import {useEffect, useRef, useState} from 'react';
-import {useNavigate} from 'react-router';
+import {useNavigate} from 'react-router-dom';
 import {
   setActiveUser,
   setServerConnection,

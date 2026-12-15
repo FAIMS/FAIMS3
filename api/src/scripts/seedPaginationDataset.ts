@@ -585,7 +585,9 @@ async function upsertBulkInvite({
 }): Promise<void> {
   const db = getInvitesDB();
   const id = bulkInviteId(scope, index);
-  const label = {global: 'Global', team: 'Team', survey: 'Survey'}[scope];
+  const label = {global: 'Global', team: 'Team', survey: config.notebookName}[
+    scope
+  ];
   const fields: InvitesDBFields = {
     name: `Bulk ${label} Invite ${padIndex(index)}`,
     expiry: Date.now() + DEFAULT_INVITE_EXPIRY_MS,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateEnv} from '../src/generate-build-config';
+import {generateEnv as generateEnvRaw} from '../src/generate-build-config';
 import {parseApiEnv} from '../src/client-env/api-env';
 import {parseAppEnv} from '../src/client-env/app-env';
 import {parseDesignerEnv} from '../src/client-env/designer-env';
@@ -9,7 +9,7 @@ import type {PartialBuildConfig} from '../src/build-config';
 
 const MINIMAL_APP = {
   VITE_CONDUCTOR_URL: 'http://localhost:8080',
-  VITE_APP_NAME: 'FAIMS',
+  VITE_APP_LONG_TITLE: 'FAIMS',
   VITE_APP_ID: 'org.fedarch.faims3',
 };
 
@@ -17,10 +17,12 @@ const MINIMAL_WEB = {
   VITE_WEB_URL: 'http://localhost:3001',
   VITE_API_URL: 'http://localhost:8080',
   VITE_APP_URL: 'http://localhost:3000',
-  VITE_APP_NAME: 'FAIMS',
+  VITE_APP_LONG_TITLE: 'FAIMS',
 };
 
 const MINIMAL_API = {
+  CONDUCTOR_SERVER_ID: 'test-issuer',
+  CONDUCTOR_JWT_ISS: 'https://issuer.example',
   CONDUCTOR_PUBLIC_URL: 'http://localhost:8080',
   WEB_APP_PUBLIC_URL: 'http://localhost:3000',
   COUCHDB_INTERNAL_URL: 'http://localhost:5984',
@@ -31,6 +33,25 @@ const MINIMAL_API = {
   EMAIL_SERVICE_TYPE: 'MOCK',
   ATTACHMENT_STORAGE_TYPE: 'MOCK',
 };
+
+function generateEnv(
+  args: Parameters<typeof generateEnvRaw>[0]
+): ReturnType<typeof generateEnvRaw> {
+  const config = (args.config ?? {}) as Record<string, unknown>;
+  const auth = {...((config.auth ?? {}) as Record<string, unknown>)};
+  const identity = {...((config.identity ?? {}) as Record<string, unknown>)};
+  return generateEnvRaw({
+    ...args,
+    config: {
+      ...config,
+      auth: {jwtIss: 'https://issuer.example', ...auth},
+      identity: {
+        serverId: 'test-issuer',
+        ...identity,
+      },
+    },
+  });
+}
 
 function envMap(output: string): Record<string, unknown> {
   const raw: Record<string, unknown> = {};
@@ -43,13 +64,10 @@ function envMap(output: string): Record<string, unknown> {
 }
 
 test('parseAppEnv / parseWebEnv / parseApiEnv reject empty env', () => {
-  assert.throws(
-    () => parseAppEnv({}),
-    /VITE_CONDUCTOR_URL|VITE_APP_NAME|VITE_APP_ID/
-  );
+  assert.throws(() => parseAppEnv({}), /VITE_CONDUCTOR_URL|VITE_APP_ID/);
   assert.throws(
     () => parseWebEnv({}),
-    /VITE_WEB_URL|VITE_API_URL|VITE_APP_URL|VITE_APP_NAME/
+    /VITE_WEB_URL|VITE_API_URL|VITE_APP_URL/
   );
   assert.throws(
     () => parseApiEnv({}),
@@ -57,36 +75,28 @@ test('parseAppEnv / parseWebEnv / parseApiEnv reject empty env', () => {
   );
 });
 
-test('parseAppEnv requires conductor URL, app name, and app id', () => {
+test('parseAppEnv requires conductor URL and app id', () => {
   assert.throws(
-    () => parseAppEnv({VITE_APP_NAME: 'FAIMS', VITE_APP_ID: 'org.x'}),
+    () => parseAppEnv({VITE_APP_LONG_TITLE: 'FAIMS', VITE_APP_ID: 'org.x'}),
     /VITE_CONDUCTOR_URL/
   );
   assert.throws(
     () =>
       parseAppEnv({
         VITE_CONDUCTOR_URL: 'http://localhost:8080',
-        VITE_APP_ID: 'org.x',
-      }),
-    /VITE_APP_NAME/
-  );
-  assert.throws(
-    () =>
-      parseAppEnv({
-        VITE_CONDUCTOR_URL: 'http://localhost:8080',
-        VITE_APP_NAME: 'FAIMS',
+        VITE_APP_LONG_TITLE: 'FAIMS',
       }),
     /VITE_APP_ID/
   );
 });
 
-test('parseWebEnv requires web/api/app URLs and app name', () => {
+test('parseWebEnv requires web, api, and app URLs', () => {
   assert.throws(
     () =>
       parseWebEnv({
         VITE_API_URL: 'http://localhost:8080',
         VITE_APP_URL: 'http://localhost:3000',
-        VITE_APP_NAME: 'FAIMS',
+        VITE_APP_LONG_TITLE: 'FAIMS',
       }),
     /VITE_WEB_URL/
   );
@@ -140,7 +150,9 @@ test('parseApiEnv restores FILE-key and instance-name fallbacks when profile env
   const omitted = parseApiEnv(MINIMAL_API);
   assert.equal(omitted.conductorKeyId, 'test');
   assert.equal(omitted.keyFileHost, 'conductor');
-  assert.equal(omitted.conductorInstanceName, 'test');
+  assert.equal(omitted.serverName, 'test');
+  assert.equal(omitted.serverId, 'test-issuer');
+  assert.equal(omitted.emailDisplayName, 'test');
 
   const profileOnly = parseApiEnv({
     ...MINIMAL_API,
@@ -148,16 +160,21 @@ test('parseApiEnv restores FILE-key and instance-name fallbacks when profile env
   });
   assert.equal(profileOnly.conductorKeyId, 'prod');
   assert.equal(profileOnly.keyFileHost, 'prod');
-  assert.equal(profileOnly.conductorInstanceName, 'prod');
+  assert.equal(profileOnly.serverName, 'prod');
+  assert.equal(profileOnly.serverId, 'test-issuer');
 
   const both = parseApiEnv({
     ...MINIMAL_API,
     PROFILE_NAME: 'prod',
-    CONDUCTOR_INSTANCE_NAME: 'Example Server',
+    CONDUCTOR_SERVER_NAME: 'Example Server',
+    CONDUCTOR_SERVER_ID: 'example-server',
   });
   assert.equal(both.conductorKeyId, 'prod');
   assert.equal(both.keyFileHost, 'prod');
-  assert.equal(both.conductorInstanceName, 'Example Server');
+  assert.equal(both.serverName, 'Example Server');
+  assert.equal(both.serverId, 'example-server');
+  assert.equal(both.jwtIss, 'https://issuer.example');
+  assert.equal(both.emailDisplayName, 'Example Server');
 });
 
 test('parseApiEnv leaves testEmailAddress undefined outside test unless set', () => {
@@ -409,6 +426,29 @@ test('parseApiEnv defaults the refresh-cookie SameSite to lax', () => {
   assert.equal(none.authRefreshCookieSameSite, 'none');
 });
 
+test('parseApiEnv defaults requestLoggingEnabled true outside test and forces false under test', () => {
+  const unsetOutsideTest = parseApiEnv(MINIMAL_API, {runningUnderTest: false});
+  assert.equal(unsetOutsideTest.requestLoggingEnabled, true);
+
+  const envTrueOutsideTest = parseApiEnv(
+    {...MINIMAL_API, REQUEST_LOGGING_ENABLED: 'true'},
+    {runningUnderTest: false}
+  );
+  assert.equal(envTrueOutsideTest.requestLoggingEnabled, true);
+
+  const envFalseOutsideTest = parseApiEnv(
+    {...MINIMAL_API, REQUEST_LOGGING_ENABLED: 'false'},
+    {runningUnderTest: false}
+  );
+  assert.equal(envFalseOutsideTest.requestLoggingEnabled, false);
+
+  const forcedOffUnderTest = parseApiEnv(
+    {...MINIMAL_API, REQUEST_LOGGING_ENABLED: 'true'},
+    {runningUnderTest: true}
+  );
+  assert.equal(forcedOffUnderTest.requestLoggingEnabled, false);
+});
+
 test('parseApiEnv forces disableMigrateOnStartup under test', () => {
   const omitted = parseApiEnv(MINIMAL_API, {runningUnderTest: false});
   assert.equal(omitted.disableMigrateOnStartup, false);
@@ -444,14 +484,15 @@ test('parseAppEnv maps a generated apps env into AppRuntimeConfig', () => {
       appUrl: 'https://app.example.org',
       conductorUrls: ['https://api.example.org', 'https://api2.example.org'],
     },
-    branding: {appName: 'Fieldmark', theme: 'fieldmark'},
+    branding: {defaults: {longTitle: 'Fieldmark'}, theme: 'fieldmark'},
     notebookAndRecordUX: {notebookName: 'survey', navigation: 'breadcrumbs'},
     maps: {mapSource: 'maptiler', satelliteSource: 'esri', offlineMaps: false},
     android: {appId: 'org.example.app'},
   };
   const parsed = parseAppEnv(envMap(generateEnv({config, platform: 'apps'})));
-  assert.equal(parsed.appName, 'Fieldmark');
-  assert.equal(parsed.headingAppName, 'Fieldmark');
+  assert.equal(parsed.browserTitle, 'Fieldmark');
+  assert.equal(parsed.titleBar, 'Fieldmark');
+  assert.equal(parsed.supportSubject, 'Fieldmark Support');
   assert.equal(parsed.appId, 'org.example.app');
   assert.deepEqual(parsed.conductorUrls, [
     'https://api.example.org',
@@ -472,11 +513,17 @@ test('parseWebEnv maps a generated apps env into WebRuntimeConfig', () => {
       webUrl: 'https://web.example.org',
       appUrl: 'https://app.example.org',
     },
-    branding: {appName: 'Fieldmark', websiteTitle: 'Centre'},
+    branding: {
+      defaults: {longTitle: 'Fieldmark'},
+      web: {documentTitle: 'Centre', logoSubtitle: 'Centre'},
+    },
     notebookAndRecordUX: {notebookName: 'project'},
   };
   const parsed = parseWebEnv(envMap(generateEnv({config, platform: 'apps'})));
-  assert.equal(parsed.appName, 'Fieldmark');
+  assert.equal(parsed.logoTitle, 'Fieldmark');
+  assert.equal(parsed.documentTitle, 'Centre');
+  assert.equal(parsed.logoSubtitle, 'Centre');
+  assert.equal(parsed.openAppLabel, 'Fieldmark App');
   assert.equal(parsed.webUrl, 'https://web.example.org');
   assert.equal(parsed.apiUrl, 'https://api.example.org');
   assert.equal(parsed.appUrl, 'https://app.example.org');
@@ -503,7 +550,7 @@ test('parseWebEnv maps derived domains.docs onto docsUrl', () => {
             base: 'bss.nbic.cloud',
             services: {docs: 'docs'},
           },
-          branding: {appName: 'BSS'},
+          branding: {defaults: {longTitle: 'BSS'}},
         },
         platform: 'apps',
       })
@@ -523,10 +570,13 @@ test('parseApiEnv maps a generated api env into ApiRuntimeConfig', () => {
       redirectWhitelist: ['https://web.example.org', 'https://app.example.org'],
     },
     branding: {
-      conductorInstanceName: 'Example',
-      conductorShortCodePrefix: 'EXM',
+      api: {serverName: 'Example', inviteCodePrefix: 'EXM'},
+    },
+    identity: {
+      serverId: 'example-issuer',
     },
     auth: {
+      jwtIss: 'https://issuer.example/faims',
       profileName: 'prod',
       disableLocalLogin: true,
       provisionSsoUsersPolicy: 'own-team',
@@ -547,7 +597,10 @@ test('parseApiEnv maps a generated api env into ApiRuntimeConfig', () => {
   assert.equal(parsed.refreshTokenExpiryMinutes, 1440);
   assert.equal(parsed.emailServiceType, 'MOCK');
   assert.equal(parsed.conductorInternalPort, 8080);
-  assert.equal(parsed.shortCodePrefix, 'EXM');
+  assert.equal(parsed.inviteCodePrefix, 'EXM');
+  assert.equal(parsed.serverName, 'Example');
+  assert.equal(parsed.serverId, 'example-issuer');
+  assert.equal(parsed.jwtIss, 'https://issuer.example/faims');
   assert.equal(parsed.rateLimiterEnabled, false);
   assert.equal(parsed.jsonBodyLimit, '50mb');
   assert.deepEqual(parsed.redirectWhitelist, [
@@ -555,6 +608,120 @@ test('parseApiEnv maps a generated api env into ApiRuntimeConfig', () => {
     'https://app.example.org',
   ]);
   assert.equal(parsed.localCouchdbAuth.password, 'pw');
+});
+
+test('web contents debugging defaults off and round-trips', () => {
+  assert.equal(parseAppEnv(MINIMAL_APP).webContentsDebuggingEnabled, false);
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_WEB_CONTENTS_DEBUGGING_ENABLED: 'true',
+    }).webContentsDebuggingEnabled,
+    true
+  );
+  assert.throws(
+    () =>
+      parseAppEnv({
+        ...MINIMAL_APP,
+        VITE_WEB_CONTENTS_DEBUGGING_ENABLED: 'banana',
+      }),
+    /Invalid boolean/i
+  );
+
+  const enabledRaw = envMap(
+    generateEnv({
+      config: {app: {security: {webContentsDebuggingEnabled: true}}},
+      platform: 'apps',
+    })
+  );
+  assert.equal(enabledRaw.VITE_WEB_CONTENTS_DEBUGGING_ENABLED, 'true');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...enabledRaw}).webContentsDebuggingEnabled,
+    true
+  );
+
+  const disabledRaw = envMap(generateEnv({config: {}, platform: 'apps'}));
+  assert.equal(disabledRaw.VITE_WEB_CONTENTS_DEBUGGING_ENABLED, 'false');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...disabledRaw}).webContentsDebuggingEnabled,
+    false
+  );
+});
+
+test('screen capture blocking defaults off and round-trips', () => {
+  assert.equal(parseAppEnv(MINIMAL_APP).screenCaptureBlocked, false);
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_SCREEN_CAPTURE_BLOCKED: 'true',
+    }).screenCaptureBlocked,
+    true
+  );
+  assert.throws(
+    () =>
+      parseAppEnv({
+        ...MINIMAL_APP,
+        VITE_SCREEN_CAPTURE_BLOCKED: 'banana',
+      }),
+    /Invalid boolean/i
+  );
+
+  const blockedRaw = envMap(
+    generateEnv({
+      config: {app: {security: {screenCaptureBlocked: true}}},
+      platform: 'apps',
+    })
+  );
+  assert.equal(blockedRaw.VITE_SCREEN_CAPTURE_BLOCKED, 'true');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...blockedRaw}).screenCaptureBlocked,
+    true
+  );
+
+  const allowedRaw = envMap(generateEnv({config: {}, platform: 'apps'}));
+  assert.equal(allowedRaw.VITE_SCREEN_CAPTURE_BLOCKED, 'false');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...allowedRaw}).screenCaptureBlocked,
+    false
+  );
+});
+
+test('on-device backup defaults on and round-trips', () => {
+  assert.equal(parseAppEnv(MINIMAL_APP).showOnDeviceBackup, true);
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_SHOW_ON_DEVICE_BACKUP: 'false',
+    }).showOnDeviceBackup,
+    false
+  );
+  assert.throws(
+    () =>
+      parseAppEnv({
+        ...MINIMAL_APP,
+        VITE_SHOW_ON_DEVICE_BACKUP: 'banana',
+      }),
+    /Invalid boolean/i
+  );
+
+  const enabledRaw = envMap(generateEnv({config: {}, platform: 'apps'}));
+  assert.equal(enabledRaw.VITE_SHOW_ON_DEVICE_BACKUP, 'true');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...enabledRaw}).showOnDeviceBackup,
+    true
+  );
+
+  const disabledRaw = envMap(
+    generateEnv({
+      config: {app: {security: {showOnDeviceBackup: false}}},
+      platform: 'apps',
+    })
+  );
+  assert.equal(disabledRaw.VITE_SHOW_ON_DEVICE_BACKUP, 'false');
+  assert.equal(
+    parseAppEnv({...MINIMAL_APP, ...disabledRaw}).showOnDeviceBackup,
+    false
+  );
 });
 
 test('app env boolean vocabulary is strict', () => {

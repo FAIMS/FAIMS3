@@ -206,3 +206,9 @@ describe('map asset processing audit', () => {
     ).rejects.toThrow('ogr2ogr failed');
   });
 });
+
+describe('request logging config under unit tests', () => {
+  it('defaults requestLoggingEnabled off under test', () => {
+    expect(config.requestLoggingEnabled).toBe(false);
+  });
+});
