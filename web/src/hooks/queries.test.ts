@@ -17,7 +17,6 @@ import {
 const mockUser = {
   user: {id: 'admin', name: 'Admin', emails: [], globalRoles: []},
   token: 'token',
-  refreshToken: 'refresh',
   decodedToken: null,
 } as unknown as User;
 

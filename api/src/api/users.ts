@@ -254,12 +254,14 @@ api.post(
 );
 
 /**
- * Impersonate a user - trade a target user id for a token pair that
- * authenticates as that user. Restricted to system operations administrators
+ * Impersonate a user - trade a target user id for credentials authenticating as
+ * that user. Restricted to system operations administrators
  * (Action.IMPERSONATE_USER).
  *
- * The returned tokens are a normal access + refresh token pair for the target
- * user, so all downstream authorization treats the caller as the target. The
+ * Legacy (body) clients receive a normal access + refresh token pair for the
+ * target user; cookie-mode clients (`X-FAIMS-Auth-Mode: cookie`) receive only
+ * `{accessToken}` in the body while the refresh token is set as an HttpOnly
+ * cookie. All downstream authorization treats the caller as the target. The
  * access token is tagged with the acting admin's user id for auditing, and the
  * refresh token is given a short lifetime so the impersonation session cannot
  * linger.

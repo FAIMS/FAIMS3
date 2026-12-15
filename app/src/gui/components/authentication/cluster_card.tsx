@@ -197,7 +197,10 @@ export default function ClusterCard(props: ClusterCardProps) {
               activeUser?.username === username &&
               activeUser?.serverId === props.serverId;
             const tokenValid = isTokenValid(tokenInfo);
-            const isLoggedIn = !!tokenInfo?.token;
+            // Browser reloads strip the in-memory token until refresh succeeds;
+            // keep account actions and the expired-session prompt available for
+            // any persisted connection so users can still switch or log out.
+            const isLoggedIn = !!tokenInfo;
 
             return (
               <Paper

@@ -115,8 +115,9 @@ export function AuthReturn() {
     };
 
     /**
-     * Exchanges the exchangeToken for an access + refresh token using the
-     * /api/auth/exchange endpoint
+     * Exchanges the exchangeToken for a session using the /api/auth/exchange
+     * endpoint (access + refresh token on native; access token + HttpOnly
+     * refresh cookie on web).
      */
     const upgradeExchangeTokenForRefresh = async ({
       exchangeToken,

@@ -115,33 +115,31 @@ export async function loginWebPersona(key: PersonaKey): Promise<void> {
 }
 
 /**
- * Write an expired Control Centre session on the web origin without logging
- * in. Uses Vite's `/@vite/client` so the SPA router does not bounce us to
- * Conductor before `localStorage` is set.
+ * Seed an expired Control Centre session on the web origin without logging in.
+ * Uses Vite's `/@vite/client` so the SPA router does not bounce us to
+ * Conductor before `sessionStorage` is set. Control Centre holds access tokens
+ * only in memory and refreshes via HttpOnly cookie, so clearing cookies with a
+ * stashed `faims.reloginEmail` (local accounts only) reproduces the state left
+ * after a failed refresh.
  */
 export async function seedExpiredWebSession(user: {
   email: string;
   hasLocalProfile: boolean;
 }): Promise<void> {
   const webUrl = getWebUrl();
+  await browser.deleteCookies();
   await browser.url(`${webUrl}/@vite/client`);
   await browser.execute(
     (payload: {email: string; hasLocalProfile: boolean}) => {
-      localStorage.setItem(
-        'user',
-        JSON.stringify({
-          user: {
-            id: payload.email,
-            name: 'E2E',
-            email: payload.email,
-            isVerified: true,
-            hasLocalProfile: payload.hasLocalProfile,
-          },
-          token: 'expired.invalid.token',
-          refreshToken: '',
-          decodedToken: null,
-        })
-      );
+      localStorage.removeItem('user');
+      sessionStorage.removeItem('faims.activeUsername');
+      sessionStorage.removeItem('faims.impersonation');
+      const email = payload.email.trim();
+      if (payload.hasLocalProfile && email) {
+        sessionStorage.setItem('faims.reloginEmail', email);
+      } else {
+        sessionStorage.removeItem('faims.reloginEmail');
+      }
     },
     user
   );

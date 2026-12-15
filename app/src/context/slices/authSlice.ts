@@ -72,6 +72,11 @@ export interface SetServerConnectionInput {
   // the given admin username. Omitted on refresh - the existing marker is
   // preserved by the reducer.
   impersonatingUser?: string;
+  // Whether changing this connection's token should update remote CouchDB
+  // credentials for `serverId`. Defaults to true; background refreshes pass
+  // false for non-active users on the active server so they cannot overwrite
+  // the active user's sync credentials.
+  syncDatabaseCredentials?: boolean;
 }
 
 export interface ServerUserIdentity {
@@ -395,8 +400,9 @@ export const setServerConnection = createAsyncThunk<
     }
   }
 
-  // If the new token has changed, update!
-  if (tokenIsChanged) {
+  // If the new token has changed and this connection owns the server's DB sync,
+  // update remote PouchDB credentials.
+  if (tokenIsChanged && (args.syncDatabaseCredentials ?? true)) {
     // Here we should update the all remote synced DBs for listing/server with
     // id `serverId` to the new token `token`
     await appDispatch(updateDatabaseCredentials({serverId, token}));
@@ -499,8 +505,15 @@ export const refreshToken = createAsyncThunk<
     );
     const parsedToken = parseToken(token);
 
-    // Update this connection with newest token
-    // This will also prompt an isAuthenticated check
+    // Update this connection with newest token. Only the active user on this
+    // server (or a server with no active user) should re-arm remote DB syncs
+    // so refreshing a background account (e.g. admin during impersonation)
+    // never overwrites the active user's PouchDB credentials.
+    const currentActiveUser = (getState() as RootState).auth.activeUser;
+    const syncDatabaseCredentials =
+      !currentActiveUser ||
+      currentActiveUser.serverId !== serverId ||
+      currentActiveUser.username === username;
     await appDispatch(
       setServerConnection({
         parsedToken,
@@ -508,6 +521,7 @@ export const refreshToken = createAsyncThunk<
         token,
         username,
         refreshToken: connection.refreshToken,
+        syncDatabaseCredentials,
       })
     );
   } catch (error) {
@@ -551,15 +565,26 @@ export const bootstrapWebSessions = createAsyncThunk<void, void>(
     const connections = listAllConnections({state: state.auth}).filter(
       conn => conn.parsedToken?.username && !conn.signInRequired
     );
+    // Group by server so multiple accounts on the same server refresh
+    // sequentially and never race updateDatabaseCredentials, while distinct
+    // servers still bootstrap in parallel.
+    const byServer = new Map<string, typeof connections>();
+    for (const conn of connections) {
+      const list = byServer.get(conn.serverId) ?? [];
+      list.push(conn);
+      byServer.set(conn.serverId, list);
+    }
     await Promise.all(
-      connections.map(conn =>
-        appDispatch(
-          refreshToken({
-            serverId: conn.serverId,
-            username: conn.parsedToken.username,
-          })
-        )
-      )
+      [...byServer.values()].map(async serverConnections => {
+        for (const conn of serverConnections) {
+          await appDispatch(
+            refreshToken({
+              serverId: conn.serverId,
+              username: conn.parsedToken.username,
+            })
+          );
+        }
+      })
     );
   }
 );
@@ -630,10 +655,11 @@ export const refreshAllUsers = createAsyncThunk<void, void>(
 
 /**
  * Begins impersonating a user on the active server. Calls the impersonation
- * endpoint as the current (admin) active user, stores the returned token pair
- * as an additional connection tagged with the admin's username, and makes it
- * the active user. The admin's own connection is retained so it can be restored
- * via stopImpersonation.
+ * endpoint as the current (admin) active user, stores the returned session
+ * (access token on web, where the refresh token lives in an HttpOnly cookie;
+ * token pair on native) as an additional connection tagged with the admin's
+ * username, and makes it the active user. The admin's own connection is
+ * retained so it can be restored via stopImpersonation.
  */
 export const startImpersonation = createAsyncThunk<
   {status: 'success' | 'error'; message: string},

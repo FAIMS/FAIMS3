@@ -200,6 +200,35 @@ export async function mapWithConcurrencyLimit<T, R>({
   return results;
 }
 
+/** Coalesces concurrent async calls sharing a key onto one in-flight promise. */
+export interface SingleFlight {
+  run<T>(key: string, fn: () => Promise<T>): Promise<T>;
+  clear(): void;
+}
+
+/** Creates an isolated single-flight map to coalesce concurrent async calls by key. */
+export function createSingleFlight(): SingleFlight {
+  const inflight = new Map<string, Promise<unknown>>();
+  return {
+    run<T>(key: string, fn: () => Promise<T>): Promise<T> {
+      const existing = inflight.get(key) as Promise<T> | undefined;
+      if (existing) {
+        return existing;
+      }
+      const promise = fn().finally(() => {
+        if (inflight.get(key) === promise) {
+          inflight.delete(key);
+        }
+      });
+      inflight.set(key, promise);
+      return promise;
+    },
+    clear(): void {
+      inflight.clear();
+    },
+  };
+}
+
 /**
  * Formats a timestamp into a date-time string in the format "DD-MM-YY H:MMam/pm"
  *

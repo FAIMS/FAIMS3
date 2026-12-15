@@ -48,7 +48,6 @@ const mockUser: User = {
     isVerified: true,
   },
   token: 'token',
-  refreshToken: 'refresh',
   decodedToken: {
     username: 'admin',
     name: 'Admin',

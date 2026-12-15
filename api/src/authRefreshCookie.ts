@@ -13,19 +13,30 @@ import {config} from './buildconfig';
 import {isCorsOriginAllowed} from './corsAllowlist';
 import {
   consumeRefreshTokenForCookieMode,
-  getTokenByPreviousToken,
-  getTokenByToken,
+  getTokenByCurrentOrPreviousToken,
+  getTokensByCurrentOrPreviousTokens,
   type CookieRefreshOutcome,
 } from './couchdb/refreshTokens';
 import {getCouchUserFromEmailOrUserId} from './couchdb/users';
-import {RefreshRecordExistingDocument} from '@faims3/data-model';
+import {
+  AUTH_MODE_HEADER,
+  COOKIE_AUTH_MODE,
+  ExistingPeopleDBDocument,
+  RefreshRecordExistingDocument,
+} from '@faims3/data-model';
 import {parseCookieHeader} from './downloadCookie';
 
+export {AUTH_MODE_HEADER, COOKIE_AUTH_MODE};
 export const REFRESH_COOKIE_PREFIX = 'faims_rt_';
 export const REFRESH_COOKIE_SECURE_PREFIX = '__Secure-faims_rt_';
 export const REFRESH_COOKIE_PATH = '/api/auth';
-export const AUTH_MODE_HEADER = 'x-faims-auth-mode';
-export const COOKIE_AUTH_MODE = 'cookie';
+
+/**
+ * Maximum number of distinct `faims_rt_*` cookies inspected when no username
+ * hint is provided. Requests exceeding this cap are rejected without querying
+ * CouchDB to prevent unauthenticated DB-query amplification.
+ */
+export const MAX_UNHINTED_REFRESH_COOKIES = 16;
 
 const REFRESH_COOKIE_NAME = /^(?:__Secure-)?faims_rt_([A-Za-z0-9_-]{16})$/;
 
@@ -114,6 +125,8 @@ export const clearRefreshCookie = ({
 export type SelectedRefreshCookie = {
   record: RefreshRecordExistingDocument;
   presentedToken: string;
+  /** Pre-resolved user when `usernameHint` was supplied. */
+  user?: ExistingPeopleDBDocument;
 };
 
 /**
@@ -143,34 +156,60 @@ export const selectRefreshCookie = async (
     byKey.set(match[1], slot);
   }
 
-  const records: SelectedRefreshCookie[] = [];
-  for (const slot of byKey.values()) {
-    const presentedToken = slot.secure ?? slot.plain;
-    if (!presentedToken) {
-      continue;
-    }
-    const record =
-      (await getTokenByToken(presentedToken)) ??
-      (await getTokenByPreviousToken(presentedToken));
-    if (record) {
-      records.push({record, presentedToken});
-    }
+  if (byKey.size === 0) {
+    return {ok: false, message: 'No refresh cookie matched the user.'};
   }
 
-  let candidates = records;
   if (usernameHint) {
     const user = await getCouchUserFromEmailOrUserId(usernameHint);
     if (!user) {
       return {ok: false, message: 'No refresh cookie matched the user.'};
     }
-    candidates = records.filter(entry => entry.record.userId === user._id);
-  } else if (candidates.length > 1) {
+    const slot = byKey.get(refreshCookieUserKey(user._id));
+    const presentedToken = slot?.secure ?? slot?.plain;
+    if (!presentedToken) {
+      return {ok: false, message: 'No refresh cookie matched the user.'};
+    }
+    const record = await getTokenByCurrentOrPreviousToken(presentedToken);
+    if (!record || record.userId !== user._id) {
+      return {ok: false, message: 'No refresh cookie matched the user.'};
+    }
+    return {ok: true, selected: {record, presentedToken, user}};
+  }
+
+  if (byKey.size > MAX_UNHINTED_REFRESH_COOKIES) {
     return {
       ok: false,
       message: 'Multiple refresh cookies require a username.',
     };
   }
 
+  const presentedByKey: Array<{key: string; presentedToken: string}> = [];
+  for (const [key, slot] of byKey.entries()) {
+    const presentedToken = slot.secure ?? slot.plain;
+    if (presentedToken) {
+      presentedByKey.push({key, presentedToken});
+    }
+  }
+
+  const recordsByToken = await getTokensByCurrentOrPreviousTokens(
+    presentedByKey.map(entry => entry.presentedToken)
+  );
+
+  const candidates: SelectedRefreshCookie[] = [];
+  for (const {key, presentedToken} of presentedByKey) {
+    const record = recordsByToken.get(presentedToken);
+    if (record && refreshCookieUserKey(record.userId) === key) {
+      candidates.push({record, presentedToken});
+    }
+  }
+
+  if (candidates.length > 1) {
+    return {
+      ok: false,
+      message: 'Multiple refresh cookies require a username.',
+    };
+  }
   if (candidates.length !== 1) {
     return {ok: false, message: 'No refresh cookie matched the user.'};
   }
@@ -178,6 +217,7 @@ export const selectRefreshCookie = async (
 };
 
 export const applyCookieRefresh = async (
-  presentedToken: string
+  presentedToken: string,
+  initialRecord?: RefreshRecordExistingDocument
 ): Promise<CookieRefreshOutcome> =>
-  consumeRefreshTokenForCookieMode(presentedToken);
+  consumeRefreshTokenForCookieMode(presentedToken, initialRecord);

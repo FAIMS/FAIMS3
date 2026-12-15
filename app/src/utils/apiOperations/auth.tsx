@@ -5,17 +5,28 @@
  * Callers should not branch on platform themselves.
  */
 import {
+  AUTH_MODE_HEADER,
+  COOKIE_AUTH_MODE,
+  createSingleFlight,
+  parseCookieRefreshResponse,
+  postCookieAuthExchange,
   PostExchangeTokenInput,
   PostExchangeTokenResponseSchema,
   PostRefreshTokenInput,
   PostRefreshTokenResponse,
+  putCookieAuthLogout,
   PutLogoutInput,
 } from '@faims3/data-model';
 import {IS_WEB_PLATFORM} from '../../buildconfig';
-import {singleFlight} from '../singleFlight';
 import FetchManager from './client';
 
-const COOKIE_AUTH_HEADERS = {'X-FAIMS-Auth-Mode': 'cookie'};
+const COOKIE_AUTH_HEADERS = {[AUTH_MODE_HEADER]: COOKIE_AUTH_MODE};
+const authSingleFlight = createSingleFlight();
+
+/** Test hook to clear in-flight single-flight refreshes. */
+export const resetAuthSingleFlight = (): void => {
+  authSingleFlight.clear();
+};
 
 /** Extra fetch options for auth calls that set or read the refresh cookie. */
 export const cookieAuthOptions = (): RequestInit | undefined =>
@@ -36,12 +47,17 @@ export const exchangeLoginToken = async ({
   serverUrl: string;
   exchangeToken: string;
 }): Promise<{accessToken: string; refreshToken?: string}> => {
+  if (IS_WEB_PLATFORM) {
+    const accessToken = await postCookieAuthExchange({
+      apiUrl: serverUrl,
+      exchangeToken,
+    });
+    return {accessToken};
+  }
   const response = await fetch(`${serverUrl}/api/auth/exchange`, {
     method: 'POST',
-    ...(IS_WEB_PLATFORM ? {credentials: 'include'} : {}),
     headers: {
       'Content-Type': 'application/json',
-      ...(IS_WEB_PLATFORM ? COOKIE_AUTH_HEADERS : {}),
     },
     body: JSON.stringify({exchangeToken} satisfies PostExchangeTokenInput),
   });
@@ -51,14 +67,11 @@ export const exchangeLoginToken = async ({
   const {accessToken, refreshToken} = PostExchangeTokenResponseSchema.parse(
     await response.json()
   );
-  if (IS_WEB_PLATFORM && refreshToken) {
-    throw new Error('Refresh token was returned to the browser');
-  }
   return {accessToken, refreshToken};
 };
 
 /**
- * Performs a token refresh using the /auth/refresh endpoint.
+ * Performs a token refresh using the /api/auth/refresh endpoint.
  * Browser builds send the username hint and the HttpOnly cookie.
  * Native builds send the refresh token in the body, as before.
  */
@@ -68,14 +81,18 @@ export const requestTokenRefresh = async (
   input: PostRefreshTokenInput
 ): Promise<PostRefreshTokenResponse> => {
   if (IS_WEB_PLATFORM) {
-    return singleFlight(`refresh:${listingId}:${username}`, () =>
-      FetchManager.post<PostRefreshTokenResponse>(
-        listingId,
-        username,
-        '/api/auth/refresh',
-        {username},
-        {useToken: false, ...cookieAuthOptions()}
-      )
+    return authSingleFlight.run(
+      `refresh:${listingId}:${username}`,
+      async () => {
+        const raw = await FetchManager.post<unknown>(
+          listingId,
+          username,
+          '/api/auth/refresh',
+          {username},
+          {useToken: false, ...cookieAuthOptions()}
+        );
+        return {token: parseCookieRefreshResponse(raw)};
+      }
     );
   }
   return await FetchManager.post<PostRefreshTokenResponse>(
@@ -101,25 +118,16 @@ export const logoutServerSession = async ({
   accessToken?: string;
   refreshToken?: string;
 }): Promise<void> => {
-  const authorization: Record<string, string> = accessToken
-    ? {Authorization: `Bearer ${accessToken}`}
-    : {};
   if (IS_WEB_PLATFORM) {
-    await fetch(`${serverUrl}/api/auth/logout`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...COOKIE_AUTH_HEADERS,
-        ...authorization,
-      },
-      body: JSON.stringify({username}),
-    });
+    await putCookieAuthLogout({apiUrl: serverUrl, username, accessToken});
     return;
   }
   if (!refreshToken) {
     return;
   }
+  const authorization: Record<string, string> = accessToken
+    ? {Authorization: `Bearer ${accessToken}`}
+    : {};
   await fetch(`${serverUrl}/auth/logout`, {
     method: 'PUT',
     headers: {'Content-Type': 'application/json', ...authorization},

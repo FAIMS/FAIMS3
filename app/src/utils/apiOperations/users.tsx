@@ -63,9 +63,9 @@ export const listAllUsers = async (
 };
 
 /**
- * Requests an impersonation token pair for the target user (requires the
- * IMPERSONATE_USER action). The returned tokens authenticate as the target
- * user.
+ * Requests an impersonation session for the target user (requires the
+ * IMPERSONATE_USER action). Returns an access token (and a refresh token on
+ * native; on web the server sets the target's HttpOnly refresh cookie).
  * @param serverId The server to authenticate against
  * @param username The username (admin) to authenticate as
  * @param targetUserId The id of the user to impersonate

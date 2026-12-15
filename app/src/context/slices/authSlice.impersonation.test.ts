@@ -35,6 +35,7 @@ vi.mock('../../users', () => ({
 
 import {TokenContents} from '@faims3/data-model';
 import {parseToken} from '../../users';
+import {logoutServerSession} from '../../utils/apiOperations/auth';
 import {impersonateUser} from '../../utils/apiOperations/users';
 import authReducer, {
   assignServerConnection,
@@ -65,7 +66,9 @@ const makeStore = () =>
     reducer: {
       auth: authReducer,
       // minimal projects slice so getState().projects.servers exists
-      projects: (state = {servers: {}}) => state,
+      projects: (
+        state = {servers: {[SERVER]: {serverUrl: 'http://localhost:8080'}}}
+      ) => state,
     },
   });
 
@@ -226,9 +229,6 @@ describe('authSlice impersonation thunks', () => {
     );
     store.dispatch(setActiveUser({serverId: SERVER, username: TARGET}));
 
-    // avoid real network in the best-effort logout
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: true}));
-
     await store.dispatch(stopImpersonation());
 
     const state = store.getState().auth;
@@ -236,5 +236,11 @@ describe('authSlice impersonation thunks', () => {
     expect(state.activeUser?.impersonatingUser).toBeUndefined();
     // impersonated connection removed
     expect(state.servers[SERVER]?.users[TARGET]).toBeUndefined();
+    expect(logoutServerSession).toHaveBeenCalledWith({
+      serverUrl: 'http://localhost:8080',
+      username: TARGET,
+      accessToken: 'imp-access',
+      refreshToken: 'imp-refresh',
+    });
   });
 });

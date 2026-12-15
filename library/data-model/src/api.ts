@@ -67,6 +67,12 @@ export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;
 // WIP USERS
 // ==================
 
+/** Custom header requesting HttpOnly refresh-cookie auth mode for browser clients. */
+export const AUTH_MODE_HEADER = 'X-FAIMS-Auth-Mode';
+
+/** Header value for {@link AUTH_MODE_HEADER} enabling cookie-mode auth. */
+export const COOKIE_AUTH_MODE = 'cookie';
+
 // logout
 export const PutLogoutInputSchema = z.object({
   refreshToken: TokenInputSchema.optional(),
@@ -312,8 +318,10 @@ export type PostExchangeTokenResponse = z.infer<
   typeof PostExchangeTokenResponseSchema
 >;
 
-// Impersonation - an admin trades a target user id for a token pair that
-// authenticates as that user. No request body (target id is a path param).
+// Impersonation - an admin trades a target user id for an impersonation session
+// authenticating as that user (access + refresh token in legacy body mode;
+// access token + HttpOnly refresh cookie in cookie mode). No request body
+// (target id is a path param).
 export const PostImpersonateUserResponseSchema = z.object({
   // Present for legacy (body) clients. Absent in cookie mode — never an empty string.
   refreshToken: z.string().optional(),

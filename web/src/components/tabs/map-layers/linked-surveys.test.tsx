@@ -49,7 +49,6 @@ import {MapLayerLinkedSurveys} from './linked-surveys';
 function adminUser(): User {
   return {
     token: 'token',
-    refreshToken: 'refresh',
     user: {
       id: 'admin',
       name: 'Admin',
@@ -70,7 +69,6 @@ function adminUser(): User {
 function guestUser(): User {
   return {
     token: 'token',
-    refreshToken: 'refresh',
     user: {
       id: 'guest',
       name: 'Guest',

@@ -8,6 +8,7 @@
 import {
   Action,
   ErrorResponse,
+  isPeopleUserAccountDisabled,
   PostExchangeTokenInputSchema,
   PostExchangeTokenResponse,
   PostLongLivedTokenExchangeInputSchema,
@@ -35,6 +36,7 @@ import {
   consumeExchangeTokenForRefreshToken,
   validateRefreshToken,
 } from '../couchdb/refreshTokens';
+import {getCouchUserFromEmailOrUserId} from '../couchdb/users';
 import {
   applyCookieRefresh,
   clearRefreshCookie,
@@ -169,7 +171,9 @@ const writeRefreshCookie = (
 };
 
 /**
- * Token exchange - trade an exchange token for a refresh + access token.
+ * Token exchange - trade an exchange token for an access token and refresh
+ * token (returned in the JSON body for legacy clients, or as an HttpOnly
+ * refresh cookie in cookie mode).
  */
 api.post(
   '/auth/exchange',
@@ -248,8 +252,47 @@ api.post(
         return;
       }
 
-      const {presentedToken, record} = selected.selected;
-      const outcome = await applyCookieRefresh(presentedToken);
+      const {presentedToken, record, user: resolvedUser} = selected.selected;
+
+      // Validate the user before rotating so disabled/missing accounts do not
+      // mutate the record, and avoid re-querying by outcome.doc.token after
+      // rotation (a concurrent rotation advancing doc.token must not clear the
+      // browser's live cookie). Transient DB errors propagate as 500 without
+      // clearing the cookie.
+      const user =
+        resolvedUser ?? (await getCouchUserFromEmailOrUserId(record.userId));
+      if (!user) {
+        clearRefreshCookie({
+          res,
+          userId: record.userId,
+          secure: isRequestHttps(req),
+        });
+        refreshFailed(
+          res,
+          'While token appears valid, could not find associated user.'
+        );
+        return;
+      }
+      if (isPeopleUserAccountDisabled(user)) {
+        clearRefreshCookie({
+          res,
+          userId: record.userId,
+          secure: isRequestHttps(req),
+        });
+        refreshFailed(res, 'User account is disabled.');
+        return;
+      }
+
+      const outcome = await applyCookieRefresh(presentedToken, record);
+      if (outcome.outcome === 'conflict') {
+        res.status(503).json({
+          error: {
+            message: `Validation of refresh token failed. Validation error: ${outcome.reason}.`,
+            status: 503,
+          },
+        });
+        return;
+      }
       if (outcome.outcome === 'invalid' || outcome.outcome === 'theft') {
         clearRefreshCookie({
           res,
@@ -268,22 +311,10 @@ api.post(
       // The credential is the cookie. Do not bind this to a bearer user:
       // bootstrap has no access token, and stopping impersonation refreshes
       // the admin while the bearer may still be the target.
-      const {valid, validationError, user, impersonatingUserId} =
-        await validateRefreshToken(outcome.doc.token);
-      if (!valid || !user) {
-        clearRefreshCookie({
-          res,
-          userId: record.userId,
-          secure: isRequestHttps(req),
-        });
-        refreshFailed(res, validationError ?? 'Token is not valid.');
-        return;
-      }
-
       writeRefreshCookie(req, res, outcome.doc);
       const expressUser = await upgradeCouchUserToExpressUser({dbUser: user});
       const {token} = await generateUserToken(expressUser, false, {
-        impersonatingUserId,
+        impersonatingUserId: outcome.doc.impersonatingUserId,
       });
       res.json({token});
       return;

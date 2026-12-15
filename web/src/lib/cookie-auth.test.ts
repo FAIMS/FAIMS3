@@ -60,6 +60,17 @@ describe('browser refresh cookie client', () => {
     expect(localStorage.length).toBe(0);
   });
 
+  it('rejects a non-object JSON body cleanly', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('null', {status: 200}))
+    );
+    await expect(refreshAccessToken('ada')).rejects.toThrow(
+      /invalid authentication response body/i
+    );
+    expect(localStorage.length).toBe(0);
+  });
+
   it('logs out with the username hint and does not send a refresh token', async () => {
     vi.stubGlobal(
       'fetch',

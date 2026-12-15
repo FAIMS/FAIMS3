@@ -2,10 +2,19 @@
 import {configureStore} from '@reduxjs/toolkit';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-const {requestTokenRefresh, updateDatabaseCredentials} = vi.hoisted(() => ({
+const {
+  requestTokenRefresh,
+  logoutServerSession,
+  updateDatabaseCredentials,
+  initialiseProjects,
+} = vi.hoisted(() => ({
   requestTokenRefresh: vi.fn(),
+  logoutServerSession: vi.fn(),
   updateDatabaseCredentials: vi.fn(() => ({
     type: 'projects/updateDatabaseCredentials/mock',
+  })),
+  initialiseProjects: vi.fn(() => ({
+    type: 'projects/initialiseProjects/mock',
   })),
 }));
 
@@ -15,7 +24,7 @@ vi.mock('../../buildconfig', () => ({
 }));
 vi.mock('../../utils/apiOperations/auth', () => ({
   requestTokenRefresh,
-  logoutServerSession: vi.fn(),
+  logoutServerSession,
 }));
 vi.mock('../../utils/apiOperations/users', () => ({
   impersonateUser: vi.fn(),
@@ -24,18 +33,21 @@ vi.mock('../../utils/apiOperations/users', () => ({
 vi.mock('./projectSlice', () => ({
   default: (state = {servers: {}}) => state,
   updateDatabaseCredentials,
-  initialiseProjects: () => ({type: 'projects/initialiseProjects/mock'}),
+  initialiseProjects,
 }));
 vi.mock('../../users', () => ({
-  parseToken: (token: string) => ({
-    username: 'ada',
-    name: 'Ada',
-    server: 'http://api',
-    exp: 1_800_000_000,
-    globalRoles: [],
-    resourceRoles: [],
-    token,
-  }),
+  parseToken: (token: string) => {
+    const username = token.startsWith('bob-') ? 'bob' : 'ada';
+    return {
+      username,
+      name: username === 'bob' ? 'Bob' : 'Ada',
+      server: 'http://api',
+      exp: 1_800_000_000,
+      globalRoles: [],
+      resourceRoles: [],
+      token,
+    };
+  },
 }));
 
 import alertsReducer from './alertSlice';
@@ -45,6 +57,8 @@ import authReducer, {
   refreshAllUsers,
   refreshToken,
   setActiveUser,
+  setActiveUserAndRefreshProjects,
+  stopImpersonation,
 } from './authSlice';
 
 const parsed = {
@@ -113,6 +127,48 @@ describe('web auth session restore', () => {
     expect(updateDatabaseCredentials).toHaveBeenCalledWith({
       serverId: 'srv',
       token: 'new-access',
+    });
+  });
+
+  it('re-arms database credentials only for the active user on multi-account servers', async () => {
+    requestTokenRefresh.mockImplementation(
+      async (_serverId: string, username: string) => ({
+        token: username === 'bob' ? 'bob-access' : 'ada-access',
+      })
+    );
+    const store = makeStore();
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'ada',
+        token: '',
+        parsedToken: parsed,
+      })
+    );
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'bob',
+        token: '',
+        parsedToken: {...parsed, username: 'bob', name: 'Bob'},
+        impersonatingUser: 'ada',
+      })
+    );
+    store.dispatch(setActiveUser({serverId: 'srv', username: 'bob'}));
+    updateDatabaseCredentials.mockClear();
+
+    await store.dispatch(bootstrapWebSessions());
+
+    expect(store.getState().auth.servers.srv.users.ada.token).toBe(
+      'ada-access'
+    );
+    expect(store.getState().auth.servers.srv.users.bob.token).toBe(
+      'bob-access'
+    );
+    expect(updateDatabaseCredentials).toHaveBeenCalledTimes(1);
+    expect(updateDatabaseCredentials).toHaveBeenCalledWith({
+      serverId: 'srv',
+      token: 'bob-access',
     });
   });
 
@@ -246,5 +302,99 @@ describe('web sign-in-required warnings', () => {
     expect(
       store.getState().auth.servers.srv.users.ada.signInRequired
     ).toBeUndefined();
+  });
+});
+
+describe('web user switching and impersonation stop', () => {
+  beforeEach(() => {
+    requestTokenRefresh.mockReset();
+    logoutServerSession.mockReset();
+    updateDatabaseCredentials.mockClear();
+    initialiseProjects.mockClear();
+  });
+
+  it('setActiveUserAndRefreshProjects refreshes the target cookie session before switching', async () => {
+    requestTokenRefresh.mockResolvedValue({token: 'bob-fresh'});
+    const store = makeStore();
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'ada',
+        token: 'ada-old',
+        parsedToken: parsed,
+      })
+    );
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'bob',
+        token: '',
+        parsedToken: {...parsed, username: 'bob', name: 'Bob'},
+      })
+    );
+    store.dispatch(setActiveUser({serverId: 'srv', username: 'ada'}));
+    updateDatabaseCredentials.mockClear();
+    initialiseProjects.mockClear();
+
+    await store.dispatch(
+      setActiveUserAndRefreshProjects({serverId: 'srv', username: 'bob'})
+    );
+
+    expect(requestTokenRefresh).toHaveBeenCalledWith('srv', 'bob', {
+      username: 'bob',
+    });
+    expect(store.getState().auth.activeUser?.username).toBe('bob');
+    expect(store.getState().auth.activeUser?.token).toBe('bob-fresh');
+    expect(updateDatabaseCredentials).toHaveBeenCalledWith({
+      serverId: 'srv',
+      token: 'bob-fresh',
+    });
+    expect(initialiseProjects).toHaveBeenCalledWith({serverId: 'srv'});
+  });
+
+  it('stopImpersonation logs out the impersonated cookie session, restores admin, and removes target', async () => {
+    logoutServerSession.mockResolvedValue(undefined);
+    requestTokenRefresh.mockResolvedValue({token: 'ada-restored'});
+    const store = configureStore({
+      reducer: {
+        auth: authReducer,
+        alerts: alertsReducer,
+        projects: (state = {servers: {srv: {serverUrl: 'http://api.test'}}}) =>
+          state,
+      },
+    });
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'ada',
+        token: '',
+        parsedToken: parsed,
+      })
+    );
+    store.dispatch(
+      assignServerConnection({
+        serverId: 'srv',
+        username: 'bob',
+        token: 'bob-imp-access',
+        parsedToken: {...parsed, username: 'bob', name: 'Bob'},
+        impersonatingUser: 'ada',
+      })
+    );
+    store.dispatch(setActiveUser({serverId: 'srv', username: 'bob'}));
+    updateDatabaseCredentials.mockClear();
+
+    await store.dispatch(stopImpersonation());
+
+    expect(logoutServerSession).toHaveBeenCalledWith({
+      serverUrl: 'http://api.test',
+      username: 'bob',
+      accessToken: 'bob-imp-access',
+    });
+    expect(requestTokenRefresh).toHaveBeenCalledWith('srv', 'ada', {
+      username: 'ada',
+    });
+    expect(store.getState().auth.activeUser?.username).toBe('ada');
+    expect(store.getState().auth.activeUser?.token).toBe('ada-restored');
+    expect(store.getState().auth.servers.srv.users.bob).toBeUndefined();
   });
 });

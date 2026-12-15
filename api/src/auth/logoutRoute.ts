@@ -4,7 +4,10 @@
  * `PUT /api/auth/logout` (cookie mode — the refresh cookie's path).
  */
 
-import {PutLogoutInputSchema} from '@faims3/data-model';
+import {
+  PutLogoutInputSchema,
+  type RefreshRecordExistingDocument,
+} from '@faims3/data-model';
 import {Router} from 'express';
 import {
   clearRefreshCookie,
@@ -21,82 +24,90 @@ import {
   UnauthorizedException,
   ValidationException,
 } from '../exceptions';
-import {requireAuthenticationAPI} from '../middleware';
+import {optionalAuthenticationJWT} from '../middleware';
 import validate from '../middleware/validate';
 
 export const registerLogoutRoute = (router: Router, path: string): void => {
   router.put(
     path,
-    requireAuthenticationAPI,
+    optionalAuthenticationJWT,
     validate({body: PutLogoutInputSchema}),
     async (req, res) => {
       const user = req.user;
-      if (!user) {
-        throw new UnauthorizedException();
-      }
+      const cookieMode = isCookieAuthMode(req);
+      let record: RefreshRecordExistingDocument | null = null;
 
-      // Logout invalidates unused export grants so a leftover cookie cannot redeem.
-      await revokeUnusedGrantsForUser(user.user_id);
-
-      if (isCookieAuthMode(req)) {
+      if (cookieMode) {
         if (!cookieModeOriginAllowed(req)) {
           throw new InvalidRequestException('Origin is not allowed.');
         }
 
-        const selected = await selectRefreshCookie(req, req.body.username);
+        // Cookie mode accepts expired or missing Bearer tokens because the
+        // HttpOnly refresh cookie (plus Origin + custom header) is the
+        // credential. When a valid Bearer is present, never touch another
+        // user's cookie.
+        const selected = await selectRefreshCookie(
+          req,
+          req.body.username ?? user?._id
+        );
         if (!selected.ok) {
+          if (user) {
+            await revokeUnusedGrantsForUser(user.user_id);
+          }
           return res.sendStatus(200);
         }
 
-        const {record} = selected.selected;
-        // Do not reveal whether another user's cookie was present.
-        if (record.userId !== user._id) {
+        record = selected.selected.record;
+      } else {
+        if (!user) {
+          throw new UnauthorizedException();
+        }
+
+        // Logout invalidates unused export grants so a leftover cookie cannot redeem.
+        await revokeUnusedGrantsForUser(user.user_id);
+
+        const refreshToken = req.body.refreshToken;
+        if (!refreshToken) {
+          throw new ValidationException('Refresh token is required.');
+        }
+
+        record = await getTokenByToken(refreshToken);
+        if (!record) {
+          // It's fine - just let client think logout succeeded - this refresh
+          // token is invalid anyway.
           return res.sendStatus(200);
         }
+      }
 
-        try {
-          await invalidateToken(record.token);
-        } catch (e) {
-          console.error('Invalidation of token failed unexpectedly.');
-          throw new InternalSystemError(
-            'Unexpected failure to invalidate token.'
-          );
+      // Users should not be able to disable other people's tokens, and we
+      // avoid revealing whether another user's token/cookie was present.
+      if (user && record.userId !== user._id) {
+        if (cookieMode) {
+          await revokeUnusedGrantsForUser(user.user_id);
         }
-
-        clearRefreshCookie({
-          res,
-          userId: record.userId,
-          secure: isRequestHttps(req),
-        });
         return res.sendStatus(200);
       }
 
-      const refreshToken = req.body.refreshToken;
-      if (!refreshToken) {
-        throw new ValidationException('Refresh token is required.');
-      }
-
-      const refresh = await getTokenByToken(refreshToken);
-
-      if (!refresh) {
-        // It's fine - just let client think logout succeeded- this refresh
-        // token is invalid anyway
-        return res.sendStatus(200);
-      }
-
-      // User's should not be able to disable other people's token - but let's
-      // not give info here - just return 200
-      if (refresh.userId !== user._id) {
-        return res.sendStatus(200);
+      if (cookieMode) {
+        // Logout invalidates unused export grants so a leftover cookie cannot redeem.
+        await revokeUnusedGrantsForUser(user?.user_id ?? record.userId);
       }
 
       try {
-        await invalidateToken(refreshToken);
+        await invalidateToken(record.token);
       } catch (e) {
         console.error('Invalidation of token failed unexpectedly.');
         throw new InternalSystemError(
           'Unexpected failure to invalidate token.'
         );
+      }
+
+      if (cookieMode) {
+        clearRefreshCookie({
+          res,
+          userId: record.userId,
+          secure: isRequestHttps(req),
+        });
       }
 
       return res.sendStatus(200);

@@ -361,13 +361,21 @@ export const invalidateToken = async (
 };
 
 /**
- * Retrieves a refresh token document by its token value.
- * @param token The token value to search for.
- * @returns A Promise that resolves to the AuthRecord associated with the token.
+ * Maximum length of a refresh token value accepted for DB view lookup.
+ * Issued tokens are UUIDs (36 chars); capping rejects oversized cookie or body
+ * values before they reach CouchDB view queries (avoiding 414s and wasted I/O).
  */
-export const getTokenByToken = async (
-  token: string
+export const MAX_REFRESH_TOKEN_LENGTH = 128;
+
+const getTokenByField = async (
+  token: string,
+  field: 'token' | 'previousToken',
+  duplicateErrorMessage: string
 ): Promise<RefreshRecordExistingDocument | null> => {
+  if (!token || token.length > MAX_REFRESH_TOKEN_LENGTH) {
+    return null;
+  }
+
   const authDB = getAuthDB();
 
   const result = await authDB.query<RefreshRecordExistingDocument>(
@@ -379,7 +387,7 @@ export const getTokenByToken = async (
   );
 
   const filtered = result.rows
-    .filter(r => !!r.doc && r.doc.token === token)
+    .filter(r => !!r.doc && r.doc[field] === token)
     .map(row => row.doc!);
 
   if (filtered.length === 0) {
@@ -387,13 +395,25 @@ export const getTokenByToken = async (
   }
 
   if (filtered.length > 1) {
-    throw new InternalSystemError(
-      'Duplicate items sharing a token. Cannot validate this refresh token.'
-    );
+    throw new InternalSystemError(duplicateErrorMessage);
   }
 
   return filtered[0];
 };
+
+/**
+ * Retrieves a refresh token document by its token value.
+ * @param token The token value to search for.
+ * @returns A Promise that resolves to the AuthRecord associated with the token.
+ */
+export const getTokenByToken = async (
+  token: string
+): Promise<RefreshRecordExistingDocument | null> =>
+  getTokenByField(
+    token,
+    'token',
+    'Duplicate items sharing a token. Cannot validate this refresh token.'
+  );
 
 /** How long a rotated-out refresh token may still mint an access token. */
 export const REFRESH_ROTATION_GRACE_MS = 30_000;
@@ -404,9 +424,55 @@ export const REFRESH_ROTATION_GRACE_MS = 30_000;
  */
 export const getTokenByPreviousToken = async (
   token: string
-): Promise<RefreshRecordExistingDocument | null> => {
-  const authDB = getAuthDB();
+): Promise<RefreshRecordExistingDocument | null> =>
+  getTokenByField(
+    token,
+    'previousToken',
+    'Duplicate items sharing a previous token. Cannot validate this refresh token.'
+  );
 
+const resolveMatchingTokenDoc = (
+  token: string,
+  docs: RefreshRecordExistingDocument[]
+): RefreshRecordExistingDocument | null => {
+  const uniqueById = new Map<string, RefreshRecordExistingDocument>();
+  for (const doc of docs) {
+    uniqueById.set(doc._id, doc);
+  }
+  const uniqueDocs = [...uniqueById.values()];
+
+  const currentMatches = uniqueDocs.filter(doc => doc.token === token);
+  if (currentMatches.length > 1) {
+    throw new InternalSystemError(
+      'Duplicate items sharing a token. Cannot validate this refresh token.'
+    );
+  }
+  if (currentMatches.length === 1) {
+    return currentMatches[0];
+  }
+
+  const previousMatches = uniqueDocs.filter(doc => doc.previousToken === token);
+  if (previousMatches.length > 1) {
+    throw new InternalSystemError(
+      'Duplicate items sharing a previous token. Cannot validate this refresh token.'
+    );
+  }
+  return previousMatches[0] ?? null;
+};
+
+/**
+ * Look up a refresh record by either its current `token` or its rotated
+ * `previousToken` in a single CouchDB view query (`refreshTokensByToken` emits
+ * both keys). Prefers a current-token match over a previous-token match.
+ */
+export const getTokenByCurrentOrPreviousToken = async (
+  token: string
+): Promise<RefreshRecordExistingDocument | null> => {
+  if (!token || token.length > MAX_REFRESH_TOKEN_LENGTH) {
+    return null;
+  }
+
+  const authDB = getAuthDB();
   const result = await authDB.query<RefreshRecordExistingDocument>(
     'viewsDocument/refreshTokensByToken',
     {
@@ -415,27 +481,68 @@ export const getTokenByPreviousToken = async (
     }
   );
 
-  const filtered = result.rows
-    .filter(r => !!r.doc && r.doc.previousToken === token)
-    .map(row => row.doc!);
+  const docs = result.rows.filter(r => !!r.doc).map(row => row.doc!);
+  return resolveMatchingTokenDoc(token, docs);
+};
 
-  if (filtered.length === 0) {
-    return null;
+/**
+ * Batch-resolve multiple refresh token values (current or previous) in a single
+ * multi-key CouchDB view query. Returns a map of matched presented token to its
+ * refresh record.
+ */
+export const getTokensByCurrentOrPreviousTokens = async (
+  tokens: string[]
+): Promise<Map<string, RefreshRecordExistingDocument>> => {
+  const uniqueTokens = [
+    ...new Set(
+      tokens.filter(
+        token => token.length > 0 && token.length <= MAX_REFRESH_TOKEN_LENGTH
+      )
+    ),
+  ];
+  const matched = new Map<string, RefreshRecordExistingDocument>();
+  if (uniqueTokens.length === 0) {
+    return matched;
   }
 
-  if (filtered.length > 1) {
-    throw new InternalSystemError(
-      'Duplicate items sharing a previous token. Cannot validate this refresh token.'
-    );
+  const authDB = getAuthDB();
+  const result = await authDB.query<RefreshRecordExistingDocument>(
+    'viewsDocument/refreshTokensByToken',
+    {
+      keys: uniqueTokens,
+      include_docs: true,
+    }
+  );
+
+  const docsByKey = new Map<string, RefreshRecordExistingDocument[]>();
+  for (const row of result.rows) {
+    if (!row.doc || typeof row.key !== 'string') {
+      continue;
+    }
+    const list = docsByKey.get(row.key) ?? [];
+    list.push(row.doc);
+    docsByKey.set(row.key, list);
   }
 
-  return filtered[0];
+  for (const token of uniqueTokens) {
+    const docs = docsByKey.get(token);
+    if (!docs) {
+      continue;
+    }
+    const resolved = resolveMatchingTokenDoc(token, docs);
+    if (resolved) {
+      matched.set(token, resolved);
+    }
+  }
+
+  return matched;
 };
 
 export type CookieRefreshOutcome =
   | {outcome: 'rotated'; doc: RefreshRecordExistingDocument}
   | {outcome: 'grace'; doc: RefreshRecordExistingDocument}
   | {outcome: 'theft'}
+  | {outcome: 'conflict'; reason: string}
   | {outcome: 'invalid'; reason: string};
 
 /**
@@ -444,13 +551,12 @@ export type CookieRefreshOutcome =
  * later. Legacy body refresh does not call this.
  */
 export const consumeRefreshTokenForCookieMode = async (
-  presentedToken: string
+  presentedToken: string,
+  initialRecord?: RefreshRecordExistingDocument
 ): Promise<CookieRefreshOutcome> => {
   const authDB = getAuthDB();
-  let current = await getTokenByToken(presentedToken);
-  if (!current) {
-    current = await getTokenByPreviousToken(presentedToken);
-  }
+  const current =
+    initialRecord ?? (await getTokenByCurrentOrPreviousToken(presentedToken));
   if (!current) {
     return {
       outcome: 'invalid',
@@ -482,7 +588,7 @@ export const consumeRefreshTokenForCookieMode = async (
       if (written) {
         return {outcome: 'rotated', doc: {...updated, _rev: written.rev}};
       }
-      record = (await authDB.get(record._id)) as RefreshRecordExistingDocument;
+      record = await authDB.get<RefreshRecordExistingDocument>(record._id);
       continue;
     }
 
@@ -502,7 +608,7 @@ export const consumeRefreshTokenForCookieMode = async (
     };
   }
 
-  return {outcome: 'invalid', reason: 'Token refresh conflicted.'};
+  return {outcome: 'conflict', reason: 'Token refresh conflicted.'};
 };
 
 /**

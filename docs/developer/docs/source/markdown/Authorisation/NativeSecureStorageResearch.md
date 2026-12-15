@@ -23,7 +23,8 @@ Keychain sync is a separate call (`setSynchronizeKeychain`) and must stay off.
 
 7.1.6 depends directly on `@capacitor/core`, `@capacitor/android`,
 `@capacitor/ios`, and `@capacitor/app` at `^7.4.4` (not as a peer). The field
-app is on `^7.2.0`, so adopting it is a Capacitor patch bump, not a drop-in.
+app is on `^7.2.0` (`^7.0.1` for `@capacitor/app`), so adopting it is a
+Capacitor minor bump, not a drop-in.
 The 8.0.x line is Capacitor 8 and is out of range until the app moves.
 
 ## What to store, later
@@ -71,8 +72,8 @@ the cookie path.
 - Should a refresh token survive reinstall? iOS Keychain will unless the app
   clears it; Android Keystore keys generally do not.
 - Does offline sync run while the device is locked? That chooses Keychain
-  accessibility. `afterFirstUnlock` (martinkasa's hard-coded value) is weaker
-  than `whenUnlocked`.
+  accessibility. `afterFirstUnlock` (`capacitor-secure-storage-plugin`'s
+  hard-coded value) is weaker than `whenUnlocked`.
 - Android Auto Backup may include the ciphertext prefs file. The Keystore key
   does not leave the device, so another device cannot decrypt it. Confirm the
   backup rules anyway.

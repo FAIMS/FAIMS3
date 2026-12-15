@@ -43,6 +43,64 @@ export interface ImpersonationMemory {
   adminUsername: string;
   targetUsername: string;
   adminDisplayName: string | null;
+  /** Local-login relogin email for the admin, or null for SSO-only accounts. */
+  adminReloginEmail?: string | null;
+}
+
+const ACTIVE_USERNAME_KEY = 'faims.activeUsername';
+const IMPERSONATION_KEY = 'faims.impersonation';
+
+function readActiveUsername(): string | undefined {
+  const raw = sessionStorage.getItem(ACTIVE_USERNAME_KEY)?.trim();
+  return raw || undefined;
+}
+
+function writeActiveUsername(username?: string | null): void {
+  const trimmed = username?.trim();
+  if (trimmed) {
+    sessionStorage.setItem(ACTIVE_USERNAME_KEY, trimmed);
+  } else {
+    sessionStorage.removeItem(ACTIVE_USERNAME_KEY);
+  }
+}
+
+function readImpersonationMemory(): ImpersonationMemory | null {
+  const raw = sessionStorage.getItem(IMPERSONATION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ImpersonationMemory>;
+    if (
+      typeof parsed.adminUsername === 'string' &&
+      parsed.adminUsername.length > 0 &&
+      typeof parsed.targetUsername === 'string' &&
+      parsed.targetUsername.length > 0
+    ) {
+      return {
+        adminUsername: parsed.adminUsername,
+        targetUsername: parsed.targetUsername,
+        adminDisplayName:
+          typeof parsed.adminDisplayName === 'string'
+            ? parsed.adminDisplayName
+            : null,
+        adminReloginEmail:
+          typeof parsed.adminReloginEmail === 'string'
+            ? parsed.adminReloginEmail
+            : null,
+      };
+    }
+  } catch {
+    // Malformed bookmark — drop it below.
+  }
+  sessionStorage.removeItem(IMPERSONATION_KEY);
+  return null;
+}
+
+function writeImpersonationMemory(memory: ImpersonationMemory | null): void {
+  if (memory) {
+    sessionStorage.setItem(IMPERSONATION_KEY, JSON.stringify(memory));
+  } else {
+    sessionStorage.removeItem(IMPERSONATION_KEY);
+  }
 }
 
 export interface AuthContext {
@@ -116,16 +174,30 @@ async function sessionFromAccessToken(token: string): Promise<User> {
  * Provides authentication context to its children.
  */
 export function AuthProvider({children}: {children: React.ReactNode}) {
-  const [user, setUser] = useState<User | null>(null);
-  const [impersonation, setImpersonation] =
-    useState<ImpersonationMemory | null>(null);
+  const [user, setUserState] = useState<User | null>(null);
+  const [impersonation, setImpersonationState] =
+    useState<ImpersonationMemory | null>(() => readImpersonationMemory());
   const [bootstrapping, setBootstrapping] = useState(true);
   const bootstrapRef = useRef<Promise<boolean> | null>(null);
   const userRef = useRef<User | null>(null);
-  const impersonationRef = useRef<ImpersonationMemory | null>(null);
+  const impersonationRef = useRef<ImpersonationMemory | null>(impersonation);
   const stopImpersonationRef = useRef<() => Promise<void>>(async () => {});
   userRef.current = user;
   impersonationRef.current = impersonation;
+
+  const setUser = useCallback((next: User | null) => {
+    userRef.current = next;
+    if (next?.decodedToken?.username) {
+      writeActiveUsername(next.decodedToken.username);
+    }
+    setUserState(next);
+  }, []);
+
+  const setImpersonation = useCallback((next: ImpersonationMemory | null) => {
+    impersonationRef.current = next;
+    writeImpersonationMemory(next);
+    setImpersonationState(next);
+  }, []);
 
   const isExpired = () => isUserExpired(user);
   const isAuthenticated = !!user && !isExpired();
@@ -139,6 +211,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       if (!token) return {status: 'error', message: 'No token provided'};
       try {
         const session = await sessionFromAccessToken(token);
+        setImpersonation(null);
         setUser(session);
         clearReloginEmail();
         setBootstrapping(false);
@@ -147,30 +220,79 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         return {status: 'error', message: 'Error fetching user ' + e};
       }
     },
-    []
+    [setImpersonation, setUser]
   );
 
   const bootstrap = useCallback(() => {
+    const current = userRef.current;
+    if (current && !isUserExpired(current)) {
+      setBootstrapping(false);
+      return Promise.resolve(true);
+    }
     if (bootstrapRef.current) {
       return bootstrapRef.current;
     }
     const promise = (async () => {
       try {
-        const token = await refreshAccessToken();
+        const memory = impersonationRef.current ?? readImpersonationMemory();
+        if (memory) {
+          try {
+            const token = await refreshAccessToken(memory.targetUsername);
+            const session = await sessionFromAccessToken(token);
+            setUser(session);
+            setImpersonation(memory);
+            clearReloginEmail();
+            return true;
+          } catch {
+            // Impersonation cookie expired across reload; return to the admin.
+            setImpersonation(null);
+            writeActiveUsername(memory.adminUsername);
+            try {
+              const adminToken = await refreshAccessToken(memory.adminUsername);
+              const adminSession = await sessionFromAccessToken(adminToken);
+              setUser(adminSession);
+              clearReloginEmail();
+              return true;
+            } catch {
+              stashReloginEmail(memory.adminReloginEmail);
+              writeActiveUsername(null);
+              setUser(null);
+              return false;
+            }
+          }
+        }
+
+        const hint = readActiveUsername();
+        let token: string;
+        try {
+          token = await refreshAccessToken(hint);
+        } catch (err) {
+          if (!hint) {
+            throw err;
+          }
+          // Tab bookmark may be stale after another tab switched users.
+          writeActiveUsername(null);
+          token = await refreshAccessToken();
+        }
         const session = await sessionFromAccessToken(token);
         setUser(session);
         clearReloginEmail();
         return true;
       } catch {
+        writeActiveUsername(null);
         setUser(null);
         return false;
       } finally {
         setBootstrapping(false);
       }
-    })();
+    })().finally(() => {
+      if (bootstrapRef.current === promise) {
+        bootstrapRef.current = null;
+      }
+    });
     bootstrapRef.current = promise;
     return promise;
-  }, []);
+  }, [setImpersonation, setUser]);
 
   const refreshToken = useCallback(async () => {
     const current = userRef.current;
@@ -203,17 +325,18 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         };
       }
       stashReloginEmail(loginIdentifierFromUser(current.user));
+      writeActiveUsername(null);
       setUser(null);
       return {status: 'error', message: 'Refresh token failed'};
     }
-  }, []);
+  }, [setUser]);
 
   const logout = useCallback(async () => {
     const current = userRef.current;
     const memory = impersonationRef.current;
     try {
-      if (memory && current) {
-        await logoutCookieSession(memory.targetUsername, current.token);
+      if (memory) {
+        await logoutCookieSession(memory.targetUsername, current?.token);
         try {
           const adminToken = await refreshAccessToken(memory.adminUsername);
           await logoutCookieSession(memory.adminUsername, adminToken);
@@ -226,10 +349,11 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     } catch {
       // Logout is best-effort. The local session still ends.
     }
-    setUser(null);
+    writeActiveUsername(null);
     setImpersonation(null);
+    setUser(null);
     window.location.href = config.webUrl;
-  }, []);
+  }, [setImpersonation, setUser]);
 
   const startImpersonation = useCallback(
     async (
@@ -269,23 +393,26 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         adminUsername,
         targetUsername,
         adminDisplayName: admin.user.name || admin.user.email || null,
+        adminReloginEmail: loginIdentifierFromUser(admin.user) ?? null,
       });
+      writeActiveUsername(targetUsername);
       window.location.href = config.webHomeUrl;
       return {status: 'success', message: ''};
     },
-    [getUserDetails]
+    [getUserDetails, setImpersonation, setUser]
   );
 
   const stopImpersonation = useCallback(async () => {
     const memory = impersonationRef.current;
     const current = userRef.current;
     setImpersonation(null);
-    if (!memory || !current) {
+    if (!memory) {
       return;
     }
 
+    writeActiveUsername(memory.adminUsername);
     try {
-      await logoutCookieSession(memory.targetUsername, current.token);
+      await logoutCookieSession(memory.targetUsername, current?.token);
     } catch {
       // The impersonation cookie may already be gone.
     }
@@ -296,18 +423,18 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       setUser(session);
       window.location.href = config.webUrl;
     } catch {
-      stashReloginEmail(memory.adminUsername);
+      stashReloginEmail(memory.adminReloginEmail);
+      writeActiveUsername(null);
       setUser(null);
       window.location.href = config.webUrl;
     }
-  }, []);
+  }, [setImpersonation, setUser]);
   stopImpersonationRef.current = stopImpersonation;
 
   useEffect(() => {
     if (!isAuthenticated) {
       return;
     }
-    void refreshToken();
     const intervalId = setInterval(() => {
       void refreshToken();
     }, config.refreshIntervalMs);
@@ -336,6 +463,11 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   );
 }
 
+/**
+ * Custom hook to access the authentication context.
+ * @returns {AuthContext} The current authentication context value.
+ * @throws Will throw an error if used outside of an AuthProvider.
+ */
 export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) {
@@ -357,6 +489,7 @@ export async function enterProtectedRoute({
   if (exchangeToken) {
     try {
       const access = await exchangeAccessToken(exchangeToken);
+      writeImpersonationMemory(null);
       const {status} = await getUserDetails(access);
       if (status === 'success') {
         const currentPath = window.location.pathname;

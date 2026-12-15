@@ -1255,26 +1255,31 @@ const projectsSlice = createSlice({
 
       // Remove if needed
       const oldSyncId = project.database.remote.syncId;
+      const hasRemoteToken = Boolean(
+        project.database.remote.connectionConfiguration.jwtToken
+      );
       if (isReplicating(project.database.syncMode) && oldSyncId) {
         void databaseService.closeAndRemoveSync(oldSyncId);
 
-        updatedSyncId = buildSyncId({
-          localId: project.database.localDbId,
-          remoteId: project.database.remote.remoteDbId,
-        });
+        if (hasRemoteToken) {
+          updatedSyncId = buildSyncId({
+            localId: project.database.localDbId,
+            remoteId: project.database.remote.remoteDbId,
+          });
 
-        const handlers = createSyncStateHandlers(
-          payload.projectId,
-          payload.serverId
-        );
-        const replication = createPouchDbReplication({
-          syncMode: project.database.syncMode,
-          attachmentDownload: false,
-          localDb,
-          remoteDb,
-          eventHandlers: handlers,
-        });
-        void databaseService.registerSync(updatedSyncId, replication);
+          const handlers = createSyncStateHandlers(
+            payload.projectId,
+            payload.serverId
+          );
+          const replication = createPouchDbReplication({
+            syncMode: project.database.syncMode,
+            attachmentDownload: false,
+            localDb,
+            remoteDb,
+            eventHandlers: handlers,
+          });
+          void databaseService.registerSync(updatedSyncId, replication);
+        }
       }
 
       // updates the state with all of this new information
@@ -1364,6 +1369,9 @@ const projectsSlice = createSlice({
 
       // Remove if needed
       const oldSyncId = project.database.remote.syncId;
+      const hasRemoteToken = Boolean(
+        project.database.remote.connectionConfiguration.jwtToken
+      );
       if (
         isReplicating(project.database.syncMode) &&
         syncModeIncludesPull(project.database.syncMode) &&
@@ -1371,23 +1379,25 @@ const projectsSlice = createSlice({
       ) {
         void databaseService.closeAndRemoveSync(oldSyncId);
 
-        updatedSyncId = buildSyncId({
-          localId: project.database.localDbId,
-          remoteId: project.database.remote.remoteDbId,
-        });
+        if (hasRemoteToken) {
+          updatedSyncId = buildSyncId({
+            localId: project.database.localDbId,
+            remoteId: project.database.remote.remoteDbId,
+          });
 
-        const handlers = createSyncStateHandlers(
-          payload.projectId,
-          payload.serverId
-        );
-        const replication = createPouchDbReplication({
-          syncMode: project.database.syncMode,
-          attachmentDownload: true,
-          localDb,
-          remoteDb,
-          eventHandlers: handlers,
-        });
-        void databaseService.registerSync(updatedSyncId, replication);
+          const handlers = createSyncStateHandlers(
+            payload.projectId,
+            payload.serverId
+          );
+          const replication = createPouchDbReplication({
+            syncMode: project.database.syncMode,
+            attachmentDownload: true,
+            localDb,
+            remoteDb,
+            eventHandlers: handlers,
+          });
+          void databaseService.registerSync(updatedSyncId, replication);
+        }
       }
 
       // updates the state with all of this new information
@@ -1760,7 +1770,7 @@ export const updateDatabaseCredentials = createAsyncThunk<
           createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
             connectionConfiguration
           );
-        databaseService.registerRemoteDatabase(remoteDbId, remoteDb);
+        await databaseService.registerRemoteDatabase(remoteDbId, remoteDb);
 
         // Step 5: Create new sync if needed
         let updatedSyncId: string | undefined = undefined;
@@ -1780,7 +1790,7 @@ export const updateDatabaseCredentials = createAsyncThunk<
             localId: project.database.localDbId,
             remoteId: remoteDbId,
           });
-          databaseService.registerSync(updatedSyncId, replication);
+          await databaseService.registerSync(updatedSyncId, replication);
         }
 
         // Step 6: Update Redux state with new configuration
@@ -2926,6 +2936,9 @@ export const initialiseAllProjects = createAsyncThunk<void>(
   }
 );
 
+const UNAUTHENTICATED_SYNC_MESSAGE =
+  'Cannot sync to server until reconnected or signed in.';
+
 /**
  * Change record replication mode for an activated notebook.
  */
@@ -2975,6 +2988,19 @@ export const setSyncMode = createAsyncThunk<
       await databaseService.closeAndRemoveSync(oldSyncId);
     }
     syncStateService.removeSyncState(identity.serverId, identity.projectId);
+  } else if (!project.database.remote.connectionConfiguration.jwtToken) {
+    // Browser reload before session restore: keep the requested syncMode in
+    // state without starting an unauthenticated replication;
+    // updateDatabaseCredentials starts live replication once a token arrives.
+    if (oldSyncId) {
+      await databaseService.closeAndRemoveSync(oldSyncId);
+    }
+    syncStateService.setError(
+      identity.serverId,
+      identity.projectId,
+      new Error(UNAUTHENTICATED_SYNC_MESSAGE)
+    );
+    newSyncId = undefined;
   } else {
     const localDb = databaseService.getLocalDatabase(
       project.database.localDbId
@@ -3028,24 +3054,38 @@ export const setSyncMode = createAsyncThunk<
 
 /**
  * As part of initialisation, rebuilds and registers all databases (local,
- * remote) and sync objects, based on the current store configuration.
+ * remote) and, when credentials are already present, live sync objects, based
+ * on the current store configuration.
+ *
+ * Local PouchDB databases always open offline with per-project error isolation
+ * so a single bad database cannot block boot or other notebooks. Live remote
+ * replications are deferred whenever `jwtToken` is absent (browser builds strip
+ * tokens on persist) so boot never fires unauthenticated 401s or loops on 401s
+ * while offline/expired; `updateDatabaseCredentials` starts live replication as
+ * soon as `bootstrapWebSessions` or a later reconnect/sign-in supplies a token.
  *
  * Does not make any change to store state. Hence, it is not a reducer.
  */
 export const rebuildDbs = async (
   state: Readonly<ProjectsState>
 ): Promise<void> => {
-  // For all DBs in the project, create local, sync and remote as configured
+  // For all DBs in the project, create local, remote, and (if authenticated)
+  // live sync as configured.
   for (const server of Object.values(state.servers)) {
     for (const project of Object.values(server.activated)) {
-      // We have a server/project
-      // Now determine what we need to build
-      if (project.database) {
-        // here we already have stuff ready to go (config etc)
-        const dbInfo = project.database;
+      if (!project.database) {
+        // This is weird - we have an activated notebook but the database
+        // object is missing TODO determine behaviour
+        continue;
+      }
 
-        // First - build the local DB
-        const localDb = createLocalPouchDatabase<ProjectDataObject>({
+      // here we already have stuff ready to go (config etc)
+      const dbInfo = project.database;
+
+      // First - build and register the local DB (offline-only, no network).
+      let localDb: PouchDBWrapper<ProjectDataObject>;
+      try {
+        localDb = createLocalPouchDatabase<ProjectDataObject>({
           id: dbInfo.localDbId,
         });
         // Setup design documents and permissions for local data DB
@@ -3054,23 +3094,37 @@ export const rebuildDbs = async (
           db: localDb,
           config: {applyPermissions: false, forceWrite: true},
         });
-        databaseService.registerLocalDatabase(dbInfo.localDbId, localDb, {
+        await databaseService.registerLocalDatabase(dbInfo.localDbId, localDb, {
           tolerant: true,
         });
+      } catch (error) {
+        console.error(
+          `Failed to rebuild local database for project ${project.projectId}:`,
+          error
+        );
+        continue;
+      }
 
-        // Next - setup the remote if we need it
-        if (dbInfo.remote) {
-          // creates the remote database (pouch remote)
+      // Next - setup the remote handle (skip_setup: true; no network requests)
+      // and only start live replication when credentials are already present.
+      if (dbInfo.remote) {
+        try {
           const {db: remoteDb, id: remoteDbId} =
             createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
               dbInfo.remote.connectionConfiguration
             );
-          databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
+          await databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
             tolerant: true,
           });
 
-          // and the sync (if needed)
-          if (isReplicating(dbInfo.syncMode) && dbInfo.remote.syncId) {
+          const hasRemoteToken = Boolean(
+            dbInfo.remote.connectionConfiguration.jwtToken
+          );
+          if (
+            isReplicating(dbInfo.syncMode) &&
+            dbInfo.remote.syncId &&
+            hasRemoteToken
+          ) {
             const handlers = createSyncStateHandlers(
               project.projectId,
               project.serverId
@@ -3090,11 +3144,45 @@ export const rebuildDbs = async (
               }
             );
           }
+        } catch (error) {
+          console.error(
+            `Failed to rebuild remote database for project ${project.projectId}:`,
+            error
+          );
         }
-        // otherwise we are all good - just local db needed
-      } else {
-        // This is weird - we have an activated notebook but the database
-        // object is missing TODO determine behaviour
+      }
+    }
+  }
+};
+
+/**
+ * Records a sync error in `syncStateService` for any activated replicating
+ * project that still lacks a remote JWT after startup session bootstrap (for
+ * example after an offline browser reload or with an expired refresh cookie).
+ *
+ * Without this, deferring unauthenticated PouchDB replication would leave
+ * `syncStateService` in its default `initial` state, causing the header sync
+ * indicator to report "Complete" and `useIsRecordDownloadUnderway` to stay
+ * `true` on an offline device. When credentials later arrive,
+ * `updateDatabaseCredentials` starts live replication and PouchDB's events
+ * clear this error automatically.
+ */
+export const markUnauthenticatedReplications = (
+  state: Readonly<ProjectsState>
+): void => {
+  for (const server of Object.values(state.servers)) {
+    for (const project of Object.values(server.activated)) {
+      const dbInfo = project.database;
+      if (
+        dbInfo &&
+        isReplicating(dbInfo.syncMode) &&
+        !dbInfo.remote.connectionConfiguration.jwtToken
+      ) {
+        syncStateService.setError(
+          project.serverId,
+          project.projectId,
+          new Error(UNAUTHENTICATED_SYNC_MESSAGE)
+        );
       }
     }
   }
