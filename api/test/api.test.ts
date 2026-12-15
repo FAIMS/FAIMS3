@@ -40,7 +40,6 @@ import {
   keyService,
 } from '../src/buildconfig';
 import {getDataDb} from '../src/couchdb';
-import {restoreFromBackup} from '../src/couchdb/backupRestore';
 import {
   createNotebook,
   getProjectById,
@@ -60,6 +59,7 @@ import {
 import {
   adminToken,
   beforeApiTests,
+  beforeApiTestsWithBackup,
   localUserName,
   localUserToken,
   notebookUserName,
@@ -986,154 +986,6 @@ describe('API tests', () => {
     }
   });
 
-  it('can check sync status of records', async () => {
-    // pull in some test data
-    await restoreFromBackup({filename: 'test/backup.jsonl'});
-    const projectId = '1693291182736-campus-survey-demo';
-    const dataDb = await getDataDb(projectId);
-    // get a list of record ids from the project
-    const records = await queryCouch({
-      db: dataDb,
-      index: RECORDS_INDEX,
-    });
-    const recordIds = records.map(r => r._id);
-    const myAudit = await getRecordListAudit({recordIds, dataDb});
-
-    // now we send a request to the api
-    await request(app)
-      .post(`/api/notebooks/${projectId}/sync-status`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .set('Content-Type', 'application/json')
-      .send({
-        record_map: myAudit,
-      })
-      .expect(200)
-      .then(response => {
-        for (const recordId of recordIds) {
-          expect(response.body.status[recordId]).toBe(true);
-        }
-      });
-
-    // change one of the audit hashes to get a mismatch
-    myAudit[recordIds[0]] = '1234567890';
-
-    await request(app)
-      .post(`/api/notebooks/${projectId}/sync-status`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .set('Content-Type', 'application/json')
-      .send({
-        record_map: myAudit,
-      })
-      .expect(200)
-      .then(response => {
-        expect(response.body.status[recordIds[0]]).toBe(false);
-        expect(response.body.status[recordIds[1]]).toBe(true);
-      });
-  });
-
-  it('can download records as json', async () => {
-    // pull in some test data
-    await restoreFromBackup({filename: 'test/backup.jsonl'});
-
-    const admin = await getExpressUserFromEmailOrUserId('admin');
-    if (!admin) {
-      throw new Error('Admin gone missing');
-    }
-
-    const notebooks = await getUserProjectsListing(admin);
-    expect(notebooks).toHaveLength(2);
-
-    await request(app)
-      .get('/api/notebooks/1693291182736-campus-survey-demo/records/')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .set('Content-Type', 'application/json')
-      .expect(200)
-      .expect('Content-Type', 'application/json; charset=utf-8');
-  });
-
-  it('can download records as csv', async () => {
-    // pull in some test data
-    await restoreFromBackup({filename: 'test/backup.jsonl'});
-
-    // new method
-    const testCases = [
-      // @deprecated
-      {
-        type: 'redirect',
-        url: '/api/notebooks/1693291182736-campus-survey-demo/records/FORM2.csv',
-      },
-      // new method
-      {
-        type: 'url',
-        url: '/api/notebooks/1693291182736-campus-survey-demo/records/export?viewID=FORM2&format=csv',
-      },
-    ];
-    for (const testCase of testCases) {
-      const adminUser = await getExpressUserFromEmailOrUserId('admin');
-      if (adminUser) {
-        const notebooks = await getUserProjectsListing(adminUser);
-        expect(notebooks).toHaveLength(2);
-
-        let redirectURL = '';
-
-        if (testCase.type === 'redirect') {
-          await request(app)
-            .get(testCase.url)
-            .set('Authorization', `Bearer ${adminToken}`)
-            .set('Content-Type', 'application/json')
-            .expect(302)
-            .expect(response => {
-              expect(response.headers.location).toMatch(/\/download\/.*/);
-              redirectURL = response.headers.location;
-            });
-        } else {
-          await request(app)
-            .get(testCase.url)
-            .set('Authorization', `Bearer ${adminToken}`)
-            .set('Content-Type', 'application/json')
-            .expect(200)
-            .expect(response => {
-              redirectURL = (response.body as {url: string}).url;
-            });
-        }
-
-        if (redirectURL) {
-          // Handle both relative paths and full URLs
-          const urlPath = redirectURL.startsWith('http')
-            ? new URL(redirectURL).pathname
-            : redirectURL;
-
-          expect(urlPath.split('/').pop()!).not.toContain('.');
-
-          await request(app)
-            .get(urlPath)
-            .set('Authorization', `Bearer ${adminToken}`)
-            .expect('Content-Type', 'text/csv')
-            .expect(response => {
-              // response body should be csv data
-              expect(response.text).toContain('identifier');
-              expect(response.text).toContain('take-photo');
-              // uncertainty label on asset number
-              expect(response.text).toContain('asset-number_questionable');
-              // annotation label for asset number
-              expect(response.text).toContain('asset-number_difficulties');
-
-              const lines = response.text.split('\n');
-              lines.forEach(line => {
-                if (line !== '' && !line.startsWith('identifier')) {
-                  expect(line).toContain('rec');
-                  expect(line).toContain('FORM2');
-                  expect(line).toContain('frev');
-                }
-              });
-              // one more newline than the number of records + header
-              expect(lines).toHaveLength(19);
-            });
-        }
-      }
-    }
-  });
-
   it('test email route - not authenticated', async () => {
     const result = await request(app).post('/api/admin/test-email');
     expect(result.statusCode).toBe(401);
@@ -1292,4 +1144,148 @@ describe('API tests', () => {
       }
     });
   }
+});
+
+describe('API backup tests', () => {
+  beforeEach(() => beforeApiTestsWithBackup('test/backup.jsonl'));
+
+  it('can check sync status of records', async () => {
+    const projectId = '1693291182736-campus-survey-demo';
+    const dataDb = await getDataDb(projectId);
+    // get a list of record ids from the project
+    const records = await queryCouch({
+      db: dataDb,
+      index: RECORDS_INDEX,
+    });
+    const recordIds = records.map(r => r._id);
+    const myAudit = await getRecordListAudit({recordIds, dataDb});
+
+    // now we send a request to the api
+    await request(app)
+      .post(`/api/notebooks/${projectId}/sync-status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .send({
+        record_map: myAudit,
+      })
+      .expect(200)
+      .then(response => {
+        for (const recordId of recordIds) {
+          expect(response.body.status[recordId]).toBe(true);
+        }
+      });
+
+    // change one of the audit hashes to get a mismatch
+    myAudit[recordIds[0]] = '1234567890';
+
+    await request(app)
+      .post(`/api/notebooks/${projectId}/sync-status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .send({
+        record_map: myAudit,
+      })
+      .expect(200)
+      .then(response => {
+        expect(response.body.status[recordIds[0]]).toBe(false);
+        expect(response.body.status[recordIds[1]]).toBe(true);
+      });
+  });
+
+  it('can download records as json', async () => {
+    const admin = await getExpressUserFromEmailOrUserId('admin');
+    if (!admin) {
+      throw new Error('Admin gone missing');
+    }
+
+    const notebooks = await getUserProjectsListing(admin);
+    expect(notebooks).toHaveLength(2);
+
+    await request(app)
+      .get('/api/notebooks/1693291182736-campus-survey-demo/records/')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .expect(200)
+      .expect('Content-Type', 'application/json; charset=utf-8');
+  });
+
+  it('can download records as csv', async () => {
+    // new method
+    const testCases = [
+      // @deprecated
+      {
+        type: 'redirect',
+        url: '/api/notebooks/1693291182736-campus-survey-demo/records/FORM2.csv',
+      },
+      // new method
+      {
+        type: 'url',
+        url: '/api/notebooks/1693291182736-campus-survey-demo/records/export?viewID=FORM2&format=csv',
+      },
+    ];
+    for (const testCase of testCases) {
+      const adminUser = await getExpressUserFromEmailOrUserId('admin');
+      if (adminUser) {
+        const notebooks = await getUserProjectsListing(adminUser);
+        expect(notebooks).toHaveLength(2);
+
+        let redirectURL = '';
+
+        if (testCase.type === 'redirect') {
+          await request(app)
+            .get(testCase.url)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .set('Content-Type', 'application/json')
+            .expect(302)
+            .expect(response => {
+              expect(response.headers.location).toMatch(/\/download\/.*/);
+              redirectURL = response.headers.location;
+            });
+        } else {
+          await request(app)
+            .get(testCase.url)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .set('Content-Type', 'application/json')
+            .expect(200)
+            .expect(response => {
+              redirectURL = (response.body as {url: string}).url;
+            });
+        }
+
+        if (redirectURL) {
+          // Handle both relative paths and full URLs
+          const urlPath = redirectURL.startsWith('http')
+            ? new URL(redirectURL).pathname
+            : redirectURL;
+
+          expect(urlPath.split('/').pop()!).not.toContain('.');
+
+          await request(app)
+            .get(urlPath)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .expect('Content-Type', 'text/csv')
+            .expect(response => {
+              // response body should be csv data
+              expect(response.text).toContain('identifier');
+              expect(response.text).toContain('take-photo');
+              // uncertainty label on asset number
+              expect(response.text).toContain('asset-number_questionable');
+              // annotation label for asset number
+              expect(response.text).toContain('asset-number_difficulties');
+
+              const lines = response.text.split('\n');
+              lines.forEach(line => {
+                if (line !== '' && !line.startsWith('identifier')) {
+                  expect(line).toContain('rec');
+                  expect(line).toContain('FORM2');
+                  expect(line).toContain('frev');
+                }
+              });
+              // one more newline than the number of records + header
+              expect(lines).toHaveLength(19);
+            });
+        }
+      }
+    }
+  });
 });

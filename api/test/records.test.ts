@@ -47,6 +47,7 @@ import {app} from '../src/expressSetup';
 import {
   BACKUP_FORM_IDS,
   RECORD_ID_PREFIX,
+  RECORDS_BACKUP_FILENAME,
   RECORDS_BACKUP_PROJECT_ID,
   REVISION_ID_PREFIX,
   withRecordsBackup,
@@ -58,7 +59,7 @@ const describeMutations = ENABLE_RECORDS_CRUD_MUTATIONS
   : describe.skip;
 import {callbackObject} from './mocks';
 import {
-  beforeApiTests,
+  beforeApiTestsWithBackup,
   localUserName,
   localUserToken,
   requestAuthAndType,
@@ -89,7 +90,7 @@ async function softDeleteRecord({
 }
 
 describe('Records CRUD API', () => {
-  beforeEach(beforeApiTests);
+  beforeEach(() => beforeApiTestsWithBackup(RECORDS_BACKUP_FILENAME));
 
   describe('list records', () => {
     it('returns permission-filtered list after restore', async () => {
