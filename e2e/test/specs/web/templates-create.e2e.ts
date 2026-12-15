@@ -1,10 +1,10 @@
 /**
  * Templates list and create from team Templates tab (team manager).
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import WebTemplatesPage from '../../pageobjects/web/web-templates.ts';
 import {getWebUrl} from '../../helpers/env.ts';
@@ -12,9 +12,7 @@ import {getWebUrl} from '../../helpers/env.ts';
 async function openBlueTeamTemplatesTab() {
   await browser.url(`${getWebUrl()}/teams`);
   await waitForTestId('web-teams-heading');
-  const row = await findTableRow('Blue');
-  await row.waitForClickable({timeout: 10000});
-  await row.click();
+  await clickTableRow('Blue', {timeout: 10000});
   await browser.waitUntil(
     async () => (await browser.getUrl()).includes('/teams/'),
     {timeout: 10000}
@@ -28,7 +26,7 @@ describe('Web Dashboard — Templates create', () => {
   const templateName = `E2E Template ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     // CREATE_TEMPLATE_IN_TEAM is a TEAM_MANAGER action (not TEAM_MEMBER_CREATOR)
     await loginWebPersona('managerBlue');
   });

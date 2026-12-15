@@ -1,7 +1,7 @@
 /**
  * Activate seeded Red notebook, create a text record, return to list.
  */
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import AppRecordsPage from '../../pageobjects/app-records.ts';
@@ -10,7 +10,7 @@ describe('App — Record CRUD', () => {
   const noteText = `E2E note ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectContributor');
     await AppRecordsPage.ensureNotebookOpen();
   });

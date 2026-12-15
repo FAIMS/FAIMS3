@@ -27,14 +27,14 @@ import {beforeEach, describe, expect, it} from 'vitest';
 import {addLocalPasswordForUser} from '../src/auth/helpers';
 import {upgradeCouchUserToExpressUser} from '../src/auth/keySigning/create';
 import {validateLocalUser} from '../src/auth/strategies/localStrategy';
-import {getUsersDB, initialiseDbAndKeys} from '../src/couchdb';
+import {getUsersDB} from '../src/couchdb';
 import {
   createUser,
   getResourceMembersPage,
-  registerAdminUser,
   saveCouchUser,
 } from '../src/couchdb/users';
 import {userCanDo} from '../src/middleware';
+import {cleanDataDBS, resetDatabases} from './mocks';
 import {createNotebookFromSampleFile} from './sampleNotebook';
 
 const clearUsers = async () => {
@@ -383,8 +383,8 @@ describe('user creation', () => {
   });
 
   it('listing users for notebooks', async () => {
-    await initialiseDbAndKeys({force: false});
-    await registerAdminUser();
+    await cleanDataDBS();
+    await resetDatabases();
 
     const project_id = await createNotebookFromSampleFile('Test Notebook');
     const username = 'bobalooba';

@@ -7,6 +7,7 @@
  */
 
 import {restoreFromBackup} from '../../src/couchdb/backupRestore';
+import {isActiveBackupIntact} from '../mocks';
 
 // ---------------------------------------------------------------------------
 // Backup fixture (must match test/backup.jsonl content)
@@ -34,7 +35,9 @@ export type BackupFormId =
 export async function withRecordsBackup<T>(
   fn: (projectId: string) => Promise<T>
 ): Promise<T> {
-  await restoreFromBackup({filename: RECORDS_BACKUP_FILENAME});
+  if (!(await isActiveBackupIntact(RECORDS_BACKUP_FILENAME))) {
+    await restoreFromBackup({filename: RECORDS_BACKUP_FILENAME});
+  }
   return fn(RECORDS_BACKUP_PROJECT_ID);
 }
 

@@ -1,6 +1,7 @@
 import {$, browser} from '@wdio/globals';
 
-const NEXT_PAGE_BUTTON = '//button[.//span[text()="Go to next page"]]';
+const NEXT_PAGE_LABEL = 'Go to next page';
+const FIND_ROW_TIMEOUT_SENTINEL = '__FIND_TABLE_ROW_TIMEOUT__';
 
 /** An XPath string literal for `text`, whatever quotes it contains. */
 function xpathLiteral(text: string): string {
@@ -37,25 +38,76 @@ export async function findTableRow(
   const rowSelector = `//tbody/tr[contains(., ${xpathLiteral(text)})]`;
   let pagesRead = 1;
 
-  await browser.waitUntil(
-    async () => {
-      if (await $(rowSelector).isExisting()) {
-        return true;
+  try {
+    await browser.waitUntil(
+      async () => {
+        // Check rows and advance pagination atomically in one synchronous
+        // browser tick so a page load completing between two WebDriver calls
+        // cannot enable Next and skip past a matching row on the current page.
+        const step = await browser.execute(
+          (needle: string, nextLabel: string) => {
+            const rows = document.querySelectorAll('tbody tr');
+            for (const row of rows) {
+              if ((row.textContent ?? '').includes(needle)) {
+                return 'found' as const;
+              }
+            }
+            // Next is disabled while a page is loading and on the last page, so
+            // this only moves on once the current page has been read in full.
+            const next = Array.from(document.querySelectorAll('button')).find(
+              button =>
+                Array.from(button.querySelectorAll('span')).some(
+                  span => span.textContent === nextLabel
+                )
+            );
+            if (next && !next.disabled) {
+              next.click();
+              return 'advanced' as const;
+            }
+            return 'waiting' as const;
+          },
+          text,
+          NEXT_PAGE_LABEL
+        );
+        if (step === 'found') {
+          return true;
+        }
+        if (step === 'advanced') {
+          pagesRead += 1;
+        }
+        return false;
+      },
+      {
+        timeout,
+        interval: 100,
+        timeoutMsg: FIND_ROW_TIMEOUT_SENTINEL,
       }
-      // Next is disabled while a page is loading and on the last page, so
-      // this only moves on once the current page has been read in full.
-      const next = $(NEXT_PAGE_BUTTON);
-      if ((await next.isExisting()) && (await next.isEnabled())) {
-        await next.click();
-        pagesRead += 1;
-      }
-      return false;
-    },
-    {
-      timeout,
-      interval: 250,
-      timeoutMsg: `Expected a table row containing "${text}" (read ${pagesRead} page(s))`,
+    );
+  } catch (err) {
+    if (err instanceof Error && err.message === FIND_ROW_TIMEOUT_SENTINEL) {
+      throw new Error(
+        `Expected a table row containing "${text}" (read ${pagesRead} page(s))`
+      );
     }
-  );
+    throw err;
+  }
   return $(rowSelector);
+}
+
+/**
+ * Find the table row matching `text` and click its first cell (the Name column)
+ * to trigger the row's `onRowClick` handler. Clicking `<tr>` directly hits its
+ * horizontal center, which can land inside nested link cells (e.g. Team or
+ * Template) that call `e.stopPropagation()`.
+ */
+export async function clickTableRow(
+  text: string,
+  options: {timeout?: number} = {}
+): Promise<void> {
+  const timeout = options.timeout ?? 15000;
+  const row = await findTableRow(text, {timeout});
+  const firstCell = row.$('td:first-child');
+  const target = (await firstCell.isExisting()) ? firstCell : row;
+  await target.waitForClickable({timeout});
+  await target.click();
 }

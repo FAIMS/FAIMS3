@@ -1,51 +1,153 @@
-name: E2E
+name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'e2e/**'
-      - 'app/**'
-      - 'web/**'
-      - 'api/**'
-      - 'library/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'docker-compose.yml'
-      - '.github/workflows/e2e.yml'
   push:
     branches: ['main']
-    paths:
-      - 'e2e/**'
-      - 'app/**'
-      - 'web/**'
-      - 'api/**'
-      - 'library/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'docker-compose.yml'
-      - '.github/workflows/e2e.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
+    inputs:
+      run_e2e:
+        description: 'Run the headless Chromium E2E suite after Build and Test'
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
-  group: e2e-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Cancel superseded runs on PRs, but always let pushes to main complete.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  build:
+    name: Build and Test
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_e2e: ${{ steps.changes.outputs.run_e2e }}
+    env:
+      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Determine whether E2E needs to run
+        id: changes
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_e2e=${{ inputs.run_e2e }}" >> "$GITHUB_OUTPUT"
+            echo "workflow_dispatch requested run_e2e=${{ inputs.run_e2e }}"
+            exit 0
+          fi
+
+          E2E_PATTERN='^(e2e|app|web|api|library)/|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json|docker-compose\.yml|\.github/workflows/ci\.yml|\.github/actions/setup-workspace/)'
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # On pull_request, HEAD is the merge commit (HEAD^1=base, HEAD^2=pr head).
+            CHANGED="$(git diff --name-only HEAD^1 HEAD 2>/dev/null || true)"
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git rev-parse --verify "${BEFORE}^{commit}" >/dev/null 2>&1; then
+              CHANGED="$(git diff --name-only "$BEFORE" HEAD)"
+            elif git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+              CHANGED="$(git diff --name-only HEAD^1 HEAD)"
+            else
+              echo "run_e2e=true" >> "$GITHUB_OUTPUT"
+              echo "Shallow history without diff base; defaulting run_e2e=true"
+              exit 0
+            fi
+          fi
+
+          if [ -z "$CHANGED" ]; then
+            echo "run_e2e=true" >> "$GITHUB_OUTPUT"
+            echo "Empty diff list; defaulting run_e2e=true"
+          elif printf '%s\n' "$CHANGED" | grep -Eq "$E2E_PATTERN"; then
+            echo "run_e2e=true" >> "$GITHUB_OUTPUT"
+            echo "E2E-relevant paths changed; run_e2e=true"
+          else
+            echo "run_e2e=false" >> "$GITHUB_OUTPUT"
+            echo "No E2E-relevant paths changed; skipping E2E job"
+          fi
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          turbo-cache: 'true'
+          turbo-api-url: ${{ vars.TURBO_API_URL }}
+
+      - name: License and format check
+        run: |
+          set -euo pipefail
+          pnpm run license-check
+          pnpm run format:check
+
+      - name: Prepare env files and signing keys
+        run: |
+          set -euo pipefail
+          cp .env.dist .env
+          for d in api web app e2e; do
+            cp "./$d/.env.dist" "./$d/.env"
+          done
+          # Expose window.__FAIMS_E2E__ in the built app bundle so sync
+          # isolation specs can probe local Pouch + proxy Couch.
+          echo 'VITE_E2E_HARNESS=true' >> app/.env
+          pnpm run generate-local-keys
+
+      - name: Lint, typecheck, build, and unit tests
+        run: npx turbo run lint typecheck build test
+
+      - name: Prune oversized Turborepo cache
+        if: always()
+        run: |
+          if [ -d .turbo/cache ]; then
+            # Keep the GitHub Actions cache compact (~150 MB max) across commits.
+            while [ "$(du -sm .turbo/cache | awk '{print $1}')" -gt 150 ]; do
+              OLDEST="$(find .turbo/cache -maxdepth 1 -type f -printf '%T@ %p\n' | sort -n | head -n 20 | awk '{print $2}')"
+              [ -z "$OLDEST" ] && break
+              printf '%s\n' "$OLDEST" | xargs -r rm -f
+            done
+          fi
+
+      - name: Package shared build artifacts for E2E
+        if: steps.changes.outputs.run_e2e == 'true'
+        run: |
+          set -euo pipefail
+          tar -czf "${RUNNER_TEMP}/build-artifacts.tar.gz" \
+            library/build-config/build \
+            library/data-model/build \
+            library/forms/dist \
+            api/build \
+            app/build \
+            web/dist
+          ls -lh "${RUNNER_TEMP}/build-artifacts.tar.gz"
+
+      - name: Upload shared build artifacts
+        if: steps.changes.outputs.run_e2e == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifacts-${{ github.run_id }}
+          path: ${{ runner.temp }}/build-artifacts.tar.gz
+          retention-days: 1
+
   e2e:
     name: Headless Chromium suite
+    needs: build
+    if: needs.build.outputs.run_e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
       actions: read
     env:
       CI: true
-      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       # Keep WDIO logs readable in Actions; artifacts carry screenshots/manifest.
       WDIO_LOG_LEVEL: warn
       SCREENSHOT_MODE: all
@@ -54,28 +156,23 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
-        name: Install pnpm
+      - name: Setup workspace (E2E packages only)
+        uses: ./.github/actions/setup-workspace
         with:
-          run_install: false
+          filter: '--filter=. --filter=@faims3/e2e... --filter=@faims3/api... --filter=@faims3/app... --filter=@faims3/web...'
 
-      - name: Setup Node.js environment
-        uses: actions/setup-node@v6
+      - name: Download shared build artifacts
+        uses: actions/download-artifact@v4
         with:
-          node-version: 24
-          cache: 'pnpm'
+          name: build-artifacts-${{ github.run_id }}
+          path: ${{ runner.temp }}
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Configure Turborepo Remote Cache
+      - name: Extract shared build artifacts
         run: |
-          mkdir -p .turbo
-          if [ -n "${{ vars.TURBO_API_URL }}" ]; then
-            echo '{"apiurl": "${{ vars.TURBO_API_URL }}"}' > .turbo/config.json
-          fi
+          set -euo pipefail
+          tar -xzf "${RUNNER_TEMP}/build-artifacts.tar.gz"
 
-      - name: Prepare env files and signing keys
+      - name: Prepare E2E env files and signing keys
         run: |
           set -euo pipefail
           cp ./.env.dist ./.env
@@ -100,47 +197,15 @@ jobs:
             echo 'ATTEMPT_LIMITER_ENABLED=false' >> api/.env
           fi
 
-          # Stable commit string for Vite builds in CI.
-          # app/.env.dist leaves VITE_COMMIT_VERSION commented out.
-          if grep -q '^VITE_COMMIT_VERSION=' app/.env; then
-            sed -i "s|^VITE_COMMIT_VERSION=.*|VITE_COMMIT_VERSION=${GITHUB_SHA}|" app/.env
-          elif grep -q '^#[[:space:]]*VITE_COMMIT_VERSION=' app/.env; then
-            sed -i "s|^#[[:space:]]*VITE_COMMIT_VERSION=.*|VITE_COMMIT_VERSION=${GITHUB_SHA}|" app/.env
-          else
-            echo "VITE_COMMIT_VERSION=${GITHUB_SHA}" >> app/.env
-          fi
-
-          # Expose window.__FAIMS_E2E__ in the built app bundle so sync
-          # isolation specs can probe local Pouch + proxy Couch.
-          echo 'VITE_E2E_HARNESS=true' >> app/.env
-
           pnpm run generate-local-keys
 
-      - name: Start CouchDB + couch-auth-proxy
+      # Start CouchDB + couch-auth-proxy before installing Chrome so containers
+      # initialize while Chrome + ChromeDriver download.
+      - name: Start CouchDB + couch-auth-proxy containers
         run: |
           set -euo pipefail
           # App sync uses COUCHDB_PUBLIC_URL (:5985 proxy); Conductor uses :5984.
           sudo docker compose up -d --build couchdb couch-auth-proxy
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:5984/_up >/dev/null \
-              && curl -sf http://localhost:5985/_couch-auth-proxy/health >/dev/null; then
-              echo "CouchDB + couch-auth-proxy ready"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "CouchDB / couch-auth-proxy did not become ready"
-          sudo docker compose logs couchdb couch-auth-proxy || true
-          exit 1
-
-      - name: Build shared packages and apps
-        run: pnpm build
-
-      - name: Migrate + seed test dataset
-        run: |
-          set -euo pipefail
-          pnpm run migrate-with-keys
-          pnpm --filter=@faims3/api run seed-test-dataset
 
       - name: Setup Chrome + ChromeDriver
         id: setup-chrome
@@ -149,6 +214,27 @@ jobs:
           chrome-version: stable
           install-dependencies: true
           install-chromedriver: true
+
+      - name: Wait for CouchDB + couch-auth-proxy, migrate, and seed test dataset
+        run: |
+          set -euo pipefail
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:5984/_up >/dev/null \
+              && curl -sf http://localhost:5985/_couch-auth-proxy/health >/dev/null; then
+              echo "CouchDB + couch-auth-proxy ready"
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != 1 ]; then
+            echo "CouchDB / couch-auth-proxy did not become ready"
+            sudo docker compose logs couchdb couch-auth-proxy || true
+            exit 1
+          fi
+          pnpm run migrate-with-keys
+          pnpm --filter=@faims3/api run seed-test-dataset
 
       - name: Start API, app, and Control Centre
         run: |
@@ -165,9 +251,8 @@ jobs:
             echo "Started ${label}: $* (pid $!)"
           }
 
-          # Serve the artefacts the build step produced, so the suite exercises
-          # the shipped bundles and nothing compiles while the stack comes up.
-          # api/.env reaches start:prod only through env-cmd.
+          # Serve the pre-built artifacts from the build job so nothing compiles
+          # while the stack comes up. api/.env reaches start:prod via env-cmd.
           start api pnpm --filter=@faims3/api exec env-cmd pnpm run start:prod
           start app pnpm --filter=@faims3/app run serve
           start web pnpm --filter=@faims3/web run serve

@@ -1,7 +1,7 @@
 /**
  * Permanent survey delete writes a tombstone; GET /api/tombstones/:id exposes it.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {
   createArchiveAndDeleteNotebook,
@@ -13,7 +13,7 @@ describe('Web — Project delete tombstone', () => {
   const surveyName = `E2E Tombstone ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('redMemberCreator');
   });
 

@@ -78,6 +78,7 @@ class AppRecordsPage extends Page {
     }
 
     await AppNotebooksPage.openNotActiveTab();
+    await AppNotebooksPage.activateButton.waitForClickable({timeout: 15000});
     const activateOnRow = await targetRow().$(
       '[data-testid="app-notebook-activate-button"]'
     );
@@ -86,7 +87,6 @@ class AppRecordsPage extends Page {
       await activateOnRow.click();
     } else {
       // Fallback: first activate control (single-notebook personas)
-      await AppNotebooksPage.activateButton.waitForClickable({timeout: 15000});
       await AppNotebooksPage.activateButton.click();
     }
     await waitForTestId('app-notebook-activate-confirm', {timeout: 10000});

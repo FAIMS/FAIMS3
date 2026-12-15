@@ -26,7 +26,7 @@
     "lint": "pnpm run circular-dep-check && oxlint --config ../../.oxlintrc.json .",
     "fix": "oxlint --config ../../.oxlintrc.json --fix . && oxfmt --config ../../.oxfmtrc.json .",
     "preview": "vite preview",
-    "test": "vitest"
+    "test": "vitest run"
   },
   "dependencies": {
     "@capacitor-community/exif": "^7.0.0",

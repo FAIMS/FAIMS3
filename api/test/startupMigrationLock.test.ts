@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import PouchDB from 'pouchdb';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
   DB_SETUP_DOC_KIND,
@@ -1090,6 +1098,10 @@ describe('startup migration lock with the live ahead check', () => {
       fingerprint: 'previous-fingerprint',
       apiVersion: '1.10.0',
     });
+  });
+
+  afterAll(async () => {
+    await resetAheadCheckDbs();
   });
 
   it('claims and runs after a foreign settlement despite future-stamped notebooks', async () => {

@@ -18,8 +18,6 @@ import {
   GetTeamByIdResponse,
   GetTeamByIdResponseSchema,
   PostCreateTeamInput,
-  PostCreateTeamResponse,
-  PostCreateTeamResponseSchema,
   PutUpdateTeamInput,
   PutUpdateTeamResponse,
   PutUpdateTeamResponseSchema,
@@ -54,6 +52,7 @@ import {
 import {
   adminToken,
   beforeApiTests,
+  createSampleTeam,
   localUserName,
   localUserToken,
   requestAuthAndType,
@@ -61,37 +60,6 @@ import {
 
 // Define the base URL for the Teams API
 const TEAMS_API_BASE = '/api/teams';
-
-/**
- * Creates a new team through API
- * @param app The express API app
- * @param options Custom options for team creation
- * @param token Auth token to use (defaults to admin)
- * @returns The created team document
- */
-export const createSampleTeam = async (
-  app: Express,
-  options: {
-    teamName?: string;
-    description?: string;
-  },
-  token: string = adminToken
-): Promise<PostCreateTeamResponse> => {
-  const teamData: PostCreateTeamInput = {
-    name: options.teamName || 'Test Team',
-    description: options.description || 'This is a test team for API testing',
-  };
-
-  return await requestAuthAndType(
-    request(app).post(`${TEAMS_API_BASE}`).send(teamData),
-    token
-  )
-    .expect(200)
-    .then(res => {
-      // Parse the response as proper model
-      return PostCreateTeamResponseSchema.parse(res.body);
-    });
-};
 
 /**
  * Lists all teams through API

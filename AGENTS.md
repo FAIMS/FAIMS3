@@ -137,4 +137,4 @@ for code work.
 - Browser e2e (stack must be up + seeded):
   `pnpm --filter=@faims3/e2e test:e2e:headless:ci` (smoke → web → app).
   See `e2e/README.md` and `e2e/SUITE.md`. CI:
-  `.github/workflows/e2e.yml`.
+  `.github/workflows/ci.yml`.

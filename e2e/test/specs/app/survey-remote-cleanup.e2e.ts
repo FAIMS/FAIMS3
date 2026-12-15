@@ -5,16 +5,15 @@
  */
 import {
   loginAppPersona,
-  loginWebPersona,
-  logoutWeb,
   persona,
+  resetBrowserSession,
 } from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {
+  authenticatePersonaApi,
   createNotebookFromTemplate,
   deleteNotebookPermanently,
   findTeamIdByName,
-  getWebAuthSession,
   refreshAccessToken,
   setNotebookStatus,
   setNotebookUserRole,
@@ -25,8 +24,8 @@ async function provisionDisposableSurvey(name: string): Promise<{
   notebookId: string;
   creatorToken: string;
 }> {
-  await loginWebPersona('redMemberCreator');
-  let {token} = await getWebAuthSession();
+  const session = await authenticatePersonaApi('redMemberCreator');
+  let token = session.token;
   const teamId = await findTeamIdByName('Red', token);
   const notebookId = await createNotebookFromTemplate({
     name,
@@ -34,7 +33,10 @@ async function provisionDisposableSurvey(name: string): Promise<{
     token,
   });
   // PROJECT_ADMIN is granted on create — refresh before role / lifecycle APIs
-  token = await refreshAccessToken();
+  token = await refreshAccessToken({
+    accessToken: token,
+    refreshToken: session.refreshToken,
+  });
   await setNotebookUserRole({
     notebookId,
     username: persona('projectContributor').email,
@@ -42,7 +44,6 @@ async function provisionDisposableSurvey(name: string): Promise<{
     addRole: true,
     token,
   });
-  await logoutWeb();
   return {notebookId, creatorToken: token};
 }
 
@@ -52,9 +53,8 @@ describe('App — Survey remote cleanup (tombstone)', () => {
   let creatorToken = '';
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     ({notebookId, creatorToken} = await provisionDisposableSurvey(surveyName));
-    await browser.reloadSession();
     await loginAppPersona('projectContributor');
     await AppNotebooksPage.open();
     await AppNotebooksPage.waitForWorkspace();
@@ -97,9 +97,8 @@ describe('App — Survey remote cleanup (no tombstone)', () => {
   let creatorToken = '';
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     ({notebookId, creatorToken} = await provisionDisposableSurvey(surveyName));
-    await browser.reloadSession();
     await loginAppPersona('projectContributor');
     await AppNotebooksPage.open();
     await AppNotebooksPage.waitForWorkspace();

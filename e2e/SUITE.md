@@ -159,6 +159,12 @@ may include `error` and `durationMs`.
   `browser.pause`.
 - Name tests with a short description (e.g. `should create a team and show it
 in the list`); avoid opaque handover IDs.
-- Keep `maxInstances: 1` for auth-heavy suites (token-exchange races).
+- Headless suites run in parallel via balanced spec groups (`test/helpers/spec-groups.ts`);
+  any new spec that mutates shared seeded state (such as `seed-user`'s password
+  or the seeded `Blue` / `Red` projects) should be added to the relevant
+  `exclusiveGroups` entry in `wdio.headless*.conf.ts`. Set `E2E_MAX_INSTANCES=1`
+  to force serial execution.
+- Prefer `resetBrowserSession()` over `browser.reloadSession()` between
+  personas so ChromeDriver reuses the browser process via CDP storage clearing.
 - Product scaffolding for tests belongs in `app` / `web` / `api/views` as
   stable `data-testid`s, not brittle text selectors.

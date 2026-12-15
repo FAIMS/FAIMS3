@@ -26,6 +26,8 @@ type CdpBrowser = WebdriverIO.Browser & {
   ) => Promise<unknown>;
 };
 
+let lastAppliedViewportKey: string | null = null;
+
 /**
  * Get viewport configuration from environment.
  *
@@ -93,20 +95,16 @@ export async function applyViewport(
   viewport = getViewportConfig()
 ): Promise<ViewportConfig> {
   const {width, height} = viewport;
-
-  try {
-    await browser.setViewport({
-      width,
-      height,
-      devicePixelRatio: 1,
-    });
+  const sessionKey = `${browser.sessionId ?? ''}:${width}x${height}`;
+  if (lastAppliedViewportKey === sessionKey) {
     return viewport;
-  } catch {
-    // Classic WebDriver has no BiDi session — expected for headless caps.
   }
 
+  // Prefer Chrome CDP directly when available (Classic headless mode has no BiDi,
+  // so calling browser.setViewport first wastes a failing round-trip on every session).
   try {
     if (await applyViaCdp(width, height)) {
+      lastAppliedViewportKey = sessionKey;
       return viewport;
     }
   } catch (err) {
@@ -116,6 +114,19 @@ export async function applyViewport(
     );
   }
 
+  try {
+    await browser.setViewport({
+      width,
+      height,
+      devicePixelRatio: 1,
+    });
+    lastAppliedViewportKey = sessionKey;
+    return viewport;
+  } catch {
+    // Fallback to classic setWindowSize when neither CDP nor BiDi is supported.
+  }
+
   await browser.setWindowSize(width, height);
+  lastAppliedViewportKey = sessionKey;
   return viewport;
 }

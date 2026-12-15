@@ -142,16 +142,17 @@ Spec inventory (tiers, deferred work, manifest schema):
 
 ## CI (GitHub Actions)
 
-Workflow: [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml).
+Workflow: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`Headless Chromium suite` job, reusing build artifacts from `Build and Test`).
 
 Runs on PRs / pushes to `main` when `e2e`, `app`, `web`, `api`, `library`, or
 lockfile/workflow files change (`workflow_dispatch` always available). The job:
 
-1. Installs deps (Node 24 / pnpm, same as Build & Lint)
+1. Installs E2E/runtime workspace deps (Node 24 / pnpm) and extracts the build
+   artifacts uploaded by `Build and Test` (no duplicate `pnpm build`)
 2. Copies `.env.dist` → `.env`, sets `FAIMS_COOKIE_SECRET`,
    `RATE_LIMITER_ENABLED=false`, and `ATTEMPT_LIMITER_ENABLED=false`
 3. Generates signing keys + CouchDB `local.ini`, starts CouchDB via Compose
-4. `pnpm build`, `migrate-with-keys`, `seed-test-dataset`
+4. Installs Chrome + ChromeDriver, then runs `migrate-with-keys` and `seed-test-dataset`
 5. Serves the build: api `start:prod` (`:8080`), app and web `serve`
    (`vite preview` on `:3000` and `:3001`). No dev server, nothing compiling
 6. Installs pinned Chrome + ChromeDriver (`browser-actions/setup-chrome`)
@@ -164,8 +165,10 @@ Reviewers: download the `e2e-artifacts-*` Action artifact and open
 Failures are listed first with screenshot, error, and `page.html` / `meta.json`
 links; the gallery groups step shots by spec/test.
 
-Keep `maxInstances: 1` for auth-heavy suites (token-exchange races). Optional
-Chrome override env vars: `CHROME_BIN` / `CHROMEDRIVER_PATH`.
+Headless suites run up to `min(4, cpus)` balanced worker groups in parallel
+(pinning specs that mutate shared seeded state into the same group; override
+with `E2E_MAX_INSTANCES=1` for serial execution). Optional Chrome override env
+vars: `CHROME_BIN` / `CHROMEDRIVER_PATH`.
 
 Local equivalent after the stack is up:
 

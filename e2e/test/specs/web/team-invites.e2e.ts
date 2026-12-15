@@ -1,19 +1,17 @@
 /**
  * Team invites tab + create invite dialog (managerBlue).
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 
 async function openBlueTeam() {
   await browser.url(`${getWebUrl()}/teams`);
   await waitForTestId('web-teams-heading');
-  const row = await findTableRow('Blue');
-  await row.waitForClickable({timeout: 10000});
-  await row.click();
+  await clickTableRow('Blue', {timeout: 10000});
   await browser.waitUntil(
     async () => (await browser.getUrl()).includes('/teams/'),
     {timeout: 10000}
@@ -51,7 +49,7 @@ describe('Web — Team invites', () => {
   const inviteName = `E2E Team Invite ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('managerBlue');
   });
 

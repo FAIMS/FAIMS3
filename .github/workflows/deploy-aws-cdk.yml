@@ -175,25 +175,16 @@ jobs:
           echo "AWS CLI installed:"
           aws --version
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - name: Setup workspace (config & CDK packages only)
+        uses: ./.github/actions/setup-workspace
         with:
-          run_install: false
-
-      - name: Setup Node.js environment
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: 'pnpm'
+          filter: '--filter=. --filter=@faims3/build-config... --filter=@faims3/infra-aws-cdk...'
 
       - name: Display Node.js and pnpm Versions
         run: |
           echo "Node.js and pnpm setup complete:"
           echo "Node version: $(node --version)"
           echo "pnpm version: $(pnpm --version)"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
 
       - name: Build shared config library
         run: pnpm --filter=@faims3/build-config run build
