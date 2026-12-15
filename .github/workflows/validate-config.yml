@@ -97,19 +97,10 @@ jobs:
         with:
           version: 3.13.3
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - name: Setup workspace (config & CDK packages only)
+        uses: ./.github/actions/setup-workspace
         with:
-          run_install: false
-
-      - name: Setup Node.js environment
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          filter: '--filter=. --filter=@faims3/build-config... --filter=@faims3/infra-aws-cdk...'
 
       - name: Build shared config library
         run: pnpm --filter=@faims3/build-config run build

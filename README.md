@@ -397,7 +397,7 @@ cd e2e
 pnpm test:e2e:headless:ci   # smoke → web/conductor/journeys → app
 ```
 
-CI runs the same path via [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml)
+CI runs the same path via [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 and uploads HTML galleries under `e2e/artifacts/`. Details, personas, and
 workflow inventory: [e2e/README.md](e2e/README.md) and [e2e/SUITE.md](e2e/SUITE.md).
 
