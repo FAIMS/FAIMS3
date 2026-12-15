@@ -47,9 +47,36 @@ import {
 // The below configures indexed DB storage which has a greater limit than
 // localStorage. UI specs contain images.
 
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore
-import storage from 'redux-persist-indexeddb-storage';
+import * as indexedDBStorageModule from 'redux-persist-indexeddb-storage';
+
+type IndexedDBStorageFactory = (dbName: string) => {
+  db: unknown;
+  getItem: (key: string) => Promise<unknown>;
+  setItem: (key: string, value: unknown) => Promise<unknown>;
+  removeItem: (key: string) => Promise<unknown>;
+};
+
+type IndexedDBStorageExport = {
+  default?: IndexedDBStorageFactory | IndexedDBStorageExport;
+  'module.exports'?: IndexedDBStorageFactory;
+};
+
+const storageExport =
+  indexedDBStorageModule as unknown as IndexedDBStorageExport;
+const storageCandidate =
+  typeof storageExport.default === 'function'
+    ? storageExport.default
+    : typeof storageExport.default?.default === 'function'
+      ? storageExport.default.default
+      : storageExport['module.exports'];
+
+if (typeof storageCandidate !== 'function') {
+  throw new Error(
+    'redux-persist-indexeddb-storage did not provide a storage factory'
+  );
+}
+
+const storage: IndexedDBStorageFactory = storageCandidate;
 
 // Configure persistence for the auth slice
 const authPersistConfig = {key: 'auth', storage: storage('faims-auth-db')};

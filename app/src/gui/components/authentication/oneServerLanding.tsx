@@ -113,7 +113,7 @@ const OnboardingComponent = ({
               marginBottom: 1,
             }}
           >
-            {config.appName}
+            {config.signInTitle}
           </Typography>
 
           {/* Sign In Section */}

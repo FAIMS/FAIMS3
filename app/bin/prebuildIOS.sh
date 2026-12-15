@@ -35,7 +35,13 @@ if test -f /usr/libexec/PlistBuddy; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" ./ios/App/App/Info.plist
   /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 $VITE_APP_ID" ./ios/App/App/Info.plist
   /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $VITE_APP_ID" ./ios/App/App/Info.plist
-  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $VITE_APP_NAME" ./ios/App/App/Info.plist
+  if [ -z "${VITE_NATIVE_SELECTOR_TITLE:-}" ]; then
+    echo "Error: VITE_NATIVE_SELECTOR_TITLE is not set. Generate app env from core.json branding." >&2
+    exit 1
+  fi
+  echo "IOS launcher name: ${VITE_NATIVE_SELECTOR_TITLE}"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${VITE_NATIVE_SELECTOR_TITLE}" ./ios/App/App/Info.plist
+  /usr/libexec/PlistBuddy -c "Set :CFBundleName ${VITE_NATIVE_SELECTOR_TITLE}" ./ios/App/App/Info.plist
 fi
 
 

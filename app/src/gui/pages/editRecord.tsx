@@ -263,7 +263,7 @@ export const EditRecordPage = () => {
     return {
       mode: 'full' as const,
       platform: CAPACITOR_PLATFORM,
-      appName: config.appName,
+      appName: config.mapAttribution,
       recordId: recordId!,
       projectId: projectId!,
       decodedToken: activeUser!.parsedToken,

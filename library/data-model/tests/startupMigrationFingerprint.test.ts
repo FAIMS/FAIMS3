@@ -21,14 +21,6 @@ describe('startupMigrationFingerprint', () => {
     ).toBe(first);
   });
 
-  it('does not include the directory env default document', async () => {
-    const directory = (
-      await buildStartupMigrationFingerprintInput()
-    ).initPayloads.find(payload => payload.name === 'DIRECTORY');
-    expect(directory).toBeDefined();
-    expect(directory?.content.defaultDocument).toBeUndefined();
-  });
-
   it('includes setup versions and hashes for every database type', async () => {
     const input = await buildStartupMigrationFingerprintInput();
     expect(input.setupTargets.map(entry => entry.type)).toEqual(

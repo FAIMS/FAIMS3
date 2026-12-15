@@ -113,10 +113,10 @@ This spins up the application services plus CouchDB, RustFS, and the spatial wor
 - `capacity-manager` and `spatial-worker` (map-layer ingest; uploads stay `pending` without the worker)
 
 On the **first run** this also installs all monorepo dependencies
-(`pnpm install`) and builds the shared libraries (`turbo build`) before the
-Docker images are built, so expect it to take several minutes. The `.env` files
-for `api`, `app` and `web` are created automatically from the `.env.dist`
-templates, and local signing keys are generated for you.
+(`pnpm install`), creates the `.env` files for `api`, `app` and `web` from
+the `.env.dist` templates, and builds the workspace (`turbo build`) before the
+Docker images are built, so expect it to take several minutes. Local signing
+keys are generated for you.
 
 ### Additional options
 
