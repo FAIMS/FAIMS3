@@ -129,11 +129,13 @@
   "authTokens": {
     "tokenRefreshIntervalMs": 15000,
     "tokenRefreshWindowMs": 60000,
+    "dbTokenRefreshWindowMs": 60000,
     "loginBannerGraceMs": 10000,
     "ignoreTokenExp": false,
     "longLivedTokenDurationHints": [1, 5, 10, 30, 90, 365],
     "refreshTokenExpiryMinutes": 1440,
     "accessTokenExpiryMinutes": 60,
+    "dbTokenExpiryMinutes": 5,
     "impersonationSessionExpiryMinutes": 30,
     "emailCodeExpiryMinutes": 10,
     "maximumLongLivedDurationDays": 90

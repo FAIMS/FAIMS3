@@ -7,6 +7,13 @@ describe('GetCurrentUserResponseSchema hasLocalProfile', () => {
     name: 'Ada',
     email: 'ada@example.com',
     isVerified: true,
+    globalRoles: [],
+    capabilities: {
+      canCreateProjectInAnyTeam: false,
+      canCreateTemplateInAnyTeam: false,
+      canUploadMapLayerInAnyTeam: false,
+      canUpdateSomeProject: false,
+    },
   };
 
   it('parses payloads that omit the optional field', () => {

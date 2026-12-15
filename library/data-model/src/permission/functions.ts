@@ -12,7 +12,529 @@ import {
   RoleScope,
 } from './model';
 import {decodeAndValidateToken, encodeClaim} from './tokenEncoding';
-import {TokenPermissions, DecodedTokenPermissions, ResourceRole} from './types';
+import {
+  TokenPermissions,
+  DecodedTokenPermissions,
+  ResourceRole,
+  UserCapabilities,
+} from './types';
+
+/**
+ * Minimal user role fields needed for lazy O(1) authorization without
+ * pre-exploding team-owned projects or templates into a flat list.
+ */
+export interface UserRoleContext {
+  user_id: string;
+  globalRoles: Role[];
+  projectRoles: ResourceRole[];
+  teamRoles: ResourceRole[];
+  templateRoles: ResourceRole[];
+}
+
+/**
+ * Global roles that grant at least one resource-specific action for each
+ * resource type, derived once from {@link roleActions} / {@link actionDetails}.
+ */
+const globalRolesByResource: Record<Resource, Set<Role>> = (() => {
+  const map = Object.values(Resource).reduce(
+    (acc, resource) => {
+      acc[resource] = new Set<Role>();
+      return acc;
+    },
+    {} as Record<Resource, Set<Role>>
+  );
+  for (const [roleKey, details] of Object.entries(roleDetails)) {
+    if (details.scope !== RoleScope.GLOBAL) {
+      continue;
+    }
+    const role = roleKey as Role;
+    for (const [actionKey, actionInfo] of Object.entries(actionDetails)) {
+      if (!actionInfo.resourceSpecific) {
+        continue;
+      }
+      if (roleGrantsAction({roles: [role], action: actionKey as Action})) {
+        map[actionInfo.resource].add(role);
+      }
+    }
+  }
+  return map;
+})();
+
+function relevantGlobalRoles(globalRoles: Role[], resource: Resource): Role[] {
+  const allowed = globalRolesByResource[resource];
+  return globalRoles.filter(role => allowed.has(role));
+}
+
+function teamVirtualRolesForResource({
+  teamRoles,
+  ownedByTeamId,
+  resourceType,
+}: {
+  teamRoles: ResourceRole[];
+  ownedByTeamId?: string;
+  resourceType: Resource;
+}): Role[] {
+  if (!ownedByTeamId) {
+    return [];
+  }
+  const roles = new Set<Role>();
+  for (const tr of teamRoles) {
+    if (tr.resourceId !== ownedByTeamId) {
+      continue;
+    }
+    for (const granted of virtualRolesGrantedBy({
+      role: tr.role,
+      resourceType,
+    })) {
+      roles.add(granted);
+    }
+  }
+  return [...roles];
+}
+
+/**
+ * Effective roles a user holds on a single project (survey), computed lazily
+ * from global roles, direct `projectRoles`, and team-proxy `teamRoles` via
+ * `ownedByTeamId`.
+ */
+export function effectiveRolesForProject({
+  user,
+  projectId,
+  ownedByTeamId,
+}: {
+  user: UserRoleContext;
+  projectId: string;
+  ownedByTeamId?: string;
+}): Role[] {
+  const roles = new Set<Role>(
+    relevantGlobalRoles(user.globalRoles, Resource.PROJECT)
+  );
+  for (const pr of user.projectRoles) {
+    if (pr.resourceId === projectId) {
+      roles.add(pr.role);
+    }
+  }
+  for (const vr of teamVirtualRolesForResource({
+    teamRoles: user.teamRoles,
+    ownedByTeamId,
+    resourceType: Resource.PROJECT,
+  })) {
+    roles.add(vr);
+  }
+  return [...roles];
+}
+
+/**
+ * Effective roles a user holds on a single template, computed lazily from
+ * global roles, direct `templateRoles`, and team-proxy `teamRoles`.
+ */
+export function effectiveRolesForTemplate({
+  user,
+  templateId,
+  ownedByTeamId,
+}: {
+  user: UserRoleContext;
+  templateId: string;
+  ownedByTeamId?: string;
+}): Role[] {
+  const roles = new Set<Role>(
+    relevantGlobalRoles(user.globalRoles, Resource.TEMPLATE)
+  );
+  for (const tr of user.templateRoles) {
+    if (tr.resourceId === templateId) {
+      roles.add(tr.role);
+    }
+  }
+  for (const vr of teamVirtualRolesForResource({
+    teamRoles: user.teamRoles,
+    ownedByTeamId,
+    resourceType: Resource.TEMPLATE,
+  })) {
+    roles.add(vr);
+  }
+  return [...roles];
+}
+
+/**
+ * Effective roles a user holds on a single team.
+ */
+export function effectiveRolesForTeam({
+  user,
+  teamId,
+}: {
+  user: UserRoleContext;
+  teamId: string;
+}): Role[] {
+  const roles = new Set<Role>(
+    relevantGlobalRoles(user.globalRoles, Resource.TEAM)
+  );
+  for (const tr of user.teamRoles) {
+    if (tr.resourceId === teamId) {
+      roles.add(tr.role);
+    }
+  }
+  return [...roles];
+}
+
+/**
+ * Effective roles a user holds on a single map asset, computed lazily from
+ * global roles, creator ownership, team proxy, and optional readable linked
+ * surveys (which grant {@link Role.MAP_ASSET_GUEST}).
+ */
+export function effectiveRolesForMapAsset({
+  user,
+  asset,
+  linkedProjects,
+}: {
+  user: UserRoleContext;
+  asset: MapAssetAccessSubject;
+  linkedProjects?: Array<{projectId: string; ownedByTeamId?: string}>;
+}): Role[] {
+  const roles = new Set<Role>(
+    relevantGlobalRoles(user.globalRoles, Resource.MAP_ASSET)
+  );
+  if (asset.createdBy === user.user_id) {
+    roles.add(Role.MAP_ASSET_ADMIN);
+  }
+  for (const vr of teamVirtualRolesForResource({
+    teamRoles: user.teamRoles,
+    ownedByTeamId: asset.ownedByTeamId,
+    resourceType: Resource.MAP_ASSET,
+  })) {
+    roles.add(vr);
+  }
+  if (linkedProjects?.length) {
+    const canReadLinked = linkedProjects.some(({projectId, ownedByTeamId}) =>
+      roleGrantsAction({
+        roles: effectiveRolesForProject({user, projectId, ownedByTeamId}),
+        action: Action.READ_PROJECT_METADATA,
+      })
+    );
+    if (canReadLinked) {
+      roles.add(Role.MAP_ASSET_GUEST);
+    }
+  }
+  return [...roles];
+}
+
+/**
+ * Lazy map-asset authorization check using {@link effectiveRolesForMapAsset}.
+ */
+export function userCanDoMapAssetAction({
+  user,
+  action,
+  asset,
+  linkedProjects,
+}: {
+  user: UserRoleContext;
+  action: Action;
+  asset: MapAssetAccessSubject;
+  linkedProjects?: Array<{projectId: string; ownedByTeamId?: string}>;
+}): boolean {
+  return roleGrantsAction({
+    roles: effectiveRolesForMapAsset({user, asset, linkedProjects}),
+    action,
+  });
+}
+
+/**
+ * CouchDB `_couchdb.roles` entries for a Mode 2 per-DB scoped token.
+ *
+ * Always scopes to `projectId` (`<projectId>||<PROJECT_ROLE>`). Even for
+ * `Role.GENERAL_ADMIN`, emits `<projectId>||PROJECT_ADMIN` instead of bare
+ * `GENERAL_ADMIN` so a leaked DB token cannot unlock any other CouchDB database.
+ */
+export function couchDbRolesForProject({
+  user,
+  projectId,
+  ownedByTeamId,
+}: {
+  user: UserRoleContext;
+  projectId: string;
+  ownedByTeamId?: string;
+}): string[] {
+  const effective = effectiveRolesForProject({user, projectId, ownedByTeamId});
+  const projectRoleSet = new Set<Role>();
+  for (const role of effective) {
+    if (role === Role.GENERAL_ADMIN) {
+      projectRoleSet.add(Role.PROJECT_ADMIN);
+      continue;
+    }
+    const details = roleDetails[role];
+    if (
+      details.scope === RoleScope.RESOURCE_SPECIFIC &&
+      details.resource === Resource.PROJECT &&
+      shouldEncodeRoleInToken(role)
+    ) {
+      projectRoleSet.add(role);
+    }
+  }
+  return [...projectRoleSet].map(role =>
+    encodeClaim({resourceId: projectId, claim: role})
+  );
+}
+
+/**
+ * Lazy O(1) authorization check directly against a user's stored roles plus an
+ * optional `ownedByTeamId` for team-proxy propagation on projects/templates.
+ */
+export function userCanDoAction({
+  user,
+  action,
+  resourceId,
+  ownedByTeamId,
+}: {
+  user: UserRoleContext;
+  action: Action;
+  resourceId?: string;
+  ownedByTeamId?: string;
+}): boolean {
+  try {
+    const actionInfo = actionDetails[action];
+    if (actionInfo.resourceSpecific && resourceId === undefined) {
+      return false;
+    }
+
+    if (roleGrantsAction({roles: user.globalRoles, action})) {
+      return true;
+    }
+
+    if (!actionInfo.resourceSpecific) {
+      for (const rr of [
+        ...user.projectRoles,
+        ...user.teamRoles,
+        ...user.templateRoles,
+      ]) {
+        if (roleGrantsAction({roles: [rr.role], action})) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    const id = resourceId!;
+    switch (actionInfo.resource) {
+      case Resource.PROJECT:
+        return roleGrantsAction({
+          roles: effectiveRolesForProject({
+            user,
+            projectId: id,
+            ownedByTeamId,
+          }),
+          action,
+        });
+      case Resource.TEMPLATE:
+        return roleGrantsAction({
+          roles: effectiveRolesForTemplate({
+            user,
+            templateId: id,
+            ownedByTeamId,
+          }),
+          action,
+        });
+      case Resource.TEAM:
+        return roleGrantsAction({
+          roles: effectiveRolesForTeam({user, teamId: id}),
+          action,
+        });
+      default:
+        return false;
+    }
+  } catch (error: any) {
+    console.error(
+      `Authorization failed due to processing error: ${error.message ?? 'Unknown'}.`
+    );
+    return false;
+  }
+}
+
+/**
+ * Whether a user may read a template document (private/team role or public list),
+ * evaluated lazily without pre-exploded `resourceRoles`.
+ */
+export function userCanReadTemplateWithOwnership({
+  user,
+  template,
+}: {
+  user: UserRoleContext;
+  template: {_id: string; isPublic?: boolean; ownedByTeamId?: string};
+}): boolean {
+  if (
+    userCanDoAction({
+      user,
+      action: Action.READ_TEMPLATE_DETAILS,
+      resourceId: template._id,
+      ownedByTeamId: template.ownedByTeamId,
+    })
+  ) {
+    return true;
+  }
+  if (
+    template.isPublic === true &&
+    userCanDoAction({
+      user,
+      action: Action.READ_PUBLIC_TEMPLATE_DETAILS,
+    })
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Coarse UI capability flags for `GET /api/users/current`, computed in
+ * O(teamRoles + projectRoles) from the user document alone (no extra DB queries).
+ */
+export function computeUserCapabilities(
+  user: UserRoleContext
+): UserCapabilities {
+  const canCreateProjectInAnyTeam =
+    roleGrantsAction({
+      roles: user.globalRoles,
+      action: Action.CREATE_PROJECT_IN_TEAM,
+    }) ||
+    user.teamRoles.some(r =>
+      roleGrantsAction({roles: [r.role], action: Action.CREATE_PROJECT_IN_TEAM})
+    );
+  const canCreateTemplateInAnyTeam =
+    roleGrantsAction({
+      roles: user.globalRoles,
+      action: Action.CREATE_TEMPLATE_IN_TEAM,
+    }) ||
+    user.teamRoles.some(r =>
+      roleGrantsAction({
+        roles: [r.role],
+        action: Action.CREATE_TEMPLATE_IN_TEAM,
+      })
+    );
+  const canUploadMapLayerInAnyTeam =
+    roleGrantsAction({
+      roles: user.globalRoles,
+      action: Action.CREATE_MAP_ASSET_IN_TEAM,
+    }) ||
+    user.teamRoles.some(r =>
+      roleGrantsAction({
+        roles: [r.role],
+        action: Action.CREATE_MAP_ASSET_IN_TEAM,
+      })
+    );
+  const canUpdateSomeProject =
+    roleGrantsAction({
+      roles: user.globalRoles,
+      action: Action.UPDATE_PROJECT_DETAILS,
+    }) ||
+    user.projectRoles.some(r =>
+      roleGrantsAction({
+        roles: [r.role],
+        action: Action.UPDATE_PROJECT_DETAILS,
+      })
+    ) ||
+    user.teamRoles.some(r =>
+      roleGrantsAction({
+        roles: virtualRolesGrantedBy({
+          role: r.role,
+          resourceType: Resource.PROJECT,
+        }),
+        action: Action.UPDATE_PROJECT_DETAILS,
+      })
+    );
+
+  return {
+    canCreateProjectInAnyTeam,
+    canCreateTemplateInAnyTeam,
+    canUploadMapLayerInAnyTeam,
+    canUpdateSomeProject,
+  };
+}
+
+/**
+ * Client-side (or server-side) permission check against a resource's
+ * `effectiveRoles` array returned by the API.
+ */
+export function resourceCanDo({
+  effectiveRoles,
+  action,
+}: {
+  effectiveRoles: Role[] | undefined;
+  action: Action;
+}): boolean {
+  if (!effectiveRoles || effectiveRoles.length === 0) {
+    return false;
+  }
+  return roleGrantsAction({roles: effectiveRoles, action});
+}
+
+/** Record read check using a project's `effectiveRoles` (works offline). */
+export function rolesCanReadProjectRecord({
+  effectiveRoles,
+  recordCreatedBy,
+  actingUserId,
+}: {
+  effectiveRoles: Role[] | undefined;
+  recordCreatedBy: string;
+  actingUserId: string;
+}): boolean {
+  const isMine = recordCreatedBy === actingUserId;
+  return resourceCanDo({
+    effectiveRoles,
+    action: isMine
+      ? Action.READ_MY_PROJECT_RECORDS
+      : Action.READ_ALL_PROJECT_RECORDS,
+  });
+}
+
+/** Record edit check using a project's `effectiveRoles` (works offline). */
+export function rolesCanEditProjectRecord({
+  effectiveRoles,
+  recordCreatedBy,
+  actingUserId,
+}: {
+  effectiveRoles: Role[] | undefined;
+  recordCreatedBy: string;
+  actingUserId: string;
+}): boolean {
+  const isMine = recordCreatedBy === actingUserId;
+  return resourceCanDo({
+    effectiveRoles,
+    action: isMine
+      ? Action.EDIT_MY_PROJECT_RECORDS
+      : Action.EDIT_ALL_PROJECT_RECORDS,
+  });
+}
+
+/** Record delete check using a project's `effectiveRoles` (works offline). */
+export function rolesCanDeleteProjectRecord({
+  effectiveRoles,
+  recordCreatedBy,
+  actingUserId,
+}: {
+  effectiveRoles: Role[] | undefined;
+  recordCreatedBy: string;
+  actingUserId: string;
+}): boolean {
+  const isMine = recordCreatedBy === actingUserId;
+  return resourceCanDo({
+    effectiveRoles,
+    action: isMine
+      ? Action.DELETE_MY_PROJECT_RECORDS
+      : Action.DELETE_ALL_PROJECT_RECORDS,
+  });
+}
+
+/** Survey roles a caller holding `effectiveRoles` may invite someone into. */
+export function projectRolesGrantingInvite(
+  effectiveRoles: Role[] | undefined
+): Role[] {
+  if (!effectiveRoles || effectiveRoles.length === 0) {
+    return [];
+  }
+  return projectInviteRoles().filter(role =>
+    roleGrantsAction({
+      roles: effectiveRoles,
+      action: projectInviteToAction({action: 'create', role}),
+    })
+  );
+}
 
 /**
  * Determines if a token authorizes an action on a resource

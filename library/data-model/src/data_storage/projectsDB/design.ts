@@ -10,12 +10,19 @@ import {
 // Index constants
 const INDEX_DOCUMENT_NAME = 'index';
 const PROJECTS_BY_TEAM_ID_POSTFIX = 'byTeamId';
+const PROJECTS_AUTH_META_BY_ID_POSTFIX = 'authMetaById';
 const PROJECTS_LISTING_BY_PROJECT_ID_POSTFIX = 'listingByProjectId';
 const PROJECTS_LISTING_BY_TEAM_ID_POSTFIX = 'listingByTeam';
 const PROJECTS_LISTING_BY_TEMPLATE_ID_POSTFIX = 'listingByTemplate';
 const PROJECTS_SEARCH_POSTFIX = 'search';
 
 export const PROJECTS_BY_TEAM_ID = `${INDEX_DOCUMENT_NAME}/${PROJECTS_BY_TEAM_ID_POSTFIX}`;
+/**
+ * Minimal per-project auth metadata (`{status, ownedByTeamId}`) keyed by
+ * `doc._id` so POST /api/auth/db-tokens can batch-resolve up to 100 surveys in
+ * one lightweight view query without loading `uiSpecification`.
+ */
+export const PROJECTS_AUTH_META_BY_ID = `${INDEX_DOCUMENT_NAME}/${PROJECTS_AUTH_META_BY_ID_POSTFIX}`;
 /**
  * View value: project list metadata only (no ui-specification / form
  * payload). Keyed `[statusFlag, updatedAtMs, _id]` so GET /api/notebooks
@@ -141,6 +148,17 @@ const indexDocument = {
         ) {
           emit(doc.ownedByTeamId, 1);
         }
+      }),
+    },
+    [PROJECTS_AUTH_META_BY_ID_POSTFIX]: {
+      map: convertToCouchDBString(doc => {
+        if (!doc || !doc._id || doc._id[0] === '_') {
+          return;
+        }
+        emit(doc._id, {
+          status: doc.status,
+          ownedByTeamId: doc.ownedByTeamId,
+        });
       }),
     },
     [PROJECTS_LISTING_BY_PROJECT_ID_POSTFIX]: {

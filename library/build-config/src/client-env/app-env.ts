@@ -89,6 +89,9 @@ export const AppEnvSchema = z
     VITE_TOKEN_REFRESH_WINDOW_MS: intWithDefault(
       SHARED_DEFAULTS.tokenRefreshWindowMs
     ),
+    VITE_DB_TOKEN_REFRESH_WINDOW_MS: intWithDefault(
+      SHARED_DEFAULTS.dbTokenRefreshWindowMs
+    ),
     VITE_LOGIN_BANNER_GRACE_MS: intWithDefault(
       SHARED_DEFAULTS.loginBannerGraceMs
     ),
@@ -214,6 +217,7 @@ export function parseAppEnv(
     clusterAdminGroupName: env.VITE_CLUSTER_ADMIN_GROUP_NAME,
     tokenRefreshIntervalMs: env.VITE_TOKEN_REFRESH_INTERVAL_MS,
     tokenRefreshWindowMs: env.VITE_TOKEN_REFRESH_WINDOW_MS,
+    dbTokenRefreshWindowMs: env.VITE_DB_TOKEN_REFRESH_WINDOW_MS,
     loginBannerGraceMs: env.VITE_LOGIN_BANNER_GRACE_MS,
     ignoreTokenExp: env.VITE_IGNORE_TOKEN_EXP,
     mapSource: env.VITE_MAP_SOURCE,

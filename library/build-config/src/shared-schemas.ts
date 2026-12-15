@@ -139,10 +139,14 @@ export const SHARED_DEFAULTS = {
   tokenRefreshIntervalMs: 15000,
   /** Skip a refresh request if the token still has this much life (ms). */
   tokenRefreshWindowMs: 60000,
+  /** Skip a DB-token refresh if the token still has this much life (ms). */
+  dbTokenRefreshWindowMs: 60000,
   /** Delay after boot before showing the "please sign in" banner (ms). */
   loginBannerGraceMs: 10000,
-  /** JWT access-token lifetime. */
-  accessTokenExpiryMinutes: 5,
+  /** JWT application access-token lifetime. */
+  accessTokenExpiryMinutes: 15,
+  /** Short-lived per-database CouchDB JWT lifetime. */
+  dbTokenExpiryMinutes: 5,
   /** JWT refresh-token lifetime (2 days). */
   refreshTokenExpiryMinutes: 2880,
   /** Impersonation session lifetime. */
