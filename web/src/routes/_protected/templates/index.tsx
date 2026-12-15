@@ -3,7 +3,7 @@ import {createFileRoute, useNavigate} from '@tanstack/react-router';
 import type {ColumnDef} from '@tanstack/react-table';
 import {DataTable} from '@/components/data-table/data-table';
 import {getTemplatesTableColumns} from '@/components/tables/templates';
-import {useRequiredUser} from '@/hooks/auth-hooks';
+import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
 import {usePagedTemplates} from '@/hooks/queries';
 import {CreateTemplateDialog} from '@/components/dialogs/create-template-dialog';
 import {useBreadcrumbUpdate} from '@/hooks/use-breadcrumbs';
@@ -13,11 +13,7 @@ import {
   TemplateVisibilityFilterSelect,
   type TemplateVisibilityFilterValue,
 } from '@/components/tables/template-visibility-filter';
-import {
-  Action,
-  globalRolesGrantAction,
-  type GetListTemplatesResponse,
-} from '@faims3/data-model';
+import {Action, type GetListTemplatesResponse} from '@faims3/data-model';
 
 type TemplateListRow = GetListTemplatesResponse['templates'][number];
 
@@ -59,18 +55,16 @@ function RouteComponent() {
     paths,
   });
 
+  const canChangeVisibility = useIsAuthorisedTo({
+    action: Action.CHANGE_TEMPLATE_VISIBILITY,
+  });
+
   const columns = useMemo(
     () =>
       getTemplatesTableColumns({
-        includeVisibility: globalRolesGrantAction(
-          user.decodedToken ?? {
-            globalRoles: [],
-            resourceRoles: [],
-          },
-          Action.CHANGE_TEMPLATE_VISIBILITY
-        ),
+        includeVisibility: canChangeVisibility,
       }),
-    [user.decodedToken]
+    [canChangeVisibility]
   );
 
   return (

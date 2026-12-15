@@ -35,7 +35,7 @@ function ArchivedTemplateRestoreCell({row}: {row: ArchivedTemplateRow}) {
     userCanDo({
       user,
       action: Action.CHANGE_TEMPLATE_STATUS,
-      resourceId: row._id,
+      effectiveRoles: row.effectiveRoles,
     });
 
   const tooltip = canRestore
@@ -103,7 +103,7 @@ function ArchivedTemplateDeleteCell({row}: {row: ArchivedTemplateRow}) {
     userCanDo({
       user,
       action: Action.DELETE_TEMPLATE,
-      resourceId: row._id,
+      effectiveRoles: row.effectiveRoles,
     });
 
   const tooltip = canDelete

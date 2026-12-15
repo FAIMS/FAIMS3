@@ -15,7 +15,7 @@ export const Route = createFileRoute('/_protected/profile/')({
 });
 
 const userFields: {
-  field: keyof User['user'];
+  field: 'id' | 'name' | 'isVerified';
   label: string;
   render?: (data: any) => React.ReactNode;
 }[] = [

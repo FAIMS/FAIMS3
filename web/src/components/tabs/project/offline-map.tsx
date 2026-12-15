@@ -157,7 +157,7 @@ export default function ProjectOfflineMap({
   const {data: project, isLoading} = useGetProject({user, projectId});
   const canSetOfflineMapRegion = useIsAuthorisedTo({
     action: Action.SET_OFFLINE_MAP_REGION,
-    resourceId: projectId,
+    effectiveRoles: project?.effectiveRoles,
   });
 
   const [draftRegion, setDraftRegion] = useState<OfflineMapRegion | null>(null);

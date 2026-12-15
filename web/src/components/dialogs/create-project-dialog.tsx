@@ -14,7 +14,7 @@ import {config} from '@/constants';
 import {Plus} from 'lucide-react';
 import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
 import {useGetTeam} from '@/hooks/queries';
-import {Action, getUserResourcesForAction} from '@faims3/data-model';
+import {Action} from '@faims3/data-model';
 
 export const CreateProjectDialog = ({
   defaultValues,
@@ -30,13 +30,11 @@ export const CreateProjectDialog = ({
   const canCreateGlobally = useIsAuthorisedTo({action: Action.CREATE_PROJECT});
   const canCreateInSpecifiedTeam = useIsAuthorisedTo({
     action: Action.CREATE_PROJECT_IN_TEAM,
-    resourceId: specifiedTeam,
+    effectiveRoles: team?.effectiveRoles,
   });
-  const canCreateInSomeTeam =
-    getUserResourcesForAction({
-      decodedToken: user.decodedToken,
-      action: Action.CREATE_PROJECT_IN_TEAM,
-    }).length > 0;
+  const canCreateInSomeTeam = Boolean(
+    user.user.capabilities?.canCreateProjectInAnyTeam
+  );
   const canCreate =
     canCreateGlobally ||
     (specifiedTeam ? canCreateInSpecifiedTeam : canCreateInSomeTeam);

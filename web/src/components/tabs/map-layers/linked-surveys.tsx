@@ -49,7 +49,7 @@ function SurveyLinkAction({
   const canEdit = userCanDo({
     user,
     action: Action.UPDATE_PROJECT_DETAILS,
-    resourceId: project._id,
+    effectiveRoles: project.effectiveRoles,
   });
   const label =
     mode === 'link'
@@ -178,7 +178,7 @@ export function MapLayerLinkedSurveys({assetId}: {assetId: string}) {
     userCanDo({
       user,
       action: Action.UPDATE_PROJECT_DETAILS,
-      resourceId: project._id,
+      effectiveRoles: project.effectiveRoles,
     });
   // The page's rows the user could link. A page may show fewer rows than its
   // size (or none) while Next is still available.

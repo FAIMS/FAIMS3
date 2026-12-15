@@ -33,7 +33,7 @@ export function CreateMapLayerDialog({
   const {data: team} = useGetTeam({user, teamId: specifiedTeam});
   const canCreateInSpecifiedTeam = useIsAuthorisedTo({
     action: Action.CREATE_MAP_ASSET_IN_TEAM,
-    resourceId: specifiedTeam,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canCreate = specifiedTeam ? canCreateInSpecifiedTeam : canUpload;
 

@@ -18,11 +18,11 @@ const TeamActions = ({teamId}: {teamId: string}) => {
 
   const canEditTeamDetails = useIsAuthorisedTo({
     action: Action.UPDATE_TEAM_DETAILS,
-    resourceId: teamId,
+    effectiveRoles: data?.effectiveRoles,
   });
   const canChangeTeamStatus = useIsAuthorisedTo({
     action: Action.CHANGE_TEAM_STATUS,
-    resourceId: teamId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const archived = data?.archived === true;

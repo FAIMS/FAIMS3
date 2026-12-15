@@ -15,8 +15,12 @@ import {DesignerDialog} from '@/components/dialogs/designer-dialog';
 import {ActionsGrid} from '@/components/tabs/actions-grid';
 import {EditTemplateDialog} from '@/components/dialogs/edit-template';
 import {EditTemplateDetailsDialog} from '@/components/dialogs/edit-template-details-dialog';
-import {Action, getUserResourcesForAction} from '@faims3/data-model';
-import {useIsAuthorisedTo, useRequiredUser} from '@/hooks/auth-hooks';
+import {Action} from '@faims3/data-model';
+import {
+  useCanCreateProject,
+  useIsAuthorisedTo,
+  useRequiredUser,
+} from '@/hooks/auth-hooks';
 import {AddTemplateToTeamDialog} from '@/components/dialogs/add-template-to-team-dialog';
 import {
   Tooltip,
@@ -57,45 +61,36 @@ const TemplateActions = () => {
 
   const canUpdateTemplateDetails = useIsAuthorisedTo({
     action: Action.UPDATE_TEMPLATE_DETAILS,
-    resourceId: templateId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canEditTemplate = useIsAuthorisedTo({
     action: Action.UPDATE_TEMPLATE_UISPEC,
-    resourceId: templateId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canChangeTemplateArchiveStatus = useIsAuthorisedTo({
     action: Action.CHANGE_TEMPLATE_STATUS,
-    resourceId: templateId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canChangeTemplateVisibility = useIsAuthorisedTo({
     action: Action.CHANGE_TEMPLATE_VISIBILITY,
-    resourceId: templateId,
-  });
-
-  const canCreateProject = useIsAuthorisedTo({
-    action: Action.CREATE_PROJECT,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canAssignTemplateToTeam = useIsAuthorisedTo({
     action: Action.CHANGE_TEMPLATE_TEAM,
-    resourceId: templateId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   const canReadTemplateDetails = useIsAuthorisedTo({
     action: Action.READ_TEMPLATE_DETAILS,
-    resourceId: templateId,
+    effectiveRoles: data?.effectiveRoles,
   });
 
   /** Matches create-from-template form: global create or team-scoped create on any team. */
-  const canCreateProjectFromTemplate =
-    canCreateProject ||
-    getUserResourcesForAction({
-      decodedToken: user.decodedToken,
-      action: Action.CREATE_PROJECT_IN_TEAM,
-    }).length > 0;
+  const canCreateProjectFromTemplate = useCanCreateProject();
 
   const archived = data?.archived === true;
 

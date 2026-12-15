@@ -37,15 +37,15 @@ const TeamInvites = ({teamId}: {teamId: string}) => {
   // can we create team invites?
   const canInviteMemberToTeam = useIsAuthorisedTo({
     action: Action.CREATE_MEMBER_TEAM_INVITE,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canInviteManagerToTeam = useIsAuthorisedTo({
     action: Action.CREATE_MANAGER_TEAM_INVITE,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canInviteAdminToTeam = useIsAuthorisedTo({
     action: Action.CREATE_ADMIN_TEAM_INVITE,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
 
   const canAddSomeUser =

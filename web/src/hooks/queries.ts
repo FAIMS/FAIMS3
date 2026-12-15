@@ -2,6 +2,7 @@
 import {config, buildRegisterUrl} from '@/constants';
 import {User} from '@/context/auth-provider';
 import type {
+  Action,
   GetAdminStatsPeopleResponse,
   GetAdminStatsResponse,
   GetAdminStatsTeamsResponse,
@@ -388,6 +389,8 @@ export const useGetTeam = ({
 export type TeamsListQueryArgs = ListPageArgs & {
   /** When true, lists archived teams only. */
   includeArchived?: boolean;
+  /** Optional team-scoped action filter (e.g. CREATE_PROJECT_IN_TEAM). */
+  action?: Action;
 };
 
 /**
@@ -396,18 +399,20 @@ export type TeamsListQueryArgs = ListPageArgs & {
  */
 export function buildTeamsListRequest({
   includeArchived = false,
+  action,
   limit,
   startKey,
   q,
 }: TeamsListQueryArgs): ListRequest {
   return {
-    path: listPath('/api/teams/', {includeArchived, q, limit, startKey}),
+    path: listPath('/api/teams/', {includeArchived, action, q, limit, startKey}),
     queryKey: [
       'teams',
       includeArchived ? 'archived' : 'active',
       q || null,
       limit ?? null,
       startKey ?? null,
+      ...(action ? [{action}] : []),
     ],
   };
 }
@@ -459,20 +464,23 @@ export const usePagedTeams = ({
 /**
  * Active teams for pickers, newest-updated first. `items` grows a page at a time;
  * Get more follows `nextStartKey`. With `q`, the teams whose name matches.
+ * With `action`, only teams where the user is authorised to perform that action.
  */
 export const useInfiniteTeams = ({
   user,
   enabled = true,
+  action,
   q,
 }: {
   user: User | null;
   enabled?: boolean;
+  action?: Action;
   q?: string;
 }) =>
   useInfiniteList<GetListTeamsResponse, 'teams'>({
     user,
     enabled,
-    buildRequest: page => buildTeamsListRequest({q, ...page}),
+    buildRequest: page => buildTeamsListRequest({action, q, ...page}),
     itemsKey: 'teams',
   });
 

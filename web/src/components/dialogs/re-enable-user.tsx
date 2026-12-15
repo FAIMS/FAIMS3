@@ -30,7 +30,6 @@ export function ReEnableUserDialog({rowUser}: {rowUser: GetListAllUsersItem}) {
   const enableUser = useEnableUserAccount();
   const canEnable = useIsAuthorisedTo({
     action: Action.ENABLE_USER_ACCOUNT,
-    resourceId: rowUser._id,
   });
 
   const displayId = rowUser.emails[0]?.email ?? rowUser.user_id ?? rowUser._id;

@@ -35,27 +35,27 @@ export const useGetColumns = ({
 
   const canRemoveAdmin = useIsAuthorisedTo({
     action: Action.REMOVE_ADMIN_FROM_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canRemoveManager = useIsAuthorisedTo({
     action: Action.REMOVE_MANAGER_FROM_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canRemoveMember = useIsAuthorisedTo({
     action: Action.REMOVE_MEMBER_FROM_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddMemberToTeam = useIsAuthorisedTo({
     action: Action.ADD_MEMBER_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddManagerToTeam = useIsAuthorisedTo({
     action: Action.ADD_MANAGER_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
   const canAddAdminToTeam = useIsAuthorisedTo({
     action: Action.ADD_ADMIN_TO_TEAM,
-    resourceId: teamId,
+    effectiveRoles: team?.effectiveRoles,
   });
 
   const rolesAvailable: Role[] = [];

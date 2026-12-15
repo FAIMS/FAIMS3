@@ -46,16 +46,20 @@ const mockUser: User = {
     name: 'Admin',
     email: 'admin@example.com',
     isVerified: true,
+    globalRoles: [Role.GENERAL_ADMIN],
+    capabilities: {
+      canCreateProjectInAnyTeam: true,
+      canCreateTemplateInAnyTeam: true,
+      canUploadMapLayerInAnyTeam: true,
+      canUpdateSomeProject: true,
+    },
   },
   token: 'token',
   refreshToken: 'refresh',
   decodedToken: {
     username: 'admin',
-    name: 'Admin',
     server: 'http://localhost',
     exp: 9e9,
-    globalRoles: [Role.GENERAL_ADMIN],
-    resourceRoles: [],
   },
 };
 
