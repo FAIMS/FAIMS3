@@ -191,6 +191,13 @@ async function requestExchangeRedirectUrl(
   return null;
 }
 
+/**
+ * Wait for TanStack Router beforeLoad (token exchange) and React render.
+ *
+ * Mobile viewports use an off-canvas Sheet for the sidebar; data-sidebar="sidebar"
+ * is only in the DOM when that sheet is open. The protected layout <main> is
+ * always rendered once auth + token exchange complete — wait on that.
+ */
 async function waitForWebAuthenticatedShell(webUrl: string): Promise<void> {
   await browser.waitUntil(
     async () => {
@@ -212,11 +219,19 @@ async function waitForWebAuthenticatedShell(webUrl: string): Promise<void> {
  * Full browser UI Control Centre login: dashboard → Conductor redirect →
  * form submit → exchangeToken → main. Used by login/smoke specs that
  * specifically verify the Conductor redirect & form UI.
+ *
+ * Flow:
+ *  1. Navigate to the dashboard root → triggers redirect to API login.
+ *  2. Fill credentials on the Conductor form (preserving ?redirect=).
+ *  3. Wait for redirect back with ?exchangeToken=...&serverId=...
+ *  4. Wait for TanStack Router beforeLoad (token exchange) and React render.
  */
 export async function loginWebViaUi(user: Credentials): Promise<void> {
   const webUrl = getWebUrl();
+  // Navigate to dashboard root (absolute URL — baseUrl may be app or web).
   await browser.url(webUrl);
 
+  // The protected route redirects unauthenticated users to the API login page.
   await waitForUrl('/login', {
     timeout: 15000,
     timeoutMsg:
@@ -225,6 +240,7 @@ export async function loginWebViaUi(user: Credentials): Promise<void> {
 
   await submitConductorLogin(user);
 
+  // After a successful login the API redirects back with ?exchangeToken=...
   await browser.waitUntil(
     async () => (await browser.getUrl()).startsWith(webUrl),
     {
@@ -233,6 +249,7 @@ export async function loginWebViaUi(user: Credentials): Promise<void> {
     }
   );
 
+  // Wait for the TanStack Router beforeLoad (token exchange) and React render.
   await waitForWebAuthenticatedShell(webUrl);
 }
 
@@ -300,6 +317,12 @@ export async function seedExpiredWebSession(user: {
   );
 }
 
+/**
+ * Conductor redirects to `/auth-return/?exchangeToken=...&serverId=...`. Do not
+ * treat that as "logged in": a later full navigation (e.g. AppNotebooksPage.open)
+ * aborts the in-flight exchange and leaves the session on /signin/. Mirror
+ * loginWeb — wait until exchangeToken is gone and the authenticated shell is up.
+ */
 async function waitForAppAuthenticatedWorkspace(appUrl: string): Promise<void> {
   await browser.waitUntil(
     async () => {

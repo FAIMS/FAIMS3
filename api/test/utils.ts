@@ -282,7 +282,10 @@ export const requestAuthAndType = (
 };
 
 /**
- * Creates a new team through the Teams API.
+ * Creates a new team through API
+ * @param app The express API app
+ * @param options Custom options for team creation (including optional auth token, defaults to admin)
+ * @returns The created team document
  */
 export const createSampleTeam = async (
   app: Express,
@@ -307,6 +310,7 @@ export const createSampleTeam = async (
     .set('Content-Type', 'application/json')
     .send(payload);
   expect(response.statusCode).toEqual(200);
+  // Parse the response as proper model
   const parsed = PostCreateTeamResponseSchema.safeParse(response.body);
   expect(parsed.success).toBe(true);
   return parsed.data!;
@@ -340,6 +344,7 @@ export const listTemplates = async (
   )
     .expect(200)
     .then(res => {
+      // Parse the response body against model
       return GetListTemplatesResponseSchema.parse(res.body);
     });
 };
