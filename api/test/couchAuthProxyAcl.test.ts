@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Unit tests for couch-auth-proxy warm / ensure gating.
  * Does not require a live Couch or proxy.

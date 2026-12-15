@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Conductor-side helpers for the couch-auth-proxy / FAIMS ACL ownership split.
  *

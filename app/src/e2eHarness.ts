@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Dev/e2e-only browser harness for probing local Pouch + public (proxy) Couch.
  *
