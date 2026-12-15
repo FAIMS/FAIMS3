@@ -58,13 +58,17 @@ defines the generated text. Field references are stored as braces
 around the field's storage id, and text is joined with the `&`
 operator. The editor shows each complete reference as a **chip** with
 that field's Field Heading. Hover a chip for the field's type, export title, and
-storage id. Below the expression, a searchable field picker lists
-fields by their Field Heading; selecting one inserts a chip at the cursor.
+storage id. Below the expression, a single **Insert** picker lists
+everything the expression can use: fields, parent and linked record
+fields, notebook metadata, functions and constants. Selecting one inserts
+it at the cursor. Type in the picker to search across all of them. When
+the form also has parent fields, linked record fields or metadata,
+checkboxes under the picker let you hide the kinds you don't need.
 
-| Setting          | What It Does                                                                                                                                    |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Expression**   | The generated text: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} & '-' & {f_c4d5e6}`). |
-| **Insert field** | A searchable picker of the referenceable fields in the form. Selecting one inserts a labelled chip at the cursor.                               |
+| Setting        | What It Does                                                                                                                                    |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Expression** | The generated text: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} & '-' & {f_c4d5e6}`). |
+| **Insert**     | One searchable picker for fields, parent and linked record fields, notebook metadata, functions and constants.                                  |
 
 The expression is typed and checked when the {{notebook}} is designed —
 mixing types is reported as an error in the Editor. The overall
@@ -87,7 +91,7 @@ expression — only the final result must be text.
 Referenced fields are normally in the same form as the Computed Text;
 fields on the record's parent can also be referenced (see below). A
 Computed Text can reference other Computed Text and Computed Number
-fields in the same form, and the field picker lists them. It cannot
+fields in the same form, and the Insert picker lists them. It cannot
 reference a Templated String in the same form. For record identifiers
 (HRIDs), use a [Templated String](templated-string.md) instead.
 
@@ -106,9 +110,9 @@ in the Computed Number documentation.
 When the form is a child of another form (linked through a
 Child-relation Related Records field), the expression can reference
 fields on the record's parent by prefixing the field's reference with
-`_PARENT.`, e.g. `{_PARENT.Site-Code} & '-' & {Plot}`. An **Insert
-parent field** picker below the expression lists the available parent
-fields by Field Heading.
+`_PARENT.`, e.g. `{_PARENT.Site-Code} & '-' & {Plot}`. The **Insert**
+picker lists the available parent fields by Field Heading under
+**Parent fields**.
 
 Parent references are type checked like any other reference. They may
 point at the parent's computed fields and, unlike same-form references,
@@ -135,8 +139,8 @@ can reference fields on the linked record by joining the two field
 references with a dot: `{Link-Field.Target-Field}`. For example, with a
 Related Records field `Core-Calibration` linking one Calibration record,
 `{Core-Calibration.Cutter-ID} & '-' & {Sample-Code}` includes the
-linked record's cutter ID. An **Insert linked record field** picker below
-the expression lists the available fields.
+linked record's cutter ID. The **Insert** picker lists the available
+fields under **Linked record fields**.
 
 Linked record references are type checked against the linked form, and
 may point at the linked record's computed fields and Templated Strings.
@@ -163,8 +167,8 @@ The same reference can be used in
 
 The expression can read a value from the {{notebook}}'s custom metadata
 (the custom fields on the Info panel in the {{Notebook}} Editor) using
-the `_METADATA.` prefix: `{_METADATA.Field-Name}`. An **Insert notebook
-metadata** picker below the expression lists the available fields.
+the `_METADATA.` prefix: `{_METADATA.Field-Name}`. The **Insert** picker
+lists the available fields under **Notebook metadata**.
 
 Every metadata value is text, so it can be joined with `&` and compared
 directly, e.g. `{_METADATA.season} & '/' & {Site-Code}`. If the
@@ -200,7 +204,7 @@ records — see
 
 ## Tips
 
-- **Use the field picker to build expressions** rather than typing
+- **Use the Insert picker to build expressions** rather than typing
   references by hand. Selecting a field by its Field Heading inserts the exact
   braced reference, so you avoid typos.
 - **Nest ternaries for classifications** — thresholds like

@@ -57,13 +57,17 @@ defines the calculated value. Field references are stored as braces
 around the field's storage id (for example `{f_a1b2c3}`), but the
 editor shows each complete reference as a **chip** with that field's
 Field Heading. Hover a chip for the field's type, export title, and storage id.
-Below the expression, a searchable field picker lists fields by their
-Field Heading; selecting one inserts a chip at the cursor.
+Below the expression, a single **Insert** picker lists everything the
+expression can use: fields, parent and linked record fields, notebook
+metadata, functions and constants. Selecting one inserts it at the cursor.
+Type in the picker to search across all of them. When the form also has
+parent fields, linked record fields or metadata, checkboxes under the
+picker let you hide the kinds you don't need.
 
-| Setting          | What It Does                                                                                                                           |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Expression**   | The calculation: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} * {f_c4d5e6}`). |
-| **Insert field** | A searchable picker of the referenceable fields in the form. Selecting one inserts a labelled chip at the cursor.                      |
+| Setting        | What It Does                                                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Expression** | The calculation: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} * {f_c4d5e6}`). |
+| **Insert**     | One searchable picker for fields, parent and linked record fields, notebook metadata, functions and constants.                         |
 
 The expression is typed and checked when the {{notebook}} is designed —
 mixing types is reported as an error in the Editor. The overall
@@ -86,7 +90,7 @@ only the final result must be a number. For example,
 Referenced fields are normally in the same form as the Computed Number;
 fields on the record's parent can also be referenced (see below). A
 Computed Number can reference other Computed Number and Computed Text
-fields in the same form, and the field picker lists them. It cannot
+fields in the same form, and the Insert picker lists them. It cannot
 reference a Templated String in the same form.
 
 ### Referencing Other Computed Fields
@@ -107,9 +111,9 @@ fields stay blank for data collectors until the circle is removed.
 When the form is a child of another form (linked through a
 Child-relation Related Records field), the expression can reference
 fields on the record's parent by prefixing the field's reference with
-`_PARENT.`, e.g. `{_PARENT.Calibration-Factor} * {Reading}`. An
-**Insert parent field** picker below the expression lists the available
-parent fields by Field Heading.
+`_PARENT.`, e.g. `{_PARENT.Calibration-Factor} * {Reading}`. The
+**Insert** picker lists the available parent fields by Field Heading
+under **Parent fields**.
 
 Parent references are type checked like any other reference. They may
 point at the parent's computed fields and, unlike same-form references,
@@ -136,8 +140,8 @@ can reference fields on the linked record by joining the two field
 references with a dot: `{Link-Field.Target-Field}`. For example, with a
 Related Records field `Core-Calibration` linking one Calibration record,
 `{Wet-Mass-g} - {Core-Calibration.Cutter-Mass-g}` subtracts the linked
-record's cutter mass. An **Insert linked record field** picker below
-the expression lists the available fields.
+record's cutter mass. The **Insert** picker lists the available fields
+under **Linked record fields**.
 
 Linked record references are type checked against the linked form, and
 may point at the linked record's computed fields and Templated Strings.
@@ -167,8 +171,8 @@ The same reference can be used in
 
 The expression can read a value from the {{notebook}}'s custom metadata
 (the custom fields on the Info panel in the {{Notebook}} Editor) using
-the `_METADATA.` prefix: `{_METADATA.Field-Name}`. An **Insert notebook
-metadata** picker below the expression lists the available fields.
+the `_METADATA.` prefix: `{_METADATA.Field-Name}`. The **Insert** picker
+lists the available fields under **Notebook metadata**.
 
 Every metadata value is text, so a metadata reference is typed as text:
 it can be compared and used in conditionals (for example
@@ -181,8 +185,8 @@ cannot be removed from the Info panel until the expression is changed.
 ### Using Constants
 
 Mathematical constants can be used in the expression with the
-`_CONSTANT.` prefix, e.g. `{_CONSTANT.PI} * {Radius} ^ 2`. An **Insert
-constant** picker below the expression lists them. The available
+`_CONSTANT.` prefix, e.g. `{_CONSTANT.PI} * {Radius} ^ 2`. The **Insert**
+picker lists them under **Constants**. The available
 constants mirror JavaScript's `Math` constants:
 
 | Constant            | Value           |
@@ -221,8 +225,9 @@ and the default. Clear the value to remove the default. Parent, linked
 record and metadata references take a default the same way, e.g.
 `{_PARENT.Calibration-Factor, 1}`.
 
-**Functions.** Choose a function from **Insert function** below the
-expression, then use **Insert field** for each value; the commas are
+**Functions.** Choose a function from the **Insert** picker, then pick
+each field from the same picker. Searching for a word such as "average"
+or "total" finds the matching function. Between the fields, the commas are
 added for you. `avg`, `sum`, `min`, `max` and `count` skip blank fields,
 so `avg({A}, {B}, {C}, {D})` with `B` blank is the average of the other
 three. To count a blank field as zero instead, give it a default:
@@ -250,7 +255,7 @@ records — see
 
 ## Tips
 
-- **Use the field picker to build expressions** rather than typing
+- **Use the Insert picker to build expressions** rather than typing
   references by hand. Selecting a field by its Field Heading inserts the exact
   braced reference, so you avoid typos.
 - **Use `avg` for optional measurements.** `avg({A}, {B}, {C})` averages
