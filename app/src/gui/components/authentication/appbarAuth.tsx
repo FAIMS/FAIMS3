@@ -47,7 +47,7 @@ import {theme} from '../../themes';
 import {Server} from '../../../context/slices/projectSlice';
 import {
   Action,
-  globalRolesGrantAction,
+  roleGrantsAction,
   PutLogoutInput,
 } from '@faims3/data-model';
 import ImpersonateDialog from './impersonate-dialog';
@@ -105,10 +105,13 @@ const AuthenticatedDisplayComponent = ({
   const canImpersonate =
     !!activeUser &&
     !isImpersonating &&
-    globalRolesGrantAction(activeUser.parsedToken, Action.IMPERSONATE_USER);
+    roleGrantsAction({
+      roles: activeUser.profile?.globalRoles ?? [],
+      action: Action.IMPERSONATE_USER,
+    });
 
   const userInitial =
-    (activeUser?.parsedToken.name || activeUser?.parsedToken.username)
+    (activeUser?.profile?.name || activeUser?.parsedToken.username)
       ?.trim()
       .charAt(0)
       .toUpperCase() || '';
@@ -307,7 +310,7 @@ const AuthenticatedDisplayComponent = ({
                 fontWeight: 'bold',
               }}
             >
-              {activeUser?.parsedToken.name ?? ''}
+              {activeUser?.profile?.name ?? ''}
             </Typography>
             <Typography
               variant="body2"

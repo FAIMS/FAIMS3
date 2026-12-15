@@ -6,7 +6,7 @@
 
 import {
   Action,
-  canEditProjectRecord,
+  rolesCanEditProjectRecord,
   CompiledNotebookUiSpec,
   DatabaseInterface,
   DataDocument,
@@ -237,19 +237,18 @@ function NotebookViewWithSpec({
     (record: MinimalRecordMetadata) =>
       !!activeUser &&
       project.status === ProjectStatus.OPEN &&
-      canEditProjectRecord({
-        decodedToken: activeUser.parsedToken,
-        projectId: project.projectId,
+      rolesCanEditProjectRecord({
+        effectiveRoles: project.effectiveRoles,
         recordCreatedBy: record.createdBy,
         actingUserId: activeUser.username,
       }),
-    [activeUser, project.status, project.projectId]
+    [activeUser, project.status, project.effectiveRoles]
   );
 
   const isAllowedToAddRecords =
     useIsAuthorisedTo({
       action: Action.CREATE_PROJECT_RECORD,
-      resourceId: project.projectId,
+      effectiveRoles: project.effectiveRoles,
     }) &&
     project.status === ProjectStatus.OPEN &&
     // Never accept new data against a design this build cannot interpret.

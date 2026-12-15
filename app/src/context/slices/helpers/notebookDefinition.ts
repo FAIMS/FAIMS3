@@ -288,6 +288,7 @@ export function projectInformationFromGetNotebook(
     uiSpecProperties: notebook.uiSpecProperties,
     contextualLayers: notebook.contextualLayers,
     contextualLayersHash: notebook.contextualLayersHash,
+    effectiveRoles: notebook.effectiveRoles,
   };
 }
 
@@ -305,6 +306,7 @@ export function listingInformationFromDirectoryItem(
     disableQuickShare: item.disableQuickShare,
     contextualLayers: item.contextualLayers,
     contextualLayersHash: item.contextualLayersHash,
+    effectiveRoles: item.effectiveRoles,
     uiSpecProperties: item.uiSpecProperties,
     schemaCompatibility: assessNotebookSchemaCompatibility(
       item.uiSpecProperties.schemaVersion

@@ -32,17 +32,24 @@ import contextualLayersReducer, {
 import authReducer, {
   refreshAllUsers,
   refreshIsAuthenticated,
+  refreshToken,
   selectIsAuthenticated,
 } from './slices/authSlice';
 import {databaseService} from './slices/helpers/databaseService';
-import projectsReducer from './slices/projectSlice';
+import {bindDbTokenStore, dbTokenService} from './slices/helpers/dbTokenService';
+import projectsReducer, {
+  initialiseProjects,
+  updateProjectEffectiveRoles,
+} from './slices/projectSlice';
 import {PROJECTS_PERSIST_BLACKLIST} from './projectsPersistConfig';
 import {
   migrateProjectsActivationSplitV3,
+  migrateProjectsDropJwtTokenV5,
   migrateProjectsPersistedState,
   migrateProjectsQuickShareQrV4,
   migrateProjectsSyncModeV2,
 } from './slices/projectsPersistMigration';
+import {requestDbTokens} from '../utils/apiOperations/auth';
 
 // The below configures indexed DB storage which has a greater limit than
 // localStorage. UI specs contain images.
@@ -60,7 +67,7 @@ const PERSIST_MIGRATION_LOG = '[redux-persist-migration]';
 // Configure persistence for the projects slice
 const projectsPersistConfig = {
   key: 'projects',
-  version: 4,
+  version: 5,
   storage: storage('faims-projects-db'),
   blacklist: [...PROJECTS_PERSIST_BLACKLIST],
   migrate: createMigrate(
@@ -172,6 +179,29 @@ const projectsPersistConfig = {
           throw err;
         }
       },
+      5: (state: PersistedState) => {
+        const fromVersion = state?._persist?.version ?? 'unknown';
+        logInfo(`${PERSIST_MIGRATION_LOG} version_migrate`, {
+          fromVersion,
+          toVersion: 5,
+          slice: 'projects',
+        });
+        if (!state) {
+          return state;
+        }
+        try {
+          const migrated = migrateProjectsDropJwtTokenV5(state);
+          return {...migrated, _persist: state._persist};
+        } catch (err) {
+          logWarn(`${PERSIST_MIGRATION_LOG} version_migrate_failed`, {
+            fromVersion,
+            toVersion: 5,
+            slice: 'projects',
+            message: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
+      },
     } as unknown as Parameters<typeof createMigrate>[0],
     {debug: false}
   ),
@@ -216,6 +246,58 @@ export const store = configureStore({
 // Setup persistor export for app persist gate
 const persistor = persistStore(store);
 bindContextualLayersStore(store);
+
+// Throttle per-server directory lifecycle re-sync triggered by DB token denials.
+const deniedResyncInFlight = new Set<string>();
+
+bindDbTokenStore({
+  getActiveUserForServer(serverId?: string) {
+    const auth = store.getState().auth;
+    if (
+      auth.activeUser &&
+      (!serverId || auth.activeUser.serverId === serverId)
+    ) {
+      return {
+        serverId: auth.activeUser.serverId,
+        username: auth.activeUser.username,
+      };
+    }
+    if (serverId) {
+      const users = auth.servers[serverId]?.users;
+      const first = users ? Object.keys(users)[0] : undefined;
+      if (first) {
+        return {serverId, username: first};
+      }
+    }
+    return undefined;
+  },
+  getActivatedProjectIds(serverId: string) {
+    const server = store.getState().projects.servers[serverId];
+    return server ? Object.keys(server.activated) : [];
+  },
+  fetchDbTokens(serverId: string, username: string, projectIds: string[]) {
+    return requestDbTokens(serverId, username, {projectIds});
+  },
+  async refreshAppToken(serverId: string, username: string) {
+    await store.dispatch(refreshToken({serverId, username}));
+  },
+  onEffectiveRolesUpdated(serverId, updates) {
+    store.dispatch(updateProjectEffectiveRoles({serverId, updates}));
+  },
+  onProjectDenied({serverId, projectId, reason}) {
+    console.warn(
+      `DB token denied for project ${projectId} on server ${serverId}: ${reason}`
+    );
+    // Trigger lifecycle/tombstone probe via directory re-initialisation for
+    // this server (debounced so concurrent denials do not stampede).
+    if (!deniedResyncInFlight.has(serverId)) {
+      deniedResyncInFlight.add(serverId);
+      void store
+        .dispatch(initialiseProjects({serverId}))
+        .finally(() => deniedResyncInFlight.delete(serverId));
+    }
+  },
+});
 
 // Infer types from store
 export type RootState = ReturnType<typeof store.getState>;
@@ -391,6 +473,8 @@ export const InitialiseGate: React.FC<{children: React.ReactNode}> = ({
  * clears all localStorage
  */
 export const clearReduxAndLocalStorage = async () => {
+  // Clear transient Mode 2 DB tokens
+  dbTokenService.clearAll();
   // Reset the store
   store.dispatch({type: 'RESET_STORE'});
   // then ensure persistence is cleared out

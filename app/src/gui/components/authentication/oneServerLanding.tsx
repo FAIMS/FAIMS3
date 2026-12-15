@@ -43,7 +43,7 @@ const OnboardingComponent = ({
   const reauthEmail = localReauthIdentifier({
     username:
       storedOnServer?.parsedToken.username ?? activeUser?.parsedToken.username,
-    hasLocalProfile: storedOnServer?.parsedToken.hasLocalProfile,
+    hasLocalProfile: storedOnServer?.profile?.hasLocalProfile,
   });
 
   if (!isOnline) {

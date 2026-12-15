@@ -143,7 +143,6 @@ describe('useRecordList', () => {
     true,
     undefined,
     undefined,
-    undefined,
   ];
 
   const record: MinimalRecordMetadata = {

@@ -12,7 +12,7 @@ PouchDB.plugin(PouchDBFind);
 
 import {getDataDB, shouldDisplayRecord} from '../callbacks';
 import {logError} from '../logging';
-import {TokenContents} from '../permission/types';
+import {AppTokenContents, TokenContents} from '../permission/types';
 import {
   Annotations,
   DatabaseInterface,
@@ -481,7 +481,7 @@ async function filterRecordMetadata({
   recordList,
   filterDeleted,
 }: {
-  tokenContents: TokenContents;
+  tokenContents: AppTokenContents | TokenContents;
   projectId: ProjectID;
   recordList: RecordMetadata[];
   filterDeleted: boolean;
@@ -518,7 +518,7 @@ export async function getMetadataForSomeRecords({
   uiSpecification,
   dataDb,
 }: {
-  tokenContents: TokenContents;
+  tokenContents: AppTokenContents | TokenContents;
   projectId: ProjectID;
   recordIds: RecordID[];
   filterDeleted: boolean;
@@ -562,7 +562,7 @@ export async function getMetadataForAllRecords({
   uiSpecification,
   dataDb,
 }: {
-  tokenContents: TokenContents;
+  tokenContents: AppTokenContents | TokenContents;
   projectId: ProjectID;
   filterDeleted: boolean;
   uiSpecification: UiSpecModel;
@@ -607,7 +607,7 @@ export async function getRecordsWithRegex({
   updatedAfter,
   updatedBefore,
 }: {
-  tokenContents: TokenContents;
+  tokenContents: AppTokenContents | TokenContents;
   projectId: ProjectID;
   regex: string;
   filterDeleted: boolean;
@@ -666,7 +666,7 @@ export async function getMinimalRecordDataWithRegex({
   uiSpecification,
   dataDb,
 }: {
-  tokenContents: TokenContents;
+  tokenContents: AppTokenContents | TokenContents;
   projectId: ProjectID;
   regex: string;
   filterDeleted: boolean;
@@ -711,7 +711,7 @@ export async function getMinimalRecordData({
   uiSpecification,
   dataDb,
 }: {
-  tokenContents: TokenContents;
+  tokenContents: AppTokenContents | TokenContents;
   projectId: ProjectID;
   filterDeleted: boolean;
   uiSpecification: UiSpecModel;

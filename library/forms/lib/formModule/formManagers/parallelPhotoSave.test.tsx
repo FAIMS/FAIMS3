@@ -180,7 +180,7 @@ describe('parallel photo saves share one revision', () => {
               mapConfig: () => ({}),
               recordId: 'rec-1',
               projectId: 'project-1',
-              decodedToken: {globalRoles: [], resourceRoles: []},
+              effectiveRoles: [],
               dataEngine: () => dataEngine,
               attachmentEngine: () => ({
                 storeAttachmentFromBlob,

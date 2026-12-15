@@ -73,7 +73,7 @@ vi.mock('@faims3/data-model', async () => {
     ...actual,
     // notebookView asks the shared helper, so the tests drive it here rather
     // than through the permission hook it no longer calls.
-    canEditProjectRecord: () => authorised.current,
+    rolesCanEditProjectRecord: () => authorised.current,
     DataEngine: class {
       form = {
         createRecord: async () => ({record: {_id: 'child-1'}}),

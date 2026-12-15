@@ -15,11 +15,21 @@ const testUser: ActiveUser = {
   token: 'foo',
   parsedToken: {
     username: 'testUser',
-    name: 'Ada Lovelace',
     server: 'test-server',
     exp: 0,
-    resourceRoles: [{role: Role.PROJECT_GUEST, resourceId: 'test-id'}],
+  },
+  profile: {
+    id: 'testUser',
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    isVerified: true,
     globalRoles: [],
+    capabilities: {
+      canCreateProjectInAnyTeam: false,
+      canCreateTemplateInAnyTeam: false,
+      canUploadMapLayerInAnyTeam: false,
+      canUpdateSomeProject: false,
+    },
   },
   expiresAt: 0,
 };
@@ -36,6 +46,7 @@ const testProject = {
   serverId: 'test-server',
   status: 'published',
   metadata: {name: 'Test Name'},
+  effectiveRoles: [Role.PROJECT_GUEST],
   uiSpecificationId: 'spec',
   uiSpecProperties: {
     schemaVersion: '1.0.0',
@@ -101,8 +112,19 @@ vi.mock('../../context/slices/authSlice', () => ({
       username: 'testuser',
       server: 'test-server',
       exp: Date.now() / 1000 + 3600, // expires in 1 hour
-      resourceRoles: [{role: Role.PROJECT_GUEST, resourceId: 'test-id'}],
+    },
+    profile: {
+      id: 'testuser',
+      name: 'Test User',
+      email: 'testuser@example.com',
+      isVerified: true,
       globalRoles: [],
+      capabilities: {
+        canCreateProjectInAnyTeam: false,
+        canCreateTemplateInAnyTeam: false,
+        canUploadMapLayerInAnyTeam: false,
+        canUpdateSomeProject: false,
+      },
     },
     expiresAt: Date.now() / 1000 + 3600,
   })),

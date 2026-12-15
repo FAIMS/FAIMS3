@@ -709,3 +709,67 @@ export function migrateProjectsQuickShareQrV4(state: unknown): ProjectsState {
     servers: migratedServers,
   };
 }
+
+/**
+ * redux-persist **migration 5**: drop persisted `jwtToken` from remote
+ * database connection configs and backfill `serverId` / `projectId` so the
+ * dynamic Mode 2 DB token fetch hook resolves scoped tokens on demand.
+ */
+export function migrateProjectsDropJwtTokenV5(state: unknown): ProjectsState {
+  logMigrationInfo('begin', {persistVersion: 5});
+
+  if (!isPlainObject(state)) {
+    return emptyProjectsState;
+  }
+
+  const inbound = state as unknown as ProjectsState;
+  const servers = inbound.servers ?? {};
+  const migratedServers: ProjectsState['servers'] = {};
+
+  for (const [serverId, server] of Object.entries(servers)) {
+    if (!server) {
+      continue;
+    }
+    const activated: Record<string, ActivatedProject> = {};
+    for (const [projectId, project] of Object.entries(server.activated ?? {})) {
+      if (!project) continue;
+      if (project.database?.remote?.connectionConfiguration) {
+        const {jwtToken: _dropped, ...restConn} = project.database.remote
+          .connectionConfiguration as unknown as Record<string, unknown>;
+        activated[projectId] = {
+          ...project,
+          database: {
+            ...project.database,
+            remote: {
+              ...project.database.remote,
+              connectionConfiguration: {
+                ...(restConn as {couchUrl: string; databaseName: string}),
+                serverId:
+                  typeof restConn.serverId === 'string'
+                    ? restConn.serverId
+                    : serverId,
+                projectId:
+                  typeof restConn.projectId === 'string'
+                    ? restConn.projectId
+                    : projectId,
+              },
+            },
+          },
+        };
+      } else {
+        activated[projectId] = project;
+      }
+    }
+    migratedServers[serverId] = {
+      ...server,
+      activated,
+    };
+  }
+
+  logMigrationInfo('complete', {persistVersion: 5});
+
+  return {
+    ...inbound,
+    servers: migratedServers,
+  };
+}

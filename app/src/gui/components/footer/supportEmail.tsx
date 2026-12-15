@@ -17,13 +17,8 @@ export default function SupportEmail() {
     `Commit Version: ${config.commitHash ?? 'Not provided.'} \r` +
     `Username: ${activeUser?.username ?? 'Unauthenticated'} \r` +
     `Global Roles: ${
-      activeUser?.parsedToken.globalRoles
-        ? JSON.stringify(activeUser?.parsedToken.globalRoles)
-        : 'Unauthenticated'
-    } \r` +
-    `Resource Roles: ${
-      activeUser?.parsedToken.resourceRoles
-        ? JSON.stringify(activeUser?.parsedToken.resourceRoles)
+      activeUser?.profile?.globalRoles
+        ? JSON.stringify(activeUser.profile.globalRoles)
         : 'Unauthenticated'
     }`;
 

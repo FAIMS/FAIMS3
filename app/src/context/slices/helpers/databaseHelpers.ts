@@ -10,6 +10,7 @@ import PouchDB from 'pouchdb-browser';
 import {config} from '../../../buildconfig';
 import type {ReplicatingSyncMode} from '../../../sync/syncMode';
 import {DatabaseConnectionConfig, ProjectIdentity} from '../projectSlice';
+import {DbTokenDeniedError, dbTokenService} from './dbTokenService';
 import {PouchDBWrapper} from './pouchDBWrapper';
 
 type DBReplicateOptions =
@@ -131,18 +132,28 @@ export function createLocalPouchDatabase<Content extends {}>({
   return new PouchDBWrapper<Content>(id);
 }
 
+function setAuthorizationHeader(opts: any, token: string): void {
+  if (!opts.headers) {
+    opts.headers = new Headers();
+  }
+  if (typeof opts.headers.set === 'function') {
+    opts.headers.set('Authorization', `Bearer ${token}`);
+  } else {
+    opts.headers['Authorization'] = `Bearer ${token}`;
+  }
+}
+
 /**
- * Creates a PouchDBWrapper used to access a remote Couch/Pouch instance
+ * Creates a PouchDB remote handle authenticated via the dynamic Mode 2 DB
+ * token provider ({@link dbTokenService}).
  *
- * @param jwtToken The token to authorise with
- * @param couchUrl The couch URL e.g. https://couch.domain.com:443
- * @param databaseName The database name e.g. myDatabase
- *
- * @return {id, db} The ID is a unique id suitable for the databaseService, db
- * is the PouchDB instance
+ * Each HTTP request resolves the current scoped DB token on demand and retries
+ * once with `forceRefresh: true` on HTTP 401 so 5-minute DB token rotation
+ * never tears down active PouchDB replications.
  */
 export function createRemotePouchDbFromConnectionInfo<Content extends {}>({
-  jwtToken,
+  serverId,
+  projectId,
   couchUrl,
   databaseName,
 }: DatabaseConnectionConfig): {id: string; db: PouchDB.Database<Content>} {
@@ -151,14 +162,60 @@ export function createRemotePouchDbFromConnectionInfo<Content extends {}>({
     skip_setup: true,
   };
 
-  // TODO: Use a new enough pouchdb such that we don't need the fetch hook, see
-  // https://github.com/pouchdb/pouchdb/issues/8387
+  const resolvedProjectId =
+    projectId ??
+    (databaseName.startsWith(DATA_DB_PREFIX)
+      ? databaseName.slice(DATA_DB_PREFIX.length)
+      : databaseName);
 
-  // Patches the fetch with the jwt to authorise to remote DB
-  pouchOptions.fetch = function (url: any, opts: any) {
-    // Embed the JWT into the payload
-    opts.headers.set('Authorization', `Bearer ${jwtToken}`);
-    return PouchDB.fetch(url, opts);
+  pouchOptions.fetch = async function (url: any, opts: any) {
+    let token: string;
+    try {
+      token = await dbTokenService.getDbTokenForActiveUser({
+        serverId,
+        projectId: resolvedProjectId,
+        forceRefresh: false,
+      });
+    } catch (err) {
+      if (err instanceof DbTokenDeniedError) {
+        return new Response(
+          JSON.stringify({error: 'forbidden', reason: err.reason}),
+          {
+            status: err.reason === 'not_found' ? 404 : 403,
+            headers: {'Content-Type': 'application/json'},
+          }
+        );
+      }
+      throw err;
+    }
+
+    setAuthorizationHeader(opts, token);
+    let response = await PouchDB.fetch(url, opts);
+
+    if (response.status === 401) {
+      try {
+        const refreshed = await dbTokenService.getDbTokenForActiveUser({
+          serverId,
+          projectId: resolvedProjectId,
+          forceRefresh: true,
+        });
+        setAuthorizationHeader(opts, refreshed);
+        response = await PouchDB.fetch(url, opts);
+      } catch (err) {
+        if (err instanceof DbTokenDeniedError) {
+          return new Response(
+            JSON.stringify({error: 'forbidden', reason: err.reason}),
+            {
+              status: err.reason === 'not_found' ? 404 : 403,
+              headers: {'Content-Type': 'application/json'},
+            }
+          );
+        }
+        throw err;
+      }
+    }
+
+    return response;
   };
 
   // Derive the connection string (includes port if needed)

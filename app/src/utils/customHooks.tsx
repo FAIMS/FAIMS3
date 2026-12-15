@@ -9,9 +9,11 @@ import {
   DataDocument,
   DataEngine,
   fetchAndHydrateRecord,
-  isAuthorized,
   MinimalRecordMetadata,
   RecordStatusReport,
+  resourceCanDo,
+  Role,
+  roleGrantsAction,
   UiSpecModel,
 } from '@faims3/data-model';
 import {fieldCompletionResolver} from '@faims3/forms';
@@ -26,6 +28,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import * as ROUTES from '../constants/routes';
 import {selectActiveUser} from '../context/slices/authSlice';
+import {selectProjectById} from '../context/slices/projectSlice';
 import {syncStateService} from '../context/slices/helpers/syncStateService';
 import {useAppSelector} from '../context/store';
 import {OfflineFallbackComponent} from '../gui/components/ui/OfflineFallback';
@@ -409,9 +412,11 @@ export const useRecordList = ({
     }
   };
 
-  // Work out our context e.g. active user, token, data db etc
+  // Work out our context e.g. active user, token, project roles, data db etc
   const activeUser = useAppSelector(selectActiveUser);
   const token = activeUser?.parsedToken;
+  const project = useAppSelector(state => selectProjectById(state, projectId));
+  const effectiveRoles = project?.effectiveRoles;
   const dataDb = tryLocalGetDataDb(projectId);
   const canQueryRecords = enabled && !!dataDb && !!token && !!uiSpec;
 
@@ -419,19 +424,18 @@ export const useRecordList = ({
    * Whether the returned lists can contain every record in the project. The
    * queryFn filters through {@link shouldDisplayRecordMinimalMetadata}, so
    * when this is false a record's absence proves nothing: hidden records may
-   * exist. Computed from the same token that filter reads.
+   * exist. Computed from the same effectiveRoles that filter reads.
    *
    * Only currently used in third party plugins, not dead code.
    */
   const canReadAllRecords = useMemo(
     () =>
       !!token &&
-      isAuthorized({
-        decodedToken: token,
+      resourceCanDo({
+        effectiveRoles,
         action: Action.READ_ALL_PROJECT_RECORDS,
-        resourceId: projectId,
       }),
-    [token, projectId]
+    [token, effectiveRoles]
   );
 
   // First - just fetch a list of all unhydrated records
@@ -442,8 +446,7 @@ export const useRecordList = ({
       query,
       filterDeleted,
       activeUser?.username,
-      token?.globalRoles,
-      token?.resourceRoles,
+      effectiveRoles,
     ],
     enabled: canQueryRecords,
     networkMode: 'always',
@@ -485,6 +488,7 @@ export const useRecordList = ({
               contents: token,
               projectId,
               recordMetadata: rec,
+              effectiveRoles,
             });
           },
         });
@@ -505,6 +509,7 @@ export const useRecordList = ({
               contents: token,
               projectId,
               recordMetadata: rec,
+              effectiveRoles,
             });
           },
         });
@@ -700,16 +705,15 @@ export const useIndividualHydratedRecord = ({
   revisionId: string;
   uiSpec: UiSpecModel;
 }) => {
-  // Work out our context e.g. active user, token, data db etc
+  // Work out our context e.g. active user, project roles, data db etc
   const activeUser = useAppSelector(selectActiveUser);
-  const token = activeUser?.parsedToken;
+  const project = useAppSelector(state => selectProjectById(state, projectId));
   const dataDb = localGetDataDb(projectId);
 
   return useQuery({
     queryKey: [
       activeUser?.username,
-      token?.globalRoles,
-      token?.resourceRoles,
+      project?.effectiveRoles,
       ...buildHydrateKeys({
         projectId,
         recordId,
@@ -817,28 +821,40 @@ export function useLoadingDebounce(
 }
 
 /**
- * A simple custom hook which returns whether the user can do the thing, and
- * re-renders if token changes. Applies to the active user.
+ * Returns whether the active user can perform `action` globally (from persisted
+ * `profile.globalRoles`) or on a specific project (from persisted
+ * `effectiveRoles`). Offline-safe.
  */
 export const useIsAuthorisedTo = ({
   action,
   resourceId,
+  effectiveRoles,
 }: {
   action: Action;
   resourceId?: string;
+  effectiveRoles?: Role[];
 }): boolean => {
   const activeUser = useAppSelector(selectActiveUser);
+  const project = useAppSelector(state =>
+    resourceId ? selectProjectById(state, resourceId) : undefined
+  );
+  const resolvedRoles = effectiveRoles ?? project?.effectiveRoles;
 
   return useMemo(() => {
     if (!activeUser) {
       return false;
     }
-    return isAuthorized({
-      decodedToken: activeUser.parsedToken,
+    if (resolvedRoles !== undefined || resourceId !== undefined) {
+      return resourceCanDo({
+        effectiveRoles: resolvedRoles,
+        action,
+      });
+    }
+    return roleGrantsAction({
+      roles: activeUser.profile?.globalRoles ?? [],
       action,
-      resourceId,
     });
-  }, [action, resourceId, activeUser, activeUser?.parsedToken]);
+  }, [action, resourceId, resolvedRoles, activeUser]);
 };
 
 /** For a given record, determines the form type, then fetches the layout from

@@ -17,6 +17,7 @@ import {
 } from '@faims3/data-model';
 import {
   migrateProjectsActivationSplitV3,
+  migrateProjectsDropJwtTokenV5,
   migrateProjectsPersistedState,
   migrateProjectsQuickShareQrV4,
   migrateProjectsSyncModeV2,
@@ -554,5 +555,62 @@ describe('migrateProjectsQuickShareQrV4', () => {
       servers: {},
       isInitialised: false,
     });
+  });
+});
+
+describe('migrateProjectsDropJwtTokenV5', () => {
+  it('strips persisted jwtToken and backfills serverId and projectId on remote connection configs', () => {
+    const migrated = migrateProjectsDropJwtTokenV5({
+      isInitialised: true,
+      servers: {
+        'server-a': {
+          serverId: 'server-a',
+          serverUrl: 'https://a.example',
+          serverTitle: 'Server A',
+          listed: {},
+          activated: {
+            active: {
+              projectId: 'active',
+              serverId: 'server-a',
+              isActivated: true,
+              name: 'Active',
+              description: '',
+              status: ProjectStatus.OPEN,
+              metadata: {},
+              uiSpecificationId: 'spec-1',
+              uiSpecProperties: {
+                schemaVersion: CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
+                hash: 'b'.repeat(64),
+              },
+              database: {
+                localDbId: 'local',
+                syncMode: 'both',
+                isSyncingAttachments: false,
+                remote: {
+                  remoteDbId: 'remote',
+                  syncId: 'sync',
+                  connectionConfiguration: {
+                    jwtToken: 'legacy-persisted-jwt',
+                    couchUrl: 'https://couch',
+                    databaseName: 'data-active',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const conn =
+      migrated.servers['server-a']!.activated.active.database.remote
+        ?.connectionConfiguration;
+    expect(conn).toEqual({
+      couchUrl: 'https://couch',
+      databaseName: 'data-active',
+      serverId: 'server-a',
+      projectId: 'active',
+    });
+    expect(conn).not.toHaveProperty('jwtToken');
   });
 });

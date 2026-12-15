@@ -52,6 +52,7 @@ import {compiledSpecService} from '../../../context/slices/helpers/compiledSpecS
 import {
   isActivatedProject,
   Project,
+  selectProjectById,
 } from '../../../context/slices/projectSlice';
 import {useAppSelector} from '../../../context/store';
 import {buildHydrateKeys} from '../../../utils/customHooks';
@@ -1013,6 +1014,7 @@ const useRowHydration = (
   dataDb: DataDbType,
   activeUser: ReturnType<typeof selectActiveUser>
 ) => {
+  const project = useAppSelector(state => selectProjectById(state, projectId));
   const token = activeUser?.parsedToken;
 
   // In select so react-query caches the summary pick against the fetched data;
@@ -1051,8 +1053,7 @@ const useRowHydration = (
         : pageRows.map(row => ({
             queryKey: [
               activeUser?.username,
-              token?.globalRoles,
-              token?.resourceRoles,
+              project?.effectiveRoles,
               ...buildHydrateKeys({
                 projectId,
                 recordId: row.recordId,

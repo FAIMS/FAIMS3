@@ -12,8 +12,8 @@ vi.mock('@faims3/data-model', async () => {
   const actual = await vi.importActual<object>('@faims3/data-model');
   return {
     ...actual,
-    canDeleteProjectRecord: vi.fn(() => false),
-    canEditProjectRecord: vi.fn(() => false),
+    rolesCanDeleteProjectRecord: vi.fn(() => false),
+    rolesCanEditProjectRecord: vi.fn(() => false),
   };
 });
 
@@ -152,7 +152,7 @@ function renderRelatedRecordField({
               mapConfig: () => ({}) as any,
               recordId: 'parent-1',
               projectId: 'project-1',
-              decodedToken: {globalRoles: [], resourceRoles: []},
+              effectiveRoles: [],
               dataEngine: () => dataEngine,
               attachmentEngine: () => ({}) as any,
               recordMode: 'parent',

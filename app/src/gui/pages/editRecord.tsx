@@ -266,7 +266,7 @@ export const EditRecordPage = () => {
       appName: config.mapAttribution,
       recordId: recordId!,
       projectId: projectId!,
-      decodedToken: activeUser!.parsedToken,
+      effectiveRoles: project!.effectiveRoles ?? [],
       recordMode: mode,
       dataEngine,
       attachmentEngine,
