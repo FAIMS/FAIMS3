@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import {DB_TOKEN_AUDIENCE} from '@faims3/data-model';
 import {config, keyService} from '../../buildconfig';
 import {jwtCouchKeyName} from '../../couchdb/startupMigrationFingerprint';
 
-export const COUCHDB_JWT_REQUIRED_CLAIMS = `exp, {aud, "${DB_TOKEN_AUDIENCE}"}`;
+/**
+ * CouchDB 3 `jwtf` supports `alg, exp, iat, iss, kid, nbf, sig, typ` (not `aud`).
+ * Requiring `typ` enforces `typ === "JWT"` in `jwtf:validate_typ/2`, which rejects
+ * every Mode 1 App Token (`typ: "faims-app+jwt"`) while accepting Mode 2 DB Tokens
+ * (`typ: "JWT"`). Mode 1 tokens also omit `_couchdb.roles` for defense in depth.
+ */
+export const COUCHDB_JWT_REQUIRED_CLAIMS = 'exp, typ';
 
 export async function initialiseJWTKey(): Promise<void> {
   // don't try to do this if we're testing
@@ -49,8 +54,9 @@ export async function initialiseJWTKey(): Promise<void> {
       );
     }
 
-    // Enforce Mode 2 DB token audience at the CouchDB JWT auth layer so Mode 1
-    // application tokens are always rejected even if local.ini predates this build.
+    // Enforce `exp` and `typ` (`typ: "JWT"`) at the CouchDB jwtf layer so Mode 1
+    // application tokens (`typ: "faims-app+jwt"`) are always rejected even if
+    // local.ini predates this build.
     const claimsResponse = await fetch(
       `${couchdbConfigBase}/jwt_auth/required_claims`,
       {

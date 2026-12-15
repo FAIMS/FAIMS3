@@ -25,10 +25,7 @@ function makeAsset(effectiveRoles?: Role[]): AssetWithRoles {
   } as AssetWithRoles;
 }
 
-function user(
-  username: string,
-  extras: Partial<AppTokenContents> = {}
-): User {
+function user(username: string, extras: Partial<AppTokenContents> = {}): User {
   return {
     user: {
       id: username,

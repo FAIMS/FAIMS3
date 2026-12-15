@@ -75,8 +75,7 @@ export function useTeamOptions({
   // Same key as `useGetTeam`, so team pages and pickers share one cache.
   const ensured = useQuery({
     queryKey: ['teams', ensureTeamId],
-    queryFn: () =>
-      get<GetTeamByIdResponse>(`/api/teams/${ensureTeamId}`, user),
+    queryFn: () => get<GetTeamByIdResponse>(`/api/teams/${ensureTeamId}`, user),
     enabled: !!user && !!ensureTeamId,
     retry: false,
   });
@@ -103,10 +102,7 @@ export function useTeamOptions({
     const loaded: TeamOption[] = list.items.map(
       ({_id, name, effectiveRoles}) => ({_id, name, effectiveRoles})
     );
-    if (
-      ensuredTeam &&
-      !loaded.some(other => other._id === ensuredTeam._id)
-    ) {
+    if (ensuredTeam && !loaded.some(other => other._id === ensuredTeam._id)) {
       return [ensuredTeam, ...loaded];
     }
     return loaded;

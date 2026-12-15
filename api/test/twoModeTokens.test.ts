@@ -297,7 +297,9 @@ describe('two-mode JWT architecture', () => {
     ).expect(401);
 
     const dbRes = await requestAuthAndType(
-      request(app).post('/api/auth/db-tokens').send({projectIds: [projectId]}),
+      request(app)
+        .post('/api/auth/db-tokens')
+        .send({projectIds: [projectId]}),
       appToken
     ).expect(200);
     expect(dbRes.body.tokens).toEqual({});
@@ -373,9 +375,7 @@ describe('two-mode JWT architecture', () => {
 
     // Filtered by CREATE_PROJECT_IN_TEAM returns only Team B
     const creatableTeams = await requestAuthAndType(
-      request(app).get(
-        `/api/teams?action=${Action.CREATE_PROJECT_IN_TEAM}`
-      ),
+      request(app).get(`/api/teams?action=${Action.CREATE_PROJECT_IN_TEAM}`),
       appToken
     ).expect(200);
     expect(creatableTeams.body.teams.map((t: any) => t._id)).toEqual([

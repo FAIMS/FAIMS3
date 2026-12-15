@@ -1945,10 +1945,7 @@ export const DbTokenEntrySchema = z.object({
 export type DbTokenEntry = z.infer<typeof DbTokenEntrySchema>;
 
 export const PostDbTokensInputSchema = z.object({
-  projectIds: z
-    .array(IdInputSchema)
-    .min(1)
-    .max(MAX_DB_TOKENS_PER_REQUEST),
+  projectIds: z.array(IdInputSchema).min(1).max(MAX_DB_TOKENS_PER_REQUEST),
 });
 export type PostDbTokensInput = z.infer<typeof PostDbTokensInputSchema>;
 

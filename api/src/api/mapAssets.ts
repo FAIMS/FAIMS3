@@ -69,7 +69,11 @@ import {
   logMapAssetProcessing,
   withMapAssetProcessingWait,
 } from '../logging';
-import {requireAuthenticationAPI, userCanDo, userCanDoAsync} from '../middleware';
+import {
+  requireAuthenticationAPI,
+  userCanDo,
+  userCanDoAsync,
+} from '../middleware';
 import validate from '../middleware/validate';
 import {resolveListSearch} from './listSearch';
 import patch from '../utils/patchExpressAsync';
@@ -703,9 +707,7 @@ api.get(
     const asset = await getMapAsset(req.params.id);
     const linkedProjectIds = await listLinkProjectIds(asset._id);
     const linkedProjects = await resolveLinkedProjects(user, linkedProjectIds);
-    if (
-      !authorizeAsset(user, asset, Action.READ_MAP_ASSET, linkedProjects)
-    ) {
+    if (!authorizeAsset(user, asset, Action.READ_MAP_ASSET, linkedProjects)) {
       throw new Exceptions.UnauthorizedException();
     }
     res.json({

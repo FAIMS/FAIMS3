@@ -22,7 +22,6 @@ import {
   PostCreateTemplateInput,
   registerClient,
   removeTeamRole,
-  Resource,
   Role,
 } from '@faims3/data-model';
 import {beforeEach, describe, expect, it} from 'vitest';

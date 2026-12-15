@@ -45,11 +45,7 @@ import {addAlert} from '../../../context/slices/alertSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
 import {theme} from '../../themes';
 import {Server} from '../../../context/slices/projectSlice';
-import {
-  Action,
-  roleGrantsAction,
-  PutLogoutInput,
-} from '@faims3/data-model';
+import {Action, roleGrantsAction, PutLogoutInput} from '@faims3/data-model';
 import ImpersonateDialog from './impersonate-dialog';
 import FeedbackDialog from '../feedback/FeedbackDialog';
 

@@ -36,7 +36,10 @@ import authReducer, {
   selectIsAuthenticated,
 } from './slices/authSlice';
 import {databaseService} from './slices/helpers/databaseService';
-import {bindDbTokenStore, dbTokenService} from './slices/helpers/dbTokenService';
+import {
+  bindDbTokenStore,
+  dbTokenService,
+} from './slices/helpers/dbTokenService';
 import projectsReducer, {
   initialiseProjects,
   updateProjectEffectiveRoles,

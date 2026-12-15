@@ -405,7 +405,13 @@ export function buildTeamsListRequest({
   q,
 }: TeamsListQueryArgs): ListRequest {
   return {
-    path: listPath('/api/teams/', {includeArchived, action, q, limit, startKey}),
+    path: listPath('/api/teams/', {
+      includeArchived,
+      action,
+      q,
+      limit,
+      startKey,
+    }),
     queryKey: [
       'teams',
       includeArchived ? 'archived' : 'active',

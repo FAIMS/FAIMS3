@@ -4,11 +4,12 @@ This document describes the improved active user interface and state management 
 
 ## Background
 
-- JWT access tokens provide access to API services
+- **Mode 1 Application Tokens** (`typ: "faims-app+jwt"`, `aud: "faims:api"`) are identity-only JWTs providing access to Conductor API services (constant ~600 bytes regardless of survey count)
+- **Mode 2 Per-DB Tokens** (`typ: "JWT"`, `aud: "faims:couchdb"`) are short-lived (default 5m) per-survey CouchDB JWTs minted in batch via `POST /api/auth/db-tokens` and kept strictly in memory by `DbTokenService`
 - these access tokens expire on a short interval, so as to minimise exposure in the case where traffic is intercepted
-- a user can exchange a refresh token for a fresh access token
+- a user can exchange a refresh token for a fresh Mode 1 access token
 - refresh tokens eventually expire, though this expiry is a longer duration
-- the app must manage automatically refreshing it's access token
+- the app manages refreshing Mode 1 App Tokens on a schedule and refreshing Mode 2 DB Tokens proactively via a dynamic PouchDB `fetch` hook (60s proactive window, single-flight coalesced batching, and single 401 retry) without tearing down active PouchDB replications
 
 ## Tech stack
 
@@ -30,10 +31,12 @@ This document describes the improved active user interface and state management 
 
 ## Refreshing
 
-- refreshing is scheduled to occur on a regular timing interval
-- a refresh is an API operation which trades the current refresh token for a new access token
-- this then results in the new access token being stored in the persisted store
+- Mode 1 App Token refreshing is scheduled to occur on a regular timing interval
+- a refresh is an API operation which trades the current refresh token for a new Mode 1 access token
+- this results in the new access token being stored in the persisted store (and refreshes `GET /api/users/current` profile metadata best-effort)
 - flags such as `isAuthenticated` will be refreshed so that granular redux selectors can force re-renders of protected parts of the app
+- rotating the same user's Mode 1 App Token does **not** restart active PouchDB replications; `createRemotePouchDbFromConnectionInfo` supplies a custom `fetch` wrapper that resolves a Mode 2 DB Token from `dbTokenService` per request, proactively refreshing within `VITE_DB_TOKEN_REFRESH_WINDOW_MS` (default 60s) and retrying once on a CouchDB 401
+- Mode 2 DB Tokens are never persisted to Redux/IndexedDB/localStorage and are cleared immediately on user switch, survey deactivation, or logout
 
 ## Refreshing while offline
 
