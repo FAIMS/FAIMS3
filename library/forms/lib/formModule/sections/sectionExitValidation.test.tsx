@@ -3,7 +3,7 @@ import type {UiSpecModel} from '@faims3/data-model';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 
 const microtaskGate = vi.hoisted(() => {
   const real = globalThis.queueMicrotask.bind(globalThis);
@@ -232,6 +232,12 @@ describe('section exit validates never-focused photos', () => {
       microtaskGate.real(cb);
     };
     vi.restoreAllMocks();
+  });
+
+  afterAll(() => {
+    microtaskGate.hold = false;
+    microtaskGate.queued = [];
+    globalThis.queueMicrotask = microtaskGate.real;
   });
 
   it.each([

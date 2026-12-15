@@ -16,11 +16,60 @@ afterEach(() => {
   cleanup();
 });
 
+interface SavedDescriptor {
+  target: object;
+  key: PropertyKey;
+  descriptor: PropertyDescriptor | undefined;
+}
+
+const INITIAL_GLOBALS_KEY = Symbol.for('faims3.vitest.initialBrowserGlobals');
+
+function captureDescriptor(target: object, key: PropertyKey): SavedDescriptor {
+  return {
+    target,
+    key,
+    descriptor: Object.getOwnPropertyDescriptor(target, key),
+  };
+}
+
+function restoreDescriptor({target, key, descriptor}: SavedDescriptor): void {
+  const current = Object.getOwnPropertyDescriptor(target, key);
+  if (current && !current.configurable) {
+    return;
+  }
+  if (descriptor) {
+    Object.defineProperty(target, key, descriptor);
+  } else {
+    Reflect.deleteProperty(target, key);
+  }
+}
+
+function getInitialDescriptors(): SavedDescriptor[] {
+  const holder = globalThis as Record<symbol, SavedDescriptor[] | undefined>;
+  if (!holder[INITIAL_GLOBALS_KEY]) {
+    const saved: SavedDescriptor[] = [];
+    if (typeof navigator !== 'undefined') {
+      saved.push(captureDescriptor(navigator, 'onLine'));
+    }
+    if (typeof window !== 'undefined') {
+      saved.push(captureDescriptor(window, 'matchMedia'));
+    }
+    holder[INITIAL_GLOBALS_KEY] = saved;
+  }
+  return holder[INITIAL_GLOBALS_KEY];
+}
+
+const initialDescriptors = getInitialDescriptors();
+
 afterAll(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   vi.useRealTimers();
+  for (const saved of initialDescriptors) {
+    restoreDescriptor(saved);
+  }
   globalThis.ResizeObserver =
     ResizeObserverMock as unknown as typeof ResizeObserver;
   if (typeof window !== 'undefined') {

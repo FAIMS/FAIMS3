@@ -138,7 +138,9 @@ export function autoUnmockPlugin() {
     name: 'faims3-vitest-auto-unmock',
     enforce: 'pre',
     transform(code, id) {
-      if (!/\.(?:test|spec)\.[cm]?[jt]sx?(?:\?.*)?$/.test(id)) return null;
+      if (!/(?:\.(?:test|spec)|\/testUtils)\.[cm]?[jt]sx?(?:\?.*)?$/.test(id)) {
+        return null;
+      }
       if (!code.includes('vi.mock') && !code.includes('vi.doMock')) return null;
 
       const specs = new Set();

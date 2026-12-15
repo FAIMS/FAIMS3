@@ -30,7 +30,21 @@ function renderDialog(open = true) {
 }
 
 describe('FeedbackDialog', () => {
+  const originalOnLineDescriptor = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    'onLine'
+  );
+
   afterEach(() => {
+    if (originalOnLineDescriptor) {
+      Object.defineProperty(
+        window.navigator,
+        'onLine',
+        originalOnLineDescriptor
+      );
+    } else {
+      Reflect.deleteProperty(window.navigator, 'onLine');
+    }
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
