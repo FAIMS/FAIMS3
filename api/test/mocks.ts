@@ -28,14 +28,35 @@ import {
   saveCouchUser,
 } from '../src/couchdb/users';
 
-export const databaseList: any = {};
+const TRACKER_KEY = Symbol.for('faims3.apiTest.pouchTracker');
+const PROTO_PATCHED_KEY = Symbol.for('faims3.apiTest.pouchPrototypeTracked');
+const WRITE_TRACKED = Symbol.for('faims3.apiTest.writeTracked');
 
-// Track which PouchDB instances have received any write since the last reset
-// so untouched databases can be skipped in O(1) without scanning allDocs().
-const WRITE_TRACKED = Symbol('faims3.writeTracked');
-const dirtyFromBaseline = new WeakSet<object>();
-const dirtyFromBackup = new WeakSet<object>();
-const dirtyFromSeeded = new WeakSet<object>();
+interface PouchTrackerState {
+  databaseList: Record<string, any>;
+  dirtyFromBaseline: Set<unknown>;
+  dirtyFromBackup: Set<unknown>;
+  dirtyFromSeeded: Set<unknown>;
+}
+
+const trackerState: PouchTrackerState = ((globalThis as any)[TRACKER_KEY] ??= {
+  databaseList: {},
+  dirtyFromBaseline: new Set<unknown>(),
+  dirtyFromBackup: new Set<unknown>(),
+  dirtyFromSeeded: new Set<unknown>(),
+});
+
+export const databaseList: any = trackerState.databaseList;
+
+// Track which PouchDB databases have received any write since the last reset
+// (keyed by database name across all PouchDB handles and surviving
+// `vi.resetModules()`) so untouched databases can be skipped in O(1) without
+// scanning allDocs(), and every `data-*` DB is guaranteed to be destroyed by
+// `cleanDataDBS()`.
+const {dirtyFromBaseline, dirtyFromBackup, dirtyFromSeeded} = trackerState;
+
+const dbKey = (db: DatabaseInterface): unknown =>
+  typeof (db as any)?.name === 'string' ? (db as any).name : db;
 
 const MUTATING_METHODS = [
   'put',
@@ -51,29 +72,73 @@ const MUTATING_METHODS = [
 const trackDbWrites = (db: DatabaseInterface) => {
   const anyDb = db as any;
   if (!anyDb || anyDb[WRITE_TRACKED]) return;
+  const key = dbKey(db);
+  if (typeof key === 'string' && key.includes('-mrview-')) return;
   anyDb[WRITE_TRACKED] = true;
+  if (typeof key === 'string') {
+    const shortName = key.slice(key.lastIndexOf('/') + 1);
+    if (shortName.startsWith('data-') && !databaseList[shortName]) {
+      databaseList[shortName] = db;
+    }
+  }
+  const origDestroy = anyDb.destroy;
+  if (typeof origDestroy === 'function') {
+    anyDb.destroy = function (...args: unknown[]) {
+      dirtyFromBaseline.delete(key);
+      dirtyFromBackup.delete(key);
+      dirtyFromSeeded.delete(key);
+      if (typeof key === 'string') {
+        const shortName = key.slice(key.lastIndexOf('/') + 1);
+        delete databaseList[shortName];
+      }
+      return origDestroy.apply(this, args);
+    };
+  }
   for (const method of MUTATING_METHODS) {
     const orig = anyDb[method];
     if (typeof orig === 'function') {
       anyDb[method] = function (...args: unknown[]) {
-        dirtyFromBaseline.add(db);
-        dirtyFromBackup.add(db);
-        dirtyFromSeeded.add(db);
+        dirtyFromBaseline.add(key);
+        dirtyFromBackup.add(key);
+        dirtyFromSeeded.add(key);
+        if (typeof key === 'string') {
+          const shortName = key.slice(key.lastIndexOf('/') + 1);
+          if (shortName.startsWith('data-') && !databaseList[shortName]) {
+            databaseList[shortName] = this;
+          }
+        }
         return orig.apply(this, args);
       };
     }
   }
 };
 
+const ensurePouchSetupTracked = () => {
+  const baseProto = Object.getPrototypeOf(PouchDB.prototype) as any;
+  if (!baseProto || baseProto[PROTO_PATCHED_KEY]) return;
+  baseProto[PROTO_PATCHED_KEY] = true;
+  const origSetup = baseProto._setup;
+  if (typeof origSetup === 'function') {
+    baseProto._setup = function (...args: unknown[]) {
+      const res = origSetup.apply(this, args);
+      trackDbWrites(this);
+      return res;
+    };
+  }
+};
+
+ensurePouchSetupTracked();
+
 export const isDbDirtyFromSeeded = (db: DatabaseInterface): boolean =>
-  dirtyFromSeeded.has(db);
+  dirtyFromSeeded.has(dbKey(db));
 export const markDbCleanFromSeeded = (db: DatabaseInterface) => {
-  dirtyFromSeeded.delete(db);
+  dirtyFromSeeded.delete(dbKey(db));
 };
 export const markDbDirty = (db: DatabaseInterface) => {
-  dirtyFromBaseline.add(db);
-  dirtyFromBackup.add(db);
-  dirtyFromSeeded.add(db);
+  const key = dbKey(db);
+  dirtyFromBaseline.add(key);
+  dirtyFromBackup.add(key);
+  dirtyFromSeeded.add(key);
 };
 
 const getDatabase = async (databaseName: string) => {
@@ -83,7 +148,6 @@ const getDatabase = async (databaseName: string) => {
     const db = new PouchDB(config.couchdbInternalUrl + '/' + databaseName, {
       adapter: 'memory',
     });
-    trackDbWrites(db as unknown as DatabaseInterface);
     databaseList[databaseName] = db;
   }
   return databaseList[databaseName];
@@ -144,7 +208,8 @@ const clearToBaseline = async (
   db: DatabaseInterface,
   baseline: Map<string, string>
 ): Promise<boolean> => {
-  if (!dirtyFromBaseline.has(db)) {
+  const key = dbKey(db);
+  if (!dirtyFromBaseline.has(key)) {
     return true;
   }
   const docs = await db.allDocs();
@@ -165,7 +230,7 @@ const clearToBaseline = async (
   }
   const ok = matchedBaseline === baseline.size;
   if (ok) {
-    dirtyFromBaseline.delete(db);
+    dirtyFromBaseline.delete(key);
   }
   return ok;
 };
@@ -180,7 +245,7 @@ const captureBaseline = async (dbs: DatabaseInterface[]) => {
         map.set(row.id, row.value.rev);
       }
       next.set(db, map);
-      dirtyFromBaseline.delete(db);
+      dirtyFromBaseline.delete(dbKey(db));
     })
   );
   baselineByDb = next;
@@ -251,7 +316,7 @@ const snapshotDbForBackup = async (
       nonAttachmentDocs.set(row.id, structuredClone(rest));
     }
   }
-  dirtyFromBackup.delete(db);
+  dirtyFromBackup.delete(dbKey(db));
   return {revs, nonAttachmentDocs};
 };
 
@@ -259,7 +324,8 @@ const repairDbToBackupSnapshot = async (
   db: DatabaseInterface,
   snap: DbBackupSnapshot
 ): Promise<boolean> => {
-  if (!dirtyFromBackup.has(db)) {
+  const key = dbKey(db);
+  if (!dirtyFromBackup.has(key)) {
     return true;
   }
   const docs = await db.allDocs();
@@ -302,7 +368,7 @@ const repairDbToBackupSnapshot = async (
     }
   }
 
-  dirtyFromBackup.delete(db);
+  dirtyFromBackup.delete(key);
   return true;
 };
 
@@ -347,7 +413,6 @@ export const isActiveBackupIntact = async (
 
 export const captureActiveBackupSnapshot = async (filename: string) => {
   const projectsDb = localGetProjectsDb();
-  trackDbWrites(projectsDb);
   const projects = await snapshotDbForBackup(projectsDb);
   const projectIds = [...projects.revs.keys()].filter(
     id => !id.startsWith('_design/')
@@ -461,6 +526,10 @@ export const cleanDataDBS = async () => {
   await Promise.all(
     entries.map(async ([name, db]) => {
       if (db !== undefined) {
+        const key = dbKey(db);
+        dirtyFromBaseline.delete(key);
+        dirtyFromBackup.delete(key);
+        dirtyFromSeeded.delete(key);
         try {
           await db.destroy();
         } catch (err) {
