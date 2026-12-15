@@ -16,17 +16,9 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {config} from '@/constants';
-import {getStoredUser, isUserExpired, useAuth} from '@/context/auth-provider';
-import {
-  signinPathForExpiredSession,
-  stashReloginEmail,
-  loginIdentifierFromUser,
-} from '@/lib/signin';
+import {enterProtectedRoute, useAuth} from '@/context/auth-provider';
+import {signinPathForExpiredSession} from '@/lib/signin';
 import {useRequestVerify} from '@/hooks/queries';
-import {
-  PostExchangeTokenInput,
-  PostExchangeTokenResponseSchema,
-} from '@faims3/data-model';
 import {createFileRoute, Outlet} from '@tanstack/react-router';
 import {FeedbackButton} from '@/components/feedback/feedback-dialog';
 import {ExternalLinkIcon} from 'lucide-react';
@@ -37,41 +29,6 @@ interface TokenParams {
   // we ignore this - but it's still there
   serverId?: string;
 }
-/**
- * Exchanges the exchangeToken for an access + refresh token using the
- * /api/auth/exchange endpoint
- */
-const upgradeExchangeTokenForRefresh = async ({
-  exchangeToken,
-  successCallback,
-  errorCallback,
-}: {
-  exchangeToken: string;
-  successCallback: (param: {
-    access: string;
-    refresh: string;
-  }) => Promise<boolean>;
-  errorCallback: (msg: string) => void;
-}) => {
-  // We have the URL - do the exchange
-  const response = await fetch(config.apiUrl + '/api/auth/exchange', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      exchangeToken,
-    } satisfies PostExchangeTokenInput),
-  });
-
-  if (!response.ok) {
-    return errorCallback('Failed login exchange!');
-  }
-
-  const {accessToken, refreshToken} = PostExchangeTokenResponseSchema.parse(
-    await response.json()
-  );
-
-  return await successCallback({access: accessToken, refresh: refreshToken});
-};
 
 /**
  * Route component renders the protected route with a sidebar.
@@ -87,60 +44,18 @@ export const Route = createFileRoute('/_protected')({
   }),
   beforeLoad: async ({
     context: {
-      auth: {isAuthenticated, getUserDetails},
+      auth: {bootstrap, getUserDetails},
     },
     search: {exchangeToken},
   }) => {
-    if (exchangeToken) {
-      // Attempt to exchange the token and update the stored user
-      const success = await upgradeExchangeTokenForRefresh({
-        exchangeToken,
-        successCallback: async ({access, refresh}) => {
-          const {status, message} = await getUserDetails(access, refresh);
-
-          if (status === 'success') {
-            // After consuming the token, clean up the URL. Remove the query
-            // parameters from the URL without causing a navigation
-            const currentPath = window.location.pathname;
-            // strip the token from the url
-            window.history.replaceState(null, '', currentPath);
-            // and return success
-            return true;
-          } else {
-            console.error(
-              "Failed to get user details on presented 'new' token: ",
-              message
-            );
-            // all is not good - we will redirect to login
-            return false;
-          }
-        },
-        errorCallback: msg => {
-          console.error('Token exchange failed: msg:' + msg);
-          // all is not good - we will redirect to login
-          return false;
-        },
-      });
-      // and if that worked, we're good to render this page
-      if (success) return;
-
-      // otherwise we need to redirect to login
+    const decision = await enterProtectedRoute({
+      exchangeToken,
+      bootstrap,
+      getUserDetails,
+    });
+    if (decision === 'signin') {
       window.location.href = signinPathForExpiredSession(null);
       return;
-    }
-
-    // No exchange token so re-check authentication after potential token exchange
-    // This handles the case where we just set the user but haven't re-rendered yet
-    const parsedUser = getStoredUser();
-    if (!isUserExpired(parsedUser)) {
-      // Token is good we can render
-      return;
-    }
-
-    // No valid authentication found - redirect to login
-    if (!isAuthenticated) {
-      stashReloginEmail(loginIdentifierFromUser(parsedUser?.user));
-      window.location.href = signinPathForExpiredSession(parsedUser?.user);
     }
   },
   component: RouteComponent,

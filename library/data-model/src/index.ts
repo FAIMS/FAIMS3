@@ -10,6 +10,7 @@
 // Files in this module
 export * from './brand-colours';
 export * from './api';
+export * from './cookieAuth';
 export * from './callbacks';
 export * from './logging';
 export * from './types';

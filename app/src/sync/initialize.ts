@@ -10,11 +10,13 @@ import {initialiseMaps} from '@faims3/forms';
 import PouchDB from 'pouchdb-browser';
 import pouchdbDebug from 'pouchdb-debug';
 import {config} from '../buildconfig';
+import {bootstrapWebSessions} from '../context/slices/authSlice';
 import {
   compileSpecs,
   initialiseAllProjects,
   initialiseServers,
   markInitialised,
+  markUnauthenticatedReplications,
   reassessSchemaCompatibility,
   rebuildDbs,
 } from '../context/slices/projectSlice';
@@ -115,7 +117,11 @@ export async function initialise() {
 
   // Get current state/dispatch const state = store.getState();
 
-  // Rebuild all of the databases (synchronously)
+  // Rebuild all of the databases. Local PouchDB instances always open offline;
+  // live remote replications start here only when credentials are already
+  // persisted (native builds). On browser builds jwtToken is stripped on
+  // persist, so live replication stays unarmed until bootstrapWebSessions() or
+  // a later reconnect/sign-in supplies a token via updateDatabaseCredentials().
   await rebuildDbs(store.getState().projects);
 
   // Persisted compatibility tiers were written by whichever app version last
@@ -125,6 +131,23 @@ export async function initialise() {
 
   // Compile all ui specs (synchronously)
   compileSpecs(store.getState().projects);
+
+  // Browser builds hold no persisted tokens. Restore them from the refresh
+  // cookies now that local DBs exist for updateDatabaseCredentials to re-arm,
+  // and before the server and project fetches below need them. Failure leaves
+  // the connection signed out; local data stays usable.
+  try {
+    await store.dispatch(bootstrapWebSessions());
+  } catch (error) {
+    console.error('Failed to bootstrap web sessions:', error);
+    logError('Failed to bootstrap web sessions');
+  }
+
+  // Any replicating project still lacking a token after bootstrap (offline
+  // boot or expired refresh cookie) did not start live replication; reflect
+  // that in syncStateService so the UI does not report sync as complete and
+  // pull-catch-up checks do not hang offline.
+  markUnauthenticatedReplications(store.getState().projects);
 
   // This initialises and potentially updates the servers by fetching their data
   // from corresponding API

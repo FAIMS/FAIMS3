@@ -157,7 +157,9 @@ export function createRemotePouchDbFromConnectionInfo<Content extends {}>({
   // Patches the fetch with the jwt to authorise to remote DB
   pouchOptions.fetch = function (url: any, opts: any) {
     // Embed the JWT into the payload
-    opts.headers.set('Authorization', `Bearer ${jwtToken}`);
+    if (jwtToken) {
+      opts.headers.set('Authorization', `Bearer ${jwtToken}`);
+    }
     return PouchDB.fetch(url, opts);
   };
 

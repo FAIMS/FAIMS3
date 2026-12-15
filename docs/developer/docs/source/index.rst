@@ -7,7 +7,7 @@ FAIMS3 Developer Documentation
 
    markdown/Android-Deployment.md
    markdown/AppInitialisation.md
-   markdown/Authorisation/PassportAuth.md
+   markdown/Authorisation/NativeSecureStorageResearch.md
    markdown/Authorisation/RefreshTokens.md
    markdown/Backup.md
    markdown/Build-Configuration.md

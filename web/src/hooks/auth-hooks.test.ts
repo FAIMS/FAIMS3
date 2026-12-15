@@ -9,7 +9,6 @@ function user(
 ): User {
   return {
     token: 'token',
-    refreshToken: 'refresh',
     user: {id: 'u', name: 'User', email: 'u@example.com', isVerified: true},
     decodedToken: {
       username: 'u',

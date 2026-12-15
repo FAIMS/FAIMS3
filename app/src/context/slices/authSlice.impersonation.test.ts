@@ -3,6 +3,10 @@ import {configureStore} from '@reduxjs/toolkit';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 // Mock heavy/side-effectful deps so importing the slice is isolated.
+vi.mock('../../buildconfig', () => ({
+  IS_WEB_PLATFORM: false,
+  config: {tokenRefreshWindowMs: 60000, tokenRefreshIntervalMs: 15000},
+}));
 vi.mock('../../utils/apiOperations/users', () => ({
   impersonateUser: vi.fn(),
   listUsers: vi.fn(),
@@ -12,6 +16,7 @@ vi.mock('../../utils/apiOperations/users', () => ({
 // (client.tsx -> store.tsx) which sets up redux-persist/IndexedDB.
 vi.mock('../../utils/apiOperations/auth', () => ({
   requestTokenRefresh: vi.fn(),
+  logoutServerSession: vi.fn(),
 }));
 vi.mock('./projectSlice', () => ({
   // reducer default export (in case anything imports it)
@@ -30,6 +35,7 @@ vi.mock('../../users', () => ({
 
 import {TokenContents} from '@faims3/data-model';
 import {parseToken} from '../../users';
+import {logoutServerSession} from '../../utils/apiOperations/auth';
 import {impersonateUser} from '../../utils/apiOperations/users';
 import authReducer, {
   assignServerConnection,
@@ -60,7 +66,9 @@ const makeStore = () =>
     reducer: {
       auth: authReducer,
       // minimal projects slice so getState().projects.servers exists
-      projects: (state = {servers: {}}) => state,
+      projects: (
+        state = {servers: {[SERVER]: {serverUrl: 'http://localhost:8080'}}}
+      ) => state,
     },
   });
 
@@ -221,9 +229,6 @@ describe('authSlice impersonation thunks', () => {
     );
     store.dispatch(setActiveUser({serverId: SERVER, username: TARGET}));
 
-    // avoid real network in the best-effort logout
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: true}));
-
     await store.dispatch(stopImpersonation());
 
     const state = store.getState().auth;
@@ -231,5 +236,11 @@ describe('authSlice impersonation thunks', () => {
     expect(state.activeUser?.impersonatingUser).toBeUndefined();
     // impersonated connection removed
     expect(state.servers[SERVER]?.users[TARGET]).toBeUndefined();
+    expect(logoutServerSession).toHaveBeenCalledWith({
+      serverUrl: 'http://localhost:8080',
+      username: TARGET,
+      accessToken: 'imp-access',
+      refreshToken: 'imp-refresh',
+    });
   });
 });

@@ -16,7 +16,6 @@ function userWith(
   return {
     user: {id: 'u', name: 'U', emails: [], globalRoles: []},
     token: 'token',
-    refreshToken: 'refresh',
     decodedToken: {globalRoles: [], resourceRoles},
   } as unknown as User;
 }

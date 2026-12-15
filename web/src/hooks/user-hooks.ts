@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {useAuth, type User} from '@/context/auth-provider';
+import {AUTH_MODE_HEADER, COOKIE_AUTH_MODE} from '@/lib/cookie-auth';
 import {PostImpersonateUserResponseSchema} from '@faims3/data-model';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {config} from '@/constants';
@@ -73,8 +74,9 @@ export const postEnableUserAccount = async ({
 };
 
 /**
- * POST /api/users/:targetUserId/impersonate — obtain an impersonation token
- * pair authenticating as the target user.
+ * POST /api/users/:targetUserId/impersonate — obtain an impersonation access
+ * token authenticating as the target user (the server sets the target user's
+ * HttpOnly refresh cookie in cookie mode).
  */
 export const postImpersonateUser = async ({
   user,
@@ -87,8 +89,10 @@ export const postImpersonateUser = async ({
     `${config.apiUrl}/api/users/${encodeURIComponent(targetUserId)}/impersonate`,
     {
       method: 'POST',
+      credentials: 'include',
       headers: {
         Authorization: `Bearer ${user.token}`,
+        [AUTH_MODE_HEADER]: COOKIE_AUTH_MODE,
       },
     }
   );
@@ -101,8 +105,9 @@ export const postImpersonateUser = async ({
 
 /**
  * Mutation which starts impersonating the given user: fetches the impersonation
- * token pair and swaps the active session (stashing the admin session so it can
- * be restored).
+ * access token (while the server sets the target user's refresh cookie) and
+ * swaps the active session, keeping non-secret impersonation metadata so the
+ * admin session can be restored.
  */
 export function useImpersonateUser() {
   const {user, startImpersonation} = useAuth();
@@ -112,14 +117,11 @@ export function useImpersonateUser() {
       if (!user) {
         throw new Error('Not authenticated');
       }
-      const {accessToken, refreshToken} = await postImpersonateUser({
+      const {accessToken} = await postImpersonateUser({
         user,
         targetUserId,
       });
-      const {status, message} = await startImpersonation(
-        accessToken,
-        refreshToken
-      );
+      const {status, message} = await startImpersonation(accessToken);
       if (status !== 'success') {
         throw new Error(message || 'Failed to start impersonation');
       }

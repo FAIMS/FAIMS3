@@ -34,6 +34,13 @@ import {
 } from '../auth/keySigning/create';
 import {config} from '../buildconfig';
 import {revokeUnusedGrantsForUser} from '../couchdb/downloadGrants';
+import {getTokenByToken} from '../couchdb/refreshTokens';
+import {
+  cookieModeOriginAllowed,
+  isCookieAuthMode,
+  setRefreshCookie,
+} from '../authRefreshCookie';
+import {isRequestHttps} from '../downloadCookie';
 import {
   getCouchUserFromEmailOrUserId,
   getUsersPage,
@@ -247,12 +254,14 @@ api.post(
 );
 
 /**
- * Impersonate a user - trade a target user id for a token pair that
- * authenticates as that user. Restricted to system operations administrators
+ * Impersonate a user - trade a target user id for credentials authenticating as
+ * that user. Restricted to system operations administrators
  * (Action.IMPERSONATE_USER).
  *
- * The returned tokens are a normal access + refresh token pair for the target
- * user, so all downstream authorization treats the caller as the target. The
+ * Legacy (body) clients receive a normal access + refresh token pair for the
+ * target user; cookie-mode clients (`X-FAIMS-Auth-Mode: cookie`) receive only
+ * `{accessToken}` in the body while the refresh token is set as an HttpOnly
+ * cookie. All downstream authorization treats the caller as the target. The
  * access token is tagged with the acting admin's user id for auditing, and the
  * refresh token is given a short lifetime so the impersonation session cannot
  * linger.
@@ -269,7 +278,13 @@ api.post(
   validate({
     params: z.object({id: z.string()}),
   }),
-  async ({params: {id}, user}, res: Response<PostImpersonateUserResponse>) => {
+  async (req, res: Response<PostImpersonateUserResponse>) => {
+    if (isCookieAuthMode(req) && !cookieModeOriginAllowed(req)) {
+      throw new Exceptions.InvalidRequestException('Origin is not allowed.');
+    }
+
+    const {id} = req.params;
+    const user = req.user;
     if (!user) {
       throw new Exceptions.UnauthorizedException();
     }
@@ -311,6 +326,24 @@ api.post(
       console.log(
         `[Impersonation] ${user.user_id} started impersonating ${target.user_id} at ${nowIso()}`
       );
+    }
+
+    if (isCookieAuthMode(req)) {
+      const record = await getTokenByToken(refreshToken!);
+      if (!record) {
+        throw new Exceptions.InternalSystemError(
+          'Impersonation refresh token was not stored.'
+        );
+      }
+      setRefreshCookie({
+        res,
+        userId: record.userId,
+        token: record.token,
+        expiryTimestampMs: record.expiryTimestampMs,
+        secure: isRequestHttps(req),
+      });
+      res.json({accessToken: token});
+      return;
     }
 
     res.json({accessToken: token, refreshToken: refreshToken!});

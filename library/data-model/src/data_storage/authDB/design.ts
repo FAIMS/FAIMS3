@@ -61,8 +61,12 @@ export const viewsDocument = {
           doc._id.indexOf(ID_PREFIX) === 0 &&
           doc.token
         ) {
-          // Emit the record by token
+          // Emit the record by its current token and, after a cookie-mode
+          // rotation, by the previous value so the grace window can find it.
           emit(doc.token, doc);
+          if (doc.previousToken) {
+            emit(doc.previousToken, doc);
+          }
         }
       }),
     },

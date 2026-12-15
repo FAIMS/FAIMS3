@@ -22,48 +22,61 @@ export type InviteSummary = {
 type TeamSummary = {_id: string; name: string};
 
 /**
- * Read Control Centre auth session from localStorage (`user` key).
+ * Mint an access token from Control Centre's HttpOnly refresh cookie via
+ * `POST /api/auth/refresh` in cookie mode. Call after a successful
+ * `loginWeb` / `loginWebPersona`.
+ */
+async function refreshWebCookieAccessToken(): Promise<string> {
+  const api = getConductorUrl().replace(/\/$/, '');
+  const result = await browser.execute(async (apiBase: string) => {
+    const username =
+      sessionStorage.getItem('faims.activeUsername')?.trim() || undefined;
+    const res = await fetch(`${apiBase}/api/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FAIMS-Auth-Mode': 'cookie',
+      },
+      body: JSON.stringify(username ? {username} : {}),
+    });
+    const body = await res.json().catch(() => ({}));
+    return {ok: res.ok, status: res.status, body};
+  }, api);
+  if (!result.ok) {
+    throw new Error(
+      `No Control Centre auth session via refresh cookie (${result.status}: ${JSON.stringify(result.body)}) — loginWeb first`
+    );
+  }
+  const body = result.body as {token?: string};
+  if (!body.token) {
+    throw new Error(
+      `Unexpected /api/auth/refresh response: ${JSON.stringify(result.body)}`
+    );
+  }
+  return body.token;
+}
+
+/**
+ * Obtain a Control Centre access token using the active browser refresh cookie.
  * Call after a successful `loginWeb` / `loginWebPersona`.
  */
 export async function getWebAuthSession(): Promise<WebAuthSession> {
-  const session = await browser.execute(() => {
-    const raw = localStorage.getItem('user');
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as {token?: string; refreshToken?: string};
-      if (!parsed.token) return null;
-      return {token: parsed.token, refreshToken: parsed.refreshToken};
-    } catch {
-      return null;
-    }
-  });
-  if (!session?.token) {
-    throw new Error(
-      'No Control Centre auth token in localStorage — loginWeb first'
-    );
-  }
-  return session;
+  const token = await refreshWebCookieAccessToken();
+  return {token};
 }
 
 /**
  * POST /api/auth/refresh — mint a JWT that includes roles granted since login
- * (e.g. PROJECT_ADMIN after creating a notebook). Updates Control Centre
- * localStorage when a session is present.
+ * (e.g. PROJECT_ADMIN after creating a notebook). Uses the Control Centre
+ * HttpOnly refresh cookie unless an explicit legacy `refreshToken` is passed.
  */
 export async function refreshAccessToken(options?: {
   refreshToken?: string;
   accessToken?: string;
 }): Promise<string> {
-  const session = options?.refreshToken
-    ? {
-        token: options.accessToken ?? '',
-        refreshToken: options.refreshToken,
-      }
-    : await getWebAuthSession();
-  if (!session.refreshToken) {
-    throw new Error(
-      'No refresh token available — cannot refresh access token after role grants'
-    );
+  if (!options?.refreshToken) {
+    return await refreshWebCookieAccessToken();
   }
   const api = getConductorUrl().replace(/\/$/, '');
   const result = await browser.execute(
@@ -83,8 +96,8 @@ export async function refreshAccessToken(options?: {
       return {ok: res.ok, status: res.status, body};
     },
     api,
-    session.token,
-    session.refreshToken
+    options.accessToken ?? '',
+    options.refreshToken
   );
   if (!result.ok) {
     throw new Error(
@@ -97,18 +110,6 @@ export async function refreshAccessToken(options?: {
       `Unexpected /api/auth/refresh response: ${JSON.stringify(result.body)}`
     );
   }
-  // Keep Control Centre session in sync when present
-  await browser.execute((nextToken: string) => {
-    const raw = localStorage.getItem('user');
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      parsed.token = nextToken;
-      localStorage.setItem('user', JSON.stringify(parsed));
-    } catch {
-      // ignore
-    }
-  }, body.token);
   return body.token;
 }
 

@@ -44,7 +44,6 @@ const {
         globalRoles: ['GENERAL_ADMIN'],
       },
       token: 'token',
-      refreshToken: 'refresh',
       decodedToken: {
         username: 'admin',
         name: 'Admin',

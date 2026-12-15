@@ -10,7 +10,6 @@ function user(username: string, extras: Partial<TokenContents> = {}): User {
   return {
     user: {} as User['user'],
     token: 't',
-    refreshToken: 'r',
     decodedToken: {
       username,
       name: username,
@@ -30,7 +29,6 @@ describe('userCanUploadMapLayer', () => {
     const signedOut: User = {
       user: {} as User['user'],
       token: 't',
-      refreshToken: 'r',
       decodedToken: null,
     };
     expect(userCanUploadMapLayer(signedOut)).toBe(false);

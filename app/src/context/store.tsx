@@ -21,7 +21,7 @@ import {
   type PersistedState,
 } from 'redux-persist';
 import {PersistGate} from 'redux-persist/integration/react';
-import {config} from '../buildconfig';
+import {config, IS_WEB_PLATFORM} from '../buildconfig';
 import LoadingApp from '../gui/components/loadingApp';
 import {logError as logAppError} from '../logging';
 import {initialise} from '../sync/initialize';
@@ -29,6 +29,7 @@ import alertsReducer, {addAlert} from './slices/alertSlice';
 import contextualLayersReducer, {
   bindContextualLayersStore,
 } from './slices/contextualLayersSlice';
+import {authPersistConfig} from './authPersist';
 import authReducer, {
   refreshAllUsers,
   refreshIsAuthenticated,
@@ -36,7 +37,10 @@ import authReducer, {
 } from './slices/authSlice';
 import {databaseService} from './slices/helpers/databaseService';
 import projectsReducer from './slices/projectSlice';
-import {PROJECTS_PERSIST_BLACKLIST} from './projectsPersistConfig';
+import {
+  PROJECTS_PERSIST_BLACKLIST,
+  stripProjectCredentialsOnWrite,
+} from './projectsPersistConfig';
 import {
   migrateProjectsActivationSplitV3,
   migrateProjectsPersistedState,
@@ -51,8 +55,6 @@ import {
 // @ts-ignore
 import storage from 'redux-persist-indexeddb-storage';
 
-// Configure persistence for the auth slice
-const authPersistConfig = {key: 'auth', storage: storage('faims-auth-db')};
 const persistedAuthReducer = persistReducer(authPersistConfig, authReducer);
 
 const PERSIST_MIGRATION_LOG = '[redux-persist-migration]';
@@ -63,6 +65,7 @@ const projectsPersistConfig = {
   version: 4,
   storage: storage('faims-projects-db'),
   blacklist: [...PROJECTS_PERSIST_BLACKLIST],
+  ...(IS_WEB_PLATFORM ? {transforms: [stripProjectCredentialsOnWrite]} : {}),
   migrate: createMigrate(
     {
       0: (state: PersistedState) => state,
