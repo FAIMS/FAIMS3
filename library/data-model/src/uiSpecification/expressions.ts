@@ -152,6 +152,8 @@ type ExpressionFunction = {
   signature: string;
   /** One-line description. Shown in the Designer. */
   description: string;
+  /** Other words an author might search for, e.g. "average" for avg. */
+  keywords: string[];
   /** Checks the arguments and returns the compiled call. */
   compile: (args: CompiledArg[]) => CompiledNode;
 };
@@ -201,6 +203,7 @@ const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
     {
       signature: 'isBlank(field)',
       description: 'True when the field is blank',
+      keywords: ['blank', 'empty', 'missing', 'null'],
       compile: args => {
         if (args.length !== 1 || !args[0].bareRef) {
           throw new ExpressionError(
@@ -217,6 +220,7 @@ const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
     {
       signature: 'avg(value, ...)',
       description: 'Average of the values that are not blank',
+      keywords: ['average', 'mean'],
       compile: numberReducer('avg', v => total(v) / v.length),
     },
   ],
@@ -225,6 +229,7 @@ const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
     {
       signature: 'sum(value, ...)',
       description: 'Total of the values that are not blank',
+      keywords: ['total', 'add'],
       compile: numberReducer('sum', total),
     },
   ],
@@ -233,6 +238,7 @@ const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
     {
       signature: 'min(value, ...)',
       description: 'Smallest of the values that are not blank',
+      keywords: ['minimum', 'smallest', 'lowest'],
       compile: numberReducer('min', v => Math.min(...v)),
     },
   ],
@@ -241,6 +247,7 @@ const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
     {
       signature: 'max(value, ...)',
       description: 'Largest of the values that are not blank',
+      keywords: ['maximum', 'largest', 'highest'],
       compile: numberReducer('max', v => Math.max(...v)),
     },
   ],
@@ -249,6 +256,7 @@ const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
     {
       signature: 'count(value, ...)',
       description: 'How many of the values are not blank',
+      keywords: ['number', 'tally'],
       compile: args => {
         if (args.length === 0) {
           throw new ExpressionError('count needs at least one value');
@@ -265,9 +273,14 @@ const EXPRESSION_FUNCTIONS = new Map<string, ExpressionFunction>([
 /** Names of the functions callable from an expression. */
 export const EXPRESSION_FUNCTION_NAMES = [...EXPRESSION_FUNCTIONS.keys()];
 
-/** Name, signature and description of each function, for pickers and help. */
+/** Name, signature, description and keywords of each function, for pickers. */
 export const EXPRESSION_FUNCTION_INFO = [...EXPRESSION_FUNCTIONS].map(
-  ([name, {signature, description}]) => ({name, signature, description})
+  ([name, {signature, description, keywords}]) => ({
+    name,
+    signature,
+    description,
+    keywords,
+  })
 );
 
 // Operator implementations, grouped by the types they accept. Selection and
