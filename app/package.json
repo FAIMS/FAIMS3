@@ -8,7 +8,7 @@
     "start": "vite",
     "force-start": "vite --force",
     "dev": "pnpm run start",
-    "prebuild": "pnpm run runconfig",
+    "prebuild": "node -e \"if (!process.env.TURBO_HASH) require('node:child_process').execSync('pnpm run runconfig', {stdio: 'inherit'})\"",
     "build": "vite build",
     "build-sourcemap": "pnpm run build -- --mode sourcemap",
     "bugsnag-upload": "env-cmd ./bin/bugsnag-sourcemaps.sh",

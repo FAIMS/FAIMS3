@@ -139,7 +139,7 @@ jobs:
             export serverprefix="${{ inputs.serverprefix }}"
           fi
 
-          pnpm exec turbo build --filter=@faims3/app
+          pnpm exec turbo build --filter=@faims3/app --force
 
       - name: Upload Bugsnag sourcemaps
         if: ${{ inputs.enable_bugsnag_sourcemaps }}

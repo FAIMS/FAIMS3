@@ -96,7 +96,7 @@ jobs:
           export serverprefix="fieldmark"
 
           pnpm --filter=@faims3/app run configIOSbuild
-          pnpm exec turbo build --filter=@faims3/app
+          pnpm exec turbo build --filter=@faims3/app --force
 
       - name: Upload Bugsnag sourcemaps
         if: ${{ inputs.enable_bugsnag_sourcemaps }}
