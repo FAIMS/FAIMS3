@@ -1146,7 +1146,7 @@ describe('API tests', () => {
   }
 });
 
-describe('API backup tests', () => {
+describe('API tests using backup sample data', () => {
   beforeEach(() => beforeApiTestsWithBackup('test/backup.jsonl'));
 
   it('can check sync status of records', async () => {
