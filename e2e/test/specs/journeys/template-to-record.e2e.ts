@@ -2,9 +2,10 @@
  * Cross-surface journey: Control Centre templates → Fieldmark workspace.
  */
 import {
-  loginWebPersona,
   loginAppPersona,
+  loginWebPersona,
   logoutWeb,
+  resetBrowserSession,
 } from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
@@ -13,7 +14,7 @@ import {getAppUrl} from '../../helpers/env.ts';
 
 describe('Journey — template to record', () => {
   it('should list templates in Control Centre then open Fieldmark workspace', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('memberBoth');
     await WebTemplatesPage.open();
     await expect(byTestId('web-templates-heading')).toBeDisplayed();
@@ -23,7 +24,7 @@ describe('Journey — template to record', () => {
     });
 
     await logoutWeb();
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectContributor');
     await browser.url(`${getAppUrl()}/`);
     await browser.waitUntil(

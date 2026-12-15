@@ -34,11 +34,11 @@ import {
 import {getExpressUserFromEmailOrUserId} from '../src/couchdb/users';
 import {app} from '../src/expressSetup';
 import {hashChallengeCode} from '../src/utils';
-import {listTemplates} from './template.test';
 import {
   adminToken,
   adminUserName,
   beforeApiTests,
+  listTemplates,
   localUserName,
   localUserToken,
   notebookUserName,

@@ -14,6 +14,7 @@ import {
 } from './artifacts.ts';
 import {captureFailure} from './screenshot.ts';
 import {applyViewport} from './viewport.ts';
+import {resetBrowserSession} from './auth.ts';
 
 function specFromPath(specPath: string): string {
   const normalized = specPath.replace(/\\/g, '/');
@@ -22,6 +23,8 @@ function specFromPath(specPath: string): string {
 }
 
 export function createE2eHooks() {
+  let lastSuiteSpec: string | null = null;
+
   return {
     onPrepare() {
       loadE2eEnv();
@@ -40,6 +43,7 @@ export function createE2eHooks() {
 
     async before() {
       loadE2eEnv();
+      lastSuiteSpec = null;
       // Apply once per session so shots are 1:1 CSS pixels even before Page.open
       if (
         !browser.isMobile &&
@@ -48,6 +52,17 @@ export function createE2eHooks() {
       ) {
         await applyViewport();
       }
+    },
+
+    async beforeSuite(suite: Frameworks.Suite) {
+      if (!suite.file) return;
+      const spec = specFromPath(suite.file);
+      // When a worker runs multiple spec files in one shared Chrome session,
+      // guarantee clean browser state whenever moving to a new spec file.
+      if (lastSuiteSpec !== null && lastSuiteSpec !== spec) {
+        await resetBrowserSession();
+      }
+      lastSuiteSpec = spec;
     },
 
     beforeTest(test: Frameworks.Test) {

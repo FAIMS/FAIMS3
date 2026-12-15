@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "dev": "vite --port=3001",
+    "prebuild": "node -e \"const fs=require('node:fs'); if(fs.existsSync('../app/public/assets/icons')){fs.rmSync('public/assets/icons',{recursive:true,force:true}); fs.mkdirSync('public/assets',{recursive:true}); fs.cpSync('../app/public/assets/icons','public/assets/icons',{recursive:true});}\"",
     "build": "vite build",
     "serve": "vite preview",
     "start": "vite",

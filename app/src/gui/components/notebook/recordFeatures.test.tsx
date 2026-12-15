@@ -226,28 +226,34 @@ describe('useRecordFeatures', () => {
     expect(result.current.isError).toBe(false);
   });
 
-  // The hook's `retry: 2` costs a fixed 1s + 2s of backoff before the query
-  // settles, which overruns vitest's 5s default, so this case buys more room.
+  // The hook's `retry: 2` schedules 1s + 2s backoff timers before settling;
+  // advance fake timers so every retry still executes without sleeping 3s.
   it('surfaces a systemic read failure instead of showing an empty map', async () => {
-    // A database that will not open must not look like "no geometry here"
-    getFieldValues.mockRejectedValue(new Error('database is closed'));
+    vi.useFakeTimers();
+    try {
+      // A database that will not open must not look like "no geometry here"
+      getFieldValues.mockRejectedValue(new Error('database is closed'));
 
-    const {result} = renderHook(
-      () =>
-        useRecordFeatures({
-          projectId: 'test-project',
-          uiSpec,
-          records: [siteRecord],
-          recordTypes,
-        }),
-      {wrapper}
-    );
+      const {result} = renderHook(
+        () =>
+          useRecordFeatures({
+            projectId: 'test-project',
+            uiSpec,
+            records: [siteRecord],
+            recordTypes,
+          }),
+        {wrapper}
+      );
 
-    await waitFor(() => expect(result.current.isError).toBe(true), {
-      timeout: 15000,
-    });
-    expect(result.current.data).toBeUndefined();
-  }, 20000);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(result.current.isError).toBe(true);
+      expect(result.current.data).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('keeps the current collection while a newly synced record hydrates', async () => {
     let releaseObservation: (value: unknown) => void = () => {};

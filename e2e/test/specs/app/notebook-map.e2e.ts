@@ -12,7 +12,7 @@
  * depend on basemap tiles, which need an API key CI has no secret for —
  * OpenLayers builds its viewport whether or not any tile ever loads.
  */
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import AppRecordsPage from '../../pageobjects/app-records.ts';
 
@@ -22,7 +22,7 @@ describe('App — Notebook overview map', () => {
   const noteText = `E2E map ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectContributor');
     await AppRecordsPage.ensureNotebookOpen();
   });

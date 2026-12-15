@@ -10,7 +10,7 @@
  * The editor test runs last: the editor carries no Back control, so nothing can
  * follow it.
  */
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForTestId, waitForUrl} from '../../helpers/wait.ts';
@@ -65,7 +65,7 @@ describe('App — notebook tab in context', () => {
   let notebookUrl = '';
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectContributor');
     await AppRecordsPage.ensureNotebookOpen();
     notebookUrl = (await browser.getUrl()).split('?')[0].replace(/\/$/, '');

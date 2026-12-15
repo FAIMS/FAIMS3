@@ -4,7 +4,12 @@
  * invite codes / reset URLs without relying on email delivery.
  */
 import {browser} from '@wdio/globals';
-import {getConductorUrl, getWebUrl} from './env.ts';
+import {
+  getConductorUrl,
+  getPersona,
+  getWebUrl,
+  type PersonaKey,
+} from './env.ts';
 
 /** Seed template id for the Red team (see api seedTestDataset). */
 export const SEED_RED_TEMPLATE_ID = 'template_seed_red';
@@ -46,14 +51,67 @@ export async function getWebAuthSession(): Promise<WebAuthSession> {
 }
 
 /**
+ * Authenticate a seeded persona directly against Conductor HTTP endpoints
+ * (`POST /auth/local` + `POST /api/auth/exchange`) without driving the browser.
+ * Ideal for fixture setup/teardown in `before()` / `after()` hooks.
+ */
+export async function authenticatePersonaApi(
+  key: PersonaKey
+): Promise<{token: string; refreshToken: string}> {
+  const user = getPersona(key);
+  const api = getConductorUrl().replace(/\/$/, '');
+  const redirect = `${getWebUrl().replace(/\/$/, '')}/`;
+  const form = new URLSearchParams({
+    action: 'login',
+    email: user.email,
+    password: user.password,
+    redirect,
+  });
+
+  const loginRes = await fetch(`${api}/auth/local`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: form.toString(),
+    redirect: 'manual',
+  });
+  const location = loginRes.headers.get('location');
+  if (!location || !location.includes('exchangeToken=')) {
+    throw new Error(
+      `POST /auth/local for ${key} did not redirect with exchangeToken (status ${loginRes.status}, location=${location})`
+    );
+  }
+  const exchangeToken = new URL(location).searchParams.get('exchangeToken');
+  if (!exchangeToken) {
+    throw new Error(`Missing exchangeToken in redirect URL: ${location}`);
+  }
+
+  const exchangeRes = await fetch(`${api}/api/auth/exchange`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({exchangeToken}),
+  });
+  const body = (await exchangeRes.json().catch(() => ({}))) as {
+    accessToken?: string;
+    refreshToken?: string;
+  };
+  if (!exchangeRes.ok || !body.accessToken || !body.refreshToken) {
+    throw new Error(
+      `POST /api/auth/exchange for ${key} failed (${exchangeRes.status}): ${JSON.stringify(body)}`
+    );
+  }
+  return {token: body.accessToken, refreshToken: body.refreshToken};
+}
+
+/**
  * POST /api/auth/refresh — mint a JWT that includes roles granted since login
  * (e.g. PROJECT_ADMIN after creating a notebook). Updates Control Centre
- * localStorage when a session is present.
+ * localStorage when called without explicit tokens and a browser session exists.
  */
 export async function refreshAccessToken(options?: {
   refreshToken?: string;
   accessToken?: string;
 }): Promise<string> {
+  const fromBrowser = !options?.refreshToken;
   const session = options?.refreshToken
     ? {
         token: options.accessToken ?? '',
@@ -66,49 +124,44 @@ export async function refreshAccessToken(options?: {
     );
   }
   const api = getConductorUrl().replace(/\/$/, '');
-  const result = await browser.execute(
-    async (apiBase: string, bearer: string, refresh: string) => {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (bearer) {
-        headers.Authorization = `Bearer ${bearer}`;
-      }
-      const res = await fetch(`${apiBase}/api/auth/refresh`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({refreshToken: refresh}),
-      });
-      const body = await res.json().catch(() => ({}));
-      return {ok: res.ok, status: res.status, body};
-    },
-    api,
-    session.token,
-    session.refreshToken
-  );
-  if (!result.ok) {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (session.token) {
+    headers.Authorization = `Bearer ${session.token}`;
+  }
+  const res = await fetch(`${api}/api/auth/refresh`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({refreshToken: session.refreshToken}),
+  });
+  const body = (await res.json().catch(() => ({}))) as {token?: string};
+  if (!res.ok) {
     throw new Error(
-      `POST /api/auth/refresh failed (${result.status}): ${JSON.stringify(result.body)}`
+      `POST /api/auth/refresh failed (${res.status}): ${JSON.stringify(body)}`
     );
   }
-  const body = result.body as {token?: string};
   if (!body.token) {
     throw new Error(
-      `Unexpected /api/auth/refresh response: ${JSON.stringify(result.body)}`
+      `Unexpected /api/auth/refresh response: ${JSON.stringify(body)}`
     );
   }
-  // Keep Control Centre session in sync when present
-  await browser.execute((nextToken: string) => {
-    const raw = localStorage.getItem('user');
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      parsed.token = nextToken;
-      localStorage.setItem('user', JSON.stringify(parsed));
-    } catch {
-      // ignore
-    }
-  }, body.token);
+  if (fromBrowser) {
+    // Keep Control Centre session in sync when refreshing browser session
+    await browser
+      .execute((nextToken: string) => {
+        const raw = localStorage.getItem('user');
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          parsed.token = nextToken;
+          localStorage.setItem('user', JSON.stringify(parsed));
+        } catch {
+          // ignore
+        }
+      }, body.token)
+      .catch(() => {});
+  }
   return body.token;
 }
 
@@ -121,29 +174,23 @@ export async function requestPasswordResetLink(
 ): Promise<{code: string; url: string}> {
   const authToken = token ?? (await getWebAuthSession()).token;
   const api = getConductorUrl().replace(/\/$/, '');
-  const result = await browser.execute(
-    async (apiBase: string, bearer: string, targetEmail: string) => {
-      const res = await fetch(`${apiBase}/api/reset`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${bearer}`,
-        },
-        body: JSON.stringify({email: targetEmail}),
-      });
-      const body = await res.json().catch(() => ({}));
-      return {ok: res.ok, status: res.status, body};
+  const res = await fetch(`${api}/api/reset`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
     },
-    api,
-    authToken,
-    email
-  );
-  if (!result.ok) {
+    body: JSON.stringify({email}),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    code?: string;
+    url?: string;
+  };
+  if (!res.ok) {
     throw new Error(
-      `POST /api/reset failed (${result.status}): ${JSON.stringify(result.body)}`
+      `POST /api/reset failed (${res.status}): ${JSON.stringify(body)}`
     );
   }
-  const body = result.body as {code?: string; url?: string};
   if (!body.code || !body.url) {
     throw new Error(`Unexpected /api/reset response: ${JSON.stringify(body)}`);
   }
@@ -158,23 +205,15 @@ export async function completePasswordReset(
   newPassword: string
 ): Promise<void> {
   const api = getConductorUrl().replace(/\/$/, '');
-  const result = await browser.execute(
-    async (apiBase: string, resetCode: string, password: string) => {
-      const res = await fetch(`${apiBase}/api/reset`, {
-        method: 'PUT',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({code: resetCode, newPassword: password}),
-      });
-      const body = await res.json().catch(() => ({}));
-      return {ok: res.ok, status: res.status, body};
-    },
-    api,
-    code,
-    newPassword
-  );
-  if (!result.ok) {
+  const res = await fetch(`${api}/api/reset`, {
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({code, newPassword}),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
     throw new Error(
-      `PUT /api/reset failed (${result.status}): ${JSON.stringify(result.body)}`
+      `PUT /api/reset failed (${res.status}): ${JSON.stringify(body)}`
     );
   }
 }
@@ -189,31 +228,16 @@ async function apiFetchJson(
 ): Promise<{ok: boolean; status: number; body: unknown}> {
   const authToken = options.token ?? (await getWebAuthSession()).token;
   const api = getConductorUrl().replace(/\/$/, '');
-  return browser.execute(
-    async (
-      apiBase: string,
-      bearer: string,
-      apiPath: string,
-      method: string,
-      bodyJson: string | null
-    ) => {
-      const res = await fetch(`${apiBase}${apiPath}`, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${bearer}`,
-        },
-        body: bodyJson,
-      });
-      const body = await res.json().catch(() => ({}));
-      return {ok: res.ok, status: res.status, body};
+  const res = await fetch(`${api}${path}`, {
+    method: options.method ?? 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
     },
-    api,
-    authToken,
-    path,
-    options.method ?? 'GET',
-    options.body ? JSON.stringify(options.body) : null
-  );
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const body = await res.json().catch(() => ({}));
+  return {ok: res.ok, status: res.status, body};
 }
 
 /**

@@ -1,9 +1,16 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
-    "lint": {},
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json"],
+      "outputs": []
+    },
     "typecheck": {
       "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/vitest-helpers.d.mts"
+      ],
       "outputs": []
     },
     "fix": {},
@@ -12,17 +19,87 @@
     },
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["build", "dist"]
+      "outputs": ["build/**", "dist/**"]
+    },
+    "@faims3/app#runconfig": {
+      "inputs": [
+        "bin/prebuildConfig.sh",
+        "bin/generateCapacitorConfig.sh",
+        "public/base-assets/**",
+        "public/manifest.dist.json",
+        "capacitor.config.dist.json",
+        "android/app/src/main/AndroidManifest-dist.xml",
+        "package.json",
+        ".env"
+      ],
+      "env": ["VITE_*", "CAP_ANDROID_ADB_FORWARD", "CAP_SERVER_URL"],
+      "outputs": [
+        "capacitor.config.json",
+        "public/manifest.json",
+        "public/assets/**",
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/src/main/res/values/strings.xml",
+        "android/app/src/main/res/values/screen_capture.xml",
+        "android/app/src/main/res/drawable*/**",
+        "android/app/src/main/res/mipmap*/**"
+      ]
+    },
+    "@faims3/app#build": {
+      "dependsOn": ["^build", "runconfig"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"],
+      "env": ["VITE_*"],
+      "outputs": ["build/**"]
+    },
+    "@faims3/web#build": {
+      "dependsOn": ["^build", "@faims3/app#runconfig"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"],
+      "env": ["VITE_*"],
+      "outputs": ["dist/**"]
+    },
+    "@faims3/api#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["build/**"]
+    },
+    "@faims3/build-config#build": {
+      "outputs": ["build/**"]
+    },
+    "@faims3/data-model#build": {
+      "outputs": ["build/**"]
+    },
+    "@faims3/forms#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "@faims3/infra-aws-cdk#build": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@faims3/e2e#build": {
+      "outputs": []
     },
     "test": {
-      "dependsOn": ["build"],
+      "dependsOn": ["^build"],
       "inputs": [
-        "src/**/*.ts",
-        "lib/**/*.ts",
-        "scripts/**/*.ts",
-        "test/**/*.ts",
-        "config/**",
-        "package.json"
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/vitest-helpers.mjs",
+        "$TURBO_ROOT$/scripts/vitest-helpers.d.mts",
+        "$TURBO_ROOT$/scripts/pouchdb-vm-cache.cjs",
+        "!README.md",
+        "!**/*.md"
+      ],
+      "outputs": [],
+      "cache": true
+    },
+    "@faims3/api#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env",
+        "$TURBO_ROOT$/scripts/vitest-helpers.mjs",
+        "$TURBO_ROOT$/scripts/vitest-helpers.d.mts",
+        "$TURBO_ROOT$/scripts/pouchdb-vm-cache.cjs",
+        "!README.md",
+        "!**/*.md"
       ],
       "outputs": [],
       "cache": true

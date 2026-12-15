@@ -1,4 +1,5 @@
 import WebAuth from '../../pageobjects/web/web-auth.ts';
+import {resetBrowserSession} from '../../helpers/auth.ts';
 import WebProfilePage from '../../pageobjects/web/web-profile.ts';
 /**
  * E2E tests for the User Profile page of the web management dashboard.
@@ -12,7 +13,7 @@ describe('Web Dashboard - Profile', () => {
     process.env.TEST_OPERATIONS_ADMIN_PASSWORD || 'testpassword123';
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await WebAuth.login(TEST_USERNAME, TEST_PASSWORD);
   });
 

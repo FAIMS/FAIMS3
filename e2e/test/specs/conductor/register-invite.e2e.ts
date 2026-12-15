@@ -2,10 +2,14 @@
  * Conductor registration via team invite (API-created code; no email).
  * Covers brand-new account registration and existing seed-user accept.
  */
-import {loginWebPersona, persona} from '../../helpers/auth.ts';
+import {persona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {getConductorUrl, getWebUrl} from '../../helpers/env.ts';
-import {createTeamInvite, findTeamIdByName} from '../../helpers/seed.ts';
+import {
+  authenticatePersonaApi,
+  createTeamInvite,
+  findTeamIdByName,
+} from '../../helpers/seed.ts';
 import API_Login from '../../pageobjects/api-login.ts';
 import API_Register from '../../pageobjects/api-register.ts';
 
@@ -13,23 +17,26 @@ describe('Conductor — Register via invite', () => {
   const password = `E2eInvitePass${Date.now()}!`;
   let registerUrl = '';
   let inviteId = '';
+  let managerToken = '';
+  let blueTeamId = '';
 
   before(async () => {
-    await browser.reloadSession();
-    await loginWebPersona('managerBlue');
-    const teamId = await findTeamIdByName('Blue');
+    await resetBrowserSession();
+    ({token: managerToken} = await authenticatePersonaApi('managerBlue'));
+    blueTeamId = await findTeamIdByName('Blue', managerToken);
     const invite = await createTeamInvite({
-      teamId,
+      teamId: blueTeamId,
       name: `E2E Register Invite ${Date.now()}`,
       role: 'TEAM_MEMBER',
       uses: 2,
+      token: managerToken,
     });
     inviteId = invite.inviteId;
     registerUrl = invite.registerUrl;
   });
 
   it('should open Conductor sign-in with the invite still attached', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await browser.url(registerUrl);
     await API_Register.waitForPageLoad();
     await expect(API_Register.loginLink).toBeDisplayed();
@@ -50,7 +57,7 @@ describe('Conductor — Register via invite', () => {
 
   it('should register a new user with a team invite', async () => {
     expect(inviteId.length).toBeGreaterThan(0);
-    await browser.reloadSession();
+    await resetBrowserSession();
     await browser.url(registerUrl);
 
     await API_Register.waitForPageLoad();
@@ -79,18 +86,16 @@ describe('Conductor — Register via invite', () => {
   });
 
   it('existing seed-user should accept a team invite', async () => {
-    await browser.reloadSession();
-    await loginWebPersona('managerBlue');
-    const teamId = await findTeamIdByName('Blue');
     const invite = await createTeamInvite({
-      teamId,
+      teamId: blueTeamId,
       name: `E2E Existing Invite ${Date.now()}`,
       role: 'TEAM_MEMBER',
       uses: 1,
+      token: managerToken,
     });
 
     const existing = persona('user');
-    await browser.reloadSession();
+    await resetBrowserSession();
     await browser.url(invite.registerUrl);
     await API_Register.waitForPageLoad();
 

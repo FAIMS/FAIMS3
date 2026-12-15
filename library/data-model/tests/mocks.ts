@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+require('../../../scripts/pouchdb-vm-cache.cjs').installPouchdbVmCache();
 import PouchDB from 'pouchdb';
 import PouchDBFind from 'pouchdb-find';
 PouchDB.plugin(PouchDBFind);
@@ -13,7 +14,8 @@ import {
 } from '../src/data_storage';
 import {DatabaseInterface, ProjectID, UiSpecModel, Record} from '../src/types';
 
-const databaseList: any = {};
+const databaseList: Record<string, PouchDB.Database> = {};
+const initializedDBs = new Set<string>();
 
 const getDatabase = (databaseName: string) => {
   if (databaseList[databaseName] === undefined) {
@@ -26,14 +28,17 @@ const getDatabase = (databaseName: string) => {
 const mockGetDataDB = async (project_id: ProjectID) => {
   const databaseName = 'data-' + project_id;
   const db = getDatabase(databaseName);
-  const config = initDataDB({
-    projectId: project_id,
-  });
-  await couchInitialiser({
-    db,
-    content: config,
-    config: {forceWrite: true, applyPermissions: false},
-  });
+  if (!initializedDBs.has(databaseName)) {
+    const config = initDataDB({
+      projectId: project_id,
+    });
+    await couchInitialiser({
+      db,
+      content: config,
+      config: {forceWrite: true, applyPermissions: false},
+    });
+    initializedDBs.add(databaseName);
+  }
   return db;
 };
 
@@ -42,20 +47,22 @@ const mockShouldDisplayRecord = async () => {
 };
 
 export const cleanDataDBS = async () => {
-  let db: DatabaseInterface;
-  for (const name in databaseList) {
-    db = databaseList[name];
+  const entries = Object.entries(databaseList);
+  for (const [name] of entries) {
     delete databaseList[name];
-
-    if (db !== undefined) {
-      try {
-        await db.destroy();
-        //await db.close();
-      } catch (err) {
-        console.error(err);
-      }
-    }
+    initializedDBs.delete(name);
   }
+  await Promise.all(
+    entries.map(async ([, db]) => {
+      if (db !== undefined) {
+        try {
+          await (db as unknown as DatabaseInterface).destroy();
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    })
+  );
 };
 // register our mock database clients with the module
 export const callbackObject: DBCallbackObject = {
@@ -187,8 +194,20 @@ export const createNRecords = async (
   viewId: string,
   n: number
 ): Promise<UiSpecModel> => {
-  for (let i = 0; i < n; i++) {
-    await createRecord(project_id, viewId, {name: `Bob ${i}`, age: i});
+  if (n > 0) {
+    // Ensure the DB and its design docs are initialized once before batching.
+    await getDataDB(project_id);
+    const BATCH = 50;
+    for (let start = 0; start < n; start += BATCH) {
+      const end = Math.min(start + BATCH, n);
+      const promises: Promise<unknown>[] = [];
+      for (let i = start; i < end; i++) {
+        promises.push(
+          createRecord(project_id, viewId, {name: `Bob ${i}`, age: i})
+        );
+      }
+      await Promise.all(promises);
+    }
   }
   return sampleUiSpecForViewId({viewId});
 };

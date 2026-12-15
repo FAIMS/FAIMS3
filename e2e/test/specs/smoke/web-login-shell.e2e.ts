@@ -1,15 +1,15 @@
 /**
  * Control Centre login shell + sidebar + profile landmark.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersonaViaUi, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 
 describe('Smoke — Web login shell', () => {
   before(async () => {
-    await browser.reloadSession();
-    await loginWebPersona('memberBoth');
+    await resetBrowserSession();
+    await loginWebPersonaViaUi('memberBoth');
   });
 
   it('should render authenticated main shell', async () => {

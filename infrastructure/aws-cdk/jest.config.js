@@ -1,5 +1,6 @@
 module.exports = {
   testEnvironment: 'node',
+  maxWorkers: process.env.TURBO_HASH ? 1 : '50%',
   roots: ['<rootDir>/test'],
   testMatch: ['**/*.test.ts'],
   // @faims3/build-config is an ESM workspace dep (symlinked under node_modules

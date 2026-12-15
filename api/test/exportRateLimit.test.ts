@@ -12,14 +12,13 @@ import {
   config,
   DEFAULT_EXPORT_RATE_LIMITER_PER_WINDOW,
 } from '../src/buildconfig';
-import {restoreFromBackup} from '../src/couchdb/backupRestore';
 import {
   EXPORT_RATE_LIMITER,
   exportRateLimitKey,
 } from '../src/exportRateLimiter';
 import {app} from '../src/expressSetup';
 import {callbackObject} from './mocks';
-import {beforeApiTests, requestAuthAndType} from './utils';
+import {beforeApiTestsWithBackup, requestAuthAndType} from './utils';
 
 registerClient(callbackObject);
 
@@ -48,8 +47,7 @@ describe('exportRateLimitKey', () => {
 
 describe('Export rate limiter', () => {
   beforeEach(async () => {
-    await beforeApiTests();
-    await restoreFromBackup({filename: 'test/backup.jsonl'});
+    await beforeApiTestsWithBackup('test/backup.jsonl');
     config.exportRateLimiterEnabled = true;
     config.exportRateLimiterPerWindow = 2;
   });

@@ -34,34 +34,15 @@ jobs:
     runs-on: macOS-latest
     continue-on-error: false
     steps:
-      # note not using Turbo build as it caused a problem with missing assets
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Cache pnpm store
-        uses: actions/cache@v4
+      - name: Ensure jq and sops are installed
         env:
-          cache-name: cache-pnpm-store
-        with:
-          path: ~/.pnpm
-          key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-build-${{ env.cache-name }}-
-            ${{ runner.os }}-build-
-            ${{ runner.os }}-
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          run_install: false
-
-      - name: Install jq
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew update
-          brew install jq
-
-      - name: Install sops
-        run: brew install sops
+          command -v jq >/dev/null || brew install jq
+          command -v sops >/dev/null || brew install sops
 
       - name: Set up ruby env
         uses: ruby/setup-ruby@v1
@@ -72,19 +53,15 @@ jobs:
 
       - run: |
           cd app/ios/App
-          bundle install
           bundle exec fastlane install_plugins
 
-      - name: Use Node.js 24
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: 'pnpm'
-
       # generate-build-env runs `pnpm generate-build-config` (tsx). Install
-      # workspace deps before that, not in the later webapp build step.
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      # app + shared library deps before that, not in the later webapp build
+      # step (skipping api/web/e2e/cdk).
+      - name: Setup workspace (app packages only)
+        uses: ./.github/actions/setup-workspace
+        with:
+          filter: '--filter=. --filter=@faims3/app...'
 
       - name: Require CONFIG_ENVIRONMENT
         run: |
@@ -120,7 +97,7 @@ jobs:
           export serverprefix="fieldmark"
 
           pnpm --filter=@faims3/app run configIOSbuild
-          pnpm run build
+          pnpm exec turbo build --filter=@faims3/app --force
 
       - name: Upload Bugsnag sourcemaps
         if: ${{ inputs.enable_bugsnag_sourcemaps }}

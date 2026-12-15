@@ -2,7 +2,11 @@
  * Conductor local login smoke.
  */
 import API_Login from '../../pageobjects/api-login.ts';
-import {loginConductor, persona} from '../../helpers/auth.ts';
+import {
+  loginConductor,
+  persona,
+  resetBrowserSession,
+} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {getConductorUrl} from '../../helpers/env.ts';
 import {byTestId} from '../../helpers/selectors.ts';
@@ -11,7 +15,7 @@ describe('Smoke — Conductor login', () => {
   const user = persona('operationsAdmin');
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
   });
 
   it('should show the Conductor login form', async () => {

@@ -27,6 +27,8 @@ import PouchDBFind from 'pouchdb-find';
 
 const nodeRequire = createRequire(path.join(process.cwd(), 'package.json'));
 
+nodeRequire('../scripts/pouchdb-vm-cache.cjs').installPouchdbVmCache();
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 PouchDB.plugin(nodeRequire('pouchdb-adapter-memory'));
 PouchDB.plugin(PouchDBFind);

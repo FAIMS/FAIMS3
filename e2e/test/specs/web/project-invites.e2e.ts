@@ -1,19 +1,17 @@
 /**
  * Project invites tab + create invite dialog (managerBlue / Blue notebook).
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 
 async function openFirstProject() {
   await browser.url(`${getWebUrl()}/projects`);
   await waitForTestId('web-projects-heading', {timeout: 15000});
-  const row = await findTableRow('Blue');
-  await row.waitForClickable({timeout: 15000});
-  await row.click();
+  await clickTableRow('Blue', {timeout: 15000});
   await browser.waitUntil(
     async () => (await browser.getUrl()).match(/\/projects\/[^/]+/) !== null,
     {timeout: 10000}
@@ -50,7 +48,7 @@ describe('Web — Project invites', () => {
   const inviteName = `E2E Proj Invite ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('managerBlue');
   });
 
