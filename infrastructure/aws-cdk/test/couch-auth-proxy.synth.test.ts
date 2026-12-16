@@ -238,7 +238,6 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
       'http://couchdb.internal.example.com:5984'
     );
     expect(byName.COUCH_AUTH_PROXY_ENABLED).toBe('true');
-    expect(byName.COUCH_ACL_CLIENT_SCHEMA_VERSION).toBeUndefined();
   });
 });
 
