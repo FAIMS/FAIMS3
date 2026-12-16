@@ -24,11 +24,17 @@ import {
 import {INPUT_LIMITS} from '../../lib/input-limits';
 import {registerPendingEditFlush} from '../../state/pendingEditFlush';
 import {outlinedFieldHostSx} from '../../theme/outlinedFieldStyles';
+import {
+  atCompletionExtension,
+  insertOptionsOf,
+  reconfigureInsertOptions,
+} from './atCompletion';
 import {pickerInsert} from './callInsert';
 import {ChipDefaultEditor} from './ChipDefaultEditor';
 import {setSpanDefault, spanAtChip} from './chipDefault';
 import {fallbackChipModel, type ChipCatalog, type ChipModel} from './chipModel';
 import {expressionEditorTheme} from './expressionEditorTheme';
+import type {InsertOption} from './insertOptions';
 import {ExprChipTooltip} from './ExprChipTooltip';
 import {
   catalogOf,
@@ -41,6 +47,8 @@ import {
 const DEBOUNCE_MS = 200;
 /** Delay before hiding the chip popover so the pointer can enter it. */
 const HOVER_CLOSE_MS = 160;
+/** Stable default so an editor with no `@` options does not reconfigure. */
+const NO_INSERT_OPTIONS: InsertOption[] = [];
 
 /** Props for {@link ExpressionEditor}. `value` is the stored raw expression. */
 export type ExpressionEditorProps = {
@@ -50,6 +58,8 @@ export type ExpressionEditorProps = {
   onChange: (value: string) => void;
   /** Label / kind lookup; swapped via a CM compartment when fields change. */
   catalog: ChipCatalog;
+  /** Options for the `@` popup; the same list the Insert picker uses. */
+  insertOptions?: InsertOption[];
   /** Outlined error appearance; compile messages stay outside this component. */
   error?: boolean;
   /** When true, the editor is not editable and chips stay visible. */
@@ -134,6 +144,7 @@ export const ExpressionEditor = forwardRef<
     value,
     onChange,
     catalog,
+    insertOptions = NO_INSERT_OPTIONS,
     error = false,
     disabled = false,
     'data-testid': testId = 'expression-editor',
@@ -204,6 +215,8 @@ export const ExpressionEditor = forwardRef<
           ),
           catalogOf(catalog),
           refChipExtension,
+          insertOptionsOf(insertOptions),
+          atCompletionExtension,
           themeCompartment.current.of(expressionEditorTheme(theme)),
           editableCompartment.current.of(EditorView.editable.of(!disabled)),
           EditorView.updateListener.of(update => {
@@ -242,6 +255,12 @@ export const ExpressionEditor = forwardRef<
     if (!view) return;
     view.dispatch({effects: reconfigureCatalog(catalog)});
   }, [catalog]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({effects: reconfigureInsertOptions(insertOptions)});
+  }, [insertOptions]);
 
   useEffect(() => {
     const view = viewRef.current;

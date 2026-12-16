@@ -2,10 +2,11 @@
 /**
  * @file Component tests for chips, atomic delete, caret insert, and debounce.
  */
+import {currentCompletions, startCompletion} from '@codemirror/autocomplete';
 import {deleteCharBackward, undo} from '@codemirror/commands';
 import {EditorView} from '@codemirror/view';
 import {ThemeProvider} from '@mui/material/styles';
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {createRef} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import globalTheme from '../../theme/index';
@@ -21,6 +22,7 @@ import {
   truncateChipLabel,
 } from './refChipExtension';
 import type {FieldType} from '../../state/initial';
+import type {InsertOption} from './insertOptions';
 
 /** Minimal number field for editor tests. */
 const field = (id: string, label: string): FieldType =>
@@ -69,6 +71,7 @@ const renderEditor = (
   props: Partial<{
     value: string;
     onChange: (value: string) => void;
+    insertOptions: InsertOption[];
   }> = {}
 ) => {
   const handle = createRef<ExpressionEditorHandle>();
@@ -80,6 +83,7 @@ const renderEditor = (
         value={props.value ?? '{f_abc} * 2'}
         onChange={onChange}
         catalog={catalog}
+        insertOptions={props.insertOptions}
       />
     </ThemeProvider>
   );
@@ -442,5 +446,50 @@ describe('ExpressionEditor', () => {
     } finally {
       window.removeEventListener('keydown', onWindowKeyDown);
     }
+  });
+});
+
+describe('ExpressionEditor @ popup', () => {
+  afterEach(() => cleanup());
+
+  /** One field option, shaped as buildInsertOptions would return it. */
+  const widthOption: InsertOption = {
+    kind: 'field',
+    key: 'field:f_xyz',
+    value: 'f_xyz',
+    name: 'Width',
+    detail: '',
+    location: 'Form A > Section A',
+    keywords: [],
+    keywordText: '',
+  };
+
+  it('offers the insert options after @ and inserts the chosen one', async () => {
+    renderEditor({value: '', insertOptions: [widthOption]});
+    const view = viewFromEditor();
+    act(() => {
+      view.dispatch({
+        changes: {from: 0, insert: '@wid'},
+        selection: {anchor: 4},
+        userEvent: 'input.type',
+      });
+      startCompletion(view);
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(view.state)).toHaveLength(1);
+    });
+
+    const [completion] = currentCompletions(view.state);
+    expect(completion.label).toBe('Width');
+    const {apply} = completion;
+    if (typeof apply !== 'function') {
+      throw new Error('Expected an apply function');
+    }
+    act(() => apply(view, completion, 0, 4));
+
+    expect(view.state.doc.toString()).toBe('{f_xyz}');
+    expect(document.querySelector(`.${EXPR_CHIP_CLASS}`)?.textContent).toBe(
+      'Width'
+    );
   });
 });

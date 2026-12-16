@@ -16,6 +16,7 @@ import Autocomplete from '@mui/material/Autocomplete';
 import {useMemo, useState} from 'react';
 import {designerHtmlInput, INPUT_LIMITS} from '../../lib/input-limits';
 import {
+  hasInsertKindFilter,
   INSERT_FILTER_LABELS,
   INSERT_GROUP_LABELS,
   INSERT_KIND_LABELS,
@@ -24,6 +25,7 @@ import {
   type InsertOption,
   type InsertSearchResult,
   searchInsertOptions,
+  visibleInsertOptions,
 } from '../../features/expression-editor/insertOptions';
 import {
   renderFuzzysortHighlight,
@@ -35,6 +37,13 @@ export type ExpressionInsertAutocompleteProps = {
   options: InsertOption[];
   /** Called with the chosen option. */
   onInsert: (option: InsertOption) => void;
+  /**
+   * Kinds unticked in the filter. Pass with `onHiddenKindsChange` to share
+   * the filter with the `@` popup; leave both out and the picker keeps its own.
+   */
+  hiddenKinds?: ReadonlySet<InsertKind>;
+  /** Called with the new set when a kind is ticked or unticked. */
+  onHiddenKindsChange?: (hiddenKinds: ReadonlySet<InsertKind>) => void;
   label?: string;
   placeholder?: string;
   size?: 'small' | 'medium';
@@ -44,10 +53,6 @@ export type ExpressionInsertAutocompleteProps = {
 
 /** Heading over the ranked list shown while searching. */
 const SEARCH_GROUP_LABEL = 'Best matches';
-
-// Every form offers fields, functions and constants. The kind filter only
-// appears when there are more kinds than that to narrow down.
-const KINDS_ALWAYS_PRESENT = 3;
 
 /** Kind, then where a field lives, for the last line of a search result. */
 const resultLocation = ({option}: InsertSearchResult): string =>
@@ -64,6 +69,8 @@ const resultLocation = ({option}: InsertSearchResult): string =>
 export const ExpressionInsertAutocomplete = ({
   options,
   onInsert,
+  hiddenKinds: controlledHiddenKinds,
+  onHiddenKindsChange,
   label = 'Insert',
   placeholder = 'Search fields, functions and constants…',
   size = 'small',
@@ -71,10 +78,11 @@ export const ExpressionInsertAutocomplete = ({
   'data-testid': testId,
 }: ExpressionInsertAutocompleteProps) => {
   const [query, setQuery] = useState('');
-  /** Kinds the author has unticked in the filter. */
-  const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<InsertKind>>(
+  /** Kinds the author has unticked, when the parent does not hold them. */
+  const [ownHiddenKinds, setOwnHiddenKinds] = useState<ReadonlySet<InsertKind>>(
     new Set()
   );
+  const hiddenKinds = controlledHiddenKinds ?? ownHiddenKinds;
 
   /** How many options there are of each kind that has any. */
   const kindCounts = useMemo(
@@ -85,26 +93,22 @@ export const ExpressionInsertAutocomplete = ({
       })).filter(({count}) => count > 0),
     [options]
   );
-  const showKindFilter = kindCounts.length > KINDS_ALWAYS_PRESENT;
+  const showKindFilter = hasInsertKindFilter(options);
 
   const results = useMemo(
     () =>
-      searchInsertOptions(
-        options.filter(option => !hiddenKinds.has(option.kind)),
-        query
-      ),
+      searchInsertOptions(visibleInsertOptions(options, hiddenKinds), query),
     [options, hiddenKinds, query]
   );
   const browsing = query.trim() === '';
 
-  /** Show or hide one kind in the picker. */
+  /** Show or hide one kind in the picker and the `@` popup. */
   const toggleKind = (kind: InsertKind, shown: boolean) => {
-    setHiddenKinds(current => {
-      const next = new Set(current);
-      if (shown) next.delete(kind);
-      else next.add(kind);
-      return next;
-    });
+    const next = new Set(hiddenKinds);
+    if (shown) next.delete(kind);
+    else next.add(kind);
+    setOwnHiddenKinds(next);
+    onHiddenKindsChange?.(next);
   };
 
   const picker = (
@@ -182,7 +186,7 @@ export const ExpressionInsertAutocomplete = ({
       {picker}
       <Box
         role="group"
-        aria-label="Show in the Insert picker"
+        aria-label="Kinds offered when inserting"
         sx={{
           display: 'flex',
           flexWrap: 'wrap',

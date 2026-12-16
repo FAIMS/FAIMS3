@@ -56,6 +56,34 @@ export const INSERT_FILTER_LABELS: Record<InsertKind, string> = {
 /** Every kind, in display order. */
 export const INSERT_KINDS = Object.keys(INSERT_GROUP_LABELS) as InsertKind[];
 
+// Every form offers fields, functions and constants. The kind filter is only
+// offered when there are more kinds than that to narrow down.
+const KINDS_ALWAYS_PRESENT = 3;
+
+/**
+ * Whether the options span enough kinds for the kind filter to be offered.
+ *
+ * @param options - From buildInsertOptions.
+ */
+export const hasInsertKindFilter = (options: {kind: InsertKind}[]): boolean =>
+  new Set(options.map(option => option.kind)).size > KINDS_ALWAYS_PRESENT;
+
+/**
+ * The options left once the kind filter is applied, for the Insert picker
+ * and the `@` popup alike. Hidden kinds are ignored while no filter is
+ * offered, so a kind cannot stay hidden with no checkbox to bring it back.
+ *
+ * @param options - From buildInsertOptions.
+ * @param hiddenKinds - Kinds unticked in the filter.
+ */
+export const visibleInsertOptions = (
+  options: InsertOption[],
+  hiddenKinds: ReadonlySet<InsertKind>
+): InsertOption[] =>
+  hiddenKinds.size === 0 || !hasInsertKindFilter(options)
+    ? options
+    : options.filter(option => !hiddenKinds.has(option.kind));
+
 /** One thing that can be inserted into an expression. */
 export type InsertOption = {
   kind: InsertKind;

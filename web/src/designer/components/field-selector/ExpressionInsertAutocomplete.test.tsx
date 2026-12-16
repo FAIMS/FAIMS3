@@ -113,6 +113,34 @@ describe('ExpressionInsertAutocomplete', () => {
     expect(screen.queryAllByRole('checkbox')).toEqual([]);
   });
 
+  it('reports the filter and follows the kinds it is given', () => {
+    const onHiddenKindsChange = vi.fn();
+    render(
+      <ThemeProvider theme={globalTheme}>
+        <ExpressionInsertAutocomplete
+          options={options}
+          onInsert={vi.fn()}
+          hiddenKinds={new Set(['function'])}
+          onHiddenKindsChange={onHiddenKindsChange}
+        />
+      </ThemeProvider>
+    );
+    expect(screen.getByRole('checkbox', {name: /Functions/})).toHaveProperty(
+      'checked',
+      false
+    );
+
+    fireEvent.click(screen.getByRole('checkbox', {name: /Parents/}));
+    expect([...onHiddenKindsChange.mock.calls[0][0]].sort()).toEqual([
+      'function',
+      'parent',
+    ]);
+    // Still shown: the parent decides what is hidden.
+    fireEvent.mouseDown(screen.getByLabelText('Insert'));
+    expect(screen.getByText('Parent fields')).toBeTruthy();
+    expect(screen.queryByText('Functions')).toBeNull();
+  });
+
   it('can insert again straight after a search', () => {
     const {input, onInsert} = renderPicker();
     fireEvent.change(input, {target: {value: 'avg'}});

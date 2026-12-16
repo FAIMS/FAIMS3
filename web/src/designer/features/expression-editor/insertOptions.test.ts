@@ -9,6 +9,7 @@ import {
   buildInsertOptions,
   type InsertOption,
   searchInsertOptions,
+  visibleInsertOptions,
 } from './insertOptions';
 
 /** A field entry with only the parts the insert list reads. */
@@ -137,5 +138,27 @@ describe('searchInsertOptions', () => {
 
   it('honours the limit', () => {
     expect(searchInsertOptions(options, 'a', 3).length).toBe(3);
+  });
+});
+
+describe('visibleInsertOptions', () => {
+  it('drops the hidden kinds', () => {
+    const visible = visibleInsertOptions(options, new Set(['linked', 'field']));
+    const kinds = new Set(visible.map(option => option.kind));
+    expect(kinds.has('linked')).toBe(false);
+    expect(kinds.has('field')).toBe(false);
+    expect(kinds.has('parent')).toBe(true);
+    expect(kinds.has('function')).toBe(true);
+  });
+
+  it('returns the same list when nothing is hidden', () => {
+    expect(visibleInsertOptions(options, new Set())).toBe(options);
+  });
+
+  it('ignores hidden kinds when no filter is offered', () => {
+    const basic = options.filter(option =>
+      ['field', 'function', 'constant'].includes(option.kind)
+    );
+    expect(visibleInsertOptions(basic, new Set(['field']))).toBe(basic);
   });
 });

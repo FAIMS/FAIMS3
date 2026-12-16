@@ -9,7 +9,7 @@ import {
   Typography,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import {useMemo, useRef} from 'react';
+import {useMemo, useRef, useState} from 'react';
 import {
   buildParentFieldTypes,
   buildRelatedFieldTypes,
@@ -33,6 +33,10 @@ import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
 import {ExpressionInsertAutocomplete} from '../field-selector';
+import {
+  type InsertKind,
+  visibleInsertOptions,
+} from '../../features/expression-editor/insertOptions';
 import {
   applyFieldFilters,
   buildFieldSearchEntries,
@@ -269,6 +273,15 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
     ]
   );
 
+  /** Kinds unticked in the filter, shared by the picker and the `@` popup. */
+  const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<InsertKind>>(
+    new Set()
+  );
+  const popupOptions = useMemo(
+    () => visibleInsertOptions(insertOptions, hiddenKinds),
+    [insertOptions, hiddenKinds]
+  );
+
   /**
    * Insert the chosen option at the caret: a function call, or a `{ref}`.
    * Do not also call {@link updateExpression} — the editor emits `onChange`
@@ -293,6 +306,7 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
           value={expression}
           onChange={updateExpression}
           catalog={catalog}
+          insertOptions={popupOptions}
           error={validationError !== null}
         />
         <FormHelperText error={validationError !== null}>
@@ -374,6 +388,8 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
           <ExpressionInsertAutocomplete
             options={insertOptions}
             onInsert={insertOption}
+            hiddenKinds={hiddenKinds}
+            onHiddenKindsChange={setHiddenKinds}
             data-testid="computed-insert"
           />
         </Box>
@@ -386,7 +402,8 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
         <FormHelperText>
           Field references appear as chips. The stored expression uses each
           field's storage id in braces. Use Insert to add a field, function or
-          constant at the cursor.
+          constant at the cursor, or type @ in the expression to search and
+          insert without leaving it.
         </FormHelperText>
       </Box>
     </BaseFieldEditor>
