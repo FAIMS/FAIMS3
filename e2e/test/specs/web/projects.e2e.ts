@@ -1,4 +1,5 @@
 import WebAuth from '../../pageobjects/web/web-auth.ts';
+import {resetBrowserSession} from '../../helpers/auth.ts';
 import WebProjectsPage from '../../pageobjects/web/web-projects.ts';
 
 /**
@@ -19,7 +20,7 @@ describe('Web Dashboard - Projects Team Member', () => {
   before(async () => {
     // Start each suite with a clean session to avoid state leaking from other
     // test files.
-    await browser.reloadSession();
+    await resetBrowserSession();
     await WebAuth.login(TEST_USERNAME, TEST_PASSWORD);
   });
 
@@ -40,7 +41,7 @@ describe('Web Dashboard - Projects - Member Creator', () => {
     process.env.TEST_RED_MEMBER_CREATOR_PASSWORD || 'testpassword123';
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await WebAuth.login(TEST_USERNAME, TEST_PASSWORD);
   });
 
@@ -62,7 +63,7 @@ describe('Web Dashboard - Projects - Operations Admin', () => {
   before(async () => {
     // Start each suite with a clean session to avoid state leaking from other
     // test files.
-    await browser.reloadSession();
+    await resetBrowserSession();
     await WebAuth.login(TEST_USERNAME, TEST_PASSWORD);
   });
 

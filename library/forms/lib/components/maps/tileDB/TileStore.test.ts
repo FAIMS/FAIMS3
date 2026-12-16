@@ -83,11 +83,16 @@ function fakeVectorTile(coord: [number, number, number]) {
 
 describe('VectorTileStore.tileLoader', () => {
   let getTileBlob: MockInstance<VectorTileStore['getTileBlob']>;
+  let originalOnLineDescriptor: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockRejectedValue(new Error('network disabled'))
+    );
+    originalOnLineDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      'onLine'
     );
     Object.defineProperty(navigator, 'onLine', {
       configurable: true,
@@ -101,6 +106,11 @@ describe('VectorTileStore.tileLoader', () => {
   });
 
   afterEach(() => {
+    if (originalOnLineDescriptor) {
+      Object.defineProperty(navigator, 'onLine', originalOnLineDescriptor);
+    } else {
+      Reflect.deleteProperty(navigator, 'onLine');
+    }
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

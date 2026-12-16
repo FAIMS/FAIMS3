@@ -1,7 +1,7 @@
 /**
  * Teams list, create team, open team detail.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
@@ -12,7 +12,7 @@ describe('Web Dashboard — Teams', () => {
   const teamName = `E2E Team ${Date.now()}`;
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('operationsAdmin');
   });
 

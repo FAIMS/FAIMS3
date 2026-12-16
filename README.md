@@ -113,10 +113,10 @@ This spins up the application services plus CouchDB, RustFS, and the spatial wor
 - `capacity-manager` and `spatial-worker` (map-layer ingest; uploads stay `pending` without the worker)
 
 On the **first run** this also installs all monorepo dependencies
-(`pnpm install`) and builds the shared libraries (`turbo build`) before the
-Docker images are built, so expect it to take several minutes. The `.env` files
-for `api`, `app` and `web` are created automatically from the `.env.dist`
-templates, and local signing keys are generated for you.
+(`pnpm install`), creates the `.env` files for `api`, `app` and `web` from
+the `.env.dist` templates, and builds the workspace (`turbo build`) before the
+Docker images are built, so expect it to take several minutes. Local signing
+keys are generated for you.
 
 ### Additional options
 
@@ -397,7 +397,7 @@ cd e2e
 pnpm test:e2e:headless:ci   # smoke → web/conductor/journeys → app
 ```
 
-CI runs the same path via [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml)
+CI runs the same path via [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 and uploads HTML galleries under `e2e/artifacts/`. Details, personas, and
 workflow inventory: [e2e/README.md](e2e/README.md) and [e2e/SUITE.md](e2e/SUITE.md).
 

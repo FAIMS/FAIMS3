@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import '@testing-library/jest-dom/vitest';
 import {render, screen} from '@testing-library/react';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   ContextualMapLayersContext,
   type ContextualMapLayer,
@@ -100,9 +100,22 @@ function renderMapField({
 }
 
 describe('MapFormField offline availability', () => {
+  const originalOnLineDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    'onLine'
+  );
+
   beforeEach(() => {
     getTileSets.mockReset();
     getTileSets.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    if (originalOnLineDescriptor) {
+      Object.defineProperty(navigator, 'onLine', originalOnLineDescriptor);
+    } else {
+      Reflect.deleteProperty(navigator, 'onLine');
+    }
   });
 
   it('offers map edits while online even with nothing downloaded', async () => {

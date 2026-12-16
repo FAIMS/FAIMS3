@@ -65,11 +65,11 @@ function drawn(layer: Layer): boolean {
 }
 
 async function waitDrawn(layer: Layer): Promise<boolean> {
-  for (let i = 0; i < 80; i++) {
-    await sleep(50);
+  for (let i = 0; i < 200; i++) {
     if (drawn(layer)) {
       return true;
     }
+    await sleep(20);
   }
   return false;
 }
@@ -122,54 +122,72 @@ describe('fit wipe with a real map', () => {
 
     const view = new View({center: [0, 0], zoom: 2});
     const map = new OlMap({target, view, layers: []});
-    map.setSize([512, 512]);
+    let current: Layer | undefined;
+    let unbind: (() => void) | undefined;
+    try {
+      map.setSize([512, 512]);
 
-    const extent = transformExtent(
-      [151.2, -33.85, 151.22, -33.83],
-      'EPSG:4326',
-      'EPSG:3857'
-    );
-    // Start already at the fitted view (initial fit, no programmatic flag).
-    view.fit(extent, {padding: [24, 24, 24, 24], maxZoom: 16});
+      const extent = transformExtent(
+        [151.2, -33.85, 151.22, -33.83],
+        'EPSG:4326',
+        'EPSG:3857'
+      );
+      // Start already at the fitted view (initial fit, no programmatic flag).
+      view.fit(extent, {padding: [24, 24, 24, 24], maxZoom: 16});
 
-    let current = await createVectorTileLayer(spec());
-    bindTileLoadPause(map as never, () => [current as never], {
-      includeLayer: () => true,
-    });
-    map.addLayer(current);
-    expect(await waitDrawn(current)).toBe(true);
+      current = await createVectorTileLayer(spec());
+      unbind = bindTileLoadPause(map as never, () => [current as never], {
+        includeLayer: () => true,
+      });
+      map.addLayer(current);
+      expect(await waitDrawn(current)).toBe(true);
 
-    // Toggle the layer off and back on, as in the layers panel. This
-    // recreates the layer and its renderer.
-    stopTileLoads(current);
-    map.removeLayer(current);
-    current.dispose();
-    await sleep(20);
-    current = await createVectorTileLayer(spec());
-    map.addLayer(current);
-    expect(await waitDrawn(current)).toBe(true);
+      // Toggle the layer off and back on, as in the layers panel. This
+      // recreates the layer and its renderer.
+      stopTileLoads(current);
+      map.removeLayer(current);
+      current.dispose();
+      await sleep(20);
+      current = await createVectorTileLayer(spec());
+      map.addLayer(current);
+      expect(await waitDrawn(current)).toBe(true);
 
-    // Fit-to-extent that does not move anything (already fitted).
-    map.getView().fit(extent, {
-      padding: [24, 24, 24, 24],
-      duration: startProgrammaticCameraMove(map as never) as never,
-      maxZoom: 16,
-    });
-    await sleep(600);
-    expect(drawn(current)).toBe(true);
+      // Fit-to-extent that does not move anything (already fitted).
+      map.getView().fit(extent, {
+        padding: [24, 24, 24, 24],
+        duration: startProgrammaticCameraMove(map as never) as never,
+        maxZoom: 16,
+      });
+      await sleep(120);
+      expect(drawn(current)).toBe(true);
 
-    // A user pan (interacting hint + centre move, then release).
-    const center = view.getCenter()!;
-    const resolution = view.getResolution()!;
-    const setHint = (
-      view as unknown as {setHint: (hint: number, delta: number) => void}
-    ).setHint.bind(view);
-    setHint(ViewHint.INTERACTING, 1);
-    view.setCenter([center[0] + resolution * 120, center[1] + resolution * 40]);
-    await sleep(120);
-    setHint(ViewHint.INTERACTING, -1);
-    map.render();
-    await sleep(1200);
-    expect(drawn(current)).toBe(true);
+      // A user pan (interacting hint + centre move, then release).
+      const center = view.getCenter()!;
+      const resolution = view.getResolution()!;
+      const setHint = (
+        view as unknown as {setHint: (hint: number, delta: number) => void}
+      ).setHint.bind(view);
+      setHint(ViewHint.INTERACTING, 1);
+      view.setCenter([
+        center[0] + resolution * 120,
+        center[1] + resolution * 40,
+      ]);
+      await sleep(40);
+      setHint(ViewHint.INTERACTING, -1);
+      map.render();
+      // Wait past the 50ms desktop settle delay before polling for reloaded tiles.
+      await sleep(80);
+      expect(await waitDrawn(current)).toBe(true);
+    } finally {
+      unbind?.();
+      if (current) {
+        stopTileLoads(current);
+        map.removeLayer(current);
+        current.dispose();
+      }
+      map.setTarget(undefined);
+      map.dispose();
+      target.remove();
+    }
   }, 30000);
 });

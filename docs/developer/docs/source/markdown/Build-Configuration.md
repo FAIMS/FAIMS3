@@ -194,19 +194,54 @@ the "local mode" switch — there is no separate `environment` flag). Example:
 }
 ```
 
-### `branding` — naming and identity
+### `branding` — one label per use case
 
-| Field                      | Type   | Default                    | Notes                                                  |
-| -------------------------- | ------ | -------------------------- | ------------------------------------------------------ |
-| `appName`                  | string | `FAIMS`                    | App name (store listings, headings).                   |
-| `appShortName`             | string | falls back to `appName`    | Short name; falls back to `appName`.                   |
-| `headingAppName`           | string | falls back to `appName`    | Banner heading; falls back to `appName`.               |
-| `theme`                    | string | `default`                  | `default` \| `fieldmark` \| `bssTheme`.                |
-| `websiteTitle`             | string | `Control Centre`           | Control Centre document title.                         |
-| `clusterAdminGroupName`    | string | `cluster-admin`            | Couch/directory cluster-admin group name in app build. |
-| `conductorInstanceName`    | string | `Development FAIMS Server` | Shown on the login/conductor listing.                  |
-| `conductorDescription`     | string | `FAIMS Conductor Server`   |                                                        |
-| `conductorShortCodePrefix` | string | `FAIMS`                    | Invite-code prefix (`{prefix}-{code}`).                |
+The branding section allows the selection of every name in the platform. Start by setting two defaults in `branding.defaults` - a 'short name' and a 'long name'. For example a short name might be "Collect" and a long name "My Company Collector App". Every other field is optional. If you leave a field out, env generation copies the long title, the short title, or a sentence built from one of them. If you set a field, that string is used in the place described below.
+
+`theme` (`default`, `fieldmark`, or `bssTheme`) picks logos and colours. `clusterAdminGroupName` (default `cluster-admin`) is the Couch group id for cluster admins. Each keeps the default above.
+
+`defaults.longTitle` (default `FAIMS`) is the full product name. `defaults.shortTitle` defaults to the long title. The long title is also the Sphinx project name in the user manual (`VITE_APP_LONG_TITLE`).
+
+To put **Collect** under the phone icon and keep **My Company Collector App** as the full name, set `longTitle` to the full name and `shortTitle` to `Collect`, and leave `native.selectorTitle` unset. The home screen then uses the short title. The sign-in heading, the browser tab of the data-collection app, and the Capacitor project name stay the long title.
+
+#### `branding.app` — the data-collection app
+
+These strings appear in the field app (the Vite app on port 3000, and the same UI inside the iOS and Android shell). The name under the phone icon is `native.selectorTitle`.
+
+- **`browserTitle`** falls back to `longTitle`. Env: `VITE_APP_BROWSER_TITLE`. This is the browser-tab text when someone opens the data-collection app in Chrome, Safari, or another browser, and the HTML meta description, which is that same text plus ` app`.
+- **`signInTitle`** falls back to `longTitle`. Env: `VITE_APP_SIGN_IN_TITLE`. This is the large heading on the sign-in page, the screen with "Already have an account", before the user is logged in.
+- **`titleBar`** falls back to `shortTitle`. Env: `VITE_APP_TITLE_BAR`. This is the text beside the logo in the top bar of the data-collection app on every page that uses that bar (the notebook list and the screens opened from it).
+- **`aboutName`** falls back to `longTitle`. Env: `VITE_APP_ABOUT_NAME`. This is the value in the row labelled **App name** on the About Build screen. The row label stays "App name"; only the value changes.
+- **`supportSubject`** falls back to `{longTitle} Support`. Env: `VITE_APP_SUPPORT_SUBJECT`. This is the full Subject line of the email that opens when someone taps the **Support:** link in the app footer. The default already includes the word "Support", so an override should be the full subject.
+- **`mapAttribution`** falls back to `longTitle`. Env: `VITE_APP_MAP_ATTRIBUTION`. This is the product name inside the permission instructions on a map, a point-capture field, and a photo field when the device has denied location, camera, or photo-library access. The sentence is "Settings > Apps > {this name} > Permissions".
+- **`catalogueTitle`** falls back to `longTitle`. Env: `VITE_APP_CATALOGUE_TITLE`. This is the PWA manifest `name`: the long name in the browser's "Add to Home Screen" / install dialog when the data-collection app is installed from the browser.
+- **`catalogueShortTitle`** falls back to `shortTitle`. Env: `VITE_APP_CATALOGUE_SHORT_TITLE`. This is the PWA manifest `short_name`: the label under the icon when that browser-installed shortcut is on the home screen.
+
+#### `branding.native` — the installed iOS and Android apps
+
+These two values are written when the mobile project is prepared (`prebuild`).
+
+- **`selectorTitle`** falls back to `shortTitle`. Env: `VITE_NATIVE_SELECTOR_TITLE`. This is the name of the installed app in the phone's own UI. On iOS it is `CFBundleDisplayName` (the label under the home-screen icon) and `CFBundleName` (the short name iOS uses when that label is shortened, and in some system lists). On Android it is both `app_name` and `title_activity_main`: the label under the home-screen icon, the name in the app switcher, and the name in the system Settings app list. A new native build picks up a change.
+- **`capacitorName`** falls back to `longTitle`. Env: `VITE_NATIVE_CAPACITOR_NAME`. This is the `appName` property inside `capacitor.config.json`, shown in Capacitor tooling and logs. The home-screen label is `selectorTitle`.
+
+#### `branding.web` — the Control Centre
+
+These strings appear in the admin site (the Vite app on port 3001).
+
+- **`documentTitle`** falls back to `longTitle`. Env: `VITE_WEB_DOCUMENT_TITLE`. This is the browser-tab text for the Control Centre. The same value is the `dashboard` substitution in the user manual. Set this field when the tab should say "Control Centre".
+- **`logoTitle`** falls back to `longTitle`. Env: `VITE_WEB_LOGO_TITLE`. This is the first, bold line of the logo block at the top of the Control Centre sidebar.
+- **`logoSubtitle`** falls back to `shortTitle`. Env: `VITE_WEB_LOGO_SUBTITLE`. This is the second, smaller line directly under `logoTitle` in that same sidebar block. Set this to "Control Centre" when that line should name the product role.
+- **`openAppLabel`** falls back to `{shortTitle} App`. Env: `VITE_WEB_OPEN_APP_LABEL`. This is the full text of the button in the Control Centre header that opens the data-collection app in a new tab. The default already includes the word "App" (`Collect App` when the short title is `Collect`), so an override should be the full button text.
+- **`openAppTooltip`** falls back to `Open the {longTitle} data collection app in a new window`. Env: `VITE_WEB_OPEN_APP_TOOLTIP`. This is the full tooltip shown when the pointer rests on that header button. An override should be the full sentence e.g. "Click to open the data collection app".
+
+#### `branding.api` — the Conductor server
+
+These strings are labels. The storage id is `identity.serverId`.
+
+- **`serverName`** falls back to `longTitle`. Env: `CONDUCTOR_SERVER_NAME`. This is the server's display name: the `name` field of `GET /api/info`. The field app shows this as the server's name. The id beside that name is `identity.serverId`.
+- **`serverDescription`** falls back to `{longTitle} Conductor Server`. Env: `CONDUCTOR_SERVER_DESCRIPTION`. This is the `description` field of that same `GET /api/info` response.
+- **`inviteCodePrefix`** falls back to the letters and digits of `shortTitle` (`Collect` stays `Collect`; `My Company` becomes `MyCompany`). Env: `CONDUCTOR_INVITE_CODE_PREFIX`. This is the text before the hyphen in an invite id, `{prefix}-{code}`. It is the `prefix` field of `GET /api/info`, and the field app shows it as the fixed prefix when someone types an invite code. Set it explicitly when the short title would make a poor code prefix.
+- **`emailDisplayName`** falls back to `longTitle`. Env: `CONDUCTOR_EMAIL_DISPLAY_NAME`. This is the name in the SMTP connectivity-test message: the subject `Email Service Test from {name}` and the "Server:" line in that message. The SMTP From header is `email.emailFromName` (`EMAIL_FROM_NAME`), which defaults to `FAIMS Notification`.
 
 ### `support` — contacts and links
 
@@ -307,17 +342,42 @@ so only use keys suitable for public consumption.
 
 Invariant: the lock cannot be enabled while `disableMigrateOnStartup` is `true`.
 
+### `identity`
+
+Required. This group holds the Conductor's permanent identifier. It has no default.
+
+`serverId` must be a URL- and storage-safe slug using only lowercase ASCII letters, digits, and single hyphens — no spaces, underscores, or uppercase characters (for example `my-field-server`). It is published as `id` on `GET /api/info` and passed as the `serverId` query parameter on the login redirect. The field app uses it as the storage key for the server, its users, and its surveys. On an existing deployment, keep `serverId` matching the `id` published by `GET /api/info`: changing it makes installed apps treat this deployment as a separate server, leaving surveys stored on the device under the old key. Env: `CONDUCTOR_SERVER_ID`.
+
+If `CONDUCTOR_SERVER_ID` is set directly to a value that is not already a valid slug, the API slugifies it on publish and logs a warning (also sent to Bugsnag).
+
+| Where          | Role of `serverId`                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Conductor API  | Published as `id` on `GET /api/info` (`conductorServerId`).                                                           |
+| Login redirect | `serverId` query parameter sent back to the field app.                                                                |
+| Field app      | Servers, users, and surveys are stored under `GET /api/info` `id`. A different id is a separate server on the device. |
+
+`branding.api.serverName` and `serverDescription` are the `name` and `description` on that same `GET /api/info` response. Those are display strings and can change without moving the storage key.
+
+| Field      | Type   | Default | Notes                                          |
+| ---------- | ------ | ------- | ---------------------------------------------- |
+| `serverId` | string | —       | **Required.** Persistent server id. See above. |
+
 ### `auth`
 
-| Field                     | Type    | Default     | Notes                                      |
-| ------------------------- | ------- | ----------- | ------------------------------------------ |
-| `profileName`             | string  | `local-dev` | Auth profile.                              |
-| `keyFilePath`             | string  | `.`         | Path to the local signing keypair.         |
-| `keySource`               | string  | `FILE`      | `FILE` \| `ENV` \| `AWS_SM`.               |
-| `awsSecretKeyArn`         | string  | —           | Required when `keySource` is `AWS_SM`.     |
-| `cookieSecret`            | string  | —           | **Secret slot** (empty in committed core). |
-| `disableLocalLogin`       | boolean | `false`     | Disable the local (non-SSO) login.         |
-| `provisionSsoUsersPolicy` | string  | `reject`    | What to do with an unknown SSO user.       |
+`jwtIss` is required. It has no default, and it is not filled from a display name or from `identity.serverId`.
+
+`jwtIss` is the JWT `iss` claim and the signing key's instance name. It is an `https` URL with a host, an optional port and path, and no userinfo, query, or fragment (OpenID Connect issuer identifier). Changing it rejects existing access tokens. Refresh tokens, long-lived API tokens, exchange codes, and invites do not store it, so those still mint a new access token. Env: `CONDUCTOR_JWT_ISS`.
+
+| Field                     | Type    | Default     | Notes                                          |
+| ------------------------- | ------- | ----------- | ---------------------------------------------- |
+| `jwtIss`                  | string  | —           | **Required.** HTTPS JWT issuer URL. See above. |
+| `profileName`             | string  | `local-dev` | Auth profile.                                  |
+| `keyFilePath`             | string  | `.`         | Path to the local signing keypair.             |
+| `keySource`               | string  | `FILE`      | `FILE` \| `ENV` \| `AWS_SM`.                   |
+| `awsSecretKeyArn`         | string  | —           | Required when `keySource` is `AWS_SM`.         |
+| `cookieSecret`            | string  | —           | **Secret slot** (empty in committed core).     |
+| `disableLocalLogin`       | boolean | `false`     | Disable the local (non-SSO) login.             |
+| `provisionSsoUsersPolicy` | string  | `reject`    | What to do with an unknown SSO user.           |
 
 ### `authProviders`
 

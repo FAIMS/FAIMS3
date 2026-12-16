@@ -1,6 +1,6 @@
 #!/bin/bash
 # Generate capacitor.config.json from capacitor.config.dist.json.
-# Substitutes VITE_APP_NAME / VITE_APP_ID, sets iOS and Android WebView
+# Substitutes VITE_NATIVE_CAPACITOR_NAME / VITE_APP_ID, sets iOS and Android WebView
 # inspection from VITE_WEB_CONTENTS_DEBUGGING_ENABLED (default false), sets
 # the Android bool resource from VITE_SCREEN_CAPTURE_BLOCKED (default false, so
 # capture is allowed), and optionally enables live-reload ADB settings when
@@ -12,7 +12,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 PROJECT_DIR="${SCRIPT_DIR}/../"
 cd "${PROJECT_DIR}"
 
-APP_NAME="${VITE_APP_NAME:-APPNAME}"
+APP_NAME="${VITE_NATIVE_CAPACITOR_NAME:-APPNAME}"
 APP_ID="${VITE_APP_ID:-org.fedarch.faims3}"
 
 # Same boolean vocabulary as @faims3/build-config (true/1/on/yes, false/0/off/no).

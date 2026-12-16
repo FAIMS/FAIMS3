@@ -62,6 +62,7 @@ import {
 } from '../middleware';
 import patch from '../utils/patchExpressAsync';
 import {inviteAuditFromRequest, logInviteAudit} from '../logging';
+import {config} from '../buildconfig';
 
 // This must occur before express api is used
 patch();
@@ -299,14 +300,14 @@ api.post(
       })
     ) {
       throw new Exceptions.UnauthorizedException(
-        'You are not authorized to share this survey at that level'
+        `You are not authorized to share this ${config.notebookName} at that level`
       );
     }
 
     const project = await getProjectById(projectId);
     if (project.disableQuickShare === true) {
       throw new Exceptions.ForbiddenException(
-        'Quick share is disabled for this survey'
+        `Quick share is disabled for this ${config.notebookName}`
       );
     }
 

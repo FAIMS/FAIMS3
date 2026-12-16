@@ -69,9 +69,9 @@ export interface KeyConfig {
 }
 
 export interface KeyServiceDependencies {
-  conductorInstanceName: string;
   conductorKeyId: string;
   awsSecretKeyArn?: string;
+  jwtIss: string;
   privateKeyPath: () => string;
   publicKeyPath: () => string;
 }
@@ -401,7 +401,7 @@ function createKeyService(
 ): IKeyService {
   const keyConfig: KeyConfig = {
     signingAlgorithm: 'RS256',
-    instanceName: dependencies.conductorInstanceName,
+    instanceName: dependencies.jwtIss,
     keyId: dependencies.conductorKeyId,
   };
 

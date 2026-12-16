@@ -3,7 +3,11 @@
  */
 import LoginPage from '../../pageobjects/app-signin.ts';
 import API_Login from '../../pageobjects/api-login.ts';
-import {loginApp, persona} from '../../helpers/auth.ts';
+import {
+  loginAppViaUi,
+  persona,
+  resetBrowserSession,
+} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 
 describe('Login Page', () => {
@@ -12,8 +16,7 @@ describe('Login Page', () => {
   const INVALID_PASSWORD = 'wrongpassword';
 
   beforeEach(async () => {
-    await browser.reloadSession();
-    await LoginPage.open();
+    await resetBrowserSession();
   });
 
   it('should display login page correctly', async () => {
@@ -41,7 +44,7 @@ describe('Login Page', () => {
 
   it('should login successfully with valid credentials', async () => {
     // App sign-in → Conductor local auth → redirect back (or success message)
-    await loginApp(TEST_USER);
+    await loginAppViaUi(TEST_USER);
 
     // Assert either redirect occurred or success message is shown
     const currentUrl = await browser.getUrl();

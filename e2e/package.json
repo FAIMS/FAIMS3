@@ -35,11 +35,12 @@
     "test:e2e:headless:web:wide": "VIEWPORT=wide pnpm run test:e2e:headless:web",
     "test:e2e:headless:web:all": "pnpm run test:e2e:headless:web:desktop && pnpm run test:e2e:headless:web:wide",
     "test:e2e:headless:smoke": "wdio run wdio.headless.smoke.conf.ts",
-    "test:e2e:headless:ci": "pnpm run test:e2e:headless:smoke && pnpm run test:e2e:headless:web && pnpm run test:e2e:headless",
+    "test:e2e:headless:ci": "wdio run wdio.headless.smoke.conf.ts && wdio run wdio.headless.web.conf.ts && wdio run wdio.headless.conf.ts",
     "report": "node --experimental-strip-types scripts/generate-report.ts"
   },
   "devDependencies": {
     "@testing-library/webdriverio": "^3.2.1",
+    "@types/pluralize": "^0.0.33",
     "@wdio/appium-service": "^9.27.2",
     "@wdio/cli": "^9.27.2",
     "@wdio/globals": "^9.27.2",
@@ -53,6 +54,7 @@
     "chromedriver": "^138.0.4",
     "dotenv": "^16.6.1",
     "expect-webdriverio": "^5.6.8",
+    "pluralize": "^8.0.0",
     "tsx": "^4.20.3",
     "typescript": "^7.0.2",
     "wdio-wait-for": "^3.1.0"

@@ -2,10 +2,10 @@
  * Export tab: dialogs, time-range controls, and intercepted export URLs.
  * File download is still deferred (fetch is stubbed; window.open is no-op).
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId, setDateTimeLocal} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 
@@ -13,16 +13,22 @@ const FROM_LOCAL = '2024-06-01T12:00';
 const TO_LOCAL = '2024-06-01T13:00';
 const FROM_AFTER_TO = '2024-06-01T14:00';
 
+let blueProjectUrl = '';
+
 async function openBlueProject() {
+  if (blueProjectUrl) {
+    await browser.url(blueProjectUrl);
+    await waitForTestId('web-project-tab-export', {timeout: 15000});
+    return;
+  }
   await browser.url(`${getWebUrl()}/projects`);
   await waitForTestId('web-main', {timeout: 15000});
-  const row = await findTableRow('Blue');
-  await row.waitForClickable({timeout: 10000});
-  await row.click();
+  await clickTableRow('Blue', {timeout: 10000});
   await browser.waitUntil(
     async () => (await browser.getUrl()).includes('/projects/'),
     {timeout: 10000}
   );
+  blueProjectUrl = await browser.getUrl();
 }
 
 async function openExportTab() {
@@ -107,7 +113,7 @@ async function enableTimeRange() {
 
 describe('Web — Project exports', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('managerBlue');
   });
 

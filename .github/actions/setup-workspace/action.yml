@@ -1,0 +1,63 @@
+name: 'Setup FAIMS workspace'
+description: 'Install pnpm, Node.js 24, restore optional Turborepo cache, and install workspace dependencies'
+inputs:
+  filter:
+    description: 'Optional space-separated pnpm --filter arguments to install only a subset of workspace packages'
+    required: false
+    default: ''
+  turbo-cache:
+    description: 'Set to "true" to restore/save the local .turbo/cache directory via GitHub Actions cache'
+    required: false
+    default: 'false'
+  turbo-api-url:
+    description: 'Optional custom Turborepo Remote Cache API URL (vars.TURBO_API_URL)'
+    required: false
+    default: ''
+runs:
+  using: 'composite'
+  steps:
+    - name: Install pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        run_install: false
+
+    - name: Setup Node.js environment
+      uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        cache: 'pnpm'
+
+    - name: Restore Turborepo cache
+      if: inputs.turbo-cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: .turbo/cache
+        key: ${{ runner.os }}-turbo-${{ github.ref_name }}-${{ github.sha }}
+        restore-keys: |
+          ${{ runner.os }}-turbo-${{ github.ref_name }}-
+          ${{ runner.os }}-turbo-main-
+          ${{ runner.os }}-turbo-
+
+    - name: Install dependencies
+      shell: bash
+      env:
+        PNPM_FILTER: ${{ inputs.filter }}
+      run: |
+        set -euo pipefail
+        if [ -n "$PNPM_FILTER" ]; then
+          # Intentional word-splitting of controlled workflow filter flags.
+          # shellcheck disable=SC2086
+          pnpm install --frozen-lockfile --prefer-offline $PNPM_FILTER
+        else
+          pnpm install --frozen-lockfile --prefer-offline
+        fi
+
+    - name: Configure Turborepo Remote Cache
+      if: inputs.turbo-cache == 'true' && inputs.turbo-api-url != ''
+      shell: bash
+      env:
+        TURBO_API_URL: ${{ inputs.turbo-api-url }}
+      run: |
+        set -euo pipefail
+        mkdir -p .turbo
+        printf '{"apiurl": "%s"}\n' "$TURBO_API_URL" > .turbo/config.json

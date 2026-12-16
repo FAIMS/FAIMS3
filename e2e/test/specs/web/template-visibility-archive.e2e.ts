@@ -1,10 +1,10 @@
 /**
  * Template Actions: visibility (ops admin only) + archive (ops / template admin).
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 
@@ -17,9 +17,7 @@ async function openTemplateActions(searchTerm: string) {
   if (await search.isExisting()) {
     await search.setValue(searchTerm);
   }
-  const row = await findTableRow(searchTerm);
-  await row.waitForClickable({timeout: 15000});
-  await row.click();
+  await clickTableRow(searchTerm, {timeout: 15000});
   await browser.waitUntil(
     async () => (await browser.getUrl()).match(/\/templates\/[^/]+/) !== null,
     {timeout: 10000}
@@ -31,7 +29,7 @@ async function openTemplateActions(searchTerm: string) {
 
 describe('Web — Template visibility / archive', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('operationsAdmin');
   });
 
@@ -63,7 +61,7 @@ describe('Web — Template visibility / archive', () => {
 
 describe('Web — Archive nav (templates)', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('operationsAdmin');
   });
 

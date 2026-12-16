@@ -10,7 +10,6 @@ import {beforeEach, describe, expect, it} from 'vitest';
 import {generateJwtFromUser} from '../src/auth/keySigning/create';
 import {keyService} from '../src/buildconfig';
 import {getAuthDB} from '../src/couchdb';
-import {restoreFromBackup} from '../src/couchdb/backupRestore';
 import {
   consumeDownloadGrant,
   createDownloadGrant,
@@ -23,7 +22,7 @@ import {callbackObject} from './mocks';
 import {registerClient} from '@faims3/data-model';
 import {
   adminToken,
-  beforeApiTests,
+  beforeApiTestsWithBackup,
   localUserName,
   localUserToken,
   requestAuthAndType,
@@ -47,8 +46,7 @@ const cookieHeader = (res: request.Response): string[] => {
 
 describe('Download grants', () => {
   beforeEach(async () => {
-    await beforeApiTests();
-    await restoreFromBackup({filename: 'test/backup.jsonl'});
+    await beforeApiTestsWithBackup('test/backup.jsonl');
   });
 
   /** Mint a CSV grant as admin (sets the download cookie). */

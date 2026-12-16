@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, beforeEach, describe, expect, it} from 'vitest';
 import {
   CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
   DatabaseType,
@@ -53,6 +53,10 @@ async function putMarker(schemaVersion: string): Promise<void> {
 
 describe('startupMigrationAhead', () => {
   beforeEach(async () => {
+    await resetAheadCheckDbs();
+  });
+
+  afterAll(async () => {
     await resetAheadCheckDbs();
   });
 

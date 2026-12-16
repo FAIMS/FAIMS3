@@ -37,20 +37,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        env:
-          cache-name: cache-pnpm-store
-        with:
-          path: ~/.pnpm
-          key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-build-${{ env.cache-name }}-
-            ${{ runner.os }}-build-
-            ${{ runner.os }}-
-
-      - name: Install jq
-        run: sudo apt-get install -y jq
+      - name: Ensure jq is available
+        run: command -v jq >/dev/null || sudo apt-get install -y jq
 
       - name: Setup sops (encryption tool for managing secrets)
         uses: nhedger/setup-sops@v2
@@ -80,21 +68,13 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle') }}
           restore-keys: ${{ runner.os }}-gradle
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          run_install: false
-
-      - name: Use Node.js 24
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: 'pnpm'
-
       # generate-build-env runs `pnpm generate-build-config` (tsx). Install
-      # workspace deps before that, not in the later webapp build step.
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      # app + shared library deps before that, not in the later webapp build
+      # step (skipping api/web/e2e/cdk).
+      - name: Setup workspace (app packages only)
+        uses: ./.github/actions/setup-workspace
+        with:
+          filter: '--filter=. --filter=@faims3/app...'
 
       - name: Require CONFIG_ENVIRONMENT
         run: |
@@ -160,7 +140,7 @@ jobs:
             export serverprefix="${{ inputs.serverprefix }}"
           fi
 
-          pnpm run build
+          pnpm exec turbo build --filter=@faims3/app --force
 
       - name: Upload Bugsnag sourcemaps
         if: ${{ inputs.enable_bugsnag_sourcemaps }}
@@ -175,7 +155,6 @@ jobs:
       - name: Fastlane
         run: |
           cd app/android
-          bundle install
           VERSION_NAME="$version_string" bundle exec fastlane deploy_fieldmark
         env:
           APP_ID: ${{ env.APP_ID }}

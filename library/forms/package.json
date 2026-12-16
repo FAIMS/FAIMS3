@@ -26,7 +26,7 @@
     "lint": "pnpm run circular-dep-check && oxlint --config ../../.oxlintrc.json .",
     "fix": "oxlint --config ../../.oxlintrc.json --fix . && oxfmt --config ../../.oxfmtrc.json .",
     "preview": "vite preview",
-    "test": "vitest"
+    "test": "vitest run"
   },
   "dependencies": {
     "@capacitor-community/exif": "^7.0.0",
@@ -47,7 +47,7 @@
     "@tanstack/react-query": "^5.62.16",
     "buffer": "^6.0.3",
     "clsx": "^2.1.1",
-    "dompurify": "^3.4.16",
+    "dompurify": "^3.5.0",
     "lodash": "^4.18.1",
     "markdown-it": "^14.1.1",
     "mustache": "^4.2.0",
@@ -56,7 +56,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-dropzone": "14.2.3",
-    "react-router-dom": "^6.26.0",
+    "react-router-dom": "^7.18.7",
     "react-zoom-pan-pinch": "^4.0.3",
     "zod": "^4.1.12"
   },
@@ -76,7 +76,7 @@
     "ol": "^10.3.1",
     "ol-mapbox-style": "^12.5.0",
     "typescript": "^7.0.2",
-    "vite": "^7.3.2",
+    "vite": "^8.4.1",
     "vitest": "^4.1.11"
   },
   "peerDependencies": {

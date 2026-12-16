@@ -18,6 +18,10 @@
   "types": "build/src/index.d.ts",
   "exports": {
     ".": {
+      "node": {
+        "types": "./build/src/index.d.ts",
+        "default": "./build/src/index.js"
+      },
       "import": {
         "types": "./build/esm/src/index.d.ts",
         "default": "./build/esm/src/index.js"

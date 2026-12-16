@@ -273,7 +273,9 @@ describe('DesignerWidget publish', () => {
     expect(
       await screen.findByText('Are you sure you want to publish these changes?')
     ).toBeTruthy();
-    expect(screen.queryByText(/You have unsaved changes/i)).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText(/You have unsaved changes/i)).toBeNull()
+    );
     expect(onClose).not.toHaveBeenCalled();
     expect(publishNotebook).not.toHaveBeenCalled();
   });
@@ -388,9 +390,11 @@ describe('DesignerWidget publish', () => {
       await screen.findByTestId('web-designer-stale-draft-banner')
     ).toBeTruthy();
     expect(getDraft(identity)).toBeDefined();
-    expect(
-      screen.queryByTestId('web-designer-stale-load-live-button')
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('web-designer-stale-load-live-button')
+      ).toBeNull()
+    );
   });
 
   it('closes the overlay from the stale dialog without discarding the draft', async () => {
@@ -533,9 +537,11 @@ describe('DesignerWidget publish', () => {
     );
     await waitFor(() => expect(getDraft(identity)).toBeUndefined());
     expect(publishNotebook).toHaveBeenCalledTimes(1);
-    expect(
-      screen.queryByTestId('web-designer-conflict-overwrite-button')
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('web-designer-conflict-overwrite-button')
+      ).toBeNull()
+    );
   });
 
   it('refetches the live design when switching to latest after a 409', async () => {

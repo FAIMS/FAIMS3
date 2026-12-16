@@ -1,7 +1,11 @@
 /**
  * Ops admin impersonates a seed user from the Fieldmark app menu, then returns.
  */
-import {loginAppPersona, persona} from '../../helpers/auth.ts';
+import {
+  loginAppPersona,
+  persona,
+  resetBrowserSession,
+} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForGone, waitForTestId} from '../../helpers/wait.ts';
@@ -10,7 +14,7 @@ describe('App — Impersonation', () => {
   const target = persona('user');
 
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('operationsAdmin');
   });
 
@@ -39,7 +43,9 @@ describe('App — Impersonation', () => {
       label: 'impersonating',
     });
 
-    await byTestId('app-impersonation-return-button').click();
+    const returnBtn = byTestId('app-impersonation-return-button');
+    await returnBtn.waitForClickable({timeout: 15000});
+    await returnBtn.click();
     await waitForGone('app-impersonation-banner', {timeout: 15000});
     await captureStep({
       surface: 'app',
@@ -48,7 +54,7 @@ describe('App — Impersonation', () => {
   });
 
   it('projectGuest has no impersonate menu', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectGuest');
     await waitForTestId('app-nav-user-menu', {timeout: 15000});
     await byTestId('app-nav-user-menu').click();
