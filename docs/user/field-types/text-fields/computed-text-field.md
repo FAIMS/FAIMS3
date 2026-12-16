@@ -65,6 +65,11 @@ it at the cursor. Type in the picker to search across all of them. When
 the form also has parent fields, linked record fields or metadata,
 checkboxes under the picker let you hide the kinds you don't need.
 
+You can also insert without leaving the expression: type `@` and a popup
+opens at the cursor with the same list. Keep typing to search, use the
+arrow keys to move, and press Enter or Tab to insert. Escape closes the
+popup. The checkboxes under the picker apply to the popup too.
+
 | Setting        | What It Does                                                                                                                                    |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Expression** | The generated text: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} & '-' & {f_c4d5e6}`). |
@@ -206,7 +211,8 @@ records — see
 
 - **Use the Insert picker to build expressions** rather than typing
   references by hand. Selecting a field by its Field Heading inserts the exact
-  braced reference, so you avoid typos.
+  braced reference, so you avoid typos. Typing `@` in the expression
+  offers the same list at the cursor.
 - **Nest ternaries for classifications** — thresholds like
   Low/Medium/High are a natural fit, as in the example above.
 - **The result stays blank until all referenced fields have values.**
