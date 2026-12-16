@@ -172,12 +172,12 @@ services:
   # Per-document ACL reverse proxy for Pouch↔Couch sync (guest my/all reads).
   # Optional for local: if you skip this service, set api/.env
   # COUCH_AUTH_PROXY_ENABLED=false and COUCHDB_PUBLIC_URL=http://localhost:5984.
-  # Pin must match CDK `couchAuthProxy.imageTag` (image owns `_design/acl`
-  # map/validate_doc_update + ACL_REQUIRE_CREATOR). FAIMS patches `dbacl` only;
-  # child inheritance (`record_id` ↔ `acl:inherit`) is enforced by
-  # `_design/faims_acl_shape`. Prefer digest pins in prod.
+  # Pin must match CDK `couchAuthProxy.imageTag` (2.1.0+ supports configurable
+  # ACL_FIELD_ID_* env vars; image owns `_design/acl` map/validate_doc_update +
+  # ACL_REQUIRE_CREATOR). FAIMS patches `dbacl` only and enforces `created_by` /
+  # `record_id` integrity via `_design/faims_acl_shape`. Prefer digest pins in prod.
   couch-auth-proxy:
-    image: ghcr.io/peterbaker0/couch-auth-proxy:2.0.0
+    image: ghcr.io/peterbaker0/couch-auth-proxy:2.1.0
     # Image is currently linux/amd64-only; explicit platform allows running on Apple Silicon macOS.
     platform: linux/amd64
     environment:
@@ -192,8 +192,11 @@ services:
       ACL_ROUTE_INCLUDE: pouch-sync,session,root
       # Proxy installs/migrates `_design/acl`; FAIMS only patches `dbacl`.
       ACL_AUTO_INSTALL: 'true'
-      # Fail-closed: non-admin creates must include acl:creator (validate_doc_update in _design/acl).
+      # Fail-closed: non-admin creates must include creator field (validate_doc_update in _design/acl).
       ACL_REQUIRE_CREATOR: 'true'
+      # Map proxy ACL fields directly onto FAIMS's existing document fields.
+      ACL_FIELD_ID_CREATOR: created_by
+      ACL_FIELD_ID_INHERIT: record_id
       # Boot-warm matching DBs (1.6.0+): at start, /_all_dbs → ensureDb so
       # `_design/acl` is installed without waiting for a Conductor/client ping
       # (union with COUCH_PRELOAD_DBS). Still filtered by ACL_DB_* / system DBs.
@@ -202,6 +205,10 @@ services:
       # Browser PWA + Control Centre. Capacitor native WebViews typically use
       # https://localhost / capacitor://localhost — add those if testing native.
       CORS_ORIGINS: ${COUCH_AUTH_PROXY_CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,https://localhost,capacitor://localhost}
+      # Default on; set COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED=false for parallel
+      # localhost E2E runs so concurrent Chrome workers do not share the
+      # 100 req / 10s per-IP bucket.
+      RATE_LIMIT_ENABLED: ${COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED:-true}
       PORT: '8000'
       HOST: '0.0.0.0'
     ports:

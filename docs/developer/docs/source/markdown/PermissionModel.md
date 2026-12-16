@@ -47,18 +47,21 @@ public sync URL (`COUCHDB_PUBLIC_URL`) points at
 answers “which docs?”.
 
 **FAIMS owns policy; the proxy owns the sync filter and ACL-field protocol.**
-Role/action lists stay in `@faims3/data-model`. FAIMS writes `acl:creator` /
-`acl:inherit` fields on documents and patches project `dbacl`; the proxy image
-owns `_design/acl` map/validate_doc_update. Full architecture:
+Role/action lists stay in `@faims3/data-model`. `couch-auth-proxy` v2.1+ is
+configured with `ACL_FIELD_ID_CREATOR=created_by` and
+`ACL_FIELD_ID_INHERIT=record_id` so it reads FAIMS's existing fields directly;
+FAIMS patches project `dbacl` and enforces field integrity via
+`_design/faims_acl_shape`, while the proxy image owns `_design/acl`
+map/validate_doc_update. Full architecture:
 [SyncAccessControl](Authorisation/SyncAccessControl.md).
 
-| Grant                           | Source                                                                                                                      |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Own record graph                | Doc `acl:creator` on `rec-*`; children set `acl:inherit` to the record id                                                   |
-| Read/edit/delete all            | `_design/acl` `dbacl` from `necessaryActionToCouchRoleList` (`*_ALL_*`) — FAIMS patches; proxy owns map/validate_doc_update |
-| Write my/all on `created_by`    | `_design/permissions` `validate_doc_update`                                                                                 |
-| Require `acl:creator` on create | Proxy `_design/acl` validate_doc_update when `ACL_REQUIRE_CREATOR=true`                                                     |
-| Child inheritance rule          | `_design/faims_acl_shape` — `acl:inherit` must equal `record_id` when set                                                   |
+| Grant                          | Source                                                                                                                                        |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Own record graph               | Doc `created_by` (`ACL_FIELD_ID_CREATOR`) on `rec-*`; children inherit via `record_id` (`ACL_FIELD_ID_INHERIT`)                               |
+| Read/edit/delete all           | `_design/acl` `dbacl` from `necessaryActionToCouchRoleList` (`*_ALL_*`) — FAIMS patches; proxy owns map/validate_doc_update                   |
+| Write my/all on `created_by`   | `_design/permissions` `validate_doc_update`                                                                                                   |
+| Require `created_by` on create | Proxy `_design/acl` validate_doc_update when `ACL_REQUIRE_CREATOR=true`                                                                       |
+| ACL field integrity & shape    | `_design/faims_acl_shape` — requires/locks `created_by` & `record_id`, forbids `record_id` on records, forbids explicit `acl:r*` grant arrays |
 
 Conductor keeps `COUCHDB_INTERNAL_URL` (admin, bypasses the proxy). API
 `canReadRecord` and app `shouldDisplayRecord` remain defense-in-depth / UX.

@@ -59,7 +59,6 @@ describe('Form Operations', () => {
       expect(result.record._rev).toBeDefined();
       expect(result.record.type).toBe('A');
       expect(result.record.created_by).toBe('test-user');
-      expect(result.record['acl:creator']).toBe('test-user');
       expect(result.record.created).toBeDefined();
       expect(result.record.updatedAt).toBe(result.record.created);
 
@@ -67,8 +66,6 @@ describe('Form Operations', () => {
       expect(result.revision._rev).toBeDefined();
       expect(result.revision.type).toBe('A');
       expect(result.revision.created_by).toBe('test-user');
-      expect(result.revision['acl:creator']).toBe('test-user');
-      expect(result.revision['acl:inherit']).toBe(result.record._id);
       expect(result.revision.updatedAt).toBe(result.revision.created);
       expect(result.revision.record_id).toBe(result.record._id);
     });

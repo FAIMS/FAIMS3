@@ -422,7 +422,7 @@ describe('AwsConfigSchema couchAuthProxy', () => {
   it('applies defaults when couchAuthProxy is omitted (proxy off)', () => {
     const parsed = AwsConfigSchema.parse(minimalAws());
     expect(parsed.couchAuthProxy.enabled).toBe(false);
-    expect(parsed.couchAuthProxy.imageTag).toBe('2.0.0');
+    expect(parsed.couchAuthProxy.imageTag).toBe('2.1.0');
     expect(parsed.couchAuthProxy.image).toBe(
       'ghcr.io/peterbaker0/couch-auth-proxy'
     );
@@ -439,7 +439,7 @@ describe('AwsConfigSchema couchAuthProxy', () => {
     );
     expect(parsed.couchAuthProxy.enabled).toBe(false);
     expect(parsed.couchAuthProxy.cpu).toBe(512);
-    expect(parsed.couchAuthProxy.imageTag).toBe('2.0.0');
+    expect(parsed.couchAuthProxy.imageTag).toBe('2.1.0');
   });
 
   it('accepts enabled true with a custom image pin', () => {

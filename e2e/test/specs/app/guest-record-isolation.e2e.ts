@@ -16,10 +16,10 @@ import {
   assertDocStaysAbsent,
   findLocalRecordIdsByNotes,
   getActiveProjectId,
-  localHasDoc,
+  localHasRecordGraph,
   remoteHasDoc,
   waitForLocalRecordByNotes,
-  waitForRemoteDoc,
+  waitForRemoteRecordGraph,
 } from '../../helpers/syncProbe.ts';
 import AppRecordsPage from '../../pageobjects/app-records.ts';
 
@@ -83,10 +83,14 @@ async function openOtherRecordsTab(): Promise<void> {
   );
 }
 
-async function waitForCorpusDoc(projectId: string, recordId: string) {
+async function waitForCorpusDoc(
+  projectId: string,
+  recordId: string,
+  expectedAvpText?: string
+) {
   await browser.waitUntil(
     async () =>
-      (await localHasDoc(projectId, recordId)) &&
+      (await localHasRecordGraph(projectId, recordId, expectedAvpText)) &&
       (await remoteHasDoc(projectId, recordId)) === true,
     {
       timeout: 45000,
@@ -108,7 +112,7 @@ describe('App — Auth-proxy guest record isolation', () => {
 
     await AppRecordsPage.createTextRecord(guestANotes);
     recordId = await waitForLocalRecordByNotes(projectId, guestANotes);
-    await waitForRemoteDoc(projectId, recordId);
+    await waitForRemoteRecordGraph(projectId, recordId, guestANotes);
 
     await expectNotesVisible(guestANotes);
     await captureStep({
@@ -138,7 +142,7 @@ describe('App — Auth-proxy guest record isolation', () => {
     await asPersonaOpenRed('projectContributor');
     projectId = await getActiveProjectId();
 
-    await waitForCorpusDoc(projectId, recordId);
+    await waitForCorpusDoc(projectId, recordId, guestANotes);
     await openOtherRecordsTab();
     await expectNotesVisible(guestANotes);
     await captureStep({
@@ -153,7 +157,7 @@ describe('App — Auth-proxy guest record isolation', () => {
     await asPersonaOpenRed('managerRed');
     projectId = await getActiveProjectId();
 
-    await waitForCorpusDoc(projectId, recordId);
+    await waitForCorpusDoc(projectId, recordId, guestANotes);
     await openOtherRecordsTab();
     await expectNotesVisible(guestANotes);
     await captureStep({
@@ -168,7 +172,7 @@ describe('App — Auth-proxy guest record isolation', () => {
     await asPersonaOpenRed('adminRed');
     projectId = await getActiveProjectId();
 
-    await waitForCorpusDoc(projectId, recordId);
+    await waitForCorpusDoc(projectId, recordId, guestANotes);
     await openOtherRecordsTab();
     await expectNotesVisible(guestANotes);
     await captureStep({
@@ -183,7 +187,7 @@ describe('App — Auth-proxy guest record isolation', () => {
     await asPersonaOpenRed('memberBoth');
     projectId = await getActiveProjectId();
 
-    await waitForCorpusDoc(projectId, recordId);
+    await waitForCorpusDoc(projectId, recordId, guestANotes);
     await openOtherRecordsTab();
     await expectNotesVisible(guestANotes);
     await captureStep({
@@ -193,18 +197,19 @@ describe('App — Auth-proxy guest record isolation', () => {
     await logoutApp();
   });
 
-  it('contributor edit is pulled by guest A (acl:inherit) but not guest B', async () => {
+  it('contributor edit is pulled by guest A (record_id inheritance) but not guest B', async () => {
     expect(recordId).toBeTruthy();
     const editedNotes = `${guestANotes}-edited-by-contributor`;
 
     await asPersonaOpenRed('projectContributor');
     projectId = await getActiveProjectId();
-    await waitForCorpusDoc(projectId, recordId);
+    await waitForCorpusDoc(projectId, recordId, guestANotes);
     await openOtherRecordsTab();
     await AppRecordsPage.openRecordContaining(guestANotes);
     await AppRecordsPage.updateOpenRecordNotes(editedNotes);
     // Contributor's new frevs/avps must be on the proxy before guest A pulls.
     await waitForLocalRecordByNotes(projectId, editedNotes);
+    await waitForRemoteRecordGraph(projectId, recordId, editedNotes);
     await captureStep({
       surface: 'app',
       label: 'contributor-edited-guest-a',
@@ -215,6 +220,7 @@ describe('App — Auth-proxy guest record isolation', () => {
     projectId = await getActiveProjectId();
     await browser.waitUntil(
       async () =>
+        (await localHasRecordGraph(projectId, recordId, editedNotes)) &&
         (await findLocalRecordIdsByNotes(projectId, editedNotes)).length > 0,
       {
         timeout: 45000,

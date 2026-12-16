@@ -29,8 +29,6 @@ import {
   ensureDataDbAclOverlay,
   initDataDB,
   Role,
-  childAclFields,
-  recordAclFields,
 } from '@faims3/data-model';
 
 const INTERNAL_URL =
@@ -272,7 +270,6 @@ describe('couch-auth-proxy data DB ACL', () => {
       record_format_version: 1,
       created: new Date().toISOString(),
       created_by: guestA,
-      ...recordAclFields(guestA),
       revisions: [revId],
       heads: [revId],
       type: 'FormA',
@@ -285,7 +282,6 @@ describe('couch-auth-proxy data DB ACL', () => {
       parents: [],
       created: new Date().toISOString(),
       created_by: guestA,
-      ...childAclFields({createdBy: guestA, recordId}),
       type: 'FormA',
     });
     await putWithRetry(dbA, {
@@ -297,7 +293,6 @@ describe('couch-auth-proxy data DB ACL', () => {
       record_id: recordId,
       created: new Date().toISOString(),
       created_by: guestA,
-      ...childAclFields({createdBy: guestA, recordId}),
     });
 
     // Attachment on the revision doc (JSON doc + putAttachment path)
@@ -403,7 +398,7 @@ describe('couch-auth-proxy data DB ACL', () => {
     }
   }, 90_000);
 
-  it('allows contributor read-all and acl:inherit inheritance after edit', async ctx => {
+  it('allows contributor read-all and record_id ACL inheritance after edit', async ctx => {
     if (!shouldRun) ctx.skip();
     const dbA = userDb(guestA, password);
     const dbB = userDb(guestB, password);
@@ -424,16 +419,15 @@ describe('couch-auth-proxy data DB ACL', () => {
       parents: [revId],
       created: new Date().toISOString(),
       created_by: contributor,
-      ...childAclFields({createdBy: contributor, recordId}),
       type: 'FormA',
     });
 
     const aSeesContrib = (await dbA.get(contribRev)) as unknown as {
       created_by: string;
-      'acl:inherit': string;
+      record_id: string;
     };
     expect(aSeesContrib.created_by).toBe(contributor);
-    expect(aSeesContrib['acl:inherit']).toBe(recordId);
+    expect(aSeesContrib.record_id).toBe(recordId);
 
     await expectNotFound(dbB.get(contribRev));
   }, 90_000);
@@ -450,7 +444,6 @@ describe('couch-auth-proxy data DB ACL', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: guestA,
-        ...recordAclFields(guestA),
         revisions: [revId],
         heads: [revId],
         type: 'FormA',
@@ -458,16 +451,15 @@ describe('couch-auth-proxy data DB ACL', () => {
     );
   }, 90_000);
 
-  it('denies creates without acl:creator (proxy ACL_REQUIRE_CREATOR validate_doc_update)', async ctx => {
+  it('denies creates without created_by (ACL_REQUIRE_CREATOR + faims_acl_shape)', async ctx => {
     if (!shouldRun) ctx.skip();
     const dbA = userDb(guestA, password);
     await waitForAclReady(dbA);
     await expectForbidden(
       dbA.put({
-        _id: `rec-${PROJECT_ID}-nostamp`,
+        _id: `rec-${PROJECT_ID}-nocreator`,
         record_format_version: 1,
         created: new Date().toISOString(),
-        created_by: guestA,
         revisions: [],
         heads: [],
         type: 'FormA',
@@ -475,17 +467,16 @@ describe('couch-auth-proxy data DB ACL', () => {
     );
   }, 90_000);
 
-  it('denies forging acl:creator on create (ACL validate_doc_update)', async ctx => {
+  it('denies forging created_by on create (ACL validate_doc_update)', async ctx => {
     if (!shouldRun) ctx.skip();
     const dbB = userDb(guestB, password);
     await waitForAclReady(dbB);
     await expectForbidden(
       dbB.put({
-        _id: `rec-${PROJECT_ID}-forged-acl-creator`,
+        _id: `rec-${PROJECT_ID}-forged-creator`,
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: guestA,
-        ...recordAclFields(guestA),
         revisions: [],
         heads: [],
         type: 'FormA',
@@ -493,19 +484,52 @@ describe('couch-auth-proxy data DB ACL', () => {
     );
   }, 90_000);
 
-  it('denies child create when acl:inherit !== record_id (faims_acl_shape validate_doc_update)', async ctx => {
+  it('denies record create with record_id set (faims_acl_shape validate_doc_update)', async ctx => {
     if (!shouldRun) ctx.skip();
     const dbA = userDb(guestA, password);
     await waitForAclReady(dbA);
     await expectForbidden(
       dbA.put({
-        _id: `frev-${PROJECT_ID}-bad-inherit`,
-        revision_format_version: 1,
+        _id: `rec-${PROJECT_ID}-bad-inherit`,
+        record_format_version: 1,
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: guestA,
-        ...recordAclFields(guestA),
-        'acl:inherit': 'rec-someone-else',
+        revisions: [],
+        heads: [],
+        type: 'FormA',
+      })
+    );
+  }, 90_000);
+
+  it('denies child create without record_id (faims_acl_shape validate_doc_update)', async ctx => {
+    if (!shouldRun) ctx.skip();
+    const dbA = userDb(guestA, password);
+    await waitForAclReady(dbA);
+    await expectForbidden(
+      dbA.put({
+        _id: `frev-${PROJECT_ID}-missing-record-id`,
+        revision_format_version: 1,
+        created: new Date().toISOString(),
+        created_by: guestA,
+        type: 'FormA',
+      })
+    );
+  }, 90_000);
+
+  it('denies explicit acl:r grant arrays (faims_acl_shape validate_doc_update)', async ctx => {
+    if (!shouldRun) ctx.skip();
+    const dbA = userDb(guestA, password);
+    await waitForAclReady(dbA);
+    await expectForbidden(
+      dbA.put({
+        _id: `rec-${PROJECT_ID}-explicit-acl`,
+        record_format_version: 1,
+        created: new Date().toISOString(),
+        created_by: guestA,
+        'acl:r': [`r-${guestRole}`],
+        revisions: [],
+        heads: [],
         type: 'FormA',
       })
     );

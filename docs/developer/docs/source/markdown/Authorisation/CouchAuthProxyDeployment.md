@@ -18,8 +18,9 @@ The local stack wires CouchDB and `couch-auth-proxy` together by default:
 
 1. `couchdb` listens on host port `COUCHDB_EXTERNAL_PORT` (default **5984**).
 2. `couch-auth-proxy` listens on `COUCH_AUTH_PROXY_EXTERNAL_PORT` (default
-   **5985**), pinned to **`ghcr.io/peterbaker0/couch-auth-proxy:2.0.0`** (matching
-   AWS CDK).
+   **5985**), pinned to **`ghcr.io/peterbaker0/couch-auth-proxy:2.1.0`** (matching
+   AWS CDK), configured with `ACL_FIELD_ID_CREATOR=created_by` and
+   `ACL_FIELD_ID_INHERIT=record_id`.
 3. `api/.env` sets:
    - `COUCH_AUTH_PROXY_ENABLED=true`
    - `COUCHDB_INTERNAL_URL=http://localhost:5984`
@@ -30,9 +31,8 @@ The local stack wires CouchDB and `couch-auth-proxy` together by default:
 
 To run locally **without** the proxy: stop the `couch-auth-proxy` container,
 set `COUCH_AUTH_PROXY_ENABLED=false`, and set
-`COUCHDB_PUBLIC_URL=http://localhost:5984`. FAIMS continues writing
-`acl:creator` / `acl:inherit` fields and running DATA migrations, but Conductor
-will not attempt to warm the proxy.
+`COUCHDB_PUBLIC_URL=http://localhost:5984`. FAIMS continues installing
+`_design/faims_acl_shape`, and Conductor will not attempt to warm the proxy.
 
 > **Testing note (browser cookies):** When manually testing guest isolation in
 > a browser, make sure you are not simultaneously logged into Fauxton
@@ -62,7 +62,7 @@ scripts (such as `migrate-with-keys`) must tunnel to CouchDB via
 
 To deploy `couch-auth-proxy` outside AWS CDK:
 
-1. Run `ghcr.io/peterbaker0/couch-auth-proxy:2.0.0` (match the version pinned
+1. Run `ghcr.io/peterbaker0/couch-auth-proxy:2.1.0` (match the version pinned
    in `docker-compose.yml` and AWS CDK).
 2. Configure the required proxy environment variables:
 
@@ -74,6 +74,8 @@ To deploy `couch-auth-proxy` outside AWS CDK:
    ACL_ROUTE_INCLUDE=pouch-sync,session,root
    ACL_AUTO_INSTALL=true
    ACL_REQUIRE_CREATOR=true
+   ACL_FIELD_ID_CREATOR=created_by
+   ACL_FIELD_ID_INHERIT=record_id
    COUCH_PRELOAD_DB_INCLUDE=/^data-/
    AUTH_RESOLVE_VIA_COUCH_SESSION=true
    CORS_ORIGINS=<app origin(s)>
@@ -108,9 +110,9 @@ pnpm --filter=@faims3/api run repair-data-db-acl --check
 
 `repair-data-db-acl --check` reports each `data-*` database as `OK`, `MISSING`,
 or `DBACL_MISMATCH` and exits non-zero on drift when the proxy is enabled.
-Normal Conductor startup initialisation and migrations already warm the proxy
-and patch `dbacl`, so `--write` is only needed to recover from drift or after a
-permission-model change.
+Normal Conductor startup initialisation already warms the proxy, installs
+`_design/faims_acl_shape`, and patches `dbacl`, so `--write` is only needed to
+recover from drift or after a permission-model change.
 
 ### Direct CouchDB inspection (internal URL)
 
@@ -142,38 +144,24 @@ For manual end-to-end verification (using clean/private browser sessions):
 
 ---
 
-## Upgrading an existing deployment (DATA v2→v3)
+## Enabling on an existing deployment
 
-Existing deployments that previously exposed CouchDB directly can enable
-`couch-auth-proxy` without a multi-stage cutover:
+Because `couch-auth-proxy` v2.1+ reads FAIMS's existing `created_by` and
+`record_id` fields directly, **no data-document migration is needed**:
 
-1. **Optional preparation:** Deploy a FAIMS build that writes `acl:creator` /
-   `acl:inherit` and runs DATA v2→v3 while `couchAuthProxy.enabled` is still
-   `false`.
-2. **Enable the proxy:** Set `couchAuthProxy.enabled: true` in `aws.json` and
+1. **Enable the proxy:** Set `couchAuthProxy.enabled: true` in `aws.json` and
    deploy (or start the proxy service in compose/custom deployments).
-3. **Run migrations and verify:**
+2. **Initialise design docs and verify:**
 
    ```bash
    pnpm run migrate-with-keys
    pnpm --filter=@faims3/api run repair-data-db-acl --check
    ```
 
-   DATA migration **v2→v3** (`dataV2toV3Migration` +
-   `dataV2toV3BeforeDatabase`):
-   - Populates `acl:creator` on record documents (`rec-*`) from `created_by`
-     (falling back to `__faims_acl_orphan__` when `created_by` is missing so
-     orphan records stay closed to guests while remaining visible to all-record
-     roles via `dbacl`).
-   - Populates `acl:creator` and `acl:inherit = record_id` on child documents
-     (revisions, AVPs, attachments).
-   - Patches `dbacl` when `_design/acl` exists and ensures
-     `_design/faims_acl_shape`.
-
-   Until migration completes on a database, documents without ACL fields remain
-   member-readable (`r-*`) — matching direct CouchDB behaviour rather than
-   causing an outage or regression. Confirm in the `migrations` database that
-   every `data-{projectId}` entry is at version **3** with `status: healthy`.
+   Startup initialisation / `migrate-with-keys` rolls out
+   `_design/faims_acl_shape` (via `DB_SETUP_VERSIONS.DATA.design`), warms the
+   proxy so `_design/acl` is installed on every `data-{projectId}` DB, and
+   patches project-scoped `dbacl`.
 
 ### Known limitation: pre-existing client IndexedDB
 
@@ -184,27 +172,27 @@ wipe existing local IndexedDB databases on field devices.
   notebook) only ever sync documents the user is permitted to read.
 - **Already-activated guest devices** that synced before the proxy was enabled
   may retain previously downloaded records locally until the user clears site
-  data or re-activates the notebook. Read schemas keep `acl:creator` and
-  `acl:inherit` optional so those cached documents do not break parsing.
+  data or re-activates the notebook.
 
 ---
 
 ## Disabling / rollback
 
-| Situation                                           | Action                                                                                                                                                                                                                                                                                       |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Proxy outage or misconfiguration (AWS)              | Set `couchAuthProxy.enabled: false` in `aws.json` and redeploy (re-attaches CouchDB to the public ALB and sets `COUCH_AUTH_PROXY_ENABLED=false`). **Note:** this restores direct member-level CouchDB read access. Existing `acl:*` fields and `_design/acl` are harmless to leave in place. |
-| Proxy outage or misconfiguration (compose / custom) | Set `COUCH_AUTH_PROXY_ENABLED=false`, point `COUCHDB_PUBLIC_URL` at CouchDB, stop the proxy service, and restart Conductor.                                                                                                                                                                  |
-| Outdated `dbacl` after permission-model changes     | Run `repair-data-db-acl --check`, then `--write` if mismatched.                                                                                                                                                                                                                              |
-| Database missing ACL fields on legacy documents     | Re-run `pnpm run migrate-with-keys` (idempotent), then `repair-data-db-acl --check`.                                                                                                                                                                                                         |
+| Situation                                           | Action                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Proxy outage or misconfiguration (AWS)              | Set `couchAuthProxy.enabled: false` in `aws.json` and redeploy (re-attaches CouchDB to the public ALB and sets `COUCH_AUTH_PROXY_ENABLED=false`). **Note:** this restores direct member-level CouchDB read access. Existing `_design/acl` and `_design/faims_acl_shape` are harmless to leave in place. |
+| Proxy outage or misconfiguration (compose / custom) | Set `COUCH_AUTH_PROXY_ENABLED=false`, point `COUCHDB_PUBLIC_URL` at CouchDB, stop the proxy service, and restart Conductor.                                                                                                                                                                             |
+| Outdated `dbacl` after permission-model changes     | Run `repair-data-db-acl --check`, then `--write` if mismatched.                                                                                                                                                                                                                                         |
 
 ---
 
 ## Common failure modes
 
-1. **Migrations not run on an upgraded database:** Legacy documents without
-   `acl:creator` remain member-readable (`r-*`). Run `migrate-with-keys` and
-   verify with `repair-data-db-acl --check`.
+1. **Missing `ACL_FIELD_ID_CREATOR` / `ACL_FIELD_ID_INHERIT` env vars:** If
+   those are omitted on the proxy, it falls back to `acl:creator` /
+   `acl:inherit`, leaving FAIMS documents member-readable (`r-*`) and rejecting
+   non-admin creates. Always set `ACL_FIELD_ID_CREATOR=created_by` and
+   `ACL_FIELD_ID_INHERIT=record_id`.
 2. **CouchDB still publicly reachable:** If clients can bypass the proxy and
    reach CouchDB directly, per-document read isolation is bypassed. Lock
    CouchDB port `5984` to internal/VPC security groups only.
@@ -212,12 +200,8 @@ wipe existing local IndexedDB databases on field devices.
    includes the PWA origin, Control Centre origin, and native WebView origins
    (`https://localhost`, `capacitor://localhost`, and `{appId}://localhost` for
    iOS).
-4. **URL-shaped keys in `migrations` DB:** `migrations` entries for data
-   databases must use logical names (`data-{projectId}`), not full CouchDB
-   URLs.
-5. **Orphan documents (`acl:creator === __faims_acl_orphan__`):** Hidden from
-   guests and visible to all-record roles via `dbacl`. Check source documents
-   missing `created_by` if unexpected.
-6. **Image version drift:** Keep the `couch-auth-proxy` image tag aligned
-   between `docker-compose.yml` and AWS CDK (`2.0.0`), because the image owns
+4. **Missing or stale `dbacl`:** Run `repair-data-db-acl --check`, then
+   `--write` if any `data-*` DB reports `MISSING` or `DBACL_MISMATCH`.
+5. **Image version drift:** Keep the `couch-auth-proxy` image tag aligned
+   between `docker-compose.yml` and AWS CDK (`2.1.0`), because the image owns
    the `_design/acl` map and protocol `validate_doc_update`.

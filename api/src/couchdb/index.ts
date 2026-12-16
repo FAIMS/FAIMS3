@@ -563,7 +563,6 @@ export const initialiseDataDb = async ({
   // When COUCH_AUTH_PROXY_ENABLED: warm via COUCHDB_PUBLIC_URL so the proxy
   // installs `_design/acl`, then patch FAIMS dbacl. When disabled: skip warm
   // (no proxy calls) but still attempt dbacl/shape overlay if the ddoc exists.
-  // Creator stamps + DATA migrations always run elsewhere regardless.
   // In unit tests there is usually no proxy — skip rather than fail init.
   if (!isTesting) {
     try {

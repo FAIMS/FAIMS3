@@ -927,7 +927,7 @@ legacy ALB → Couch). Tune via `couchAuthProxy` in your `aws.json` (see
 "couchAuthProxy": {
   "enabled": true,
   "image": "ghcr.io/peterbaker0/couch-auth-proxy",
-  "imageTag": "2.0.0",
+  "imageTag": "2.1.0",
   "cpu": 512,
   "memory": 1024,
   "desiredCount": 2
@@ -942,15 +942,15 @@ When enabled:
 - Couch `:5984` is **not** registered on the internet-facing ALB (SG: proxy + Conductor + spatial workers only)
 
 When disabled: ALB → Couch; Conductor `COUCH_AUTH_PROXY_ENABLED=false` (no proxy
-HTTP); `acl:creator`/`acl:inherit` fields and DATA migrations still run.
+HTTP); `_design/faims_acl_shape` is still installed so the proxy can be enabled
+later without migrating data documents.
 
-**After enabling:** migrate DATA DBs to target version **3** promptly, then
-**check** ACL overlays with
-`pnpm --filter=@faims3/api run repair-data-db-acl --check`. Normal migrate /
-Conductor startup init already warms the proxy and patches `dbacl`; use
-`--write` only if check reports missing/mismatched overlays. Legacy docs
-without ACL fields stay member-readable (`r-*`) until migrated — matching
-direct CouchDB behaviour.
+**After enabling:** run `migrate-with-keys` (or let Conductor startup init roll
+out `_design/faims_acl_shape` and warm/patch `dbacl`), then **check** ACL
+overlays with `pnpm --filter=@faims3/api run repair-data-db-acl --check`. Use
+`--write` only if check reports missing/mismatched overlays. No data-document
+migration is needed because `couch-auth-proxy` v2.1+ reads `created_by` and
+`record_id` directly.
 
 Architecture / ownership:
 [SyncAccessControl](Authorisation/SyncAccessControl.md).  

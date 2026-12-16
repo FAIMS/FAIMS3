@@ -45,12 +45,13 @@ Fargate on the shared ALB:
 - **Upstream**: VPC HTTP to `http://couchdb.internal.<baseDomain>:5984`; admin creds via Secrets Manager.
 - **Hardened env**: `ACL_DB_INCLUDE=/^data-/`, `ACL_ROUTE_INCLUDE=pouch-sync,session,root`,
   `ACL_AUTO_INSTALL=true` (proxy owns `_design/acl`; FAIMS patches `dbacl`),
-  `ACL_REQUIRE_CREATOR=true`, `COUCH_PRELOAD_DB_INCLUDE=/^data-/` (boot warm),
+  `ACL_REQUIRE_CREATOR=true`, `ACL_FIELD_ID_CREATOR=created_by`,
+  `ACL_FIELD_ID_INHERIT=record_id`, `COUCH_PRELOAD_DB_INCLUDE=/^data-/` (boot warm),
   `AUTH_RESOLVE_VIA_COUCH_SESSION=true`,
   `CORS_ORIGINS` from faims + web HTTPS hosts plus Capacitor WebView origins
   (`https://localhost`, `capacitor://localhost`, `{appId}://localhost` for
   FAIMS `iosScheme: appId`).
-- **Image pin**: Default `ghcr.io/peterbaker0/couch-auth-proxy:2.0.0`
+- **Image pin**: Default `ghcr.io/peterbaker0/couch-auth-proxy:2.1.0`
   (must match `docker-compose.yml` — image is source of truth for ACL map/validate_doc_update).
 - **Conductor**: `COUCH_AUTH_PROXY_ENABLED=true`, `COUCHDB_PUBLIC_URL` → proxy,
   `COUCHDB_INTERNAL_URL` → `http://couchdb.internal.<baseDomain>:5984`.
@@ -58,12 +59,13 @@ Fargate on the shared ALB:
 When **`enabled: false`**, the proxy service is **not** deployed; ALB → Couch
 as before. Conductor still gets `COUCHDB_INTERNAL_URL` (VPC DNS) and
 `COUCH_AUTH_PROXY_ENABLED=false` so it never HTTP-calls a missing proxy.
-`acl:creator`/`acl:inherit` fields and DATA migrations still run — safe to enable later.
+`_design/faims_acl_shape` is still installed — safe to enable later with no
+data-document migration.
 
 **Enabling on an existing stack:** Set `enabled: true` in `aws.json`, deploy,
-migrate DATA DBs to version **3**, then **check** ACL overlays
-(`pnpm --filter=@faims3/api run repair-data-db-acl --check`; `--write` only if
-check reports drift). See
+run `migrate-with-keys` (or let startup init warm/patch), then **check** ACL
+overlays (`pnpm --filter=@faims3/api run repair-data-db-acl --check`; `--write`
+only if check reports drift). See
 [SyncAccessControl](../../docs/developer/docs/source/markdown/Authorisation/SyncAccessControl.md),
 [CouchAuthProxyDeployment](../../docs/developer/docs/source/markdown/Authorisation/CouchAuthProxyDeployment.md).
 
@@ -417,10 +419,10 @@ The **`aws`** fields are documented below.
     - `http5xx`: (Optional) HTTP 5xx errors alarm settings (same structure as cpu, but threshold is count of errors)
     - `alarmTopic`: (Optional) SNS topic settings for alarms
       - `emailAddress`: Email address to send alarm notifications
-- `couchAuthProxy`: Public Pouch sync ACL proxy (**optional**, in `aws.json`). Defaults keep legacy ALB → Couch. Set `enabled: true` to deploy the proxy; migrate DATA DBs to v3 promptly afterward — see `CouchAuthProxyDeployment.md`.
+- `couchAuthProxy`: Public Pouch sync ACL proxy (**optional**, in `aws.json`). Defaults keep legacy ALB → Couch. Set `enabled: true` to deploy the proxy; run `migrate-with-keys` / check `dbacl` afterward — see `CouchAuthProxyDeployment.md`.
   - `enabled`: (default `false`) Deploy proxy on ALB `couch.*` and wire Conductor `COUCH_AUTH_PROXY_ENABLED`. When false, ALB → Couch and no proxy service.
   - `image`: (default `ghcr.io/peterbaker0/couch-auth-proxy`) Image repository
-  - `imageTag`: (default `2.0.0`) Pin matching `docker-compose.yml`
+  - `imageTag`: (default `2.1.0`) Pin matching `docker-compose.yml`
   - `cpu`: (default `512`) Fargate CPU units
   - `memory`: (default `1024`) Fargate memory MiB
   - `desiredCount`: (default `2`) Desired task count

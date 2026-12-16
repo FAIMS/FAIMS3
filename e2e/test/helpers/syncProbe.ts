@@ -8,7 +8,17 @@ export type E2eHarnessProbe = {
   listLocalDocIds(projectId: string): Promise<string[]>;
   localHasDoc(projectId: string, docId: string): Promise<boolean>;
   findRecordIdsByAvpText(projectId: string, needle: string): Promise<string[]>;
+  localHasRecordGraph(
+    projectId: string,
+    recordId: string,
+    expectedAvpText?: string
+  ): Promise<boolean>;
   remoteHasDoc(projectId: string, docId: string): Promise<boolean | null>;
+  remoteHasRecordGraph(
+    projectId: string,
+    recordId: string,
+    expectedAvpText?: string
+  ): Promise<boolean | null>;
   waitForLocalDoc(
     projectId: string,
     docId: string,
@@ -108,6 +118,24 @@ export async function localHasDoc(
   );
 }
 
+export async function localHasRecordGraph(
+  projectId: string,
+  recordId: string,
+  expectedAvpText?: string
+): Promise<boolean> {
+  await ensureHarness();
+  return browser.execute(
+    async (pid: string, id: string, needle?: string) => {
+      const h = window.__FAIMS_E2E__;
+      if (!h) throw new Error('missing __FAIMS_E2E__');
+      return h.localHasRecordGraph(pid, id, needle);
+    },
+    projectId,
+    recordId,
+    expectedAvpText
+  );
+}
+
 export async function remoteHasDoc(
   projectId: string,
   docId: string
@@ -124,6 +152,24 @@ export async function remoteHasDoc(
   );
 }
 
+export async function remoteHasRecordGraph(
+  projectId: string,
+  recordId: string,
+  expectedAvpText?: string
+): Promise<boolean | null> {
+  await ensureHarness();
+  return browser.execute(
+    async (pid: string, id: string, needle?: string) => {
+      const h = window.__FAIMS_E2E__;
+      if (!h) throw new Error('missing __FAIMS_E2E__');
+      return h.remoteHasRecordGraph(pid, id, needle);
+    },
+    projectId,
+    recordId,
+    expectedAvpText
+  );
+}
+
 export async function waitForRemoteDoc(
   projectId: string,
   docId: string,
@@ -134,6 +180,30 @@ export async function waitForRemoteDoc(
     {
       timeout: timeoutMs,
       timeoutMsg: `Expected remote (proxy) doc ${docId} for ${projectId}`,
+      interval: 500,
+    }
+  );
+}
+
+/**
+ * Wait until the remote proxy holds the complete record graph for `recordId`
+ * (`rec-*`, head `frev-*`, and all referenced `avp-*` docs) matching local
+ * revisions — avoiding logging out mid-push after only the initial `rec-*`
+ * rev 1 reached CouchDB.
+ */
+export async function waitForRemoteRecordGraph(
+  projectId: string,
+  recordId: string,
+  expectedAvpText?: string,
+  timeoutMs = 45000
+): Promise<void> {
+  await browser.waitUntil(
+    async () =>
+      (await remoteHasRecordGraph(projectId, recordId, expectedAvpText)) ===
+      true,
+    {
+      timeout: timeoutMs,
+      timeoutMsg: `Expected remote (proxy) record graph for ${recordId} in ${projectId}`,
       interval: 500,
     }
   );

@@ -84,8 +84,7 @@ export interface ConductorRuntimeEnvInput {
   /**
    * When true, Conductor warms couch-auth-proxy via `COUCHDB_PUBLIC_URL`
    * before patching `dbacl` (`COUCH_AUTH_PROXY_ENABLED`). When false, skip
-   * proxy HTTP but still stamp `acl:creator`/`acl:inherit` and run DATA
-   * migrations.
+   * proxy HTTP while still installing `_design/faims_acl_shape`.
    */
   couchAuthProxyEnabled?: boolean;
   couchDBPort: number;
@@ -245,8 +244,7 @@ export interface FaimsConductorProps {
   /**
    * When true, Conductor warms couch-auth-proxy via `COUCHDB_PUBLIC_URL`
    * before patching `dbacl` (`COUCH_AUTH_PROXY_ENABLED`). When false, skip
-   * proxy HTTP but still stamp `acl:creator`/`acl:inherit` and run DATA
-   * migrations.
+   * proxy HTTP while still installing `_design/faims_acl_shape`.
    */
   couchAuthProxyEnabled?: boolean;
   /** Public URL for the /web (new conductor) */

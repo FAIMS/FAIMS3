@@ -2,12 +2,17 @@
 /**
  * Per-document CouchDB sync ACL helpers for project data DBs (`data-{projectId}`).
  *
- * `couch-auth-proxy` owns the `_design/acl` map function and protocol
- * `validate_doc_update` (installed when the proxy first accesses a DB). FAIMS
- * owns policy: this module computes project-wide `dbacl` role lists (`_r`,
- * `_w`, `_d` from `*_ALL_PROJECT_RECORDS`), builds per-document `acl:creator`
- * and `acl:inherit` fields for record graphs, and patches `dbacl` onto an
- * existing `_design/acl` document without touching proxy-owned fields.
+ * `couch-auth-proxy` (v2.1+) owns the `_design/acl` map function and protocol
+ * `validate_doc_update` (installed when the proxy first accesses a DB), and is
+ * configured with `ACL_FIELD_ID_CREATOR=created_by` and
+ * `ACL_FIELD_ID_INHERIT=record_id` so it reads FAIMS's existing record-graph
+ * fields directly without extra per-document ACL fields or data migrations.
+ *
+ * FAIMS owns policy: this module computes project-wide `dbacl` role lists
+ * (`_r`, `_w`, `_d` from `*_ALL_PROJECT_RECORDS`), patches `dbacl` onto an
+ * existing `_design/acl` document without touching proxy-owned fields, and
+ * ensures `_design/faims_acl_shape` to enforce `created_by` / `record_id`
+ * integrity on non-admin writes.
  *
  * Architecture and operations docs:
  * - `docs/developer/docs/source/markdown/Authorisation/SyncAccessControl.md`
@@ -18,21 +23,21 @@ import {Action, necessaryActionToCouchRoleList} from '../../permission';
 import {isConflictError, isNotFoundError} from '../utils';
 import {ensureFaimsAclShapeDesignDoc} from './faimsAclShape';
 
-/**
- * Synthetic `acl:creator` set by DATA v2→v3 when a legacy doc has no
- * `created_by`. Keeps the document closed to guests while ALL-capable roles
- * still reach it via `dbacl`.
- */
-export const ACL_ORPHAN_CREATOR = '__faims_acl_orphan__';
-
 /** Prefix for project data Couch databases (`data-{projectId}`). */
 export const DATA_DB_NAME_PREFIX = 'data-';
+
+/**
+ * FAIMS document field names configured on `couch-auth-proxy` v2.1+ via
+ * `ACL_FIELD_ID_CREATOR` and `ACL_FIELD_ID_INHERIT`.
+ */
+export const ACL_CREATOR_FIELD = 'created_by';
+export const ACL_INHERIT_FIELD = 'record_id';
 
 /**
  * Project-scoped overlay written to `_design/acl.dbacl`.
  * Each list contains grant tokens (`r-{role}` / `u-{user}`) allowed to act on
  * any document in the database during sync. Guests (my-only access) are
- * intentionally omitted and sync only via document `acl:creator` / `acl:inherit`.
+ * intentionally omitted and sync only via document `created_by` / `record_id`.
  */
 export type DbAclOverlay = {
   /** Roles/users that may read any doc (from `READ_ALL_PROJECT_RECORDS`). */
@@ -42,17 +47,6 @@ export type DbAclOverlay = {
   /** Roles/users that may delete any doc (from `DELETE_ALL_PROJECT_RECORDS`). */
   _d: string[];
 };
-
-/** Proxy ACL owner field for a `rec-*` document (`acl:creator` ≠ FAIMS `created_by`). */
-export type RecordAclFields = {'acl:creator': string};
-
-/**
- * Proxy ACL fields for child documents in a record graph (`frev-*`, `avp-*`,
- * attachments). `acl:inherit` points at the parent `rec-*` id so the proxy
- * inherits grants from the record (distinct from FAIMS `relationship.parent`
- * and revision `parents[]`).
- */
-export type ChildAclFields = {'acl:creator': string; 'acl:inherit': string};
 
 export type EnsureDataDbAclOverlayResult =
   | {status: 'unchanged'}
@@ -94,30 +88,12 @@ export function buildDbAclOverlay(projectId: string): DbAclOverlay {
   };
 }
 
-/** Build the ACL fields for a `rec-*` document. */
-export function recordAclFields(createdBy: string): RecordAclFields {
-  return {'acl:creator': createdBy};
-}
-
-/**
- * Build the ACL fields for a child document in a record graph (`frev-*`,
- * `avp-*`, attachments). `acl:inherit` is the record document id used by
- * `couch-auth-proxy` to inherit permissions, distinct from FAIMS
- * `relationship.parent` and revision `parents[]`.
- */
-export function childAclFields(args: {
-  createdBy: string;
-  recordId: string;
-}): ChildAclFields {
-  return {'acl:creator': args.createdBy, 'acl:inherit': args.recordId};
-}
-
 /**
  * Normalise a Pouch/Couch database name to the bare Couch id.
  *
  * Remote Pouch handles expose `db.name` as a full URL
- * (`http://host:5984/data-{id}`); migrations and ACL helpers need the logical
- * name (`data-{id}`).
+ * (`http://host:5984/data-{id}`); ACL helpers need the logical name
+ * (`data-{id}`).
  */
 export function logicalCouchDbName(dbName: string): string {
   const trimmed = dbName.replace(/\/+$/, '');
@@ -152,68 +128,6 @@ function dbAclListsEqual(a: unknown, b: DbAclOverlay): boolean {
   return (
     same(overlay._r, b._r) && same(overlay._w, b._w) && same(overlay._d, b._d)
   );
-}
-
-/**
- * Populate missing or mismatched DATA ACL fields on a document (pure).
- *
- * Used by DATA v2→v3 (`dataV2toV3Migration`) and backup restore so documents
- * without ACL fields cannot re-enter after proxy deployment:
- * - record docs (`rec-*` / `record_format_version`): set `acl:creator` from
- *   `created_by`, else {@link ACL_ORPHAN_CREATOR}
- * - child graph docs with `record_id`: set `acl:creator` the same way and
- *   `acl:inherit = record_id` (proxy inheritance; not FAIMS relationship.parent)
- * - `_design/*` and already-correct docs: no-op (`null`)
- *
- * Returns a shallow-cloned updated doc, or `null` when already correct.
- */
-export function applyDataDocumentAclFields(
-  doc: Record<string, unknown>
-): Record<string, unknown> | null {
-  if (typeof doc._id === 'string' && doc._id.startsWith('_design/')) {
-    return null;
-  }
-
-  let needsUpdate = false;
-  const updated: Record<string, unknown> = {...doc};
-
-  const isRecord =
-    typeof doc._id === 'string' &&
-    (doc._id.startsWith('rec-') || doc.record_format_version !== undefined);
-
-  const resolveCreator = (): string => {
-    if (typeof doc.created_by === 'string' && doc.created_by.length > 0) {
-      return doc.created_by;
-    }
-    return ACL_ORPHAN_CREATOR;
-  };
-
-  if (isRecord) {
-    if (
-      typeof doc['acl:creator'] !== 'string' ||
-      doc['acl:creator'].length === 0
-    ) {
-      updated['acl:creator'] = resolveCreator();
-      needsUpdate = true;
-    }
-  } else if (typeof doc.record_id === 'string' && doc.record_id.length > 0) {
-    if (
-      typeof doc['acl:creator'] !== 'string' ||
-      doc['acl:creator'].length === 0
-    ) {
-      updated['acl:creator'] = resolveCreator();
-      needsUpdate = true;
-    }
-    if (
-      typeof doc['acl:inherit'] !== 'string' ||
-      doc['acl:inherit'] !== doc.record_id
-    ) {
-      updated['acl:inherit'] = doc.record_id;
-      needsUpdate = true;
-    }
-  }
-
-  return needsUpdate ? updated : null;
 }
 
 /**

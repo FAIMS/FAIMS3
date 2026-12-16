@@ -202,6 +202,10 @@ jobs:
       # Start CouchDB + couch-auth-proxy before installing Chrome so containers
       # initialize while Chrome + ChromeDriver download.
       - name: Start CouchDB + couch-auth-proxy containers
+        env:
+          # Parallel WDIO workers share localhost ("direct") IP and otherwise
+          # trip couch-auth-proxy's 100 req / 10s per-IP limiter with 429s.
+          COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED: 'false'
         run: |
           set -euo pipefail
           # App sync uses COUCHDB_PUBLIC_URL (:5985 proxy); Conductor uses :5984.

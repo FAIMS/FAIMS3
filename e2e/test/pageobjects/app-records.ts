@@ -123,6 +123,39 @@ class AppRecordsPage extends Page {
   }
 
   /**
+   * Click Finish on the open record form, dismiss the optional "Finish anyway"
+   * validation dialog if it appears, and wait until navigation leaves the
+   * `/records/:recordId` editor back to the notebook route.
+   */
+  private async finishOpenRecord() {
+    await this.finishButton.waitForClickable({timeout: 15000});
+    await this.finishButton.click();
+    const notebookPrefix = `/${getNotebookNamePlural()}/`;
+    const leftRecordEditor = async () => {
+      const url = await browser.getUrl();
+      return url.includes(notebookPrefix) && !url.includes('/records/');
+    };
+    let clickedFinishAnyway = false;
+    await browser.waitUntil(
+      async () => {
+        if (await leftRecordEditor()) return true;
+        if (!clickedFinishAnyway) {
+          const finishAnyway = await $('button*=Finish anyway');
+          if (
+            (await finishAnyway.isExisting()) &&
+            (await finishAnyway.isClickable())
+          ) {
+            clickedFinishAnyway = true;
+            await finishAnyway.click();
+          }
+        }
+        return leftRecordEditor();
+      },
+      {timeout: 20000, timeoutMsg: 'Expected return to notebook after finish'}
+    );
+  }
+
+  /**
    * Create a record with the given notes text and finish it.
    * Handles optional "Finish anyway" validation dialogs.
    */
@@ -139,18 +172,7 @@ class AppRecordsPage extends Page {
     const input = await this.notesField.$('input, textarea');
     await input.waitForDisplayed({timeout: 10000});
     await input.setValue(notes);
-    await this.finishButton.waitForClickable({timeout: 15000});
-    await this.finishButton.click();
-    // Confirm finish-anyway dialog if validation warns
-    const finishAnyway = await $('button*=Finish anyway');
-    if (await finishAnyway.isExisting()) {
-      await finishAnyway.click();
-    }
-    await browser.waitUntil(
-      async () =>
-        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
-      {timeout: 20000, timeoutMsg: 'Expected return to notebook after finish'}
-    );
+    await this.finishOpenRecord();
   }
 
   /** Filter the record list/search by text when the control exists. */
@@ -203,17 +225,7 @@ class AppRecordsPage extends Page {
     await input.waitForDisplayed({timeout: 10000});
     await input.clearValue();
     await input.setValue(notes);
-    await this.finishButton.waitForClickable({timeout: 15000});
-    await this.finishButton.click();
-    const finishAnyway = await $('button*=Finish anyway');
-    if (await finishAnyway.isExisting()) {
-      await finishAnyway.click();
-    }
-    await browser.waitUntil(
-      async () =>
-        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
-      {timeout: 20000, timeoutMsg: 'Expected return to notebook after finish'}
-    );
+    await this.finishOpenRecord();
   }
 
   /** Navigate to the app root without waiting for workspace readiness. */
@@ -281,19 +293,7 @@ class AppRecordsPage extends Page {
       }
     );
 
-    await this.finishButton.waitForClickable({timeout: 15000});
-    await this.finishButton.click();
-    // Bounded wait rather than an instant isExisting(): the validation dialog
-    // renders a beat after the click, and missing it strands the URL wait below.
-    const finishAnyway = await $('button*=Finish anyway');
-    if (await finishAnyway.waitForExist({timeout: 3000}).catch(() => false)) {
-      await finishAnyway.click();
-    }
-    await browser.waitUntil(
-      async () =>
-        (await browser.getUrl()).includes(`/${getNotebookNamePlural()}/`),
-      {timeout: 20000, timeoutMsg: 'Expected return to notebook after finish'}
-    );
+    await this.finishOpenRecord();
   }
 }
 

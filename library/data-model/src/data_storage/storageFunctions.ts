@@ -32,7 +32,6 @@ import {
 } from '../types';
 import {UiSpecModel} from '../uiSpecification/types';
 import {randomUuid} from '../utils';
-import {childAclFields} from './dataDB/acl';
 import {
   addNewRevisionFromForm,
   FormData,
@@ -341,7 +340,6 @@ export async function setRecordAsDeleted({
     created: date.toISOString(),
     created_by: userId,
     updatedAt: date.toISOString(),
-    ...childAclFields({createdBy: userId, recordId}),
     deleted: true,
     relationship: baseRevision.relationship,
   };
@@ -382,7 +380,6 @@ export async function setRecordAsUndeleted({
     created: date.toISOString(),
     created_by: userId,
     updatedAt: date.toISOString(),
-    ...childAclFields({createdBy: userId, recordId}),
     deleted: false,
     relationship: baseRevision.relationship,
   };

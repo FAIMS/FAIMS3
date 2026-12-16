@@ -404,7 +404,7 @@ export const projectsV1toV2Migration: MigrationFunc = doc => {
 
 ### Example 4: Hypothetical data restructure migration (with document deletion)
 
-Illustrative only — not the real DATA ACL migration. Shows update/delete actions:
+Illustrative only. Shows update/delete actions:
 
 ```typescript
 export const exampleDataRestructureMigration: MigrationFunc = doc => {

@@ -9,14 +9,12 @@ import {
   necessaryActionToCouchRoleList,
 } from '../src';
 import {
-  ACL_ORPHAN_CREATOR,
-  applyDataDocumentAclFields,
+  ACL_CREATOR_FIELD,
+  ACL_INHERIT_FIELD,
   buildDbAclOverlay,
-  childAclFields,
   DbAclOverlay,
   ensureDataDbAclOverlay,
   projectIdFromDataDbName,
-  recordAclFields,
   toProxyRoleGrant,
 } from '../src/data_storage/dataDB/acl';
 import {
@@ -24,7 +22,7 @@ import {
   FAIMS_ACL_SHAPE_DDOC_VERSION,
   faimsAclShapeDocument,
 } from '../src/data_storage/dataDB/faimsAclShape';
-import {dataV2toV3Migration, initDataDB} from '../src/data_storage';
+import {initDataDB} from '../src/data_storage';
 
 PouchDB.plugin(PouchDBMemoryAdapter);
 
@@ -45,18 +43,26 @@ async function seedProxyAclStub(
   });
 }
 
+type VduFn = (
+  newDoc: Record<string, unknown>,
+  oldDoc: Record<string, unknown> | null,
+  userCtx: {name?: string | null; roles?: string[]},
+  secObj?: Record<string, unknown>
+) => void;
+
+/** Compile the stringified CouchDB `validate_doc_update` function for direct unit testing. */
+function compileFaimsAclShapeVdu(): VduFn {
+  const src = faimsAclShapeDocument().validate_doc_update;
+  // eslint-disable-next-line no-new-func
+  return new Function(`return (${src});`)() as VduFn;
+}
+
 describe('couch-auth-proxy ACL helpers', () => {
   const projectId = 'proj-acl-test';
 
-  test('recordAclFields sets acl:creator from createdBy', () => {
-    expect(recordAclFields('alice')).toEqual({'acl:creator': 'alice'});
-  });
-
-  test('childAclFields sets acl:creator and acl:inherit record id', () => {
-    expect(childAclFields({createdBy: 'bob', recordId: 'rec-123'})).toEqual({
-      'acl:creator': 'bob',
-      'acl:inherit': 'rec-123',
-    });
+  test('configured ACL field IDs match FAIMS record-graph fields', () => {
+    expect(ACL_CREATOR_FIELD).toBe('created_by');
+    expect(ACL_INHERIT_FIELD).toBe('record_id');
   });
 
   test('toProxyRoleGrant prefixes roles with r-', () => {
@@ -92,55 +98,6 @@ describe('couch-auth-proxy ACL helpers', () => {
     );
   });
 
-  test('FAIMS shape validate_doc_update requires child acl:inherit only; require-creator is proxy env', () => {
-    const shape = faimsAclShapeDocument();
-    expect(shape._id).toBe(FAIMS_ACL_SHAPE_DDOC_ID);
-    expect(shape.version).toBe(FAIMS_ACL_SHAPE_DDOC_VERSION);
-    expect(shape.validate_doc_update).not.toContain(
-      'Document must have a creator'
-    );
-    expect(shape.validate_doc_update).toContain(
-      'Child document acl:inherit must equal record_id.'
-    );
-  });
-
-  test('applyDataDocumentAclFields populates records, children, and orphans', () => {
-    expect(
-      applyDataDocumentAclFields({
-        _id: 'rec-1',
-        created_by: 'alice',
-        record_format_version: 1,
-      })
-    ).toEqual(expect.objectContaining({_id: 'rec-1', 'acl:creator': 'alice'}));
-    expect(
-      applyDataDocumentAclFields({
-        _id: 'frev-1',
-        record_id: 'rec-1',
-        created_by: 'bob',
-      })
-    ).toEqual(
-      expect.objectContaining({
-        'acl:creator': 'bob',
-        'acl:inherit': 'rec-1',
-      })
-    );
-    expect(
-      applyDataDocumentAclFields({
-        _id: 'rec-orphan',
-        record_format_version: 1,
-      })
-    ).toEqual(expect.objectContaining({'acl:creator': ACL_ORPHAN_CREATOR}));
-    expect(
-      applyDataDocumentAclFields({
-        _id: 'frev-ok',
-        record_id: 'rec-1',
-        created_by: 'bob',
-        'acl:creator': 'bob',
-        'acl:inherit': 'rec-1',
-      })
-    ).toBeNull();
-  });
-
   test('initDataDB includes faims_acl_shape but not proxy _design/acl', () => {
     const init = initDataDB({projectId});
     expect(
@@ -148,14 +105,11 @@ describe('couch-auth-proxy ACL helpers', () => {
     ).toBeUndefined();
     const shapeDoc = init.designDocuments.find(
       d => d._id === FAIMS_ACL_SHAPE_DDOC_ID
-    );
+    ) as {version?: string; validate_doc_update?: string} | undefined;
     expect(shapeDoc).toBeDefined();
-    expect(
-      (shapeDoc as {validate_doc_update?: string}).validate_doc_update
-    ).toContain('Child document acl:inherit must equal record_id.');
-    expect(
-      (shapeDoc as {validate_doc_update?: string}).validate_doc_update
-    ).not.toContain('Document must have a creator');
+    expect(shapeDoc?.version).toBe(FAIMS_ACL_SHAPE_DDOC_VERSION);
+    expect(shapeDoc?.validate_doc_update).toContain('created_by');
+    expect(shapeDoc?.validate_doc_update).toContain('record_id');
     expect(
       init.designDocuments.find(d => d._id === '_design/permissions')
     ).toBeDefined();
@@ -241,94 +195,322 @@ describe('couch-auth-proxy ACL helpers', () => {
   });
 });
 
-describe('dataV2toV3Migration', () => {
-  test('populates ACL fields on record without acl:creator', async () => {
-    const result = await dataV2toV3Migration({
-      _id: 'rec-1',
-      _rev: '1-abc',
-      record_format_version: 1,
-      created_by: 'alice',
-      created: new Date().toISOString(),
-      revisions: [],
-      heads: [],
-      type: 'FormA',
-    });
-    expect(result.action).toBe('update');
-    if (result.action === 'update') {
-      expect(result.updatedRecord['acl:creator']).toBe('alice');
+describe('_design/faims_acl_shape validate_doc_update', () => {
+  const vdu = compileFaimsAclShapeVdu();
+  const guestCtx = {name: 'guestA', roles: ['proj||PROJECT_GUEST']};
+  const contribCtx = {name: 'contrib', roles: ['proj||PROJECT_CONTRIBUTOR']};
+  const adminCtx = {name: 'admin', roles: ['_admin']};
+
+  const validRecord = {
+    _id: 'rec-1',
+    record_format_version: 1,
+    created_by: 'guestA',
+    created: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    revisions: ['frev-1'],
+    heads: ['frev-1'],
+    type: 'FormA',
+  };
+
+  const validRevision = {
+    _id: 'frev-1',
+    revision_format_version: 1,
+    record_id: 'rec-1',
+    created_by: 'guestA',
+    parents: [],
+    avps: {},
+    type: 'FormA',
+    created: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const validAvp = {
+    _id: 'avp-1',
+    avp_format_version: 1,
+    record_id: 'rec-1',
+    revision_id: 'frev-1',
+    created_by: 'guestA',
+    type: 'faims-core::String',
+    data: 'hello',
+    created: '2026-01-01T00:00:00.000Z',
+  };
+
+  const validAttachment = {
+    _id: 'att-1',
+    attach_format_version: 1,
+    record_id: 'rec-1',
+    revision_id: 'frev-1',
+    created_by: 'guestA',
+    filename: 'photo.jpg',
+    created: '2026-01-01T00:00:00.000Z',
+  };
+
+  test('allows valid creates for records, revisions, AVPs, and attachments', () => {
+    expect(() => vdu(validRecord, null, guestCtx)).not.toThrow();
+    expect(() => vdu(validRevision, null, guestCtx)).not.toThrow();
+    expect(() => vdu(validAvp, null, guestCtx)).not.toThrow();
+    expect(() => vdu(validAttachment, null, guestCtx)).not.toThrow();
+  });
+
+  test('allows valid updates by another user preserving created_by and record_id', () => {
+    expect(() =>
+      vdu(
+        {...validRecord, revisions: ['frev-1', 'frev-2'], heads: ['frev-2']},
+        validRecord,
+        contribCtx
+      )
+    ).not.toThrow();
+    expect(() =>
+      vdu({...validAvp, data: 'edited'}, validAvp, contribCtx)
+    ).not.toThrow();
+  });
+
+  test('allows contributor creating a new child doc on guest record', () => {
+    expect(() =>
+      vdu(
+        {...validRevision, _id: 'frev-2', created_by: 'contrib'},
+        null,
+        contribCtx
+      )
+    ).not.toThrow();
+  });
+
+  test('exempts _admin and _design/* documents', () => {
+    expect(() => vdu({_id: 'rec-bad'}, null, adminCtx)).not.toThrow();
+    expect(() =>
+      vdu({_id: '_design/custom', views: {}}, null, guestCtx)
+    ).not.toThrow();
+  });
+
+  test('allows standard CouchDB tombstones without body fields', () => {
+    expect(() =>
+      vdu({_id: 'rec-1', _rev: '2-b', _deleted: true}, validRecord, guestCtx)
+    ).not.toThrow();
+    expect(() =>
+      vdu({_id: 'frev-1', _rev: '2-b', _deleted: true}, validRevision, guestCtx)
+    ).not.toThrow();
+  });
+
+  test('allows recreating a document over a deleted oldDoc', () => {
+    const tombstone = {_id: 'frev-1', _rev: '2-b', _deleted: true};
+    expect(() => vdu(validRevision, tombstone, guestCtx)).not.toThrow();
+  });
+
+  test('rejects tombstones that mutate created_by or record_id', () => {
+    expect(() =>
+      vdu(
+        {_id: 'rec-1', _rev: '2-b', _deleted: true, created_by: 'other'},
+        validRecord,
+        guestCtx
+      )
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('created_by'),
+      })
+    );
+    expect(() =>
+      vdu(
+        {_id: 'frev-1', _rev: '2-b', _deleted: true, record_id: 'rec-other'},
+        validRevision,
+        guestCtx
+      )
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('record_id'),
+      })
+    );
+    expect(() =>
+      vdu(
+        {_id: 'rec-1', _rev: '2-b', _deleted: true, record_id: 'rec-other'},
+        validRecord,
+        guestCtx
+      )
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('record_id'),
+      })
+    );
+  });
+
+  test('rejects explicit acl:rwd, acl:rw, and acl:r grant arrays', () => {
+    for (const field of ['acl:rwd', 'acl:rw', 'acl:r']) {
+      expect(() =>
+        vdu({...validRecord, [field]: ['r-everyone']}, null, guestCtx)
+      ).toThrow(
+        expect.objectContaining({
+          forbidden: expect.stringContaining('Explicit acl:rwd'),
+        })
+      );
     }
   });
 
-  test('populates ACL fields on child doc and repairs acl:inherit', async () => {
-    const result = await dataV2toV3Migration({
-      _id: 'frev-1',
-      _rev: '1-abc',
-      revision_format_version: 1,
+  test('rejects missing, empty, whitespace, or non-string created_by', () => {
+    for (const bad of [undefined, '', '   ', null, 123, ['guestA']]) {
+      const doc: Record<string, unknown> = {...validRecord};
+      if (bad === undefined) {
+        delete doc.created_by;
+      } else {
+        doc.created_by = bad;
+      }
+      expect(() => vdu(doc, null, guestCtx)).toThrow(
+        expect.objectContaining({
+          forbidden: expect.stringContaining('created_by'),
+        })
+      );
+    }
+  });
+
+  test('rejects changing or stripping created_by on update', () => {
+    expect(() =>
+      vdu({...validRecord, created_by: 'guestB'}, validRecord, contribCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('created_by cannot be changed'),
+      })
+    );
+
+    const stripped: Record<string, unknown> = {...validRecord};
+    delete stripped.created_by;
+    expect(() => vdu(stripped, validRecord, contribCtx)).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('non-empty created_by'),
+      })
+    );
+  });
+
+  test('rejects ambiguous documents claiming both record and child markers', () => {
+    expect(() =>
+      vdu({...validRecord, revision_format_version: 1}, null, guestCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining(
+          'cannot be both a record and a child'
+        ),
+      })
+    );
+    expect(() => vdu({...validAvp, _id: 'rec-spoof'}, null, guestCtx)).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining(
+          'cannot be both a record and a child'
+        ),
+      })
+    );
+  });
+
+  test('rejects record documents that set record_id (create or update)', () => {
+    expect(() =>
+      vdu({...validRecord, record_id: 'rec-other'}, null, guestCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining(
+          'Record document must not set record_id'
+        ),
+      })
+    );
+    expect(() =>
+      vdu({...validRecord, record_id: 'rec-other'}, validRecord, contribCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining(
+          'Record document must not set record_id'
+        ),
+      })
+    );
+    // Also caught by _id prefix even if record_format_version omitted
+    expect(() =>
+      vdu(
+        {_id: 'rec-prefix-only', created_by: 'guestA', record_id: 'rec-other'},
+        null,
+        guestCtx
+      )
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining(
+          'Record document must not set record_id'
+        ),
+      })
+    );
+  });
+
+  test('rejects child documents missing or blank record_id', () => {
+    for (const child of [validRevision, validAvp, validAttachment]) {
+      const missing: Record<string, unknown> = {...child};
+      delete missing.record_id;
+      expect(() => vdu(missing, null, guestCtx)).toThrow(
+        expect.objectContaining({
+          forbidden: expect.stringContaining('non-empty record_id'),
+        })
+      );
+      expect(() => vdu({...child, record_id: '  '}, null, guestCtx)).toThrow(
+        expect.objectContaining({
+          forbidden: expect.stringContaining('non-empty record_id'),
+        })
+      );
+    }
+    // Also caught by prefix even if *_format_version omitted
+    expect(() =>
+      vdu({_id: 'avp-prefix-only', created_by: 'guestA'}, null, guestCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('non-empty record_id'),
+      })
+    );
+  });
+
+  test('rejects self-referential and _design/* record_id values', () => {
+    expect(() =>
+      vdu({...validRevision, record_id: validRevision._id}, null, guestCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('must not reference itself'),
+      })
+    );
+    expect(() =>
+      vdu({...validRevision, record_id: '_design/acl'}, null, guestCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('must not reference a design doc'),
+      })
+    );
+  });
+
+  test('rejects reparenting, stripping, or retroactively adding record_id on update', () => {
+    expect(() =>
+      vdu({...validRevision, record_id: 'rec-other'}, validRevision, contribCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('record_id cannot be changed'),
+      })
+    );
+
+    const stripped: Record<string, unknown> = {...validAvp};
+    delete stripped.record_id;
+    expect(() => vdu(stripped, validAvp, contribCtx)).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('non-empty record_id'),
+      })
+    );
+
+    // Untyped doc cannot retroactively add or strip record_id
+    const oldUntyped = {_id: 'misc-1', created_by: 'guestA'};
+    expect(() =>
+      vdu({...oldUntyped, record_id: 'rec-1'}, oldUntyped, contribCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('record_id cannot be changed'),
+      })
+    );
+    const oldUntypedChild = {
+      _id: 'misc-2',
+      created_by: 'guestA',
       record_id: 'rec-1',
-      created_by: 'bob',
-      parents: [],
-      avps: {},
-      type: 'FormA',
-      created: new Date().toISOString(),
-    });
-    expect(result.action).toBe('update');
-    if (result.action === 'update') {
-      expect(result.updatedRecord['acl:creator']).toBe('bob');
-      expect(result.updatedRecord['acl:inherit']).toBe('rec-1');
-    }
-  });
-
-  test('idempotent when ACL fields are already set', async () => {
-    const result = await dataV2toV3Migration({
-      _id: 'frev-2',
-      _rev: '1-abc',
-      revision_format_version: 1,
-      record_id: 'rec-1',
-      created_by: 'bob',
-      'acl:creator': 'bob',
-      'acl:inherit': 'rec-1',
-      parents: [],
-      avps: {},
-      type: 'FormA',
-      created: new Date().toISOString(),
-    });
-    expect(result.action).toBe('none');
-  });
-
-  test('repairs wrong acl:inherit', async () => {
-    const result = await dataV2toV3Migration({
-      _id: 'avp-1',
-      _rev: '1-abc',
-      avp_format_version: 1,
-      record_id: 'rec-9',
-      created_by: 'carol',
-      'acl:creator': 'carol',
-      'acl:inherit': 'rec-wrong',
-      type: 'faims-core::String',
-      data: 'x',
-      revision_id: 'frev-1',
-      created: new Date().toISOString(),
-    });
-    expect(result.action).toBe('update');
-    if (result.action === 'update') {
-      expect(result.updatedRecord['acl:inherit']).toBe('rec-9');
-      expect(result.updatedRecord['acl:creator']).toBe('carol');
-    }
-  });
-
-  test('fail-closed orphan acl:creator when created_by missing', async () => {
-    const result = await dataV2toV3Migration({
-      _id: 'rec-orphan',
-      _rev: '1-abc',
-      record_format_version: 1,
-      created: new Date().toISOString(),
-      revisions: [],
-      heads: [],
-      type: 'FormA',
-    });
-    expect(result.action).toBe('update');
-    if (result.action === 'update') {
-      expect(result.updatedRecord['acl:creator']).toBe(ACL_ORPHAN_CREATOR);
-    }
+    };
+    expect(() =>
+      vdu({_id: 'misc-2', created_by: 'guestA'}, oldUntypedChild, contribCtx)
+    ).toThrow(
+      expect.objectContaining({
+        forbidden: expect.stringContaining('record_id cannot be changed'),
+      })
+    );
   });
 });

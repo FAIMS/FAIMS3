@@ -44,7 +44,6 @@ import {
   DBTargetVersions,
   DatabaseType,
   IS_TESTING,
-  MigrationBeforeDatabase,
   MigrationDetails,
   MigrationFunc,
 } from './types';
@@ -59,78 +58,6 @@ import {
   LEGACY_INLINE_NOTEBOOK_DB_PREFIX,
   resolveMigrationCreatedBy,
 } from './hooks';
-import {
-  ACL_ORPHAN_CREATOR,
-  applyDataDocumentAclFields,
-  ensureDataDbAclOverlay,
-  projectIdFromDataDbName,
-} from '../dataDB/acl';
-
-/**
- * DATA DB v2 → v3 once-per-DB setup ({@link MigrationDetails.beforeDatabase}).
- *
- * Patches project-scoped `dbacl` onto an existing proxy-managed `_design/acl`
- * when present, and ensures FAIMS `_design/faims_acl_shape`. Does not invent
- * the proxy map / protocol `validate_doc_update` / `version`.
- *
- * Runs even for empty / design-doc-only DBs (the document migrator alone would
- * never fire). Does **not** warm the proxy — Conductor `initialiseDataDb` /
- * `ensureProjectDataDbAcl` (or ops `repair-data-db-acl --write`) must ping
- * via `COUCHDB_PUBLIC_URL` so `ACL_AUTO_INSTALL` can create `_design/acl`
- * before `dbacl` can be patched. `context.dbName` must be the logical name
- * `data-{projectId}` (or a remote Pouch URL ending in that form).
- */
-export const dataV2toV3BeforeDatabase: MigrationBeforeDatabase =
-  async context => {
-    if (!context.db || !context.dbName) {
-      return;
-    }
-    const projectId = projectIdFromDataDbName(context.dbName);
-    if (!projectId) {
-      return;
-    }
-    await ensureDataDbAclOverlay({db: context.db, projectId});
-  };
-
-/**
- * DATA DB v2 → v3 per-document migrator (project `data-{projectId}` DBs;
- * targetVersion 3).
- *
- * Populates `acl:creator` / `acl:inherit` on legacy docs for couch-auth-proxy
- * sync ACL via {@link applyDataDocumentAclFields}:
- * - `rec-*`: `acl:creator = created_by` (or {@link ACL_ORPHAN_CREATOR} if
- *   missing — fail-closed for guests; ALL roles still reach via `dbacl`)
- * - docs with `record_id` (frev/avp/att): `acl:creator` + `acl:inherit = record_id`
- * - Idempotent for docs that already have valid ACL fields; design docs skipped
- *
- * DB-scoped ACL overlay / `faims_acl_shape` lives in
- * {@link dataV2toV3BeforeDatabase}, registered on the migration entry.
- *
- * See also: docs Authorisation/SyncAccessControl.md,
- * Authorisation/CouchAuthProxyDeployment.md (migrate then `--check`).
- */
-export const dataV2toV3Migration: MigrationFunc = doc => {
-  const updated = applyDataDocumentAclFields(doc as Record<string, unknown>);
-  if (!updated) {
-    return {action: 'none'};
-  }
-
-  if (
-    updated['acl:creator'] === ACL_ORPHAN_CREATOR &&
-    !(typeof doc.created_by === 'string' && doc.created_by.length > 0) &&
-    !IS_TESTING
-  ) {
-    console.warn(
-      `[dataV2toV3Migration] Doc ${String(doc._id ?? '<unknown>')} has no created_by; ` +
-        `setting acl:creator=${ACL_ORPHAN_CREATOR} (fail-closed for guests).`
-    );
-  }
-
-  return {
-    action: 'update',
-    updatedRecord: updated as PouchDB.Core.ExistingDocument<any>,
-  };
-};
 
 /**
  * Takes a v1 person and maps the global and resource roles into new permission
@@ -886,11 +813,7 @@ export const dataV1toV2Migration: MigrationFunc = async (doc, context) => {
 // and ensure a migration is defined.
 export const DB_TARGET_VERSIONS: DBTargetVersions = {
   [DatabaseType.AUTH]: {defaultVersion: 1, targetVersion: 6},
-  // DATA v2: updatedAt ({@link dataV1toV2Migration}).
-  // DATA v3: sync ACL fields ({@link dataV2toV3Migration} + {@link dataV2toV3BeforeDatabase}).
-  // New DBs already populate ACL fields on write; migrator is a no-op on docs
-  // with valid ACL fields and still ensures FAIMS ACL ddocs when `_design/acl` exists.
-  [DatabaseType.DATA]: {defaultVersion: 1, targetVersion: 3},
+  [DatabaseType.DATA]: {defaultVersion: 1, targetVersion: 2},
   [DatabaseType.INVITES]: {defaultVersion: 1, targetVersion: 4},
   [DatabaseType.PEOPLE]: {defaultVersion: 1, targetVersion: 5},
   [DatabaseType.PROJECTS]: {defaultVersion: 1, targetVersion: 5},
@@ -901,15 +824,6 @@ export const DB_TARGET_VERSIONS: DBTargetVersions = {
 };
 
 export const DB_MIGRATIONS: MigrationDetails[] = [
-  {
-    dbType: DatabaseType.DATA,
-    from: 2,
-    to: 3,
-    description:
-      'DATA sync ACL: populate acl:creator/acl:inherit, patch dbacl when proxy _design/acl exists, ensure _design/faims_acl_shape',
-    migrationFunction: dataV2toV3Migration,
-    beforeDatabase: dataV2toV3BeforeDatabase,
-  },
   {
     dbType: DatabaseType.PEOPLE,
     from: 1,

@@ -28,7 +28,7 @@ export function initDataDB({
       dataDbDesignDocuments.indexDocument,
       dataDbDesignDocuments.permissionsDocument(projectId),
       dataDbDesignDocuments.recordAuditDocument,
-      // Enforces child `record_id` → `acl:inherit`; require-creator is proxy env
+      // Enforces `created_by` / `record_id` ACL field integrity; require-creator is proxy env
       dataDbDesignDocuments.faimsAclShapeDocument(),
     ],
     securityDocument: DataDBSecurityDocument({projectId}),

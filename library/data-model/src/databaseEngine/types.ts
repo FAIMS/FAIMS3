@@ -26,22 +26,7 @@ export type NewPouchDocument = z.infer<typeof newPouchDBDocumentSchema>;
 // ============================================================================
 // Record Document
 // ============================================================================
-// Schema versions track DATA ACL support (migrations target v3).
-// On-disk `record_format_version` remains a numeric format marker; ACL fields
-// are added by DATA v2→v3 and on write (`_design/faims_acl_shape` validates
-// child inheritance).
-//
-// `acl:creator` / `acl:inherit` stay **optional on parse** even for the
-// post-ACL shape. Write paths always populate them via `recordAclFields` /
-// `childAclFields`. With `ACL_REQUIRE_CREATOR=true`, the proxy `_design/acl`
-// validate_doc_update rejects non-admin creates without `acl:creator` — but
-// read schemas must still accept:
-//   - pre-migration fixtures and server docs mid-migrate
-//   - leftover IndexedDB docs on clients that synced before proxy adoption
-// Making these required would throw in engine `.parse()` on those leftovers.
-// See docs/developer/docs/source/markdown/Authorisation/SyncAccessControl.md.
 
-/** Pre-ACL record fields (no couch-auth-proxy `acl:creator`). */
 export const v1RecordDBFieldsSchema = z
   .object({
     record_format_version: z.number(),
@@ -60,30 +45,18 @@ export const v1RecordDBFieldsSchema = z
   .strict();
 
 export type V1RecordDBFields = z.infer<typeof v1RecordDBFieldsSchema>;
-
-/**
- * Post-ACL record fields. Keep in sync with DATA v2→v3 migration /
- * `recordAclFields`. `acl:creator` optional on parse — see module note above.
- */
-export const v2RecordDBFieldsSchema = v1RecordDBFieldsSchema.extend({
-  /** couch-auth-proxy ACL owner (r/w/d). Set on write; optional on read. */
-  'acl:creator': z.string().min(1).optional(),
-});
-
-export type V2RecordDBFields = z.infer<typeof v2RecordDBFieldsSchema>;
-export type RecordDBFields = V2RecordDBFields;
-export const recordDBFieldsSchema = v2RecordDBFieldsSchema;
+export type RecordDBFields = V1RecordDBFields;
 
 export const newRecordDocumentSchema = newPouchDBDocumentSchema.merge(
-  v2RecordDBFieldsSchema
+  v1RecordDBFieldsSchema
 );
 
 export const recordDocumentSchema = pouchDBDocumentSchema.merge(
-  v2RecordDBFieldsSchema
+  v1RecordDBFieldsSchema
 );
 
 export const existingRecordDocumentSchema = existingPouchDBDocumentSchema.merge(
-  v2RecordDBFieldsSchema
+  v1RecordDBFieldsSchema
 );
 
 export type NewRecordDBDocument = z.infer<typeof newRecordDocumentSchema>;
@@ -146,7 +119,6 @@ export const relationshipSchema = z.object({
 });
 export type RecordRelationship = z.infer<typeof relationshipSchema>;
 
-/** Pre-ACL revision fields (no couch-auth-proxy `acl:creator` / `acl:inherit`). */
 export const v1RevisionDBFieldsSchema = z
   .object({
     revision_format_version: z.number(),
@@ -165,36 +137,18 @@ export const v1RevisionDBFieldsSchema = z
   .strict();
 
 export type V1RevisionDBFields = z.infer<typeof v1RevisionDBFieldsSchema>;
-
-/**
- * Post-ACL revision fields. Keep in sync with DATA v2→v3 migration /
- * `childAclFields`. ACL fields optional on parse — see record schema note.
- */
-export const v2RevisionDBFieldsSchema = v1RevisionDBFieldsSchema.extend({
-  /** couch-auth-proxy ACL creator. Set on write; optional on read. */
-  'acl:creator': z.string().min(1).optional(),
-  /**
-   * couch-auth-proxy ACL inherit-from doc id (record doc id). Distinct from
-   * `parents` (revision DAG) and `relationship.parent` (form links). Optional
-   * on read.
-   */
-  'acl:inherit': z.string().min(1).optional(),
-});
-
-export type V2RevisionDBFields = z.infer<typeof v2RevisionDBFieldsSchema>;
-export type RevisionDBFields = V2RevisionDBFields;
-export const revisionDBFieldsSchema = v2RevisionDBFieldsSchema;
+export type RevisionDBFields = V1RevisionDBFields;
 
 export const newRevisionDocumentSchema = newPouchDBDocumentSchema.merge(
-  v2RevisionDBFieldsSchema
+  v1RevisionDBFieldsSchema
 );
 
 export const revisionDocumentSchema = pouchDBDocumentSchema.merge(
-  v2RevisionDBFieldsSchema
+  v1RevisionDBFieldsSchema
 );
 
 export const existingRevisionDocumentSchema =
-  existingPouchDBDocumentSchema.merge(v2RevisionDBFieldsSchema);
+  existingPouchDBDocumentSchema.merge(v1RevisionDBFieldsSchema);
 
 export type NewRevisionDBDocument = z.infer<typeof newRevisionDocumentSchema>;
 export type RevisionDBDocument = z.infer<typeof revisionDocumentSchema>;
@@ -220,7 +174,6 @@ export const attachmentSchema = z.object({
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
 
-/** Pre-ACL AVP fields (no couch-auth-proxy `acl:creator` / `acl:inherit`). */
 export const v1AvpDBFieldsSchema = z
   .object({
     avp_format_version: z.number(),
@@ -236,30 +189,16 @@ export const v1AvpDBFieldsSchema = z
   .strict();
 
 export type V1AvpDBFields = z.infer<typeof v1AvpDBFieldsSchema>;
-
-/**
- * Post-ACL AVP fields. Keep in sync with DATA v2→v3 migration /
- * `childAclFields`. ACL fields optional on parse — see record schema note.
- */
-export const v2AvpDBFieldsSchema = v1AvpDBFieldsSchema.extend({
-  /** couch-auth-proxy ACL creator. Set on write; optional on read. */
-  'acl:creator': z.string().min(1).optional(),
-  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
-  'acl:inherit': z.string().min(1).optional(),
-});
-
-export type V2AvpDBFields = z.infer<typeof v2AvpDBFieldsSchema>;
-export type AvpDBFields = V2AvpDBFields;
-export const avpDBFieldsSchema = v2AvpDBFieldsSchema;
+export type AvpDBFields = V1AvpDBFields;
 
 export const newAvpDocumentSchema =
-  newPouchDBDocumentSchema.merge(v2AvpDBFieldsSchema);
+  newPouchDBDocumentSchema.merge(v1AvpDBFieldsSchema);
 
 export const avpDocumentSchema =
-  pouchDBDocumentSchema.merge(v2AvpDBFieldsSchema);
+  pouchDBDocumentSchema.merge(v1AvpDBFieldsSchema);
 
 export const existingAvpDocumentSchema =
-  existingPouchDBDocumentSchema.merge(v2AvpDBFieldsSchema);
+  existingPouchDBDocumentSchema.merge(v1AvpDBFieldsSchema);
 
 export type NewAvpDBDocument = z.infer<typeof newAvpDocumentSchema>;
 export type AvpDBDocument = z.infer<typeof avpDocumentSchema>;
@@ -291,7 +230,7 @@ export type PendingAttachment = z.infer<typeof pendingAttachmentSchema>;
 // Attachment Document Base
 // ============================================================================
 
-/** Pre-ACL attachment base fields (no couch-auth-proxy ACL fields). */
+// Base fields shared by all attachment documents
 const v1AttachmentDBFieldsBaseSchema = z.object({
   attach_format_version: z.number(),
   // This is optional - old records know this, but new ones don't need to. It's
@@ -306,36 +245,16 @@ const v1AttachmentDBFieldsBaseSchema = z.object({
   filename: z.string(),
 });
 
-/**
- * Post-ACL attachment base. Keep in sync with DATA v2→v3 migration /
- * `childAclFields`. ACL fields optional on parse — see record schema note.
- */
-const v2AttachmentDBFieldsBaseSchema = v1AttachmentDBFieldsBaseSchema.extend({
-  /** couch-auth-proxy ACL creator. Set on write; optional on read. */
-  'acl:creator': z.string().min(1).optional(),
-  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
-  'acl:inherit': z.string().min(1).optional(),
-});
-
-/** Pre-ACL encoded attachment document fields. */
+// Encoded attachment document fields
 export const v1AttachmentDBFieldsSchema = v1AttachmentDBFieldsBaseSchema
   .extend({
     _attachments: z.record(z.string(), encodedAttachmentSchema),
   })
   .strict();
 export type V1AttachmentDBFields = z.infer<typeof v1AttachmentDBFieldsSchema>;
+export type AttachmentDBFields = V1AttachmentDBFields;
 
-/** Post-ACL encoded attachment document fields. */
-export const v2AttachmentDBFieldsSchema = v2AttachmentDBFieldsBaseSchema
-  .extend({
-    _attachments: z.record(z.string(), encodedAttachmentSchema),
-  })
-  .strict();
-export type V2AttachmentDBFields = z.infer<typeof v2AttachmentDBFieldsSchema>;
-export type AttachmentDBFields = V2AttachmentDBFields;
-export const attachmentDBFieldsSchema = v2AttachmentDBFieldsSchema;
-
-/** Pre-ACL pending attachment document fields. */
+// Pending attachment document fields
 export const v1PendingAttachmentDBFieldsSchema = v1AttachmentDBFieldsBaseSchema
   .extend({
     _attachments: z.record(z.string(), pendingAttachmentSchema),
@@ -344,33 +263,21 @@ export const v1PendingAttachmentDBFieldsSchema = v1AttachmentDBFieldsBaseSchema
 export type V1PendingAttachmentDBFields = z.infer<
   typeof v1PendingAttachmentDBFieldsSchema
 >;
+export type PendingAttachmentDBFields = V1PendingAttachmentDBFields;
 
-/** Post-ACL pending attachment document fields. */
-export const v2PendingAttachmentDBFieldsSchema = v2AttachmentDBFieldsBaseSchema
-  .extend({
-    _attachments: z.record(z.string(), pendingAttachmentSchema),
-  })
-  .strict();
-export type V2PendingAttachmentDBFields = z.infer<
-  typeof v2PendingAttachmentDBFieldsSchema
->;
-export type PendingAttachmentDBFields = V2PendingAttachmentDBFields;
-export const pendingAttachmentDBFieldsSchema =
-  v2PendingAttachmentDBFieldsSchema;
-
-// New attachments are pending (current = v2)
+// New attachments are pending
 export const newAttachmentDocumentSchema = newPouchDBDocumentSchema.merge(
-  v2PendingAttachmentDBFieldsSchema
+  v1PendingAttachmentDBFieldsSchema
 );
 
-// Documents are generally already encoded (current = v2)
+// Documents are generally already encoded
 export const attachmentDocumentSchema = pouchDBDocumentSchema.merge(
-  v2AttachmentDBFieldsSchema
+  v1AttachmentDBFieldsSchema
 );
 
-// Existing attachments are encoded (current = v2)
+// Existing attachments are encoded
 export const existingAttachmentDocumentSchema =
-  existingPouchDBDocumentSchema.merge(v2AttachmentDBFieldsSchema);
+  existingPouchDBDocumentSchema.merge(v1AttachmentDBFieldsSchema);
 
 export type NewAttachmentDBDocument = z.infer<
   typeof newAttachmentDocumentSchema
@@ -380,14 +287,14 @@ export type ExistingAttachmentDBDocument = z.infer<
   typeof existingAttachmentDocumentSchema
 >;
 
-// Pending attachment documents (for PUT operations) — current = v2
+// Pending attachment documents (for PUT operations)
 export const newPendingAttachmentDocumentSchema =
-  newPouchDBDocumentSchema.merge(v2PendingAttachmentDBFieldsSchema);
+  newPouchDBDocumentSchema.merge(v1PendingAttachmentDBFieldsSchema);
 export const pendingAttachmentDocumentSchema = pouchDBDocumentSchema.merge(
-  v2PendingAttachmentDBFieldsSchema
+  v1PendingAttachmentDBFieldsSchema
 );
 export const existingPendingAttachmentDocumentSchema =
-  existingPouchDBDocumentSchema.merge(v2PendingAttachmentDBFieldsSchema);
+  existingPouchDBDocumentSchema.merge(v1PendingAttachmentDBFieldsSchema);
 
 export type NewPendingAttachmentDBDocument = z.infer<
   typeof newPendingAttachmentDocumentSchema

@@ -341,6 +341,6 @@ export const dataDbDesignDocuments = {
   permissionsDocument,
   indexDocument,
   recordAuditDocument,
-  /** Enforces `record_id` → `acl:inherit` on child docs — see {@link faimsAclShapeDocument}. */
+  /** Enforces `created_by` / `record_id` ACL field integrity — see {@link faimsAclShapeDocument}. */
   faimsAclShapeDocument,
 };

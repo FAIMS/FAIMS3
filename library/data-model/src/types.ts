@@ -117,12 +117,6 @@ export type EncodedRecord = PouchDB.Core.Document<{
   created_by: string;
   /** When the current head revision was last created or replaced. */
   updatedAt: string;
-  /**
-   * couch-auth-proxy ACL owner (r/w/d). Always set on the clean write path
-   * and by DATA v2→v3; optional here so pre-migration / leftover local docs
-   * still type-check (no automatic IndexedDB wipe on proxy adoption).
-   */
-  'acl:creator'?: string;
   revisions: RevisionID[];
   heads: RevisionID[];
   type: FAIMSTypeName;
@@ -143,17 +137,6 @@ export interface Revision {
   created_by: string;
   /** When this revision document was last written. */
   updatedAt: string;
-  /**
-   * couch-auth-proxy ACL creator. Set on write; optional for legacy /
-   * leftover local docs (see EncodedRecord['acl:creator']).
-   */
-  'acl:creator'?: string;
-  /**
-   * couch-auth-proxy ACL inherit-from doc id (record doc id). Distinct from
-   * `parents` (revision DAG) and `relationship.parent` (form links). Optional
-   * on read.
-   */
-  'acl:inherit'?: string;
   type: FAIMSTypeName;
   deleted?: boolean;
   ugc_comment?: string;
@@ -176,13 +159,6 @@ export interface AttributeValuePair {
   annotations: Annotations;
   created: string;
   created_by: string;
-  /**
-   * couch-auth-proxy ACL creator. Set on write; optional for legacy /
-   * leftover local docs (see EncodedRecord['acl:creator']).
-   */
-  'acl:creator'?: string;
-  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
-  'acl:inherit'?: string;
   faims_attachments?: FAIMSAttachmentReference[];
 }
 
@@ -206,13 +182,6 @@ export interface FAIMSAttachment {
   record_id: RecordID;
   created: string;
   created_by: string;
-  /**
-   * couch-auth-proxy ACL creator. Set on write; optional for legacy /
-   * leftover local docs (see EncodedRecord['acl:creator']).
-   */
-  'acl:creator'?: string;
-  /** couch-auth-proxy ACL inherit-from doc id (record doc id). Optional on read. */
-  'acl:inherit'?: string;
 }
 
 /**

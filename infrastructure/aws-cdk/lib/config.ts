@@ -120,9 +120,10 @@ const CouchConfigSchema = z.object({
  * `enabled: true` → ALB couch.* → proxy; Conductor INTERNAL → VPC Couch;
  * sets Conductor `COUCH_AUTH_PROXY_ENABLED=true`.
  * `enabled: false` (default) → legacy ALB → Couch; no proxy service; Conductor
- * still writes `acl:creator`/`acl:inherit` fields and runs DATA migrations so
- * the proxy can be enabled later. Pin imageTag to docker-compose.yml — the image
- * owns `_design/acl` map/validate_doc_update (FAIMS only patches `dbacl`). See
+ * still installs `_design/faims_acl_shape` so the proxy can be enabled later
+ * without migrating data documents (proxy v2.1+ reads `created_by` and
+ * `record_id` directly). Pin imageTag to docker-compose.yml — the image owns
+ * `_design/acl` map/validate_doc_update (FAIMS only patches `dbacl`). See
  * SyncAccessControl.md / CouchAuthProxyDeployment.md.
  */
 const CouchAuthProxyConfigSchema = z.object({
@@ -134,7 +135,7 @@ const CouchAuthProxyConfigSchema = z.object({
   /** Container image repository (no tag) */
   image: z.string().default('ghcr.io/peterbaker0/couch-auth-proxy'),
   /** Immutable tag / digest pin (must match docker-compose.yml) */
-  imageTag: z.string().default('2.0.0'),
+  imageTag: z.string().default('2.1.0'),
   /** Fargate CPU units */
   cpu: z.number().int().positive().default(512),
   /** Fargate memory in MiB */
@@ -450,13 +451,13 @@ export const AwsConfigSchema = z.object({
   couch: CouchConfigSchema,
   /**
    * Public sync ACL proxy (optional). Default `enabled: false` keeps legacy
-   * ALB → Couch. Set `enabled: true` to deploy the proxy — migrate DATA to v3
-   * promptly afterward (CouchAuthProxyDeployment.md).
+   * ALB → Couch. Set `enabled: true` to deploy the proxy — run migrate /
+   * verify `dbacl` afterward (CouchAuthProxyDeployment.md).
    */
   couchAuthProxy: CouchAuthProxyConfigSchema.optional().default({
     enabled: false,
     image: 'ghcr.io/peterbaker0/couch-auth-proxy',
-    imageTag: '2.0.0',
+    imageTag: '2.1.0',
     cpu: 512,
     memory: 1024,
     desiredCount: 2,

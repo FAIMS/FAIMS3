@@ -74,7 +74,7 @@ function wireMinimalStack(options: WireOptions): Template {
       couchSecurityGroup: couchDb.securityGroup,
       corsOrigins: ['https://faims.example.com', 'https://web.example.com'],
       image: 'ghcr.io/peterbaker0/couch-auth-proxy',
-      imageTag: '2.0.0',
+      imageTag: '2.1.0',
       cpu: 512,
       memory: 1024,
       desiredCount: 2,
@@ -197,7 +197,7 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
       ContainerDefinitions: Match.arrayWith([
         Match.objectLike({
-          Image: 'ghcr.io/peterbaker0/couch-auth-proxy:2.0.0',
+          Image: 'ghcr.io/peterbaker0/couch-auth-proxy:2.1.0',
           Environment: Match.arrayWith([
             {
               Name: 'COUCH_URL',
@@ -210,6 +210,8 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
             },
             {Name: 'ACL_AUTO_INSTALL', Value: 'true'},
             {Name: 'ACL_REQUIRE_CREATOR', Value: 'true'},
+            {Name: 'ACL_FIELD_ID_CREATOR', Value: 'created_by'},
+            {Name: 'ACL_FIELD_ID_INHERIT', Value: 'record_id'},
             {Name: 'COUCH_PRELOAD_DB_INCLUDE', Value: '/^data-/'},
             {
               Name: 'AUTH_RESOLVE_VIA_COUCH_SESSION',

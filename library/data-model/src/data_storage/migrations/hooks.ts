@@ -15,14 +15,12 @@ export function buildMigrationContext({
   getDbById,
   migrationCreatedBy = DEFAULT_MIGRATION_CREATED_BY,
   db,
-  dbName,
 }: {
   getDbById: GetDbById;
   migrationCreatedBy?: string;
   db?: DatabaseInterface;
-  dbName?: string;
 }): MigrationContext {
-  return {getDbById, migrationCreatedBy, db, dbName};
+  return {getDbById, migrationCreatedBy, db};
 }
 
 export function resolveMigrationCreatedBy(context?: MigrationContext): string {

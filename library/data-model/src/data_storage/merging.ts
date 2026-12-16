@@ -23,7 +23,6 @@ import {
   RevisionMap,
   UserMergeResult,
 } from '../types';
-import {childAclFields} from './dataDB/acl';
 import {
   generateFAIMSRevisionID,
   generateFAIMSAttributeValuePairID,
@@ -351,7 +350,6 @@ async function do3WayMerge({
       created: creation_time.toISOString(),
       created_by: creator,
       updatedAt: creation_time.toISOString(),
-      ...childAclFields({createdBy: creator, recordId: us.record_id}),
       deleted: us.deleted && them.deleted ? true : false,
       // TODO: Work out how to handle changing types if that's going to be a
       // thing
@@ -675,10 +673,6 @@ async function getAVPMapFromMergeResult(
         annotations: null,
         created: merge_result.updated.toISOString(),
         created_by: merge_result.updated_by,
-        ...childAclFields({
-          createdBy: merge_result.updated_by,
-          recordId: merge_result.record_id,
-        }),
       };
       await dataDB.put(new_avp);
       avp_map[field_name] = new_avp_id;
@@ -712,7 +706,6 @@ export async function saveUserMergeResult(merge_result: UserMergeResult) {
     created: updated.toISOString(),
     created_by: updated_by,
     updatedAt: updated.toISOString(),
-    ...childAclFields({createdBy: updated_by, recordId: record_id}),
     deleted: false,
     type: type,
     relationship: merge_result.relationship,

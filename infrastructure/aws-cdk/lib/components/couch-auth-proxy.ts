@@ -102,8 +102,11 @@ export class CouchAuthProxy extends Construct {
         ACL_ROUTE_INCLUDE: 'pouch-sync,session,root',
         // Proxy installs/migrates `_design/acl`; FAIMS patches `dbacl` only
         ACL_AUTO_INSTALL: 'true',
-        // Fail-closed: non-admin creates must stamp acl:creator
+        // Fail-closed: non-admin creates must include creator field
         ACL_REQUIRE_CREATOR: 'true',
+        // Map proxy ACL fields directly onto FAIMS's existing document fields
+        ACL_FIELD_ID_CREATOR: 'created_by',
+        ACL_FIELD_ID_INHERIT: 'record_id',
         // Boot-warm data-* DBs (proxy 1.6.0+); still filtered by ACL_DB_*
         COUCH_PRELOAD_DB_INCLUDE: '/^data-/',
         AUTH_RESOLVE_VIA_COUCH_SESSION: 'true',

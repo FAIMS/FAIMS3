@@ -9,8 +9,8 @@
  *
  * Gated by `config.couchAuthProxyEnabled` (`COUCH_AUTH_PROXY_ENABLED`). When
  * false, warm is skipped (no HTTP to a non-existent proxy) but FAIMS still
- * sets `acl:creator`/`acl:inherit` on writes, runs DATA migrations, and may
- * patch `dbacl` if `_design/acl` already exists (`missing_proxy_ddoc` is OK).
+ * installs `_design/faims_acl_shape` and may patch `dbacl` if `_design/acl`
+ * already exists (`missing_proxy_ddoc` is OK).
  *
  * ## What “warm” means
  *
