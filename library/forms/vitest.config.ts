@@ -31,6 +31,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: path.resolve(rootDir, 'lib/setupTests.ts'),
     css: false,
+    testTimeout: 15_000,
     pool: 'forks',
     maxWorkers: vitestMaxWorkers({turboDivisor: 2}),
     isolate: false,

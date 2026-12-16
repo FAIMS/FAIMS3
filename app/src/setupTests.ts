@@ -67,9 +67,44 @@ function getInitialDescriptors(): SavedDescriptor[] {
   return holder[INITIAL_GLOBALS_KEY];
 }
 
+async function flushDefaultEmotionCache(): Promise<void> {
+  if (
+    typeof document === 'undefined' ||
+    !document.head?.querySelector('style[data-emotion]')
+  ) {
+    return;
+  }
+  const {CacheProvider} = await import('@emotion/react');
+  const cache = (
+    CacheProvider as unknown as {
+      _context?: {
+        _currentValue?: {
+          sheet?: {flush?: () => void};
+          inserted?: Record<string, string | true>;
+          registered?: Record<string, string>;
+        };
+      };
+    }
+  )._context?._currentValue;
+  if (!cache) {
+    return;
+  }
+  cache.sheet?.flush?.();
+  if (cache.inserted) {
+    for (const key of Object.keys(cache.inserted)) {
+      delete cache.inserted[key];
+    }
+  }
+  if (cache.registered) {
+    for (const key of Object.keys(cache.registered)) {
+      delete cache.registered[key];
+    }
+  }
+}
+
 const initialDescriptors = getInitialDescriptors();
 
-afterAll(() => {
+afterAll(async () => {
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -94,6 +129,7 @@ afterAll(() => {
     document.body.style.overflow = '';
     document.documentElement.style.overflow = '';
   }
+  await flushDefaultEmotionCache();
 });
 
 const projdbs: any = {};
