@@ -2,16 +2,20 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-nocheck
 /**
- * FAIMS-specific ACL stamp invariants enforced via a dedicated design-doc validate_doc_update.
+ * FAIMS design document (`_design/faims_acl_shape`) that enforces
+ * child-document ACL inheritance (`record_id` → `acl:inherit`) on project data
+ * DBs.
  *
- * Couch runs `validate_doc_update` from **every** design doc; this one is
- * intentionally separate from `_design/acl` (couch-auth-proxy) so FAIMS field
- * semantics stay out of the standalone proxy product.
+ * CouchDB runs `validate_doc_update` from every design document on each write.
+ * Keeping this rule separate from `_design/acl` (owned by `couch-auth-proxy`)
+ * keeps FAIMS field semantics out of the standalone proxy.
  *
- * Owns: when `record_id` is set, `acl:inherit` must equal `record_id`.
+ * Rule enforced here: for non-admin writes, whenever `record_id` is set on a
+ * document, `acl:inherit` must equal `record_id`.
  *
- * Require-creator is owned by couch-auth-proxy via `ACL_REQUIRE_CREATOR`
- * (baked into `_design/acl` validate_doc_update). See Authorisation/AclValidationLayering.md.
+ * Requiring `acl:creator` on create is enforced by `couch-auth-proxy` via
+ * `ACL_REQUIRE_CREATOR` in `_design/acl`. See
+ * `docs/developer/docs/source/markdown/Authorisation/SyncAccessControl.md`.
  */
 import {
   convertToCouchDBString,
@@ -23,38 +27,46 @@ import {
 export const FAIMS_ACL_SHAPE_DDOC_ID = '_design/faims_acl_shape';
 
 /**
- * Bump when the validate_doc_update body changes so ensure/repair rewrites existing ddocs.
+ * Bump when the `validate_doc_update` body changes so ensure/repair rewrites
+ * existing design documents.
  * 2.0.0: namespaced `acl:inherit` (couch-auth-proxy 2.0.0 schema).
  */
 export const FAIMS_ACL_SHAPE_DDOC_VERSION = '2.0.0';
 
 /**
- * Rejects non-admin writes where a child-shaped doc (`record_id` set) does not
+ * Rejects non-admin writes where a child document (`record_id` set) does not
  * point `acl:inherit` at that record. Design docs and `_admin` are exempt.
  *
  * Written as a JS function and stringified via {@link convertToCouchDBString}
  * (same pattern as authDB / dataDB design docs). Body must stay Couch-safe:
  * no imports, closures, or TypeScript-only syntax.
  */
-export const FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE =
-  convertToCouchDBString(
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    (newDoc, oldDoc, userCtx, _secObj) => {
-      const roles = userCtx.roles || [];
-      if (roles.indexOf('_admin') >= 0) return;
-      if (/^_design/.test(newDoc._id || '')) return;
-      if (typeof newDoc.record_id === 'string' && newDoc.record_id) {
-        if (
-          typeof newDoc['acl:inherit'] !== 'string' ||
-          newDoc['acl:inherit'] !== newDoc.record_id
-        ) {
-          throw {forbidden: 'Child document acl:inherit must equal record_id.'};
-        }
+const FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE = convertToCouchDBString(
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  (newDoc, oldDoc, userCtx, _secObj) => {
+    const roles = userCtx.roles || [];
+    if (roles.indexOf('_admin') >= 0) return;
+    if (/^_design/.test(newDoc._id || '')) return;
+    if (typeof newDoc.record_id === 'string' && newDoc.record_id) {
+      if (
+        typeof newDoc['acl:inherit'] !== 'string' ||
+        newDoc['acl:inherit'] !== newDoc.record_id
+      ) {
+        throw {forbidden: 'Child document acl:inherit must equal record_id.'};
       }
     }
-  );
+  }
+);
 
-export function buildFaimsAclShapeDesignDoc(): {
+/**
+ * Build the `_design/faims_acl_shape` design document for a project data DB.
+ *
+ * Its `validate_doc_update` rejects non-admin writes where a document sets
+ * `record_id` without matching `acl:inherit === record_id`, ensuring child
+ * documents (revisions, AVPs, attachments) always inherit sync permissions
+ * from their parent record.
+ */
+export function faimsAclShapeDocument(): {
   _id: typeof FAIMS_ACL_SHAPE_DDOC_ID;
   language: 'javascript';
   version: string;
@@ -69,7 +81,8 @@ export function buildFaimsAclShapeDesignDoc(): {
 }
 
 /**
- * Ensure `_design/faims_acl_shape` exists with the current validate_doc_update. Idempotent.
+ * Ensure `_design/faims_acl_shape` exists with the current `validate_doc_update`.
+ * Idempotent.
  */
 export async function ensureFaimsAclShapeDesignDoc({
   db,
@@ -79,7 +92,7 @@ export async function ensureFaimsAclShapeDesignDoc({
     put: (doc: Record<string, unknown>) => Promise<unknown>;
   };
 }): Promise<void> {
-  const fresh = buildFaimsAclShapeDesignDoc();
+  const fresh = faimsAclShapeDocument();
   const maxAttempts = 3;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {

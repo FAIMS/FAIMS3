@@ -79,7 +79,7 @@ import {
   withRelatedEdge,
   withRelatedLink,
 } from './utils';
-import {stampChildAcl, stampRecordAcl} from '../data_storage/dataDB/acl';
+import {childAclFields, recordAclFields} from '../data_storage/dataDB/acl';
 import {
   hasUpdatedTimeFilter,
   queryRecordIdsByUpdated,
@@ -1567,8 +1567,8 @@ class HydratedOperations implements DerivedHydratedReads {
       updatedAt: revision.updatedAt,
       deleted: revision.deleted,
       created_by: revision.createdBy,
-      // Always stamp ACL on the clean write path (do not preserve missing/wrong).
-      ...stampChildAcl({
+      // Always set ACL fields on the clean write path (do not preserve missing/wrong).
+      ...childAclFields({
         createdBy: revision.createdBy,
         recordId: revision.recordId,
       }),
@@ -1870,7 +1870,7 @@ class FormOperations implements DerivedFormReads {
       created: now,
       created_by: validated.createdBy,
       updatedAt: now,
-      ...stampRecordAcl(validated.createdBy),
+      ...recordAclFields(validated.createdBy),
       // Track a single revision and this is the active head
       revisions: [revisionId],
       heads: [revisionId],
@@ -1908,7 +1908,7 @@ class FormOperations implements DerivedFormReads {
       created: now,
       created_by: validated.createdBy,
       updatedAt: now,
-      ...stampChildAcl({createdBy: validated.createdBy, recordId}),
+      ...childAclFields({createdBy: validated.createdBy, recordId}),
       type: validated.formId,
       // This is about annotating documents with issues - but is unused
       ugc_comment: '',
@@ -1978,7 +1978,7 @@ class FormOperations implements DerivedFormReads {
       created: now,
       created_by: createdBy,
       updatedAt: now,
-      ...stampChildAcl({createdBy, recordId}),
+      ...childAclFields({createdBy, recordId}),
       // Mark the parent revision ID as the parent
       parents: [revisionId],
       record_id: recordId,
@@ -2031,7 +2031,7 @@ class FormOperations implements DerivedFormReads {
       created: now,
       created_by: userId,
       updatedAt: now,
-      ...stampChildAcl({createdBy: userId, recordId}),
+      ...childAclFields({createdBy: userId, recordId}),
       parents: [baseRevisionId],
       record_id: recordId,
       revision_format_version: 1,
@@ -2163,8 +2163,8 @@ class FormOperations implements DerivedFormReads {
         updatedAt: bumpRevisionUpdatedAt
           ? timestamp
           : currentRevision.updatedAt,
-        // Re-stamp ACL so restore/legacy orphans cannot linger on update.
-        ...stampChildAcl({
+        // Refresh ACL fields so restore/legacy orphans cannot linger on update.
+        ...childAclFields({
           createdBy: currentRevision.created_by,
           recordId: currentRevision.record_id,
         }),
@@ -2954,7 +2954,7 @@ class FormOperations implements DerivedFormReads {
       avp_format_version: 1,
       created: getCurrentTimestamp(),
       created_by: updatedBy,
-      ...stampChildAcl({
+      ...childAclFields({
         createdBy: updatedBy,
         recordId: currentRevision.record_id,
       }),
@@ -2987,8 +2987,8 @@ class FormOperations implements DerivedFormReads {
       // In-place writes keep the AVP id; refresh created so finish/flush can
       // see this change as newer than the last record/revision stamp.
       created: getCurrentTimestamp(),
-      // Re-stamp ACL on in-place AVP updates (clean path; repairs orphans).
-      ...stampChildAcl({
+      // Refresh ACL fields on in-place AVP updates (clean path; repairs orphans).
+      ...childAclFields({
         createdBy: currentAvp.created_by,
         recordId: currentAvp.record_id,
       }),

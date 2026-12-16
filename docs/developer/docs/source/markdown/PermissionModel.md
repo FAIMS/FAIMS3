@@ -47,9 +47,10 @@ public sync URL (`COUCHDB_PUBLIC_URL`) points at
 answers “which docs?”.
 
 **FAIMS owns policy; the proxy owns the sync filter and ACL-field protocol.**
-Role/action lists stay in `@faims3/data-model`. FAIMS stamps docs and patches
-project `dbacl`; the proxy image owns `_design/acl` map/validate_doc_update. Full split:
-[AclValidationLayering](Authorisation/AclValidationLayering.md).
+Role/action lists stay in `@faims3/data-model`. FAIMS writes `acl:creator` /
+`acl:inherit` fields on documents and patches project `dbacl`; the proxy image
+owns `_design/acl` map/validate_doc_update. Full architecture:
+[SyncAccessControl](Authorisation/SyncAccessControl.md).
 
 | Grant                           | Source                                                                                                                      |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -57,13 +58,13 @@ project `dbacl`; the proxy image owns `_design/acl` map/validate_doc_update. Ful
 | Read/edit/delete all            | `_design/acl` `dbacl` from `necessaryActionToCouchRoleList` (`*_ALL_*`) — FAIMS patches; proxy owns map/validate_doc_update |
 | Write my/all on `created_by`    | `_design/permissions` `validate_doc_update`                                                                                 |
 | Require `acl:creator` on create | Proxy `_design/acl` validate_doc_update when `ACL_REQUIRE_CREATOR=true`                                                     |
-| Child stamp shape               | `_design/faims_acl_shape` — `acl:inherit` must equal `record_id` when set                                                   |
+| Child inheritance rule          | `_design/faims_acl_shape` — `acl:inherit` must equal `record_id` when set                                                   |
 
 Conductor keeps `COUCHDB_INTERNAL_URL` (admin, bypasses the proxy). API
 `canReadRecord` and app `shouldDisplayRecord` remain defense-in-depth / UX.
 
-- **Layering / ownership:** [AclValidationLayering](Authorisation/AclValidationLayering.md)
-- Operator cutover: [CouchAuthProxyCutover](Authorisation/CouchAuthProxyCutover.md)
+- **Architecture / ownership:** [SyncAccessControl](Authorisation/SyncAccessControl.md)
+- **Deployment & operations:** [CouchAuthProxyDeployment](Authorisation/CouchAuthProxyDeployment.md)
 
 ## Usage Examples
 

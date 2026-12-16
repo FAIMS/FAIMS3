@@ -2,7 +2,7 @@
  * ECS Fargate couch-auth-proxy on the shared ALB (public couch.* hostname).
  *
  * See infrastructure/aws-cdk/README.md and
- * docs/developer/docs/source/markdown/Authorisation/CouchAuthProxyCutover.md
+ * docs/developer/docs/source/markdown/Authorisation/CouchAuthProxyDeployment.md
  */
 
 import {Duration} from 'aws-cdk-lib';

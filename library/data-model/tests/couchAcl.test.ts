@@ -10,20 +10,19 @@ import {
 } from '../src';
 import {
   ACL_ORPHAN_CREATOR,
+  applyDataDocumentAclFields,
   buildDbAclOverlay,
+  childAclFields,
   DbAclOverlay,
   ensureDataDbAclOverlay,
   projectIdFromDataDbName,
-  stampChildAcl,
-  stampDataDocumentAclFields,
-  stampRecordAcl,
+  recordAclFields,
   toProxyRoleGrant,
 } from '../src/data_storage/dataDB/acl';
 import {
   FAIMS_ACL_SHAPE_DDOC_ID,
   FAIMS_ACL_SHAPE_DDOC_VERSION,
-  FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE,
-  buildFaimsAclShapeDesignDoc,
+  faimsAclShapeDocument,
 } from '../src/data_storage/dataDB/faimsAclShape';
 import {dataV2toV3Migration, initDataDB} from '../src/data_storage';
 
@@ -49,12 +48,12 @@ async function seedProxyAclStub(
 describe('couch-auth-proxy ACL helpers', () => {
   const projectId = 'proj-acl-test';
 
-  test('stampRecordAcl sets acl:creator from createdBy', () => {
-    expect(stampRecordAcl('alice')).toEqual({'acl:creator': 'alice'});
+  test('recordAclFields sets acl:creator from createdBy', () => {
+    expect(recordAclFields('alice')).toEqual({'acl:creator': 'alice'});
   });
 
-  test('stampChildAcl sets acl:creator and acl:inherit record id', () => {
-    expect(stampChildAcl({createdBy: 'bob', recordId: 'rec-123'})).toEqual({
+  test('childAclFields sets acl:creator and acl:inherit record id', () => {
+    expect(childAclFields({createdBy: 'bob', recordId: 'rec-123'})).toEqual({
       'acl:creator': 'bob',
       'acl:inherit': 'rec-123',
     });
@@ -94,30 +93,27 @@ describe('couch-auth-proxy ACL helpers', () => {
   });
 
   test('FAIMS shape validate_doc_update requires child acl:inherit only; require-creator is proxy env', () => {
-    expect(FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE).not.toContain(
-      'Document must have a creator'
-    );
-    expect(FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE).toContain(
-      'Child document acl:inherit must equal record_id.'
-    );
-    const shape = buildFaimsAclShapeDesignDoc();
+    const shape = faimsAclShapeDocument();
     expect(shape._id).toBe(FAIMS_ACL_SHAPE_DDOC_ID);
     expect(shape.version).toBe(FAIMS_ACL_SHAPE_DDOC_VERSION);
-    expect(shape.validate_doc_update).toBe(
-      FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE
+    expect(shape.validate_doc_update).not.toContain(
+      'Document must have a creator'
+    );
+    expect(shape.validate_doc_update).toContain(
+      'Child document acl:inherit must equal record_id.'
     );
   });
 
-  test('stampDataDocumentAclFields stamps records, children, and orphans', () => {
+  test('applyDataDocumentAclFields populates records, children, and orphans', () => {
     expect(
-      stampDataDocumentAclFields({
+      applyDataDocumentAclFields({
         _id: 'rec-1',
         created_by: 'alice',
         record_format_version: 1,
       })
     ).toEqual(expect.objectContaining({_id: 'rec-1', 'acl:creator': 'alice'}));
     expect(
-      stampDataDocumentAclFields({
+      applyDataDocumentAclFields({
         _id: 'frev-1',
         record_id: 'rec-1',
         created_by: 'bob',
@@ -129,13 +125,13 @@ describe('couch-auth-proxy ACL helpers', () => {
       })
     );
     expect(
-      stampDataDocumentAclFields({
+      applyDataDocumentAclFields({
         _id: 'rec-orphan',
         record_format_version: 1,
       })
     ).toEqual(expect.objectContaining({'acl:creator': ACL_ORPHAN_CREATOR}));
     expect(
-      stampDataDocumentAclFields({
+      applyDataDocumentAclFields({
         _id: 'frev-ok',
         record_id: 'rec-1',
         created_by: 'bob',
@@ -246,7 +242,7 @@ describe('couch-auth-proxy ACL helpers', () => {
 });
 
 describe('dataV2toV3Migration', () => {
-  test('stamps unstamped record', async () => {
+  test('populates ACL fields on record without acl:creator', async () => {
     const result = await dataV2toV3Migration({
       _id: 'rec-1',
       _rev: '1-abc',
@@ -263,7 +259,7 @@ describe('dataV2toV3Migration', () => {
     }
   });
 
-  test('stamps unstamped child and repairs acl:inherit', async () => {
+  test('populates ACL fields on child doc and repairs acl:inherit', async () => {
     const result = await dataV2toV3Migration({
       _id: 'frev-1',
       _rev: '1-abc',
@@ -282,7 +278,7 @@ describe('dataV2toV3Migration', () => {
     }
   });
 
-  test('idempotent when already stamped', async () => {
+  test('idempotent when ACL fields are already set', async () => {
     const result = await dataV2toV3Migration({
       _id: 'frev-2',
       _rev: '1-abc',

@@ -848,7 +848,7 @@ public ALB so a laptop migrate can temporarily set `COUCHDB_INTERNAL_URL` to
 `COUCHDB_PUBLIC_URL`. When `couchAuthProxy.enabled` is `true`, the public URL
 is the proxy — migrate must reach internal Couch directly (SSM tunnel; see
 [CouchDB backup recovery on AWS](./CouchBackupRecoveryGuideAWS.md) and
-[Authorisation/CouchAuthProxyCutover.md](./Authorisation/CouchAuthProxyCutover.md)).
+[Authorisation/CouchAuthProxyDeployment.md](./Authorisation/CouchAuthProxyDeployment.md)).
 
 ```sh
 # OVERRIDES
@@ -942,20 +942,20 @@ When enabled:
 - Couch `:5984` is **not** registered on the internet-facing ALB (SG: proxy + Conductor + spatial workers only)
 
 When disabled: ALB → Couch; Conductor `COUCH_AUTH_PROXY_ENABLED=false` (no proxy
-HTTP); `acl:creator`/`acl:inherit` stamps and DATA migrations still run.
+HTTP); `acl:creator`/`acl:inherit` fields and DATA migrations still run.
 
 **After enabling:** migrate DATA DBs to target version **3** promptly, then
 **check** ACL overlays with
 `pnpm --filter=@faims3/api run repair-data-db-acl --check`. Normal migrate /
 Conductor startup init already warms the proxy and patches `dbacl`; use
-`--write` only if check reports missing/mismatched overlays. Unstamped legacy
-docs stay member-readable (`r-*`) until migrate — the same effective access as
-today’s public Couch, not a new regression.
+`--write` only if check reports missing/mismatched overlays. Legacy docs
+without ACL fields stay member-readable (`r-*`) until migrated — matching
+direct CouchDB behaviour.
 
-Ownership / validate_doc_update layering:
-[AclValidationLayering](Authorisation/AclValidationLayering.md).  
+Architecture / ownership:
+[SyncAccessControl](Authorisation/SyncAccessControl.md).  
 Design / CDK details: [infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md).  
-Operator runbook: [CouchAuthProxyCutover](Authorisation/CouchAuthProxyCutover.md).
+Deployment & operations guide: [CouchAuthProxyDeployment](Authorisation/CouchAuthProxyDeployment.md).
 
 ## GitHub Actions (validate + one-click CDK deploy)
 

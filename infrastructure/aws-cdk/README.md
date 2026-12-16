@@ -29,7 +29,7 @@ The `EC2CouchDB` construct deploys CouchDB:
 - **VPC-private DNS**: A Route 53 private hosted zone `internal.<baseDomain>` associated with the stack VPC, plus an A record `couchdb.internal.<baseDomain>` → the instance private IP. Backend tasks (Conductor, spatial worker, capacity manager, TTL cleanup) and `couch-auth-proxy` use `http://couchdb.internal.<baseDomain>:5984` (plain HTTP on 5984; TLS already terminates at the ALB for the public hop).
 - **Instance ingress**: TCP 5984 from the Conductor task security group (shared by Conductor, spatial worker, capacity manager, and TTL cleanup), plus either the shared ALB security group (`couchAuthProxy.enabled: false`) or the `couch-auth-proxy` security group (`couchAuthProxy.enabled: true`). No `0.0.0.0/0` on 443 or 5984. `AmazonSSMManagedInstanceCore` stays on the instance role for `scripts/ssmCouchTunnel.sh`.
 
-Laptop processes cannot resolve `couchdb.internal.<baseDomain>`. After `env-from-cdk-stack.sh` copies ECS task env, when `couchAuthProxy.enabled` is false you can point `COUCHDB_INTERNAL_URL` at `COUCHDB_PUBLIC_URL` for laptop scripts. When `couch-auth-proxy` is deployed (`enabled: true`), the public URL is a proxy — laptop scripts must reach the internal Couch via `scripts/ssmCouchTunnel.sh` (`http://127.0.0.1:5984`) so they talk to the same service Conductor uses. Leave `COUCHDB_PUBLIC_URL` as the public HTTPS hostname.
+Laptop processes cannot resolve `couchdb.internal.<baseDomain>`. After `api-env-from-cdk-stack.sh` copies ECS task env, when `couchAuthProxy.enabled` is false you can point `COUCHDB_INTERNAL_URL` at `COUCHDB_PUBLIC_URL` for laptop scripts. When `couch-auth-proxy` is deployed (`enabled: true`), the public URL is a proxy — laptop scripts must reach the internal Couch via `scripts/ssmCouchTunnel.sh` (`http://127.0.0.1:5984`) so they talk to the same service Conductor uses. Leave `COUCHDB_PUBLIC_URL` as the public HTTPS hostname.
 
 ### couch-auth-proxy (public sync ACL — optional)
 
@@ -58,14 +58,14 @@ Fargate on the shared ALB:
 When **`enabled: false`**, the proxy service is **not** deployed; ALB → Couch
 as before. Conductor still gets `COUCHDB_INTERNAL_URL` (VPC DNS) and
 `COUCH_AUTH_PROXY_ENABLED=false` so it never HTTP-calls a missing proxy.
-`acl:creator`/`acl:inherit` stamps and DATA migrations still run — safe to enable later.
+`acl:creator`/`acl:inherit` fields and DATA migrations still run — safe to enable later.
 
-**Cutover:** Set `enabled: true` in `aws.json`, deploy, migrate DATA DBs to
-version **3**, then **check** ACL overlays
+**Enabling on an existing stack:** Set `enabled: true` in `aws.json`, deploy,
+migrate DATA DBs to version **3**, then **check** ACL overlays
 (`pnpm --filter=@faims3/api run repair-data-db-acl --check`; `--write` only if
 check reports drift). See
-[AclValidationLayering](../../docs/developer/docs/source/markdown/Authorisation/AclValidationLayering.md),
-[CouchAuthProxyCutover](../../docs/developer/docs/source/markdown/Authorisation/CouchAuthProxyCutover.md).
+[SyncAccessControl](../../docs/developer/docs/source/markdown/Authorisation/SyncAccessControl.md),
+[CouchAuthProxyDeployment](../../docs/developer/docs/source/markdown/Authorisation/CouchAuthProxyDeployment.md).
 
 ### Conductor (API Service)
 
@@ -417,7 +417,7 @@ The **`aws`** fields are documented below.
     - `http5xx`: (Optional) HTTP 5xx errors alarm settings (same structure as cpu, but threshold is count of errors)
     - `alarmTopic`: (Optional) SNS topic settings for alarms
       - `emailAddress`: Email address to send alarm notifications
-- `couchAuthProxy`: Public Pouch sync ACL proxy (**optional**, in `aws.json`). Defaults keep legacy ALB → Couch. Set `enabled: true` for cutover; migrate DATA DBs to v3 promptly afterward — see `CouchAuthProxyCutover.md`.
+- `couchAuthProxy`: Public Pouch sync ACL proxy (**optional**, in `aws.json`). Defaults keep legacy ALB → Couch. Set `enabled: true` to deploy the proxy; migrate DATA DBs to v3 promptly afterward — see `CouchAuthProxyDeployment.md`.
   - `enabled`: (default `false`) Deploy proxy on ALB `couch.*` and wire Conductor `COUCH_AUTH_PROXY_ENABLED`. When false, ALB → Couch and no proxy service.
   - `image`: (default `ghcr.io/peterbaker0/couch-auth-proxy`) Image repository
   - `imageTag`: (default `2.0.0`) Pin matching `docker-compose.yml`

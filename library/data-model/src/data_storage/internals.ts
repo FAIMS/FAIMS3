@@ -15,7 +15,7 @@ import {
   getEqualityFunctionForType,
 } from '../datamodel/typesystem';
 import {logError} from '../logging';
-import {stampChildAcl, stampRecordAcl} from './dataDB/acl';
+import {childAclFields, recordAclFields} from './dataDB/acl';
 import {
   Annotations,
   AttachmentDbType,
@@ -1161,7 +1161,7 @@ export async function addNewRevisionFromForm({
     created: record.updated.toISOString(),
     created_by: record.updated_by,
     updatedAt: record.updated.toISOString(),
-    ...stampChildAcl({
+    ...childAclFields({
       createdBy: record.updated_by,
       recordId: record.record_id,
     }),
@@ -1253,7 +1253,7 @@ async function addNewAttributeValuePairs({
         annotations: record.annotations[fieldName],
         created: record.updated.toISOString(),
         created_by: record.updated_by,
-        ...stampChildAcl({
+        ...childAclFields({
           createdBy: record.updated_by,
           recordId: record.record_id,
         }),
@@ -1306,7 +1306,7 @@ export async function initialiseRecordForNewRevision({
     created: record.updated.toISOString(),
     created_by: record.updated_by,
     updatedAt: record.updated.toISOString(),
-    ...stampRecordAcl(record.updated_by),
+    ...recordAclFields(record.updated_by),
     revisions: [revision_id],
     heads: [revision_id],
     type: record.type,

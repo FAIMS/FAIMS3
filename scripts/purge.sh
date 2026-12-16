@@ -1,10 +1,11 @@
 #!/bin/bash
 
-# Purge local install and compile artifacts.
+# Purge local install, compile, and env artifacts.
 #
-#   ./scripts/purge.sh .              # node_modules under <directory>
-#   ./scripts/purge.sh --build        # hardcoded build/dist/CDK caches
-#   ./scripts/purge.sh . --build      # both
+#   ./scripts/purge.sh .                # node_modules under <directory>
+#   ./scripts/purge.sh --build          # hardcoded build/dist/CDK caches
+#   ./scripts/purge.sh --env            # .env files (keeps .env.dist)
+#   ./scripts/purge.sh . --build --env  # all of the above
 #
 # --build paths are listed explicitly so we never glob a source tree named
 # build/ or dist/.
@@ -15,12 +16,14 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 
 usage() {
-  echo "Usage: $0 [--build] [<directory>]"
+  echo "Usage: $0 [--build] [--env] [<directory>]"
   echo
   echo "  <directory>  Recursively delete node_modules under this path."
-  echo "               Required unless --build is given alone."
+  echo "               Required unless --build or --env is given."
   echo "  --build      Delete hardcoded compile output, dist folders, and"
   echo "               CDK asset caches for this repo (see BUILD_PATHS)."
+  echo "  --env        Recursively delete .env files in this repo"
+  echo "               (skips .git and node_modules; keeps .env.dist)."
 }
 
 # Compile / bundler / native / docs / CDK output only. Do not add source
@@ -96,13 +99,35 @@ remove_build_artifacts() {
   echo "Build purge complete. Removed $items_removed items."
 }
 
+remove_env_files() {
+  local items_removed=0
+  local env_file
+
+  echo "Removing .env files from: $repo_root"
+  while IFS= read -r -d '' env_file; do
+    echo "Removing: $env_file"
+    rm -f "$env_file"
+    items_removed=$((items_removed + 1))
+  done < <(
+    find "$repo_root" \
+      \( -type d \( -name ".git" -o -name "node_modules" \) -prune \) -o \
+      \( \( -type f -o -type l \) -name ".env" -print0 \)
+  )
+  echo "Env purge complete. Removed $items_removed items."
+}
+
 purge_build=false
+purge_env=false
 directory=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --build)
       purge_build=true
+      shift
+      ;;
+    --env)
+      purge_env=true
       shift
       ;;
     -h | --help)
@@ -130,7 +155,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ -z "$directory" ] && [ "$purge_build" = false ]; then
+if [ -z "$directory" ] && [ "$purge_build" = false ] && [ "$purge_env" = false ]; then
   usage
   exit 1
 fi
@@ -146,4 +171,8 @@ fi
 
 if [ "$purge_build" = true ]; then
   remove_build_artifacts
+fi
+
+if [ "$purge_env" = true ]; then
+  remove_env_files
 fi

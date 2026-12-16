@@ -118,9 +118,9 @@ export type EncodedRecord = PouchDB.Core.Document<{
   /** When the current head revision was last created or replaced. */
   updatedAt: string;
   /**
-   * couch-auth-proxy ACL owner (r/w/d). Always stamped on the clean write path
+   * couch-auth-proxy ACL owner (r/w/d). Always set on the clean write path
    * and by DATA v2→v3; optional here so pre-migration / leftover local docs
-   * still type-check (no automatic IndexedDB wipe on cutover).
+   * still type-check (no automatic IndexedDB wipe on proxy adoption).
    */
   'acl:creator'?: string;
   revisions: RevisionID[];
@@ -144,7 +144,7 @@ export interface Revision {
   /** When this revision document was last written. */
   updatedAt: string;
   /**
-   * couch-auth-proxy ACL creator. Stamped on write; optional for legacy /
+   * couch-auth-proxy ACL creator. Set on write; optional for legacy /
    * leftover local docs (see EncodedRecord['acl:creator']).
    */
   'acl:creator'?: string;
@@ -177,7 +177,7 @@ export interface AttributeValuePair {
   created: string;
   created_by: string;
   /**
-   * couch-auth-proxy ACL creator. Stamped on write; optional for legacy /
+   * couch-auth-proxy ACL creator. Set on write; optional for legacy /
    * leftover local docs (see EncodedRecord['acl:creator']).
    */
   'acl:creator'?: string;
@@ -207,7 +207,7 @@ export interface FAIMSAttachment {
   created: string;
   created_by: string;
   /**
-   * couch-auth-proxy ACL creator. Stamped on write; optional for legacy /
+   * couch-auth-proxy ACL creator. Set on write; optional for legacy /
    * leftover local docs (see EncodedRecord['acl:creator']).
    */
   'acl:creator'?: string;

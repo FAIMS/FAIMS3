@@ -1,47 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * FAIMS ↔ couch-auth-proxy ACL helpers for project data DBs (`data-{projectId}`).
+ * Per-document CouchDB sync ACL helpers for project data DBs (`data-{projectId}`).
  *
- * ## Ownership (do not blur)
+ * `couch-auth-proxy` owns the `_design/acl` map function and protocol
+ * `validate_doc_update` (installed when the proxy first accesses a DB). FAIMS
+ * owns policy: this module computes project-wide `dbacl` role lists (`_r`,
+ * `_w`, `_d` from `*_ALL_PROJECT_RECORDS`), builds per-document `acl:creator`
+ * and `acl:inherit` fields for record graphs, and patches `dbacl` onto an
+ * existing `_design/acl` document without touching proxy-owned fields.
  *
- * | Piece | Owner | Role |
- * | ----- | ----- | ---- |
- * | `_design/acl` map + protocol `validate_doc_update` | **couch-auth-proxy** | Sync filter + ACL-field protocol (`acl:creator`/`acl:rwd`/`acl:rw`/`acl:r`/`acl:inherit`; optional require-creator). Auto-install/migrate when `ACL_AUTO_INSTALL=true`. |
- * | `_design/acl` → `dbacl` | **FAIMS** (this module) | Project-wide ALL-role grants (`_r`/`_w`/`_d`). Patched after warm; never vendors the map/VDU. |
- * | Doc stamps `acl:creator` / `acl:inherit` | **FAIMS** | Per-doc ownership / inheritance for the proxy filter. |
- * | `_design/faims_acl_shape` | **FAIMS** | `record_id` ⇒ `acl:inherit === record_id`. |
- * | `_design/permissions` | **FAIMS** | my/all write/delete on `created_by` (not this file). |
- *
- * Pin the proxy **image** in compose/CDK — it is the source of truth for the
- * protocol ddoc. Do not copy map / validate_doc_update source here.
- *
- * Callers that need `_design/acl` must **warm** the proxy first (admin GET via
- * `COUCHDB_PUBLIC_URL`) — internal Couch traffic bypasses the proxy and never
- * triggers install. See `warmCouchAuthProxyAclDesignDoc` in the API.
- *
- * ## `dbacl.{_r,_w,_d}` — what each list does
- *
- * Defined by couch-auth-proxy on `_design/acl.dbacl`; FAIMS fills the values.
- * Each list is grant tokens (`r-{role}` / `u-{user}`) that may act on **any**
- * doc in the DB during sync (not just docs they created):
- *
- * | Key | Sync capability | Built from FAIMS `Action` |
- * | --- | --------------- | ------------------------- |
- * | `_r` | read all docs / attachments / changes | `READ_ALL_PROJECT_RECORDS` |
- * | `_w` | write/update any doc | `EDIT_ALL_PROJECT_RECORDS` |
- * | `_d` | delete any doc | `DELETE_ALL_PROJECT_RECORDS` |
- *
- * Built via `necessaryActionToCouchRoleList` → `toProxyRoleGrant` (proxy treats
- * bare strings as `u-…`, so roles must be `r-…`). Guest/my-only access is
- * **not** in `dbacl` — those users sync via doc `acl:creator` / `acl:inherit`
- * only.
- *
- * ## Docs
- *
- * - Ownership + VDU layering: `docs/.../Authorisation/AclValidationLayering.md`
- * - RBAC actions/roles: `docs/.../PermissionModel.md`
- * - Ops / warm / cutover: `docs/.../Authorisation/CouchAuthProxyCutover.md`
- * - Install timing: `docs/.../Authorisation/CouchAuthProxyAclInstallBrief.md`
+ * Architecture and operations docs:
+ * - `docs/developer/docs/source/markdown/Authorisation/SyncAccessControl.md`
+ * - `docs/developer/docs/source/markdown/Authorisation/CouchAuthProxyDeployment.md`
  */
 
 import {Action, necessaryActionToCouchRoleList} from '../../permission';
@@ -49,9 +19,9 @@ import {isConflictError, isNotFoundError} from '../utils';
 import {ensureFaimsAclShapeDesignDoc} from './faimsAclShape';
 
 /**
- * Synthetic `acl:creator` stamped by DATA v2→v3 when a legacy doc has no
- * `created_by`. Ensures the document is not left open (`r-*`) after cutover;
- * ALL-capable roles still reach it via `dbacl`.
+ * Synthetic `acl:creator` set by DATA v2→v3 when a legacy doc has no
+ * `created_by`. Keeps the document closed to guests while ALL-capable roles
+ * still reach it via `dbacl`.
  */
 export const ACL_ORPHAN_CREATOR = '__faims_acl_orphan__';
 
@@ -60,8 +30,9 @@ export const DATA_DB_NAME_PREFIX = 'data-';
 
 /**
  * Project-scoped overlay written to `_design/acl.dbacl`.
- * Grant tokens only — the proxy interprets them during sync.
- * @see module header for `_r` / `_w` / `_d` semantics
+ * Each list contains grant tokens (`r-{role}` / `u-{user}`) allowed to act on
+ * any document in the database during sync. Guests (my-only access) are
+ * intentionally omitted and sync only via document `acl:creator` / `acl:inherit`.
  */
 export type DbAclOverlay = {
   /** Roles/users that may read any doc (from `READ_ALL_PROJECT_RECORDS`). */
@@ -72,13 +43,16 @@ export type DbAclOverlay = {
   _d: string[];
 };
 
-/** Proxy ACL owner on a `rec-*` doc (`acl:creator` ≠ FAIMS `created_by`). */
-export type RecordAclStamp = {'acl:creator': string};
+/** Proxy ACL owner field for a `rec-*` document (`acl:creator` ≠ FAIMS `created_by`). */
+export type RecordAclFields = {'acl:creator': string};
+
 /**
- * Child-graph stamp: `acl:inherit` is the `rec-*` id the proxy inherits grants
- * from (not FAIMS `relationship.parent` / revision `parents[]`).
+ * Proxy ACL fields for child documents in a record graph (`frev-*`, `avp-*`,
+ * attachments). `acl:inherit` points at the parent `rec-*` id so the proxy
+ * inherits grants from the record (distinct from FAIMS `relationship.parent`
+ * and revision `parents[]`).
  */
-export type ChildAclStamp = {'acl:creator': string; 'acl:inherit': string};
+export type ChildAclFields = {'acl:creator': string; 'acl:inherit': string};
 
 export type EnsureDataDbAclOverlayResult =
   | {status: 'unchanged'}
@@ -89,8 +63,8 @@ export type EnsureDataDbAclOverlayResult =
     };
 
 /**
- * couch-auth-proxy normalizes bare grant strings to `u-…` unless they already
- * carry a `u-` / `r-` prefix. Role grants therefore must use `r-`.
+ * `couch-auth-proxy` interprets bare grant strings as `u-…` unless they carry
+ * a `u-` or `r-` prefix, so role grants must be prefixed with `r-`.
  */
 export function toProxyRoleGrant(role: string): string {
   if (role.startsWith('r-') || role.startsWith('u-')) {
@@ -101,8 +75,7 @@ export function toProxyRoleGrant(role: string): string {
 
 /**
  * Derive `dbacl.{_r,_w,_d}` from FAIMS RBAC for one project.
- * Only `*_ALL_PROJECT_RECORDS` roles; guests (my-only) are omitted on purpose.
- * @see {@link DbAclOverlay} and module header
+ * Includes only `*_ALL_PROJECT_RECORDS` roles; guests (my-only) are omitted.
  */
 export function buildDbAclOverlay(projectId: string): DbAclOverlay {
   return {
@@ -121,20 +94,21 @@ export function buildDbAclOverlay(projectId: string): DbAclOverlay {
   };
 }
 
-/** ACL stamp for a `rec-*` document (record owner lifecycle). */
-export function stampRecordAcl(createdBy: string): RecordAclStamp {
+/** Build the ACL fields for a `rec-*` document. */
+export function recordAclFields(createdBy: string): RecordAclFields {
   return {'acl:creator': createdBy};
 }
 
 /**
- * ACL stamp for child docs in the record graph (`frev-*`, `avp-*`, attachments).
- * `acl:inherit` is the record document id (proxy inheritance), not FAIMS
- * `relationship.parent` / revision `parents[]`.
+ * Build the ACL fields for a child document in a record graph (`frev-*`,
+ * `avp-*`, attachments). `acl:inherit` is the record document id used by
+ * `couch-auth-proxy` to inherit permissions, distinct from FAIMS
+ * `relationship.parent` and revision `parents[]`.
  */
-export function stampChildAcl(args: {
+export function childAclFields(args: {
   createdBy: string;
   recordId: string;
-}): ChildAclStamp {
+}): ChildAclFields {
   return {'acl:creator': args.createdBy, 'acl:inherit': args.recordId};
 }
 
@@ -181,10 +155,10 @@ function dbAclListsEqual(a: unknown, b: DbAclOverlay): boolean {
 }
 
 /**
- * Apply DATA ACL stamp fields to a document (pure).
+ * Populate missing or mismatched DATA ACL fields on a document (pure).
  *
- * Used by DATA v2→v3 (`dataV2toV3Migration`) and backup restore so unstamped
- * corpus cannot re-enter after couch-auth-proxy cutover:
+ * Used by DATA v2→v3 (`dataV2toV3Migration`) and backup restore so documents
+ * without ACL fields cannot re-enter after proxy deployment:
  * - record docs (`rec-*` / `record_format_version`): set `acl:creator` from
  *   `created_by`, else {@link ACL_ORPHAN_CREATOR}
  * - child graph docs with `record_id`: set `acl:creator` the same way and
@@ -193,7 +167,7 @@ function dbAclListsEqual(a: unknown, b: DbAclOverlay): boolean {
  *
  * Returns a shallow-cloned updated doc, or `null` when already correct.
  */
-export function stampDataDocumentAclFields(
+export function applyDataDocumentAclFields(
   doc: Record<string, unknown>
 ): Record<string, unknown> | null {
   if (typeof doc._id === 'string' && doc._id.startsWith('_design/')) {

@@ -120,10 +120,10 @@ const CouchConfigSchema = z.object({
  * `enabled: true` → ALB couch.* → proxy; Conductor INTERNAL → VPC Couch;
  * sets Conductor `COUCH_AUTH_PROXY_ENABLED=true`.
  * `enabled: false` (default) → legacy ALB → Couch; no proxy service; Conductor
- * still stamps `acl:creator`/`acl:inherit` fields and runs DATA migrations so
- * cutover can enable later. Pin imageTag to docker-compose.yml — the image
+ * still writes `acl:creator`/`acl:inherit` fields and runs DATA migrations so
+ * the proxy can be enabled later. Pin imageTag to docker-compose.yml — the image
  * owns `_design/acl` map/validate_doc_update (FAIMS only patches `dbacl`). See
- * AclValidationLayering.md / CouchAuthProxyCutover.md.
+ * SyncAccessControl.md / CouchAuthProxyDeployment.md.
  */
 const CouchAuthProxyConfigSchema = z.object({
   /**
@@ -450,8 +450,8 @@ export const AwsConfigSchema = z.object({
   couch: CouchConfigSchema,
   /**
    * Public sync ACL proxy (optional). Default `enabled: false` keeps legacy
-   * ALB → Couch. Set `enabled: true` for cutover — migrate DATA to v3 promptly
-   * afterward (CouchAuthProxyCutover.md).
+   * ALB → Couch. Set `enabled: true` to deploy the proxy — migrate DATA to v3
+   * promptly afterward (CouchAuthProxyDeployment.md).
    */
   couchAuthProxy: CouchAuthProxyConfigSchema.optional().default({
     enabled: false,

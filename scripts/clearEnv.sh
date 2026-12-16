@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Reset local-dev env/secrets to a clean slate (inverse of localdev setup).
+# Reset local-dev env files and generated secrets to a clean slate (inverse of
+# localdev setup).
+# WARNING: This deletes your local JWT signing keys (api/keys) and CouchDB
+# local.ini as well as .env files — regenerating keys will invalidate existing
+# local tokens.
 # Does not touch CouchDB data — use scripts/clearCouchDb.sh for that.
 # Does not touch deploy/ops env files (e.g. infrastructure/aws-cdk/scripts/.env).
 
@@ -19,7 +23,7 @@ remove() {
   fi
 }
 
-echo "Clearing local-dev env and generated secrets from ${ROOT}"
+echo "Clearing local-dev .env files, signing keys (api/keys), and CouchDB local.ini from ${ROOT}"
 
 # Env files created from .env.dist during local setup
 for f in \

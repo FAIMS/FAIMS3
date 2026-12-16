@@ -61,9 +61,9 @@ import {
 } from './hooks';
 import {
   ACL_ORPHAN_CREATOR,
+  applyDataDocumentAclFields,
   ensureDataDbAclOverlay,
   projectIdFromDataDbName,
-  stampDataDocumentAclFields,
 } from '../dataDB/acl';
 
 /**
@@ -96,21 +96,21 @@ export const dataV2toV3BeforeDatabase: MigrationBeforeDatabase =
  * DATA DB v2 → v3 per-document migrator (project `data-{projectId}` DBs;
  * targetVersion 3).
  *
- * Stamps legacy docs for couch-auth-proxy sync ACL via
- * {@link stampDataDocumentAclFields}:
+ * Populates `acl:creator` / `acl:inherit` on legacy docs for couch-auth-proxy
+ * sync ACL via {@link applyDataDocumentAclFields}:
  * - `rec-*`: `acl:creator = created_by` (or {@link ACL_ORPHAN_CREATOR} if
  *   missing — fail-closed for guests; ALL roles still reach via `dbacl`)
  * - docs with `record_id` (frev/avp/att): `acl:creator` + `acl:inherit = record_id`
- * - Idempotent for already-stamped docs; design docs skipped
+ * - Idempotent for docs that already have valid ACL fields; design docs skipped
  *
  * DB-scoped ACL overlay / `faims_acl_shape` lives in
  * {@link dataV2toV3BeforeDatabase}, registered on the migration entry.
  *
- * See also: docs Authorisation/AclValidationLayering.md,
- * Authorisation/CouchAuthProxyCutover.md (migrate then `--check`).
+ * See also: docs Authorisation/SyncAccessControl.md,
+ * Authorisation/CouchAuthProxyDeployment.md (migrate then `--check`).
  */
 export const dataV2toV3Migration: MigrationFunc = doc => {
-  const updated = stampDataDocumentAclFields(doc as Record<string, unknown>);
+  const updated = applyDataDocumentAclFields(doc as Record<string, unknown>);
   if (!updated) {
     return {action: 'none'};
   }
@@ -122,7 +122,7 @@ export const dataV2toV3Migration: MigrationFunc = doc => {
   ) {
     console.warn(
       `[dataV2toV3Migration] Doc ${String(doc._id ?? '<unknown>')} has no created_by; ` +
-        `stamping acl:creator=${ACL_ORPHAN_CREATOR} (fail-closed for guests).`
+        `setting acl:creator=${ACL_ORPHAN_CREATOR} (fail-closed for guests).`
     );
   }
 
@@ -887,9 +887,9 @@ export const dataV1toV2Migration: MigrationFunc = async (doc, context) => {
 export const DB_TARGET_VERSIONS: DBTargetVersions = {
   [DatabaseType.AUTH]: {defaultVersion: 1, targetVersion: 6},
   // DATA v2: updatedAt ({@link dataV1toV2Migration}).
-  // DATA v3: ACL cutover ({@link dataV2toV3Migration} + {@link dataV2toV3BeforeDatabase}).
-  // New DBs already stamp via init/writes; migrator is a no-op on stamped docs
-  // and still ensures FAIMS ACL ddocs when the proxy `_design/acl` exists.
+  // DATA v3: sync ACL fields ({@link dataV2toV3Migration} + {@link dataV2toV3BeforeDatabase}).
+  // New DBs already populate ACL fields on write; migrator is a no-op on docs
+  // with valid ACL fields and still ensures FAIMS ACL ddocs when `_design/acl` exists.
   [DatabaseType.DATA]: {defaultVersion: 1, targetVersion: 3},
   [DatabaseType.INVITES]: {defaultVersion: 1, targetVersion: 4},
   [DatabaseType.PEOPLE]: {defaultVersion: 1, targetVersion: 5},
@@ -906,7 +906,7 @@ export const DB_MIGRATIONS: MigrationDetails[] = [
     from: 2,
     to: 3,
     description:
-      'DATA ACL cutover: stamp acl:creator/acl:inherit, patch dbacl when proxy _design/acl exists, ensure _design/faims_acl_shape',
+      'DATA sync ACL: populate acl:creator/acl:inherit, patch dbacl when proxy _design/acl exists, ensure _design/faims_acl_shape',
     migrationFunction: dataV2toV3Migration,
     beforeDatabase: dataV2toV3BeforeDatabase,
   },

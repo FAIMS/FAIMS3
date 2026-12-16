@@ -3,7 +3,7 @@
  * Integration tests for couch-auth-proxy guest/contributor ACL on data DBs.
  *
  * Ownership under test: proxy installs `_design/acl` (map/validate_doc_update); FAIMS patches
- * `dbacl` and enforces `faims_acl_shape` — see AclValidationLayering.md.
+ * `dbacl` and enforces `faims_acl_shape` — see `Authorisation/SyncAccessControl.md`.
  *
  * Requires a live stack:
  *   - CouchDB on COUCHDB_INTERNAL_URL (admin)
@@ -29,8 +29,8 @@ import {
   ensureDataDbAclOverlay,
   initDataDB,
   Role,
-  stampChildAcl,
-  stampRecordAcl,
+  childAclFields,
+  recordAclFields,
 } from '@faims3/data-model';
 
 const INTERNAL_URL =
@@ -272,7 +272,7 @@ describe('couch-auth-proxy data DB ACL', () => {
       record_format_version: 1,
       created: new Date().toISOString(),
       created_by: guestA,
-      ...stampRecordAcl(guestA),
+      ...recordAclFields(guestA),
       revisions: [revId],
       heads: [revId],
       type: 'FormA',
@@ -285,7 +285,7 @@ describe('couch-auth-proxy data DB ACL', () => {
       parents: [],
       created: new Date().toISOString(),
       created_by: guestA,
-      ...stampChildAcl({createdBy: guestA, recordId}),
+      ...childAclFields({createdBy: guestA, recordId}),
       type: 'FormA',
     });
     await putWithRetry(dbA, {
@@ -297,7 +297,7 @@ describe('couch-auth-proxy data DB ACL', () => {
       record_id: recordId,
       created: new Date().toISOString(),
       created_by: guestA,
-      ...stampChildAcl({createdBy: guestA, recordId}),
+      ...childAclFields({createdBy: guestA, recordId}),
     });
 
     // Attachment on the revision doc (JSON doc + putAttachment path)
@@ -424,7 +424,7 @@ describe('couch-auth-proxy data DB ACL', () => {
       parents: [revId],
       created: new Date().toISOString(),
       created_by: contributor,
-      ...stampChildAcl({createdBy: contributor, recordId}),
+      ...childAclFields({createdBy: contributor, recordId}),
       type: 'FormA',
     });
 
@@ -450,7 +450,7 @@ describe('couch-auth-proxy data DB ACL', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: guestA,
-        ...stampRecordAcl(guestA),
+        ...recordAclFields(guestA),
         revisions: [revId],
         heads: [revId],
         type: 'FormA',
@@ -485,7 +485,7 @@ describe('couch-auth-proxy data DB ACL', () => {
         record_format_version: 1,
         created: new Date().toISOString(),
         created_by: guestA,
-        ...stampRecordAcl(guestA),
+        ...recordAclFields(guestA),
         revisions: [],
         heads: [],
         type: 'FormA',
@@ -504,7 +504,7 @@ describe('couch-auth-proxy data DB ACL', () => {
         record_id: recordId,
         created: new Date().toISOString(),
         created_by: guestA,
-        ...stampRecordAcl(guestA),
+        ...recordAclFields(guestA),
         'acl:inherit': 'rec-someone-else',
         type: 'FormA',
       })

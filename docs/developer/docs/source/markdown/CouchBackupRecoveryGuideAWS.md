@@ -98,8 +98,8 @@ With **AWS credentials active**, build `api/.env` from the Conductor task
 From `infrastructure/aws-cdk`:
 
 ```bash
-./scripts/env-from-cdk-stack.sh <stack-name> -o ../../api/.env --region <region>
-# e.g. ./scripts/env-from-cdk-stack.sh DASS-stage -o ../../api/.env -r ap-southeast-2
+./scripts/api-env-from-cdk-stack.sh <stack-name> -o ../../api/.env --region <region>
+# e.g. ./scripts/api-env-from-cdk-stack.sh DASS-stage -o ../../api/.env -r ap-southeast-2
 ```
 
 Confirm `api/.env` includes the region (needed for Secrets Manager / JWT key

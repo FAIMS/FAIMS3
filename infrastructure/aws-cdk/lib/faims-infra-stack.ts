@@ -104,7 +104,7 @@ export class FaimsInfraStack extends cdk.Stack {
     // When couch-auth-proxy is enabled, Couch is VPC-only (:5984) and public
     // couch.* terminates on the proxy. When disabled, ALB → Couch (legacy).
     // DNS alias to the shared ALB always stays here.
-    // See CouchAuthProxyCutover.md.
+    // See CouchAuthProxyDeployment.md.
     const couchAuthProxyEnabled = config.aws.couchAuthProxy.enabled;
 
     const couchDb = new EC2CouchDB(this, 'couch-db', {
@@ -125,8 +125,8 @@ export class FaimsInfraStack extends cdk.Stack {
 
     // COUCH-AUTH-PROXY (optional)
     // ===========================
-    // Public Pouch sync ACL. Enable after DATA is ready for cutover —
-    // see CouchAuthProxyCutover.md. Rollback: set enabled false (reopens
+    // Public Pouch sync ACL. See CouchAuthProxyDeployment.md.
+    // Disabling (`enabled: false`) reverts to direct ALB → Couch (reopens
     // the guest sync read gap).
 
     let couchPublicEndpoint = couchDb.couchEndpoint;

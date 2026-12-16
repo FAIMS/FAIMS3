@@ -9,8 +9,8 @@
  *
  * Gated by `config.couchAuthProxyEnabled` (`COUCH_AUTH_PROXY_ENABLED`). When
  * false, warm is skipped (no HTTP to a non-existent proxy) but FAIMS still
- * stamps `acl:creator`/`acl:inherit`, runs DATA migrations, and may patch
- * `dbacl` if `_design/acl` already exists (`missing_proxy_ddoc` is OK).
+ * sets `acl:creator`/`acl:inherit` on writes, runs DATA migrations, and may
+ * patch `dbacl` if `_design/acl` already exists (`missing_proxy_ddoc` is OK).
  *
  * ## What “warm” means
  *
@@ -22,8 +22,7 @@
  *
  * Without that ping (or boot preload / a later client sync through the proxy),
  * FAIMS must not invent a vendored map; `ensureDataDbAclOverlay` returns
- * `missing_proxy_ddoc`. See AclValidationLayering.md and
- * CouchAuthProxyAclInstallBrief.md.
+ * `missing_proxy_ddoc`. See `Authorisation/SyncAccessControl.md`.
  */
 
 import {

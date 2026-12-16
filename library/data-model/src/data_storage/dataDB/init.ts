@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {InitialisationContent} from '../utils';
 import {DataDBSecurityDocument} from './security';
-import {dataDbDesignDocuments, faimsAclShapeDocument} from './design';
+import {dataDbDesignDocuments} from './design';
 
 export type DataDbInitialisationConfig = {
   // What is the ID of the project for scoping roles
@@ -28,8 +28,8 @@ export function initDataDB({
       dataDbDesignDocuments.indexDocument,
       dataDbDesignDocuments.permissionsDocument(projectId),
       dataDbDesignDocuments.recordAuditDocument,
-      // FAIMS stamp shape (record_id ↔ acl:inherit); require-creator is proxy env
-      faimsAclShapeDocument(),
+      // Enforces child `record_id` → `acl:inherit`; require-creator is proxy env
+      dataDbDesignDocuments.faimsAclShapeDocument(),
     ],
     securityDocument: DataDBSecurityDocument({projectId}),
   };

@@ -16,7 +16,7 @@ import {
   StoreAttachmentResult,
 } from './types';
 import {attachmentSaveTrace} from '../../../logging';
-import {stampChildAcl} from '../../../data_storage/dataDB/acl';
+import {childAclFields} from '../../../data_storage/dataDB/acl';
 import {base64ToBlob, fileToBase64} from './utils';
 
 // The default att- prefix
@@ -110,7 +110,7 @@ export class CouchAttachmentService extends BaseAttachmentService {
       revision_id: metadata.recordContext.revisionId,
       created: metadata.recordContext.created,
       created_by: metadata.recordContext.createdBy,
-      ...stampChildAcl({
+      ...childAclFields({
         createdBy: metadata.recordContext.createdBy,
         recordId: metadata.recordContext.recordId,
       }),
@@ -187,7 +187,7 @@ export class CouchAttachmentService extends BaseAttachmentService {
       revision_id: metadata.recordContext.revisionId,
       created: metadata.recordContext.created,
       created_by: metadata.recordContext.createdBy,
-      ...stampChildAcl({
+      ...childAclFields({
         createdBy: metadata.recordContext.createdBy,
         recordId: metadata.recordContext.recordId,
       }),
@@ -374,7 +374,7 @@ export class CouchAttachmentService extends BaseAttachmentService {
       revision_id: metadata.recordContext.revisionId,
       created: metadata.recordContext.created,
       created_by: metadata.recordContext.createdBy,
-      ...stampChildAcl({
+      ...childAclFields({
         createdBy: metadata.recordContext.createdBy,
         recordId: metadata.recordContext.recordId,
       }),

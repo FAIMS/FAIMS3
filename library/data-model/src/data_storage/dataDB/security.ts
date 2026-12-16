@@ -21,8 +21,7 @@ export const DataDBSecurityDocument = ({
       names: [],
       // Membership = "may talk to this DB". Per-document my/all sync reads are
       // enforced by couch-auth-proxy (`acl:creator`/`acl:inherit` + FAIMS-patched
-      // `dbacl` on proxy `_design/acl`). See AclValidationLayering.md /
-      // dataDB/acl.ts.
+      // `dbacl` on proxy `_design/acl`). See SyncAccessControl.md / dataDB/acl.ts.
       roles: necessaryActionToCouchRoleList({
         action: Action.READ_MY_PROJECT_RECORDS,
         resourceId: projectId,
