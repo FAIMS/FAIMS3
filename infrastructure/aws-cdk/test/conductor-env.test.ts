@@ -105,9 +105,7 @@ describe('buildConductorRuntimeEnv', () => {
       ])
     );
     expect(env.REDIRECT_WHITELIST).not.toContain('http://localhost');
-    expect(env.REDIRECT_WHITELIST).not.toContain(
-      'org.fedarch.faims3://'
-    );
+    expect(env.REDIRECT_WHITELIST).not.toContain('org.fedarch.faims3://');
   });
 
   it('adds localhost URLs only when enabled', () => {
