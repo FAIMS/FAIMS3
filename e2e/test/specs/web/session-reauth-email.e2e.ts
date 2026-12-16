@@ -3,7 +3,11 @@
  * local-password user and omits ?email= for an SSO-only payload.
  */
 import API_Login from '../../pageobjects/api-login.ts';
-import {persona, seedExpiredWebSession} from '../../helpers/auth.ts';
+import {
+  persona,
+  resetBrowserSession,
+  seedExpiredWebSession,
+} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 import {waitForUrl} from '../../helpers/wait.ts';
@@ -12,7 +16,7 @@ describe('Web — Expired session email prefill', () => {
   const user = persona('memberBoth');
 
   beforeEach(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
   });
 
   it('should prefill Conductor login after a local session expires', async () => {

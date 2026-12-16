@@ -1,14 +1,14 @@
 /**
  * Create project dialog from projects list.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import WebProjectsPage from '../../pageobjects/web/web-projects.ts';
 
 describe('Web Dashboard — Projects create', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('redMemberCreator');
   });
 

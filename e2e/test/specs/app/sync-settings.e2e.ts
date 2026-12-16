@@ -1,7 +1,7 @@
 /**
  * Notebook settings: sync mode select + deactivate control (after activate).
  */
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
@@ -9,7 +9,7 @@ import AppRecordsPage from '../../pageobjects/app-records.ts';
 
 describe('App — Sync settings', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectContributor');
     await AppRecordsPage.ensureNotebookOpen();
   });

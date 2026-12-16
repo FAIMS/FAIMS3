@@ -15,7 +15,6 @@ import {
   CreateNotebookFromTemplate,
   CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
   GetListTemplatesResponse,
-  GetListTemplatesResponseSchema,
   GetTemplateByIdResponse,
   GetTemplateByIdResponseSchema,
   GetTemplateSurveyReferencesResponse,
@@ -46,11 +45,12 @@ import {
   sampleCreateTemplatePayload,
   testNotebookDescription,
 } from './sampleNotebook';
-import {createSampleTeam} from './teams.test';
 import {
   adminToken,
   adminUserName,
   beforeApiTests,
+  createSampleTeam,
+  listTemplates,
   localUserToken,
   notebookUserToken,
   requestAuthAndType,
@@ -99,37 +99,6 @@ const createSampleTemplate = async (
         notebook: nb,
         template: PostCreateTemplateResponseSchema.parse(res.body),
       };
-    });
-};
-
-// list and see the new template
-export const listTemplates = async (
-  app: Express,
-  token: string = adminToken,
-  query?: {
-    includeArchived?: boolean;
-    limit?: number;
-    startKey?: string;
-    teamId?: string;
-    visibility?: 'public' | 'private';
-  }
-): Promise<GetListTemplatesResponse> => {
-  const params = new URLSearchParams();
-  if (query?.includeArchived === true) params.set('includeArchived', 'true');
-  if (query?.includeArchived === false) params.set('includeArchived', 'false');
-  if (query?.limit !== undefined) params.set('limit', String(query.limit));
-  if (query?.startKey) params.set('startKey', query.startKey);
-  if (query?.teamId) params.set('teamId', query.teamId);
-  if (query?.visibility) params.set('visibility', query.visibility);
-  const qs = params.toString();
-  return await requestAuthAndType(
-    request(app).get(`${TEMPLATE_API_BASE}${qs ? `?${qs}` : ''}`),
-    token
-  )
-    .expect(200)
-    .then(res => {
-      // Parse the response body against model
-      return GetListTemplatesResponseSchema.parse(res.body);
     });
 };
 

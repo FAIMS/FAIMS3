@@ -155,6 +155,7 @@ beforeEach(() => {
   useGetTemplatesMock.mockClear();
   useGetTeamsMock.mockClear();
   Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
     writable: true,
     value: (query: string) => ({
       matches: false,

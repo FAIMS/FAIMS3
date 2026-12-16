@@ -2,19 +2,17 @@
  * Offline map tab UI (draw control presence / guest read-only).
  * Full OpenLayers rectangle draw is out of scope for Classic WDIO v1.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
-import {findTableRow} from '../../helpers/table.ts';
+import {clickTableRow} from '../../helpers/table.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getWebUrl} from '../../helpers/env.ts';
 
 async function openBlueProject() {
   await browser.url(`${getWebUrl()}/projects`);
   await waitForTestId('web-main', {timeout: 15000});
-  const row = await findTableRow('Blue');
-  await row.waitForClickable({timeout: 10000});
-  await row.click();
+  await clickTableRow('Blue', {timeout: 10000});
   await browser.waitUntil(
     async () => (await browser.getUrl()).includes('/projects/'),
     {timeout: 10000}
@@ -23,7 +21,7 @@ async function openBlueProject() {
 
 describe('Web — Offline map region', () => {
   it('manager can open Offline Map and see Draw Area', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('managerBlue');
     await openBlueProject();
     await waitForTestId('web-project-tab-offline-map');
@@ -39,7 +37,7 @@ describe('Web — Offline map region', () => {
   });
 
   it('projectGuest sees Offline Map without enabled Draw', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('projectGuest');
     await openBlueProject();
     await waitForTestId('web-project-tab-offline-map');

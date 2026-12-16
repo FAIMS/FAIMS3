@@ -4,7 +4,7 @@
  * local login.
  */
 import API_Login from '../../pageobjects/api-login.ts';
-import {persona} from '../../helpers/auth.ts';
+import {persona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {getConductorUrl} from '../../helpers/env.ts';
 
@@ -12,7 +12,7 @@ describe('Conductor — Login email prefill', () => {
   const user = persona('projectContributor');
 
   beforeEach(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
   });
 
   it('should prefill a local-login email from the query string', async () => {

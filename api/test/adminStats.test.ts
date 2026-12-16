@@ -15,12 +15,31 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 /** Mock nano `info()`: `getByteCount` uses Couch HTTP, not in-memory Pouch. */
 const getNanoDataDb = vi.hoisted(() => vi.fn());
+/** Optional observer invoked after `getAdminStatsSnapshot` attaches a caller. */
+const onGetAdminStatsSnapshot = vi.hoisted(() => ({
+  current: undefined as (() => void) | undefined,
+}));
 
 vi.mock('../src/couchdb', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/couchdb')>();
   return {
     ...actual,
     getNanoDataDb,
+  };
+});
+
+vi.mock('../src/couchdb/adminStats', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../src/couchdb/adminStats')>();
+  return {
+    ...actual,
+    getAdminStatsSnapshot: (
+      ...args: Parameters<typeof actual.getAdminStatsSnapshot>
+    ) => {
+      const result = actual.getAdminStatsSnapshot(...args);
+      onGetAdminStatsSnapshot.current?.();
+      return result;
+    },
   };
 });
 
@@ -232,6 +251,7 @@ describe('admin stats API', () => {
   });
 
   afterEach(() => {
+    onGetAdminStatsSnapshot.current = undefined;
     getNanoDataDb.mockReset();
     resetAdminStatsCache();
   });
@@ -934,36 +954,64 @@ describe('admin stats API', () => {
 
     it('coalesces concurrent refresh callers onto one snapshot', async () => {
       await createNamedNotebook({name: 'Coalesce NB', bytes: 1});
+      getNanoDataDb.mockClear();
 
-      const [overall, teams, people, posted] = await Promise.all([
-        request(app)
-          .get('/api/admin/stats')
-          .query({refresh: 'true'})
-          .set('Authorization', `Bearer ${adminToken}`)
-          .expect(200)
-          .then(res => GetAdminStatsResponseSchema.parse(res.body)),
-        request(app)
-          .get('/api/admin/stats/teams')
-          .query({refresh: 'true'})
-          .set('Authorization', `Bearer ${adminToken}`)
-          .expect(200)
-          .then(res => GetAdminStatsTeamsResponseSchema.parse(res.body)),
-        request(app)
-          .get('/api/admin/stats/people')
-          .query({refresh: 'true'})
-          .set('Authorization', `Bearer ${adminToken}`)
-          .expect(200)
-          .then(res => GetAdminStatsPeopleResponseSchema.parse(res.body)),
-        request(app)
-          .post('/api/admin/stats/refresh')
-          .set('Authorization', `Bearer ${adminToken}`)
-          .expect(200)
-          .then(res => GetAdminStatsResponseSchema.parse(res.body)),
-      ]);
+      // Hold the first scan open inside `info()` until all four HTTP routes
+      // have entered `getAdminStatsSnapshot`, so they deterministically share
+      // the single in-flight scan regardless of CPU or socket scheduling.
+      let releaseScan!: () => void;
+      const scanGate = new Promise<void>(resolve => {
+        releaseScan = resolve;
+      });
+      let callersEntered = 0;
+      onGetAdminStatsSnapshot.current = () => {
+        callersEntered += 1;
+        if (callersEntered === 4) {
+          releaseScan();
+        }
+      };
+      getNanoDataDb.mockImplementation(async (projectId: string) => ({
+        info: async () => {
+          await scanGate;
+          return {sizes: {active: byteCountByProject.get(projectId) ?? 0}};
+        },
+      }));
 
-      expect(teams.generatedAt).toBe(overall.generatedAt);
-      expect(people.generatedAt).toBe(overall.generatedAt);
-      expect(posted.generatedAt).toBe(overall.generatedAt);
+      try {
+        const [overall, teams, people, posted] = await Promise.all([
+          request(app)
+            .get('/api/admin/stats')
+            .query({refresh: 'true'})
+            .set('Authorization', `Bearer ${adminToken}`)
+            .expect(200)
+            .then(res => GetAdminStatsResponseSchema.parse(res.body)),
+          request(app)
+            .get('/api/admin/stats/teams')
+            .query({refresh: 'true'})
+            .set('Authorization', `Bearer ${adminToken}`)
+            .expect(200)
+            .then(res => GetAdminStatsTeamsResponseSchema.parse(res.body)),
+          request(app)
+            .get('/api/admin/stats/people')
+            .query({refresh: 'true'})
+            .set('Authorization', `Bearer ${adminToken}`)
+            .expect(200)
+            .then(res => GetAdminStatsPeopleResponseSchema.parse(res.body)),
+          request(app)
+            .post('/api/admin/stats/refresh')
+            .set('Authorization', `Bearer ${adminToken}`)
+            .expect(200)
+            .then(res => GetAdminStatsResponseSchema.parse(res.body)),
+        ]);
+
+        expect(getNanoDataDb).toHaveBeenCalledTimes(1);
+        expect(teams.generatedAt).toBe(overall.generatedAt);
+        expect(people.generatedAt).toBe(overall.generatedAt);
+        expect(posted.generatedAt).toBe(overall.generatedAt);
+      } finally {
+        releaseScan();
+        onGetAdminStatsSnapshot.current = undefined;
+      }
     });
   });
 

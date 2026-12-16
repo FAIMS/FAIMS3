@@ -3,12 +3,17 @@
  * Requires ATTEMPT_LIMITER_ENABLED=false (and usually
  * RATE_LIMITER_ENABLED=false) in api/.env for repeated local runs.
  */
-import {loginWebPersona, persona} from '../../helpers/auth.ts';
+import {
+  loginWebPersona,
+  persona,
+  resetBrowserSession,
+} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
 import {getConductorUrl} from '../../helpers/env.ts';
 import {
+  authenticatePersonaApi,
   completePasswordReset,
   requestPasswordResetLink,
 } from '../../helpers/seed.ts';
@@ -19,7 +24,7 @@ describe('Conductor — Password reset', () => {
   let resetUrl = '';
 
   it('should show and submit forgot-password form', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await browser.url(`${getConductorUrl()}/forgot-password`);
     await waitForTestId('conductor-forgot-form');
     await expect(byTestId('conductor-forgot-email-input')).toBeDisplayed();
@@ -33,7 +38,7 @@ describe('Conductor — Password reset', () => {
   });
 
   it('admin generates reset URL via API', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('operationsAdmin');
     const {url} = await requestPasswordResetLink(target.email);
     resetUrl = url;
@@ -70,9 +75,8 @@ describe('Conductor — Password reset', () => {
     } finally {
       // Restore original seed password for later suites — even if the
       // wait/capture above fails and leaves the persona on tempPassword.
-      await browser.reloadSession();
-      await loginWebPersona('operationsAdmin');
-      const {code} = await requestPasswordResetLink(target.email);
+      const {token} = await authenticatePersonaApi('operationsAdmin');
+      const {code} = await requestPasswordResetLink(target.email, token);
       await completePasswordReset(code, target.password);
     }
   });

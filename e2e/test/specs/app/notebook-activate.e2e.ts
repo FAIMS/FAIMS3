@@ -1,14 +1,14 @@
 /**
  * Notebook workspace and activation (contributor persona).
  */
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import AppNotebooksPage from '../../pageobjects/app-notebooks.ts';
 
 describe('App — Notebook activate', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectContributor');
   });
 

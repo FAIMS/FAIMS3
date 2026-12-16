@@ -114,14 +114,10 @@ describe('useIsRecordDownloadUnderway', () => {
   it('stops polling once unmounted', () => {
     // A notebook opened and closed repeatedly would otherwise accumulate one
     // live poll per visit.
-    const setInterval = vi.spyOn(globalThis, 'setInterval');
-    const clearInterval = vi.spyOn(globalThis, 'clearInterval');
     const {unmount} = renderForSyncMode('both');
-    const intervalId = setInterval.mock.results[0].value;
+    expect(vi.getTimerCount()).toBe(1);
     unmount();
-    expect(clearInterval).toHaveBeenCalledWith(intervalId);
-    setInterval.mockRestore();
-    clearInterval.mockRestore();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

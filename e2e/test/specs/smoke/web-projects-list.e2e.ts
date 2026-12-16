@@ -1,7 +1,7 @@
 /**
  * Projects list smoke after Control Centre login.
  */
-import {loginWebPersona} from '../../helpers/auth.ts';
+import {loginWebPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
 import {waitForTestId} from '../../helpers/wait.ts';
@@ -9,7 +9,7 @@ import {getWebUrl} from '../../helpers/env.ts';
 
 describe('Smoke — Web projects list', () => {
   it('should display the projects list page (team member)', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginWebPersona('memberBoth');
     await browser.url(`${getWebUrl()}/projects`);
     await waitForTestId('web-projects-heading');
@@ -21,7 +21,7 @@ describe('Smoke — Web projects list', () => {
   });
 
   it('should show create project button for team member creator', async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     // TEAM_MEMBER cannot create; TEAM_MEMBER_CREATOR can
     await loginWebPersona('redMemberCreator');
     await browser.url(`${getWebUrl()}/projects`);

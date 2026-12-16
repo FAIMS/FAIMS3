@@ -3,7 +3,7 @@
  * manager empty state is the expected listing and activation does not show
  * the download prompt. Prompt-on-unseen listing is covered by unit tests.
  */
-import {loginAppPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {getAppUrl} from '../../helpers/env.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {byTestId} from '../../helpers/selectors.ts';
@@ -12,7 +12,7 @@ import AppNotebooksPage from '../../pageobjects/app-notebooks.ts';
 
 describe('App — Contextual map layers', () => {
   before(async () => {
-    await browser.reloadSession();
+    await resetBrowserSession();
     await loginAppPersona('projectContributor');
   });
 

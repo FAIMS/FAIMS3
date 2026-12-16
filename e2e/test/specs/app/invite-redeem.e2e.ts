@@ -3,13 +3,13 @@
  * workspace and see the notebook appear without a Conductor round-trip.
  */
 import {$} from '@wdio/globals';
-import {loginAppPersona, loginWebPersona} from '../../helpers/auth.ts';
+import {loginAppPersona, resetBrowserSession} from '../../helpers/auth.ts';
 import {captureStep} from '../../helpers/screenshot.ts';
 import {
+  authenticatePersonaApi,
   createNotebookFromTemplate,
   createNotebookInvite,
   findTeamIdByName,
-  getWebAuthSession,
   refreshAccessToken,
 } from '../../helpers/seed.ts';
 import {byTestId} from '../../helpers/selectors.ts';
@@ -20,16 +20,19 @@ describe('App — Redeem invite while signed in', () => {
   let inviteId = '';
 
   before(async () => {
-    await browser.reloadSession();
-    await loginWebPersona('redMemberCreator');
-    let {token} = await getWebAuthSession();
+    await resetBrowserSession();
+    const session = await authenticatePersonaApi('redMemberCreator');
+    let token = session.token;
     const teamId = await findTeamIdByName('Red', token);
     const notebookId = await createNotebookFromTemplate({
       name: surveyName,
       teamId,
       token,
     });
-    token = await refreshAccessToken();
+    token = await refreshAccessToken({
+      accessToken: token,
+      refreshToken: session.refreshToken,
+    });
     const invite = await createNotebookInvite({
       notebookId,
       name: `Redeem ${surveyName}`,
@@ -39,7 +42,6 @@ describe('App — Redeem invite while signed in', () => {
     });
     inviteId = invite.inviteId;
 
-    await browser.reloadSession();
     await loginAppPersona('projectGuest');
   });
 

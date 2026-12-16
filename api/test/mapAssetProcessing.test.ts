@@ -692,7 +692,12 @@ describe('map asset worker processing', () => {
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
+    let markNormalizeEntered: () => void = () => undefined;
+    const normalizeEntered = new Promise<void>(resolve => {
+      markNormalizeEntered = resolve;
+    });
     normalizeMapUpload.mockImplementation(async () => {
+      markNormalizeEntered();
       await gate;
       return normalizedFixture();
     });
@@ -702,14 +707,7 @@ describe('map asset worker processing', () => {
       claimTimeoutMs: CLAIM_TIMEOUT_MS,
     });
     try {
-      const started = Date.now();
-      while (Date.now() - started < 2000) {
-        const current = await getMapAsset(asset._id);
-        if (current.processingAttempts === 1) {
-          break;
-        }
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
+      await normalizeEntered;
       const claimed = await getMapAsset(asset._id);
       expect(claimed.processingAttempts).toBe(1);
       expect(claimed.status).toBe('processing');
