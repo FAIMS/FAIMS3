@@ -125,6 +125,20 @@ export function buildConductorRuntimeEnv(
   input: ConductorRuntimeEnvInput
 ): Record<string, string> {
   const env = buildStringEnvMapFromRuntime(input.coreConfig, 'api');
+  const coreEndpointRedirects = new Set([
+    input.coreConfig.endpoints.apiUrl,
+    input.coreConfig.endpoints.appUrl,
+    input.coreConfig.endpoints.webUrl,
+    `${input.coreConfig.android.appId}://`,
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://localhost:8080',
+    'http://localhost:8000',
+  ]);
+  const additionalRedirectUrls =
+    input.coreConfig.endpoints.redirectWhitelist?.filter(
+      url => !coreEndpointRedirects.has(url)
+    ) ?? [];
 
   env.PROFILE_NAME = 'default';
   env.KEY_SOURCE = 'AWS_SM';
@@ -150,7 +164,7 @@ export function buildConductorRuntimeEnv(
     appUrl: input.webAppPublicUrl,
     webUrl: input.webUrl,
     appId: input.appId,
-    additionalUrls: input.coreConfig.endpoints.redirectWhitelist,
+    additionalUrls: additionalRedirectUrls,
     includeLocalhost: input.localhostWhitelist,
   }).join(',');
 

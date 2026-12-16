@@ -8,6 +8,7 @@ import {
 const core = parseBuildConfig({
   identity: {serverId: 'test-issuer'},
   auth: {jwtIss: 'https://issuer.example'},
+  endpoints: {redirectWhitelist: ['https://legacy.example.com']},
   authProviders: {
     google: {
       id: 'google',
@@ -102,6 +103,10 @@ describe('buildConductorRuntimeEnv', () => {
         'org.example.app://',
         'https://legacy.example.com',
       ])
+    );
+    expect(env.REDIRECT_WHITELIST).not.toContain('http://localhost');
+    expect(env.REDIRECT_WHITELIST).not.toContain(
+      'org.fedarch.faims3://'
     );
   });
 
