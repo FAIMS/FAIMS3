@@ -19,6 +19,21 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  detect-do-terraform-changes:
+    name: Detect DO Terraform changes
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.filter.outputs.do_terraform }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+      - name: Detect relevant file changes
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            do_terraform:
+              - 'infrastructure/digital-ocean/**/*.tf'
   build:
     name: Build and Test
     timeout-minutes: 15
@@ -419,3 +434,25 @@ jobs:
           sudo docker compose logs --tail=200 couchdb || true
           echo "==== service logs ===="
           tail -n 400 /tmp/faims-*.log || true
+
+  terraform-digital-ocean:
+    name: Terraform (DigitalOcean)
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    needs: detect-do-terraform-changes
+    if: needs.detect-do-terraform-changes.outputs.changed == 'true'
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform format check
+        run: terraform -chdir=infrastructure/digital-ocean fmt -check -recursive
+
+      - name: Terraform init (example)
+        run: terraform -chdir=infrastructure/digital-ocean/example init -backend=false
+
+      - name: Terraform validate (example)
+        run: terraform -chdir=infrastructure/digital-ocean/example validate

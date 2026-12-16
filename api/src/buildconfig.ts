@@ -139,7 +139,7 @@ export function assertLocalStartupConfig(): void {
 
 /** Signing-key singleton. */
 export const keyService: IKeyService = getKeyService(config.keySource, {
-  conductorInstanceName: config.conductorInstanceName,
+  jwtIss: config.jwtIss,
   conductorKeyId: config.conductorKeyId,
   awsSecretKeyArn: config.awsSecretKeyArn,
   privateKeyPath,
