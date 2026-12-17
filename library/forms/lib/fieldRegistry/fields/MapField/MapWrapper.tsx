@@ -53,7 +53,10 @@ interface MapProps extends ButtonProps {
   featureType: 'Point' | 'Polygon' | 'LineString';
   zoom: number;
   center?: [number, number];
-  setFeatures: (features: object | undefined, action: MapAction) => void;
+  setFeatures: (
+    features: GeoJSONFeatureCollection | null,
+    action: MapAction
+  ) => void;
   setNoPermission: (flag: boolean) => void;
   isLocationSelected: boolean;
   openMap?: () => void;
@@ -561,7 +564,7 @@ function MapWrapper(props: MapProps) {
               }}
               onClick={() => {
                 setShowConfirmSave(false);
-                props.setFeatures(undefined, 'save');
+                props.setFeatures(null, 'save');
                 setMapOpen(false);
               }}
             >
