@@ -58,7 +58,7 @@ export type ExpressionEditorProps = {
   onChange: (value: string) => void;
   /** Label / kind lookup; swapped via a CM compartment when fields change. */
   catalog: ChipCatalog;
-  /** Options for the `@` popup; the same list the Insert picker uses. */
+  /** Options for the `@` popup (see buildInsertOptions). */
   insertOptions?: InsertOption[];
   /** Outlined error appearance; compile messages stay outside this component. */
   error?: boolean;

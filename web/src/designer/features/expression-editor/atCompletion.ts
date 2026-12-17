@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file Typing `@` in the expression opens a popup at the cursor to search
- * and insert a field, function or constant. It offers the same options, in
- * the same order, as the Insert picker.
+ * and insert a field, function or constant.
  */
 
 import {
@@ -57,7 +56,7 @@ export const reconfigureInsertOptions = (options: InsertOption[]) =>
 /**
  * Replaces the typed `@query` with the chosen option: a function call with
  * the caret between its brackets, or a `{ref}`. Spacing and the comma
- * between function arguments follow the picker's rules.
+ * between function arguments are worked out by {@link pickerInsert}.a
  *
  * @param view - Editor to change.
  * @param option - The option chosen in the popup.

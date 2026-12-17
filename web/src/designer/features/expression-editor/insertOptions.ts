@@ -2,8 +2,7 @@
 /**
  * @file Everything that can be inserted into an expression (fields, parent
  * and linked fields, notebook metadata, functions, constants) as one list,
- * with one ranked search over it. The search is separate from any control so
- * a picker and an in-editor popup can share the same results.
+ * with one ranked search over it, for the `@` popup in the expression editor.
  */
 
 import {
@@ -43,7 +42,7 @@ export const INSERT_GROUP_LABELS: Record<InsertKind, string> = {
   constant: 'Constants',
 };
 
-/** One-word label for each kind, for the picker's filter checkboxes. */
+/** One-word label for each kind, for the filter checkboxes. */
 export const INSERT_FILTER_LABELS: Record<InsertKind, string> = {
   field: 'Fields',
   parent: 'Parents',
@@ -69,9 +68,9 @@ export const hasInsertKindFilter = (options: {kind: InsertKind}[]): boolean =>
   new Set(options.map(option => option.kind)).size > KINDS_ALWAYS_PRESENT;
 
 /**
- * The options left once the kind filter is applied, for the Insert picker
- * and the `@` popup alike. Hidden kinds are ignored while no filter is
- * offered, so a kind cannot stay hidden with no checkbox to bring it back.
+ * The options left once the kind filter is applied. Hidden kinds are
+ * ignored while no filter is offered, so a kind cannot stay hidden with no
+ * checkbox to bring it back.
  *
  * @param options - From buildInsertOptions.
  * @param hiddenKinds - Kinds unticked in the filter.
