@@ -23,6 +23,9 @@ services:
     environment:
       # Override this so that the API refers to the internal DNS name
       - COUCHDB_INTERNAL_URL=http://couchdb:5984
+      # Keep COUCHDB_PUBLIC_URL=http://localhost:5985 for browsers, but warm
+      # couch-auth-proxy over Docker DNS from inside the API container.
+      - COUCH_AUTH_PROXY_INTERNAL_URL=http://couch-auth-proxy:8000
       - ATTACHMENT_S3_ENDPOINT=http://rustfs:9000
       # Browsers cannot resolve `rustfs`; sign download URLs for localhost.
       - ATTACHMENT_S3_PUBLIC_ENDPOINT=http://localhost:9000
@@ -40,6 +43,8 @@ services:
     command: pnpm run watch-api
     depends_on:
       couchdb:
+        condition: service_healthy
+      couch-auth-proxy:
         condition: service_healthy
       rustfs:
         condition: service_started

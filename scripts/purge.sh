@@ -22,8 +22,8 @@ usage() {
   echo "               Required unless --build or --env is given."
   echo "  --build      Delete hardcoded compile output, dist folders, and"
   echo "               CDK asset caches for this repo (see BUILD_PATHS)."
-  echo "  --env        Recursively delete .env files in this repo"
-  echo "               (skips .git and node_modules; keeps .env.dist)."
+  echo "  --env        Delete local-dev .env files via scripts/clearEnv.sh --env-only"
+  echo "               (keeps .env.dist, api/keys, local.ini, and deploy/ops .env files)."
 }
 
 # Compile / bundler / native / docs / CDK output only. Do not add source
@@ -100,20 +100,7 @@ remove_build_artifacts() {
 }
 
 remove_env_files() {
-  local items_removed=0
-  local env_file
-
-  echo "Removing .env files from: $repo_root"
-  while IFS= read -r -d '' env_file; do
-    echo "Removing: $env_file"
-    rm -f "$env_file"
-    items_removed=$((items_removed + 1))
-  done < <(
-    find "$repo_root" \
-      \( -type d \( -name ".git" -o -name "node_modules" \) -prune \) -o \
-      \( \( -type f -o -type l \) -name ".env" -print0 \)
-  )
-  echo "Env purge complete. Removed $items_removed items."
+  "$script_dir/clearEnv.sh" --env-only
 }
 
 purge_build=false

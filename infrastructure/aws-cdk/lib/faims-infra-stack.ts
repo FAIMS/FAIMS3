@@ -130,12 +130,14 @@ export class FaimsInfraStack extends cdk.Stack {
     // the guest sync read gap).
 
     let couchPublicEndpoint = couchDb.couchEndpoint;
+    let couchAuthProxy: CouchAuthProxy | undefined;
 
     if (couchAuthProxyEnabled) {
-      const couchAuthProxy = new CouchAuthProxy(this, 'couch-auth-proxy', {
+      couchAuthProxy = new CouchAuthProxy(this, 'couch-auth-proxy', {
         vpc: networking.vpc,
         sharedBalancer: networking.sharedBalancer,
         domainName: domains.couch,
+        baseDomain: config.aws.domains.baseDomain,
         certificate: primaryCert,
         couchInternalUrl: couchDb.internalEndpoint,
         couchAdminSecret: couchDb.passwordSecret,
@@ -150,6 +152,9 @@ export class FaimsInfraStack extends cdk.Stack {
           'https://localhost',
           'capacitor://localhost',
           `${config.core.android.appId}://localhost`,
+          ...(config.aws.conductor.localhostWhitelist
+            ? ['http://localhost:3000', 'http://localhost:3001']
+            : []),
         ],
         image: config.aws.couchAuthProxy.image,
         imageTag: config.aws.couchAuthProxy.imageTag,
@@ -199,9 +204,11 @@ export class FaimsInfraStack extends cdk.Stack {
       hz: hz,
       couchDbAdminSecret: couchDb.passwordSecret,
       couchDBEndpoint: couchPublicEndpoint,
-      // Always VPC-internal for admin; proxy warm is gated by the enabled flag.
+      // Always VPC-internal for admin; proxy warm uses VPC-private Cloud Map
+      // URL when enabled (falling back to COUCHDB_PUBLIC_URL if unset).
       couchDBInternalUrl: couchDb.internalEndpoint,
       couchAuthProxyEnabled,
+      couchAuthProxyInternalUrl: couchAuthProxy?.internalEndpoint,
       couchDBPort: couchDb.exposedPort,
       webAppPublicUrl: `https://${domains.faims}`,
       appId: config.core.android.appId,
@@ -225,6 +232,14 @@ export class FaimsInfraStack extends cdk.Stack {
       ec2.Port.tcp(couchDb.internalPort),
       'Allow traffic from Conductor tasks to CouchDB'
     );
+
+    if (couchAuthProxy) {
+      couchAuthProxy.serviceSecurityGroup.connections.allowFrom(
+        conductor.serviceSecurityGroup,
+        ec2.Port.tcp(couchAuthProxy.internalPort),
+        'Allow traffic from Conductor tasks to couch-auth-proxy'
+      );
+    }
 
     // SPATIAL WORKERS
     // ===============

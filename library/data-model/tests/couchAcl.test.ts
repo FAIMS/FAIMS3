@@ -65,10 +65,14 @@ describe('couch-auth-proxy ACL helpers', () => {
     expect(ACL_INHERIT_FIELD).toBe('record_id');
   });
 
-  test('toProxyRoleGrant prefixes roles with r-', () => {
+  test('toProxyRoleGrant always prefixes raw CouchDB roles with r-', () => {
     expect(toProxyRoleGrant('writers')).toBe('r-writers');
-    expect(toProxyRoleGrant('r-writers')).toBe('r-writers');
-    expect(toProxyRoleGrant('u-alice')).toBe('u-alice');
+    expect(toProxyRoleGrant('r-site||PROJECT_CONTRIBUTOR')).toBe(
+      'r-r-site||PROJECT_CONTRIBUTOR'
+    );
+    expect(toProxyRoleGrant('u-survey||PROJECT_CONTRIBUTOR')).toBe(
+      'r-u-survey||PROJECT_CONTRIBUTOR'
+    );
     expect(toProxyRoleGrant(COUCH_ADMIN_ROLE_NAME)).toBe(
       `r-${COUCH_ADMIN_ROLE_NAME}`
     );
@@ -134,7 +138,7 @@ describe('couch-auth-proxy ACL helpers', () => {
     const db = new PouchDB(`acl-ensure-${Date.now()}`, {adapter: 'memory'});
     await seedProxyAclStub(db, buildDbAclOverlay(projectId));
     const firstResult = await ensureDataDbAclOverlay({
-      db: db as any,
+      db,
       projectId,
     });
     expect(firstResult.status).toBe('unchanged');
@@ -143,7 +147,7 @@ describe('couch-auth-proxy ACL helpers', () => {
     );
     const shapeFirst = await db.get<{_rev: string}>(FAIMS_ACL_SHAPE_DDOC_ID);
     const secondResult = await ensureDataDbAclOverlay({
-      db: db as any,
+      db,
       projectId,
     });
     expect(secondResult.status).toBe('unchanged');
@@ -168,7 +172,7 @@ describe('couch-auth-proxy ACL helpers', () => {
       validate_doc_update: string;
       version: string;
     }>('_design/acl');
-    const result = await ensureDataDbAclOverlay({db: db as any, projectId});
+    const result = await ensureDataDbAclOverlay({db, projectId});
     expect(result.status).toBe('updated');
     const repaired = await db.get<{
       dbacl: DbAclOverlay;
@@ -187,10 +191,23 @@ describe('couch-auth-proxy ACL helpers', () => {
 
   test('ensureDataDbAclOverlay reports missing_proxy_ddoc without inventing map', async () => {
     const db = new PouchDB(`acl-missing-${Date.now()}`, {adapter: 'memory'});
-    const result = await ensureDataDbAclOverlay({db: db as any, projectId});
+    const result = await ensureDataDbAclOverlay({db, projectId});
     expect(result.status).toBe('missing_proxy_ddoc');
     await expect(db.get('_design/acl')).rejects.toBeTruthy();
     await db.get(FAIMS_ACL_SHAPE_DDOC_ID);
+    await db.destroy();
+  });
+
+  test('ensureDataDbAclOverlay skips faims_acl_shape when ensureShapeDoc is false', async () => {
+    const db = new PouchDB(`acl-no-shape-${Date.now()}`, {adapter: 'memory'});
+    await seedProxyAclStub(db, buildDbAclOverlay(projectId));
+    const result = await ensureDataDbAclOverlay({
+      db,
+      projectId,
+      ensureShapeDoc: false,
+    });
+    expect(result.status).toBe('unchanged');
+    await expect(db.get(FAIMS_ACL_SHAPE_DDOC_ID)).rejects.toBeTruthy();
     await db.destroy();
   });
 });

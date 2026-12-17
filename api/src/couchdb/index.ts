@@ -17,6 +17,7 @@ import {
   DATABASE_TYPE,
   DatabaseInterface,
   DatabaseType,
+  hashProxyAclState,
   initAuthDB,
   initDataDB,
   initInvitesDB,
@@ -28,12 +29,14 @@ import {
   initTemplatesDB,
   initTombstoneDB,
   InvitesDB,
+  isProxyAclUpToDate,
   GetDbById,
   collectProjectDataDbs,
   dataDbNameForProject,
   mapWithConcurrencyLimit,
   migrateDbs,
   ProjectDataDbRef,
+  recordProxyAclState,
   registerDbAtCurrentVersion,
   unregisterDbMigrationDoc,
   unregisterDbSetupDoc,
@@ -560,23 +563,48 @@ export const initialiseDataDb = async ({
     );
   }
 
-  // When COUCH_AUTH_PROXY_ENABLED: warm via COUCHDB_PUBLIC_URL so the proxy
-  // installs `_design/acl`, then patch FAIMS dbacl. When disabled: skip warm
-  // (no proxy calls) but still attempt dbacl/shape overlay if the ddoc exists.
+  // When COUCH_AUTH_PROXY_ENABLED: warm via COUCH_AUTH_PROXY_INTERNAL_URL
+  // (falling back to COUCHDB_PUBLIC_URL) so the proxy installs `_design/acl`,
+  // then patch FAIMS dbacl. When disabled: skip warm (no proxy calls) but
+  // still attempt dbacl overlay if the ddoc exists.
+  // Skip when db-setup already records a matching proxyAcl hash (unless forceSetup).
   // In unit tests there is usually no proxy — skip rather than fail init.
   if (!isTesting) {
     try {
-      await ensureProjectDataDbAcl({
+      const setupStore = getMigrationDbStore();
+      const proxyAclHash = await hashProxyAclState({
         projectId,
-        db: dataDb as unknown as {
-          get: (id: string) => Promise<Record<string, unknown>>;
-          put: (doc: Record<string, unknown>) => Promise<unknown>;
-        },
-        requireProxyDdoc: false,
+        proxyEnabled: config.couchAuthProxyEnabled,
       });
+      const proxyAclUpToDate =
+        !forceSetup &&
+        (await isProxyAclUpToDate({
+          setupStore,
+          dbName,
+          hash: proxyAclHash,
+        }));
+      if (!proxyAclUpToDate) {
+        const result = await ensureProjectDataDbAcl({
+          projectId,
+          dbName,
+          db: dataDb,
+          requireProxyDdoc: false,
+          ensureShapeDoc: false,
+        });
+        if (
+          result.status !== 'missing_proxy_ddoc' ||
+          !config.couchAuthProxyEnabled
+        ) {
+          await recordProxyAclState({
+            setupStore,
+            dbName,
+            hash: proxyAclHash,
+          });
+        }
+      }
     } catch (e) {
       console.warn(
-        `Warning: could not warm/patch proxy ACL for data-${projectId}:`,
+        `Warning: could not warm/patch proxy ACL for ${dbName}:`,
         e instanceof Error ? e.message : e
       );
     }

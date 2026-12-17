@@ -54,7 +54,7 @@ import {
   roleDetails,
   ROOT_DESCRIPTION_MAX_LENGTH,
   normalizeRootDescriptionForStore,
-  isNotFoundError as isCouchNotFoundError,
+  isPouchNotFound,
   safeWriteDocument,
   TemplateDocument,
   buildUiSpecProperties,
@@ -406,8 +406,7 @@ function seedDescription(description?: string): string | undefined {
 /** Seed helpers may see API `ItemNotFoundException` or raw Couch not_found. */
 function isNotFoundError(error: unknown): boolean {
   return (
-    error instanceof Exceptions.ItemNotFoundException ||
-    isCouchNotFoundError(error)
+    error instanceof Exceptions.ItemNotFoundException || isPouchNotFound(error)
   );
 }
 

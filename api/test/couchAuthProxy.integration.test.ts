@@ -28,6 +28,7 @@ import {
   encodeClaim,
   ensureDataDbAclOverlay,
   initDataDB,
+  isPouchNotFound,
   Role,
 } from '@faims3/data-model';
 
@@ -81,7 +82,7 @@ async function ensureCouchUser(args: {
   };
   try {
     const existing = await usersDb.get(id);
-    await usersDb.put({...doc, _rev: (existing as {_rev: string})._rev});
+    await usersDb.put({...doc, _rev: existing._rev});
   } catch {
     await usersDb.put(doc);
   }
@@ -91,12 +92,29 @@ function userDb(name: string, password: string): PouchDB.Database {
   return new PouchDB(`${publicAuthedUrl(name, password)}/${DATA_DB}`);
 }
 
+function couchErrorInfo(err: unknown): {
+  status?: unknown;
+  statusCode?: unknown;
+  name?: unknown;
+  message?: unknown;
+} {
+  return err && typeof err === 'object'
+    ? (err as {
+        status?: unknown;
+        statusCode?: unknown;
+        name?: unknown;
+        message?: unknown;
+      })
+    : {};
+}
+
 async function expectNotFound(p: Promise<unknown>): Promise<void> {
   try {
     await p;
     expect.fail('expected document access to fail');
-  } catch (err: any) {
-    const status = err?.status || err?.statusCode || err?.name;
+  } catch (err: unknown) {
+    const e = couchErrorInfo(err);
+    const status = e.status || e.statusCode || e.name;
     // Proxy may briefly return 503 while the ACL follower starts; treat other
     // denials as isolation success.
     expect([404, 403, 'not_found', 'forbidden']).toContain(status);
@@ -107,8 +125,9 @@ async function expectForbidden(p: Promise<unknown>): Promise<void> {
   try {
     await p;
     expect.fail('expected write to be forbidden');
-  } catch (err: any) {
-    const status = err?.status || err?.statusCode || err?.name;
+  } catch (err: unknown) {
+    const e = couchErrorInfo(err);
+    const status = e.status || e.statusCode || e.name;
     expect([403, 404, 'forbidden', 'not_found']).toContain(status);
   }
 }
@@ -125,12 +144,13 @@ async function waitForAclReady(db: PouchDB.Database): Promise<void> {
     try {
       await db.info();
       return;
-    } catch (err: any) {
+    } catch (err: unknown) {
       lastErr = err;
-      const msg = String(err?.message || err);
-      if (!msg.includes('ACL cache unavailable') && err?.status !== 503) {
+      const e = couchErrorInfo(err);
+      const msg = String(e.message || err);
+      if (!msg.includes('ACL cache unavailable') && e.status !== 503) {
         // info() itself can 404 for non-members; any non-503 means follower up
-        if (err?.status === 404 || err?.status === 403) return;
+        if (e.status === 404 || e.status === 403) return;
         throw err;
       }
       await new Promise(r => setTimeout(r, 500));
@@ -157,10 +177,11 @@ async function putWithRetry(
       return await db.put(
         doc as PouchDB.Core.PutDocument<Record<string, unknown>>
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       lastErr = err;
-      const status = err?.status || err?.statusCode;
-      const msg = String(err?.message || err);
+      const e = couchErrorInfo(err);
+      const status = e.status || e.statusCode;
+      const msg = String(e.message || err);
       const retryable =
         status === 500 ||
         status === 503 ||
@@ -199,8 +220,8 @@ describe('couch-auth-proxy data DB ACL', () => {
       const msg =
         `couch-auth-proxy not reachable at ${PUBLIC_URL}/_couch-auth-proxy/health. ` +
         `Start with: docker compose up -d couchdb couch-auth-proxy`;
-      // In CI the Build & Lint "Couch auth-proxy ACL" job must bring the stack
-      // up — skip would hide a broken compose/image pin.
+      // In CI the e2e job ("Run couch-auth-proxy ACL integration tests") must
+      // bring the stack up — skip would hide a broken compose/image pin.
       if (process.env.CI === 'true' || process.env.CI === '1') {
         throw new Error(msg);
       }
@@ -237,7 +258,7 @@ describe('couch-auth-proxy data DB ACL', () => {
       );
     }
     const overlay = await ensureDataDbAclOverlay({
-      db: adminData as any,
+      db: adminData,
       projectId: PROJECT_ID,
     });
     if (overlay.status === 'missing_proxy_ddoc') {
@@ -405,9 +426,7 @@ describe('couch-auth-proxy data DB ACL', () => {
     const dbC = userDb(contributor, password);
     await waitForAclReady(dbC);
 
-    const cRec = (await dbC.get(recordId)) as unknown as {
-      created_by: string;
-    };
+    const cRec = await dbC.get<{created_by: string}>(recordId);
     expect(cRec.created_by).toBe(guestA);
 
     const contribRev = `frev-${PROJECT_ID}-contrib`;
@@ -422,10 +441,10 @@ describe('couch-auth-proxy data DB ACL', () => {
       type: 'FormA',
     });
 
-    const aSeesContrib = (await dbA.get(contribRev)) as unknown as {
+    const aSeesContrib = await dbA.get<{
       created_by: string;
       record_id: string;
-    };
+    }>(contribRev);
     expect(aSeesContrib.created_by).toBe(contributor);
     expect(aSeesContrib.record_id).toBe(recordId);
 
@@ -547,7 +566,7 @@ describe('couch-auth-proxy data DB ACL', () => {
     if (!shouldRun) ctx.skip();
     const adminData = new PouchDB(adminDbUrl(DATA_DB));
     const rec = await adminData.get(recordId);
-    expect((rec as {_id: string})._id).toBe(recordId);
+    expect(rec._id).toBe(recordId);
     const all = await adminData.allDocs({include_docs: false});
     const ids = new Set(all.rows.map(r => r.id));
     expect(ids.has(recordId)).toBe(true);
@@ -571,8 +590,8 @@ describe('couch-auth-proxy COUCH_PRELOAD_DB_INCLUDE', () => {
     try {
       await db.get('_design/acl');
       return true;
-    } catch (err: any) {
-      if (err?.status === 404 || err?.name === 'not_found') return false;
+    } catch (err: unknown) {
+      if (isPouchNotFound(err)) return false;
       throw err;
     } finally {
       await db.close().catch(() => undefined);

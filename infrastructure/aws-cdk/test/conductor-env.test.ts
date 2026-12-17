@@ -275,3 +275,62 @@ describe('buildConductorRuntimeEnv startup migration lock', () => {
     ).toBe('false');
   });
 });
+
+describe('buildConductorRuntimeEnv couch-auth-proxy internal URL', () => {
+  it('overlays COUCH_AUTH_PROXY_INTERNAL_URL when provided', () => {
+    const env = buildConductorRuntimeEnv({
+      coreConfig: core,
+      conductorEndpoint: 'https://api.example.com:443',
+      webAppPublicUrl: 'https://app.example.com',
+      webUrl: 'https://web.example.com',
+      appId: 'org.example.app',
+      couchDBEndpoint: 'https://couch.example.com:443',
+      couchDBInternalUrl: 'http://couchdb.internal.example.com:5984',
+      couchAuthProxyEnabled: true,
+      couchAuthProxyInternalUrl:
+        'http://couch-auth-proxy.proxy.internal.example.com:8000',
+      couchDBPort: 443,
+      conductorExternalPort: 443,
+      conductorInternalPort: 8000,
+      privateKeySecretArn:
+        'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:pk',
+      localhostWhitelist: false,
+      enabledAuthProviders: [],
+      secretEnvKeys,
+    });
+    expect(env.COUCH_AUTH_PROXY_ENABLED).toBe('true');
+    expect(env.COUCH_AUTH_PROXY_INTERNAL_URL).toBe(
+      'http://couch-auth-proxy.proxy.internal.example.com:8000'
+    );
+  });
+
+  it('strips any local coreConfig couchAuthProxyInternalUrl when CDK omits it', () => {
+    const coreWithLocalProxy = parseBuildConfig({
+      identity: {serverId: 'test-issuer'},
+      auth: {jwtIss: 'https://issuer.example'},
+      endpoints: {
+        couchAuthProxyInternalUrl: 'http://couch-auth-proxy:8000',
+      },
+    });
+    const env = buildConductorRuntimeEnv({
+      coreConfig: coreWithLocalProxy,
+      conductorEndpoint: 'https://api.example.com:443',
+      webAppPublicUrl: 'https://app.example.com',
+      webUrl: 'https://web.example.com',
+      appId: 'org.example.app',
+      couchDBEndpoint: 'https://couch.example.com:443',
+      couchDBInternalUrl: 'http://couchdb.internal.example.com:5984',
+      couchAuthProxyEnabled: false,
+      couchDBPort: 443,
+      conductorExternalPort: 443,
+      conductorInternalPort: 8000,
+      privateKeySecretArn:
+        'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:pk',
+      localhostWhitelist: false,
+      enabledAuthProviders: [],
+      secretEnvKeys,
+    });
+    expect(env.COUCH_AUTH_PROXY_ENABLED).toBe('false');
+    expect(env.COUCH_AUTH_PROXY_INTERNAL_URL).toBeUndefined();
+  });
+});

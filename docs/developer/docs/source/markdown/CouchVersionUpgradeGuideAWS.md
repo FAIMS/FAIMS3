@@ -96,17 +96,17 @@ load). The export script writes this when you pass `--region`; if missing, add:
 AWS_DEFAULT_REGION=ap-southeast-2
 ```
 
-### Local access to VPC-only Couch (placeholder)
+### Local access to VPC-only Couch (couch auth proxy)
 
-`env-from-cdk-stack` copies Conductor task env, so `COUCHDB_INTERNAL_URL` is
+`api-env-from-cdk-stack.sh` copies Conductor task env, so `COUCHDB_INTERNAL_URL` is
 the VPC hostname `http://couchdb.internal.<baseDomain>:5984`. Laptops cannot
 resolve that name.
 
-**Today:** Couch is still on the public ALB. Laptop scripts
-(`dump-user-emails`, `migrate-with-keys`, baseline) can use that public
-endpoint the same way they did before. Manually set `COUCHDB_INTERNAL_URL` to
-the same value as `COUCHDB_PUBLIC_URL` (`https://db.<domain>:443`). Leave
-`COUCHDB_PUBLIC_URL` as the public hostname.
+**When `aws.couchAuthProxy.enabled` is `false` (default):** Couch is still on
+the public ALB. Laptop scripts (`dump-user-emails`, `migrate-with-keys`,
+baseline) can use that public endpoint the same way they did before. Manually
+set `COUCHDB_INTERNAL_URL` to the same value as `COUCHDB_PUBLIC_URL`
+(`https://db.<domain>:443`). Leave `COUCHDB_PUBLIC_URL` as the public hostname.
 
 ```bash
 # api/.env — override the exported VPC hostname for laptop access
@@ -116,11 +116,11 @@ COUCHDB_INTERNAL_URL=https://db.<your domain>:443
 COUCH_URL=https://db.<your domain>:443
 ```
 
-**When couch-auth-proxy is deployed** (Couch no longer on the public ALB;
-[#2211](https://github.com/FAIMS/FAIMS3/pull/2211) — expected on `main` later),
+**When `aws.couchAuthProxy.enabled` is `true`** (Couch detached from the public
+ALB; see [CouchAuthProxyDeployment](Authorisation/CouchAuthProxyDeployment.md)),
 the public URL is a proxy, not the Couch Conductor talks to. Laptop scripts
-must then reach the **internal** service (the same one the API uses), not the
-public proxy.
+must reach the **internal** service (the same one the API uses), not the public
+proxy.
 
 **Fix then:** SSM port-forward Couch `:5984` to localhost, then point both
 `api/.env` and `scripts/.env` at the tunnel (leave `COUCHDB_PUBLIC_URL` as the

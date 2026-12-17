@@ -615,6 +615,53 @@ test('parseApiEnv defaults couchAuthProxyEnabled true when omitted and honours o
   );
 });
 
+test('parseApiEnv parses optional COUCH_AUTH_PROXY_INTERNAL_URL and round-trips through build-config', () => {
+  assert.equal(parseApiEnv(MINIMAL_API).couchAuthProxyInternalUrl, undefined);
+  assert.equal(
+    parseApiEnv({...MINIMAL_API, COUCH_AUTH_PROXY_INTERNAL_URL: '   '})
+      .couchAuthProxyInternalUrl,
+    undefined
+  );
+  assert.equal(
+    parseApiEnv({
+      ...MINIMAL_API,
+      COUCH_AUTH_PROXY_INTERNAL_URL: 'http://couch-auth-proxy:8000/',
+    }).couchAuthProxyInternalUrl,
+    'http://couch-auth-proxy:8000'
+  );
+  assert.throws(
+    () =>
+      parseApiEnv({
+        ...MINIMAL_API,
+        COUCH_AUTH_PROXY_INTERNAL_URL: 'not-a-url',
+      }),
+    /Invalid URL for COUCH_AUTH_PROXY_INTERNAL_URL/
+  );
+
+  const withoutInternal = envMap(generateEnv({config: {}, platform: 'api'}));
+  assert.equal(withoutInternal.COUCH_AUTH_PROXY_INTERNAL_URL, undefined);
+
+  const withInternal = envMap(
+    generateEnv({
+      config: {
+        couchdb: {password: 'pw'},
+        endpoints: {
+          couchAuthProxyInternalUrl: 'http://couch-auth-proxy:8000',
+        },
+      },
+      platform: 'api',
+    })
+  );
+  assert.equal(
+    withInternal.COUCH_AUTH_PROXY_INTERNAL_URL,
+    'http://couch-auth-proxy:8000'
+  );
+  assert.equal(
+    parseApiEnv(withInternal).couchAuthProxyInternalUrl,
+    'http://couch-auth-proxy:8000'
+  );
+});
+
 test('web contents debugging defaults off and round-trips', () => {
   assert.equal(parseAppEnv(MINIMAL_APP).webContentsDebuggingEnabled, false);
   assert.equal(

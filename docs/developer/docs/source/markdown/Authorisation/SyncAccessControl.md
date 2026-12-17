@@ -6,7 +6,7 @@ with CouchDB.
 
 - Role and action definitions: [PermissionModel](../PermissionModel.md)
 - Deployment and operations guide: [CouchAuthProxyDeployment](CouchAuthProxyDeployment.md)
-- AWS CDK topology: [infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md)
+- AWS CDK topology: [infrastructure/aws-cdk/README.md](../../../../../../infrastructure/aws-cdk/README.md)
 
 ## Why a proxy sits in front of CouchDB
 
@@ -167,16 +167,23 @@ proxy and never triggers lazy installation on its own.
 
 **Warming** the proxy (`warmCouchAuthProxyAclDesignDoc` in
 `api/src/couchdb/couchAuthProxyAcl.ts`) solves this: Conductor sends an
-authenticated admin `GET {COUCHDB_PUBLIC_URL}/data-{projectId}` through the
-proxy so the proxy runs its `ensureDb` → `ensureAclDdoc` path and creates
-`_design/acl`. Conductor then calls `ensureDataDbAclOverlay` to patch `dbacl`
-and ensure `_design/faims_acl_shape`.
+authenticated admin `GET {COUCH_AUTH_PROXY_INTERNAL_URL || COUCHDB_PUBLIC_URL}/data-{projectId}`
+through the proxy so the proxy runs its `ensureDb` → `ensureAclDdoc` path and
+creates `_design/acl`. Conductor then calls `ensureDataDbAclOverlay` to patch
+`dbacl` and ensure `_design/faims_acl_shape`.
 
-| Lifecycle event                          | What runs                                                                                                                                                                                       |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Proxy startup                            | Preloads `/^data-/` databases from `/_all_dbs` (`COUCH_PRELOAD_DB_INCLUDE`) and ensures `_design/acl`                                                                                           |
-| New project / Conductor startup init     | `initDataDB` installs FAIMS design docs (`permissions`, indexes, `faims_acl_shape` via `DB_SETUP_VERSIONS.DATA.design`); Conductor warms the proxy via `COUCHDB_PUBLIC_URL` and patches `dbacl` |
-| `repair-data-db-acl --check` / `--write` | Verifies (or warms and repairs) `_design/acl` + `dbacl` + `_design/faims_acl_shape` across all `data-*` databases                                                                               |
+`COUCH_AUTH_PROXY_INTERNAL_URL` is optional and defaults to `COUCHDB_PUBLIC_URL`.
+Set it whenever Conductor runs inside a container or VPC where `COUCHDB_PUBLIC_URL`
+is browser-facing (for example `http://couch-auth-proxy:8000` in Docker Compose
+`--all` mode while browsers keep `http://localhost:5985`, or the VPC-private
+Cloud Map URL `http://couch-auth-proxy.proxy.internal.<baseDomain>:8000` on AWS
+CDK to avoid hairpinning through the public ALB).
+
+| Lifecycle event                          | What runs                                                                                                                                                                                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Proxy startup                            | Preloads `/^data-/` databases from `/_all_dbs` (`COUCH_PRELOAD_DB_INCLUDE`) and ensures `_design/acl`                                                                                                                                |
+| New project / Conductor startup init     | `initDataDB` installs FAIMS design docs (`permissions`, indexes, `faims_acl_shape` via `DB_SETUP_VERSIONS.DATA.design`); Conductor warms the proxy via `COUCH_AUTH_PROXY_INTERNAL_URL` (or `COUCHDB_PUBLIC_URL`) and patches `dbacl` |
+| `repair-data-db-acl --check` / `--write` | Verifies (or warms and repairs) `_design/acl` + `dbacl` + `_design/faims_acl_shape` across all `data-*` databases                                                                                                                    |
 
 If `_design/acl` is still missing after warming, FAIMS returns
 `missing_proxy_ddoc` rather than synthesising a local copy of the proxy design

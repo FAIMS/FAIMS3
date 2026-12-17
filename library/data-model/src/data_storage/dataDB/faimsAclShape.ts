@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-nocheck
 /**
  * FAIMS design document (`_design/faims_acl_shape`) that enforces the integrity
  * of the FAIMS fields wired into `couch-auth-proxy` (`ACL_FIELD_ID_CREATOR=created_by`
@@ -31,9 +29,24 @@
  */
 import {
   convertToCouchDBString,
-  isConflictError,
-  isNotFoundError,
+  isPouchConflict,
+  isPouchNotFound,
 } from '../utils';
+
+/** Minimal PouchDB/CouchDB handle needed for ACL design-doc reads and writes. */
+export interface AclDbHandle {
+  get(id: string): Promise<unknown>;
+  put<Model extends {} = Record<string, unknown>>(
+    doc: PouchDB.Core.PutDocument<Model>
+  ): Promise<unknown>;
+}
+
+type CouchVduFn = (
+  newDoc: Record<string, unknown>,
+  oldDoc: Record<string, unknown>,
+  userCtx: {name?: string | null; roles?: string[]},
+  _secObj: Record<string, unknown>
+) => void;
 
 /** Design doc id installed on every project data DB. */
 export const FAIMS_ACL_SHAPE_DDOC_ID = '_design/faims_acl_shape';
@@ -55,116 +68,117 @@ export const FAIMS_ACL_SHAPE_DDOC_VERSION = '2.1.0';
  * (same pattern as authDB / dataDB design docs). Body must stay Couch-safe:
  * no imports, closures, or TypeScript-only syntax.
  */
-const FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE = convertToCouchDBString(
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  (newDoc, oldDoc, userCtx, _secObj) => {
-    const roles = (userCtx && userCtx.roles) || [];
-    if (roles.indexOf('_admin') >= 0) return;
+const FAIMS_ACL_SHAPE_VALIDATE_DOC_UPDATE_SOURCE = convertToCouchDBString(((
+  newDoc,
+  oldDoc,
+  userCtx,
+  _secObj
+) => {
+  const roles = (userCtx && userCtx.roles) || [];
+  if (roles.indexOf('_admin') >= 0) return;
 
-    const docId = typeof newDoc._id === 'string' ? newDoc._id : '';
-    if (docId.startsWith('_design')) return;
+  const docId = typeof newDoc._id === 'string' ? newDoc._id : '';
+  if (docId.startsWith('_design')) return;
 
-    // Forbid explicit per-doc grant arrays (FAIMS uses created_by + record_id + dbacl).
-    if (
-      newDoc['acl:rwd'] !== undefined ||
-      newDoc['acl:rw'] !== undefined ||
-      newDoc['acl:r'] !== undefined
-    ) {
-      throw {
-        forbidden:
-          'Explicit acl:rwd, acl:rw, and acl:r fields are not allowed.',
-      };
-    }
+  // Forbid explicit per-doc grant arrays (FAIMS uses created_by + record_id + dbacl).
+  if (
+    newDoc['acl:rwd'] !== undefined ||
+    newDoc['acl:rw'] !== undefined ||
+    newDoc['acl:r'] !== undefined
+  ) {
+    throw {
+      forbidden: 'Explicit acl:rwd, acl:rw, and acl:r fields are not allowed.',
+    };
+  }
 
-    const hasLiveOldDoc = !!(oldDoc && !oldDoc._deleted);
+  const hasLiveOldDoc = !!(oldDoc && !oldDoc._deleted);
 
-    // CouchDB tombstones ({_id, _rev, _deleted: true}) omit body fields.
-    // Allow deletions to omit fields, but forbid mutating created_by or
-    // record_id if present on the delete payload.
-    if (newDoc._deleted) {
-      if (
-        hasLiveOldDoc &&
-        typeof oldDoc.created_by === 'string' &&
-        oldDoc.created_by &&
-        newDoc.created_by !== undefined &&
-        newDoc.created_by !== oldDoc.created_by
-      ) {
-        throw {forbidden: 'Document created_by cannot be changed.'};
-      }
-      if (
-        hasLiveOldDoc &&
-        newDoc.record_id !== undefined &&
-        newDoc.record_id !== oldDoc.record_id
-      ) {
-        throw {forbidden: 'Document record_id cannot be changed.'};
-      }
-      return;
-    }
-
-    // Creator field (ACL_FIELD_ID_CREATOR=created_by): required non-empty
-    // string on every non-deleted document so no doc falls back to open read.
-    if (typeof newDoc.created_by !== 'string' || !newDoc.created_by.trim()) {
-      throw {forbidden: 'Document must have a non-empty created_by.'};
-    }
-
-    // Immutable creator on updates (prevents stripping or changing created_by).
+  // CouchDB tombstones ({_id, _rev, _deleted: true}) omit body fields.
+  // Allow deletions to omit fields, but forbid mutating created_by or
+  // record_id if present on the delete payload.
+  if (newDoc._deleted) {
     if (
       hasLiveOldDoc &&
       typeof oldDoc.created_by === 'string' &&
       oldDoc.created_by &&
+      newDoc.created_by !== undefined &&
       newDoc.created_by !== oldDoc.created_by
     ) {
       throw {forbidden: 'Document created_by cannot be changed.'};
     }
-
-    // Classify FAIMS record vs child documents (revisions, AVPs, attachments).
-    const isRecord =
-      newDoc.record_format_version !== undefined || docId.startsWith('rec-');
-    const isChild =
-      newDoc.revision_format_version !== undefined ||
-      newDoc.avp_format_version !== undefined ||
-      newDoc.attach_format_version !== undefined ||
-      /^(frev|avp|att)-/.test(docId);
-
-    if (isRecord && isChild) {
-      throw {
-        forbidden: 'Document cannot be both a record and a child document.',
-      };
-    }
-
-    // Root records must never set record_id (ACL_FIELD_ID_INHERIT=record_id).
-    if (isRecord && newDoc.record_id !== undefined) {
-      throw {forbidden: 'Record document must not set record_id.'};
-    }
-
-    // Child documents must inherit from their parent record via record_id.
-    if (isChild) {
-      if (typeof newDoc.record_id !== 'string' || !newDoc.record_id.trim()) {
-        throw {forbidden: 'Child document must have a non-empty record_id.'};
-      }
-    }
-
-    // Any record_id present must be a valid non-empty non-self non-design doc id.
-    if (newDoc.record_id !== undefined) {
-      if (typeof newDoc.record_id !== 'string' || !newDoc.record_id.trim()) {
-        throw {forbidden: 'Document record_id must be a non-empty string.'};
-      }
-      if (newDoc.record_id === docId) {
-        throw {forbidden: 'Document record_id must not reference itself.'};
-      }
-      if (newDoc.record_id.startsWith('_design')) {
-        throw {
-          forbidden: 'Document record_id must not reference a design doc.',
-        };
-      }
-    }
-
-    // Immutable record_id on updates (cannot reparent, strip, or retroactively add).
-    if (hasLiveOldDoc && newDoc.record_id !== oldDoc.record_id) {
+    if (
+      hasLiveOldDoc &&
+      newDoc.record_id !== undefined &&
+      newDoc.record_id !== oldDoc.record_id
+    ) {
       throw {forbidden: 'Document record_id cannot be changed.'};
     }
+    return;
   }
-);
+
+  // Creator field (ACL_FIELD_ID_CREATOR=created_by): required non-empty
+  // string on every non-deleted document so no doc falls back to open read.
+  if (typeof newDoc.created_by !== 'string' || !newDoc.created_by.trim()) {
+    throw {forbidden: 'Document must have a non-empty created_by.'};
+  }
+
+  // Immutable creator on updates (prevents stripping or changing created_by).
+  if (
+    hasLiveOldDoc &&
+    typeof oldDoc.created_by === 'string' &&
+    oldDoc.created_by &&
+    newDoc.created_by !== oldDoc.created_by
+  ) {
+    throw {forbidden: 'Document created_by cannot be changed.'};
+  }
+
+  // Classify FAIMS record vs child documents (revisions, AVPs, attachments).
+  const isRecord =
+    newDoc.record_format_version !== undefined || docId.startsWith('rec-');
+  const isChild =
+    newDoc.revision_format_version !== undefined ||
+    newDoc.avp_format_version !== undefined ||
+    newDoc.attach_format_version !== undefined ||
+    /^(frev|avp|att)-/.test(docId);
+
+  if (isRecord && isChild) {
+    throw {
+      forbidden: 'Document cannot be both a record and a child document.',
+    };
+  }
+
+  // Root records must never set record_id (ACL_FIELD_ID_INHERIT=record_id).
+  if (isRecord && newDoc.record_id !== undefined) {
+    throw {forbidden: 'Record document must not set record_id.'};
+  }
+
+  // Child documents must inherit from their parent record via record_id.
+  if (isChild) {
+    if (typeof newDoc.record_id !== 'string' || !newDoc.record_id.trim()) {
+      throw {forbidden: 'Child document must have a non-empty record_id.'};
+    }
+  }
+
+  // Any record_id present must be a valid non-empty non-self non-design doc id.
+  if (newDoc.record_id !== undefined) {
+    if (typeof newDoc.record_id !== 'string' || !newDoc.record_id.trim()) {
+      throw {forbidden: 'Document record_id must be a non-empty string.'};
+    }
+    if (newDoc.record_id === docId) {
+      throw {forbidden: 'Document record_id must not reference itself.'};
+    }
+    if (newDoc.record_id.startsWith('_design')) {
+      throw {
+        forbidden: 'Document record_id must not reference a design doc.',
+      };
+    }
+  }
+
+  // Immutable record_id on updates (cannot reparent, strip, or retroactively add).
+  if (hasLiveOldDoc && newDoc.record_id !== oldDoc.record_id) {
+    throw {forbidden: 'Document record_id cannot be changed.'};
+  }
+}) satisfies CouchVduFn);
 
 /**
  * Build the `_design/faims_acl_shape` design document for a project data DB.
@@ -194,17 +208,18 @@ export function faimsAclShapeDocument(): {
 export async function ensureFaimsAclShapeDesignDoc({
   db,
 }: {
-  db: {
-    get: (id: string) => Promise<Record<string, unknown>>;
-    put: (doc: Record<string, unknown>) => Promise<unknown>;
-  };
+  db: AclDbHandle;
 }): Promise<void> {
   const fresh = faimsAclShapeDocument();
   const maxAttempts = 3;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
-      const existing = await db.get(FAIMS_ACL_SHAPE_DDOC_ID);
+      const existing = (await db.get(FAIMS_ACL_SHAPE_DDOC_ID)) as {
+        _rev?: string;
+        version?: unknown;
+        validate_doc_update?: unknown;
+      };
       if (
         existing.version === fresh.version &&
         existing.validate_doc_update === fresh.validate_doc_update
@@ -217,18 +232,18 @@ export async function ensureFaimsAclShapeDesignDoc({
       });
       return;
     } catch (err: unknown) {
-      if (isNotFoundError(err)) {
+      if (isPouchNotFound(err)) {
         try {
           await db.put(fresh);
           return;
         } catch (putErr: unknown) {
-          if (isConflictError(putErr) && attempt < maxAttempts - 1) {
+          if (isPouchConflict(putErr) && attempt < maxAttempts - 1) {
             continue;
           }
           throw putErr;
         }
       }
-      if (isConflictError(err) && attempt < maxAttempts - 1) {
+      if (isPouchConflict(err) && attempt < maxAttempts - 1) {
         continue;
       }
       throw err;

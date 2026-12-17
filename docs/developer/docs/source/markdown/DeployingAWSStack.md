@@ -842,7 +842,7 @@ Then add the following values to the bottom of the .env file.
 
 In-VPC Conductor / worker tasks use
 `COUCHDB_INTERNAL_URL=http://couchdb.internal.<baseDomain>:5984`.
-`env-from-cdk-stack` copies that VPC hostname, which laptops cannot resolve.
+`api-env-from-cdk-stack.sh` copies that VPC hostname, which laptops cannot resolve.
 When `aws.json` leaves `couchAuthProxy.enabled` at `false`, Couch is on the
 public ALB so a laptop migrate can temporarily set `COUCHDB_INTERNAL_URL` to
 `COUCHDB_PUBLIC_URL`. When `couchAuthProxy.enabled` is `true`, the public URL
@@ -921,7 +921,7 @@ You can now manage the deployment with your personal login.
 Public Pouch↔Couch sync goes through couch-auth-proxy when
 `couchAuthProxy.enabled` is **`true`** in `aws.json` (default **`false`** keeps
 legacy ALB → Couch). Tune via `couchAuthProxy` in your `aws.json` (see
-[infrastructure/aws-cdk/README.md](../../../../infrastructure/aws-cdk/README.md)):
+[infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md)):
 
 ```json
 "couchAuthProxy": {

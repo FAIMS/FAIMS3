@@ -44,7 +44,7 @@ import {
   HridFieldMap,
 } from '../uiSpecification';
 import {UiSpecModel} from '../uiSpecification/types';
-import {createHash, isNotFoundError} from './utils';
+import {createHash, isPouchNotFound} from './utils';
 
 // INDEX NAMES
 
@@ -128,7 +128,7 @@ export async function getCouchDocument<DocType extends {[key: string]: any}>({
     return doc;
   } catch (error: unknown) {
     // Handle document not found errors specifically
-    if (isNotFoundError(error)) {
+    if (isPouchNotFound(error)) {
       return undefined;
     }
     // Re-throw other errors

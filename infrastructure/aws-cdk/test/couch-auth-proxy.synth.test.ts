@@ -63,11 +63,13 @@ function wireMinimalStack(options: WireOptions): Template {
   });
 
   let couchPublicEndpoint = couchDb.couchEndpoint;
+  let proxy: CouchAuthProxy | undefined;
   if (options.proxyEnabled) {
-    const proxy = new CouchAuthProxy(stack, 'couch-auth-proxy', {
+    proxy = new CouchAuthProxy(stack, 'couch-auth-proxy', {
       vpc: networking.vpc,
       sharedBalancer: networking.sharedBalancer,
       domainName: domainCouch,
+      baseDomain,
       certificate: cert,
       couchInternalUrl: couchDb.internalEndpoint,
       couchAdminSecret: couchDb.passwordSecret,
@@ -122,6 +124,7 @@ function wireMinimalStack(options: WireOptions): Template {
     couchDBEndpoint: couchPublicEndpoint,
     couchDBInternalUrl: couchDb.internalEndpoint,
     couchAuthProxyEnabled: options.proxyEnabled,
+    couchAuthProxyInternalUrl: proxy?.internalEndpoint,
     couchDBPort: couchDb.exposedPort,
     webAppPublicUrl: 'https://faims.example.com',
     appId: 'FAIMS',
@@ -141,6 +144,14 @@ function wireMinimalStack(options: WireOptions): Template {
     ec2.Port.tcp(couchDb.internalPort),
     'Allow Conductor to CouchDB (internal)'
   );
+
+  if (proxy) {
+    proxy.serviceSecurityGroup.connections.allowFrom(
+      conductor.serviceSecurityGroup,
+      ec2.Port.tcp(proxy.internalPort),
+      'Allow Conductor to couch-auth-proxy (internal)'
+    );
+  }
 
   return Template.fromStack(stack);
 }
@@ -231,13 +242,71 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
     });
   });
 
-  it('sets Conductor PUBLIC vs INTERNAL Couch URLs and proxy enabled', () => {
+  it('sets Conductor PUBLIC vs INTERNAL Couch URLs, internal proxy URL, and proxy enabled', () => {
     const byName = conductorEnv(template);
     expect(byName.COUCHDB_PUBLIC_URL).toBe('https://couch.example.com:443');
     expect(byName.COUCHDB_INTERNAL_URL).toBe(
       'http://couchdb.internal.example.com:5984'
     );
     expect(byName.COUCH_AUTH_PROXY_ENABLED).toBe('true');
+    expect(byName.COUCH_AUTH_PROXY_INTERNAL_URL).toBe(
+      'http://couch-auth-proxy.proxy.internal.example.com:8000'
+    );
+  });
+
+  it('registers Cloud Map private DNS and allows Conductor → proxy ingress on :8000', () => {
+    template.hasResourceProperties(
+      'AWS::ServiceDiscovery::PrivateDnsNamespace',
+      {
+        Name: 'proxy.internal.example.com',
+      }
+    );
+    template.hasResourceProperties('AWS::ServiceDiscovery::Service', {
+      Name: 'couch-auth-proxy',
+      DnsConfig: Match.objectLike({
+        DnsRecords: Match.arrayWith([Match.objectLike({Type: 'A', TTL: 10})]),
+      }),
+    });
+    template.hasResourceProperties('AWS::ECS::Service', {
+      ServiceRegistries: Match.arrayWith([
+        Match.objectLike({RegistryArn: Match.anyValue()}),
+      ]),
+    });
+    template.hasResourceProperties('AWS::EC2::SecurityGroupIngress', {
+      IpProtocol: 'tcp',
+      FromPort: 8000,
+      ToPort: 8000,
+      Description: 'Allow Conductor to couch-auth-proxy (internal)',
+    });
+  });
+
+  it('wires ALB → proxy :8000 and proxy → Couch :5984 SGs while removing ALB → Couch :5984', () => {
+    template.hasResourceProperties('AWS::EC2::SecurityGroupIngress', {
+      IpProtocol: 'tcp',
+      FromPort: 8000,
+      ToPort: 8000,
+      Description: 'Allow traffic from ALB to couch-auth-proxy',
+    });
+    template.hasResourceProperties('AWS::EC2::SecurityGroupIngress', {
+      IpProtocol: 'tcp',
+      FromPort: 5984,
+      ToPort: 5984,
+      Description: 'Allow couch-auth-proxy to CouchDB',
+    });
+    template.hasResourceProperties('AWS::EC2::SecurityGroupIngress', {
+      IpProtocol: 'tcp',
+      FromPort: 5984,
+      ToPort: 5984,
+      Description: 'Allow Conductor to CouchDB (internal)',
+    });
+
+    const ingress = template.findResources('AWS::EC2::SecurityGroupIngress');
+    const albToCouch = Object.values(ingress).filter(
+      (r: {Properties?: {Description?: string}}) =>
+        r.Properties?.Description ===
+        'Allow traffic from ALB to CouchDB instances'
+    );
+    expect(albToCouch).toHaveLength(0);
   });
 });
 
@@ -272,15 +341,35 @@ describe('couch-auth-proxy CDK wiring (disabled)', () => {
         )
     );
     expect(proxyTask).toBeUndefined();
+    template.resourceCountIs('AWS::ServiceDiscovery::PrivateDnsNamespace', 0);
   });
 
-  it('sets Conductor PUBLIC to couch hostname and proxy disabled', () => {
+  it('sets Conductor PUBLIC to couch hostname, proxy disabled, and omits internal proxy URL', () => {
     const byName = conductorEnv(template);
     expect(byName.COUCHDB_PUBLIC_URL).toBe('https://couch.example.com:443');
     expect(byName.COUCH_AUTH_PROXY_ENABLED).toBe('false');
+    expect(byName.COUCH_AUTH_PROXY_INTERNAL_URL).toBeUndefined();
     // INTERNAL stays VPC DNS HTTP even when proxy is off
     expect(byName.COUCHDB_INTERNAL_URL).toBe(
       'http://couchdb.internal.example.com:5984'
     );
+  });
+
+  it('wires ALB → Couch :5984 SG and omits proxy SG ingress rules', () => {
+    template.hasResourceProperties('AWS::EC2::SecurityGroupIngress', {
+      IpProtocol: 'tcp',
+      FromPort: 5984,
+      ToPort: 5984,
+      Description: 'Allow traffic from ALB to CouchDB instances',
+    });
+
+    const ingress = template.findResources('AWS::EC2::SecurityGroupIngress');
+    const proxyRules = Object.values(ingress).filter(
+      (r: {Properties?: {Description?: string}}) =>
+        r.Properties?.Description ===
+          'Allow traffic from ALB to couch-auth-proxy' ||
+        r.Properties?.Description === 'Allow couch-auth-proxy to CouchDB'
+    );
+    expect(proxyRules).toHaveLength(0);
   });
 });

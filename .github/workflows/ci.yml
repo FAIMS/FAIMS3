@@ -209,7 +209,8 @@ jobs:
         run: |
           set -euo pipefail
           # App sync uses COUCHDB_PUBLIC_URL (:5985 proxy); Conductor uses :5984.
-          sudo docker compose up -d --build couchdb couch-auth-proxy
+          sudo env COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED="$COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED" \
+            docker compose up -d --build couchdb couch-auth-proxy
 
       - name: Setup Chrome + ChromeDriver
         id: setup-chrome
@@ -239,6 +240,12 @@ jobs:
           fi
           pnpm run migrate-with-keys
           pnpm --filter=@faims3/api run seed-test-dataset
+
+      - name: Run couch-auth-proxy ACL integration tests
+        env:
+          # Preserve rate-limit override if preload test recreates the proxy.
+          COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED: 'false'
+        run: pnpm --filter=@faims3/api run test:couch-auth-proxy
 
       - name: Start API, app, and Control Centre
         run: |

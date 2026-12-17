@@ -20,6 +20,7 @@ import {
   nonNegativeIntWithDefault,
   optionalBool,
   optionalEnvString,
+  optionalEnvUrl,
   optionalNonNegativeInt,
   optionalPositiveInt,
   OptionalCsvSchema,
@@ -98,10 +99,18 @@ export const ApiEnvSchema = z
     IOS_APP_PUBLIC_URL: optionalEnvString(),
     /** CouchDB URL from the API process. Required. */
     COUCHDB_INTERNAL_URL: requiredEnvUrl('COUCHDB_INTERNAL_URL'),
-    /** CouchDB URL the app syncs to. Required. */
+    /** CouchDB URL the app syncs to (public proxy URL when proxy is enabled). Required. */
     COUCHDB_PUBLIC_URL: requiredEnvUrl('COUCHDB_PUBLIC_URL'),
     /**
-     * When true, Conductor warms couch-auth-proxy via `COUCHDB_PUBLIC_URL`
+     * Optional internal URL Conductor uses to warm `couch-auth-proxy` before
+     * patching `dbacl`. Defaults to `COUCHDB_PUBLIC_URL` when unset.
+     */
+    COUCH_AUTH_PROXY_INTERNAL_URL: optionalEnvUrl(
+      'COUCH_AUTH_PROXY_INTERNAL_URL'
+    ),
+    /**
+     * When true, Conductor warms couch-auth-proxy via
+     * `COUCH_AUTH_PROXY_INTERNAL_URL` (falling back to `COUCHDB_PUBLIC_URL`)
      * before patching `dbacl`. When false, skip all proxy HTTP (proxy not
      * deployed) while still installing `_design/faims_acl_shape`.
      */
@@ -536,6 +545,7 @@ export function parseApiEnv(
     iosAppUrl: env.IOS_APP_PUBLIC_URL ?? '',
     couchdbInternalUrl: env.COUCHDB_INTERNAL_URL,
     couchdbPublicUrl: env.COUCHDB_PUBLIC_URL,
+    couchAuthProxyInternalUrl: env.COUCH_AUTH_PROXY_INTERNAL_URL,
     couchAuthProxyEnabled: env.COUCH_AUTH_PROXY_ENABLED,
     conductorInternalPort: env.CONDUCTOR_INTERNAL_PORT,
     conductorExternalPort: env.CONDUCTOR_EXTERNAL_PORT,

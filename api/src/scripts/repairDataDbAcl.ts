@@ -20,27 +20,31 @@
  * `--dry-run` is accepted as a deprecated alias for `--check`.
  *
  * Usage (from api/):
- *   pnpm run repair-data-db-acl -- --check
- *   pnpm run repair-data-db-acl -- --write
+ *   pnpm run repair-data-db-acl --check
+ *   pnpm run repair-data-db-acl --write
  */
 import {
   buildDbAclOverlay,
   DATA_DB_NAME_PREFIX,
+  dataDbNameForProject,
+  dbAclListsEqual,
+  isPouchNotFound,
   projectIdFromDataDbName,
 } from '@faims3/data-model';
+import path from 'node:path';
 import {config} from '../buildconfig';
 import {
-  getDataDb,
+  getDbById,
   listCouchDatabaseNames,
   verifyCouchDBConnection,
 } from '../couchdb';
 import {ensureProjectDataDbAcl} from '../couchdb/couchAuthProxyAcl';
 import {getAllProjectsListing} from '../couchdb/notebooks';
 
-type Mode = 'check' | 'write';
+export type Mode = 'check' | 'write';
 
 const printUsage = (): void => {
-  console.error(`Usage: pnpm run repair-data-db-acl -- --check | --write
+  console.error(`Usage: pnpm run repair-data-db-acl --check | --write
 
   --check   Validate only (no writes). Exit 1 on missing/mismatched ACL.
   --write   Warm proxy + patch dbacl / faims_acl_shape where needed.
@@ -48,7 +52,7 @@ const printUsage = (): void => {
   --dry-run is a deprecated alias for --check.`);
 };
 
-const parseMode = (argv: string[]): Mode | null => {
+export const parseMode = (argv: string[]): Mode | null => {
   const wantsCheck = argv.includes('--check') || argv.includes('--dry-run');
   const wantsWrite = argv.includes('--write');
   if (wantsCheck && wantsWrite) {
@@ -67,13 +71,13 @@ const parseMode = (argv: string[]): Mode | null => {
   return null;
 };
 
-type RepairCandidate = {
+export type RepairCandidate = {
   dbName: string;
   projectId: string;
   source: 'projects' | 'couch-list';
 };
 
-const discoverDataDatabases = async (): Promise<RepairCandidate[]> => {
+export const discoverDataDatabases = async (): Promise<RepairCandidate[]> => {
   const byName = new Map<string, RepairCandidate>();
 
   for (const dbName of await listCouchDatabaseNames()) {
@@ -87,7 +91,10 @@ const discoverDataDatabases = async (): Promise<RepairCandidate[]> => {
     for (const project of projects) {
       const projectId = project._id;
       if (!projectId) continue;
-      const dbName = `${DATA_DB_NAME_PREFIX}${projectId}`;
+      const dbName = dataDbNameForProject({
+        project,
+        fallbackName: `${DATA_DB_NAME_PREFIX}${projectId}`,
+      });
       if (!byName.has(dbName)) {
         byName.set(dbName, {dbName, projectId, source: 'projects'});
       } else {
@@ -107,17 +114,15 @@ const discoverDataDatabases = async (): Promise<RepairCandidate[]> => {
   return [...byName.values()].sort((a, b) => a.dbName.localeCompare(b.dbName));
 };
 
-const main = async () => {
-  const mode = parseMode(process.argv);
-  if (!mode) {
-    printUsage();
-    process.exit(2);
-  }
-
-  await verifyCouchDBConnection();
-  const candidates = await discoverDataDatabases();
-  const proxyEnabled = config.couchAuthProxyEnabled;
-
+export const runRepairDataDbAcl = async ({
+  mode,
+  candidates,
+  proxyEnabled,
+}: {
+  mode: Mode;
+  candidates: RepairCandidate[];
+  proxyEnabled: boolean;
+}): Promise<{ok: number; failed: number}> => {
   console.log(
     `Found ${candidates.length} data DB(s) to ${
       mode === 'check' ? 'check' : 'repair'
@@ -130,21 +135,14 @@ const main = async () => {
   for (const {dbName, projectId, source} of candidates) {
     const expected = buildDbAclOverlay(projectId);
     try {
+      const db = await getDbById({id: dbName});
       if (mode === 'check') {
-        const db = await getDataDb(projectId);
         try {
-          const existing = (await db.get('_design/acl')) as {
+          const existing = await db.get<{
             dbacl?: {_r?: string[]; _w?: string[]; _d?: string[]};
             version?: string;
-          };
-          const listsMatch =
-            JSON.stringify(existing.dbacl?._r ?? []) ===
-              JSON.stringify(expected._r) &&
-            JSON.stringify(existing.dbacl?._w ?? []) ===
-              JSON.stringify(expected._w) &&
-            JSON.stringify(existing.dbacl?._d ?? []) ===
-              JSON.stringify(expected._d);
-          if (listsMatch) {
+          }>('_design/acl');
+          if (dbAclListsEqual(existing.dbacl, expected)) {
             console.log(
               `[check] ${dbName} (${source}): OK _design/acl version=${
                 existing.version ?? '?'
@@ -161,7 +159,10 @@ const main = async () => {
             );
             failed += 1;
           }
-        } catch {
+        } catch (err) {
+          if (!isPouchNotFound(err)) {
+            throw err;
+          }
           if (proxyEnabled) {
             console.error(
               `[check] ${dbName} (${source}): MISSING _design/acl ` +
@@ -181,11 +182,11 @@ const main = async () => {
         continue;
       }
 
-      const db = await getDataDb(projectId);
       // requireProxyDdoc defaults from COUCH_AUTH_PROXY_ENABLED
       const result = await ensureProjectDataDbAcl({
         projectId,
-        db: db as any,
+        dbName,
+        db,
       });
       console.log(`Wrote ${dbName} (${source}): ${result.status}`);
       ok += 1;
@@ -201,10 +202,40 @@ const main = async () => {
   console.log(
     `Done. ok=${ok} failed=${failed}${mode === 'check' ? ' (check only)' : ' (write)'}`
   );
+  return {ok, failed};
+};
+
+const main = async () => {
+  const mode = parseMode(process.argv);
+  if (!mode) {
+    printUsage();
+    process.exit(2);
+  }
+
+  const connection = await verifyCouchDBConnection();
+  if (!connection.canReachServer) {
+    console.error(
+      'Unable to reach CouchDB:',
+      connection.server_msg || 'connection failed'
+    );
+    process.exit(1);
+  }
+  const candidates = await discoverDataDatabases();
+  const {failed} = await runRepairDataDbAcl({
+    mode,
+    candidates,
+    proxyEnabled: config.couchAuthProxyEnabled,
+  });
   process.exit(failed > 0 ? 1 : 0);
 };
 
-main().catch(err => {
-  console.error('repair-data-db-acl failed:', err);
-  process.exit(1);
-});
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  /^repairDataDbAcl(\.[cm]?js|\.ts)?$/.test(path.basename(process.argv[1]));
+
+if (invokedDirectly) {
+  main().catch(err => {
+    console.error('repair-data-db-acl failed:', err);
+    process.exit(1);
+  });
+}

@@ -2,6 +2,7 @@
  * Helpers for auth-proxy sync assertions via `window.__FAIMS_E2E__`.
  */
 import {browser} from '@wdio/globals';
+import {getNotebookNamePlural} from './env.ts';
 
 export type E2eHarnessProbe = {
   getActiveProjectId(): string | undefined;
@@ -19,16 +20,6 @@ export type E2eHarnessProbe = {
     recordId: string,
     expectedAvpText?: string
   ): Promise<boolean | null>;
-  waitForLocalDoc(
-    projectId: string,
-    docId: string,
-    timeoutMs?: number
-  ): Promise<boolean>;
-  waitForRemoteDoc(
-    projectId: string,
-    docId: string,
-    timeoutMs?: number
-  ): Promise<boolean>;
 };
 
 declare global {
@@ -51,10 +42,14 @@ async function ensureHarness(): Promise<void> {
 
 /** Resolve project id from the open notebook URL (or harness). */
 export async function getActiveProjectId(): Promise<string> {
-  const fromUrl = await browser.execute(() => {
-    const match = window.location.pathname.match(/\/surveys\/[^/]+\/([^/]+)/);
+  const plural = getNotebookNamePlural();
+  const fromUrl = await browser.execute((segment: string) => {
+    const escaped = segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = window.location.pathname.match(
+      new RegExp(`/${escaped}/[^/]+/([^/]+)`)
+    );
     return match?.[1] ?? null;
-  });
+  }, plural);
   if (fromUrl) return fromUrl;
   await ensureHarness();
   const id = await browser.execute(
@@ -247,5 +242,5 @@ export async function assertDocStaysAbsent(
   }
   expect(await localHasDoc(projectId, docId)).toBe(false);
   const finalRemote = await remoteHasDoc(projectId, docId);
-  expect(finalRemote === true).toBe(false);
+  expect(finalRemote).toBe(false);
 }

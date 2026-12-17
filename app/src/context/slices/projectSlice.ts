@@ -1730,19 +1730,7 @@ export const updateDatabaseCredentials = createAsyncThunk<
           );
         }
 
-        // Step 1: Clean up old database connections and sync
-        // wait for these to complete before we make anything new
-        const oldSyncId = project.database.remote.syncId;
-        // Only update sync object if we are syncing
-        if (oldSyncId) {
-          await databaseService.closeAndRemoveSync(oldSyncId);
-        }
-
-        // cleanup old remote DB
-        const oldRemoteId = project.database.remote.remoteDbId;
-        await databaseService.closeAndRemoveRemoteDatabase(oldRemoteId);
-
-        // Step 2: Get local DB reference
+        // Step 1: Get local DB reference
         const localDb = databaseService.getLocalDatabase(
           project.database.localDbId
         );
@@ -1752,7 +1740,7 @@ export const updateDatabaseCredentials = createAsyncThunk<
           );
         }
 
-        // Step 3: Create new connection configuration
+        // Step 2: Create new connection configuration
         const connectionConfiguration: DatabaseConnectionConfig = {
           // push in the specified jwt
           jwtToken: token,
@@ -1763,47 +1751,14 @@ export const updateDatabaseCredentials = createAsyncThunk<
           }),
         };
 
-        // Step 4: Create new remote database
-        const {db: remoteDb, id: remoteDbId} =
-          createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
-            connectionConfiguration
-          );
-        databaseService.registerRemoteDatabase(remoteDbId, remoteDb);
-
-        // Step 5: Create new sync if needed
-        let updatedSyncId: string | undefined = undefined;
-        if (isReplicating(project.database.syncMode)) {
-          const handlers = createSyncStateHandlers(
-            project.projectId,
-            project.serverId
-          );
-          const replication = createPouchDbReplication({
-            syncMode: project.database.syncMode,
-            attachmentDownload: project.database.isSyncingAttachments,
-            localDb,
-            remoteDb,
-            eventHandlers: handlers,
-          });
-          updatedSyncId = buildSyncId({
-            localId: project.database.localDbId,
-            remoteId: remoteDbId,
-          });
-          databaseService.registerSync(updatedSyncId, replication);
-        }
-
-        // Step 6: Update Redux state with new configuration
-        appDispatch(
-          updateDatabaseAuthSuccess({
-            projectId: project.projectId,
-            serverId,
-            connectionConfiguration,
-            remoteDbId,
-            syncId: updatedSyncId,
-            syncMode: project.database.syncMode,
-            isSyncingAttachments: project.database.isSyncingAttachments,
-            localDbId: project.database.localDbId,
-          })
-        );
+        // Steps 3–6: Close old handles, open new remote + sync, update Redux
+        await rebindProjectRemoteDatabase({
+          project,
+          serverId,
+          localDb,
+          connectionConfiguration,
+          dispatch: appDispatch,
+        });
       } catch (error) {
         console.error(
           `Failed to update database credentials for project ${project.projectId}:`,
@@ -2762,6 +2717,12 @@ export const initialiseProjects = createAsyncThunk<void, {serverId: string}>(
           await removeLocalProjectAfterRemoteLifecycle(projectId);
         }
       }
+
+      await reconcileServerRemoteCouchUrls({
+        getState: getState as () => RootState,
+        dispatch: appDispatch,
+        serverId,
+      });
     });
   }
 );
@@ -2868,6 +2829,13 @@ export const refreshProjectDetails = createAsyncThunk<void, ProjectIdentity>(
         isActivated: lockedExisting.isActivated,
         hash: meta.contextualLayersHash,
         layers: meta.contextualLayers,
+      });
+
+      await reconcileServerRemoteCouchUrls({
+        getState: getState as () => RootState,
+        dispatch: appDispatch,
+        serverId,
+        projectId,
       });
     });
   }
@@ -3035,6 +3003,137 @@ export const setSyncMode = createAsyncThunk<
 });
 
 /**
+ * Tear down an activated project's existing remote DB and replication handle,
+ * open and register replacements for `connectionConfiguration`, and update
+ * Redux state via {@link updateDatabaseAuthSuccess}.
+ */
+async function rebindProjectRemoteDatabase({
+  project,
+  serverId,
+  localDb,
+  connectionConfiguration,
+  dispatch,
+}: {
+  project: ActivatedProject;
+  serverId: string;
+  localDb: NonNullable<ReturnType<typeof databaseService.getLocalDatabase>>;
+  connectionConfiguration: DatabaseConnectionConfig;
+  dispatch: AppDispatch;
+}): Promise<void> {
+  const dbInfo = project.database;
+  const remote = dbInfo?.remote;
+  if (!dbInfo || !remote) {
+    return;
+  }
+
+  if (remote.syncId) {
+    await databaseService.closeAndRemoveSync(remote.syncId);
+  }
+  await databaseService.closeAndRemoveRemoteDatabase(remote.remoteDbId);
+
+  const {db: remoteDb, id: remoteDbId} =
+    createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
+      connectionConfiguration
+    );
+  await databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
+    tolerant: true,
+  });
+
+  let updatedSyncId: string | undefined;
+  if (isReplicating(dbInfo.syncMode)) {
+    const handlers = createSyncStateHandlers(
+      project.projectId,
+      project.serverId
+    );
+    const replication = createPouchDbReplication({
+      syncMode: dbInfo.syncMode,
+      attachmentDownload: dbInfo.isSyncingAttachments,
+      localDb,
+      remoteDb,
+      eventHandlers: handlers,
+    });
+    updatedSyncId = buildSyncId({
+      localId: dbInfo.localDbId,
+      remoteId: remoteDbId,
+    });
+    await databaseService.registerSync(updatedSyncId, replication, {
+      tolerant: true,
+    });
+  }
+
+  dispatch(
+    updateDatabaseAuthSuccess({
+      projectId: project.projectId,
+      serverId,
+      connectionConfiguration,
+      remoteDbId,
+      syncId: updatedSyncId,
+      syncMode: dbInfo.syncMode,
+      isSyncingAttachments: dbInfo.isSyncingAttachments,
+      localDbId: dbInfo.localDbId,
+    })
+  );
+}
+
+async function reconcileServerRemoteCouchUrls({
+  getState,
+  dispatch,
+  serverId,
+  projectId,
+}: {
+  getState: () => RootState;
+  dispatch: AppDispatch;
+  serverId?: string;
+  projectId?: string;
+}): Promise<void> {
+  const state = getState().projects;
+  const servers = serverId
+    ? state.servers[serverId]
+      ? [state.servers[serverId]]
+      : []
+    : Object.values(state.servers);
+
+  for (const server of servers) {
+    if (!server.couchDbUrl) continue;
+
+    const projects = projectId
+      ? server.activated[projectId]
+        ? [server.activated[projectId]]
+        : []
+      : Object.values(server.activated);
+
+    for (const project of projects) {
+      if (!project.database?.remote) continue;
+      const dbInfo = project.database;
+      const remote = dbInfo.remote!;
+      const connectionConfiguration: DatabaseConnectionConfig = {
+        ...remote.connectionConfiguration,
+        couchUrl: server.couchDbUrl,
+      };
+      // remoteDbId is the opened connection string; listing may already have
+      // updated connectionConfiguration.couchUrl in Redux without recreating
+      // the live Pouch handle.
+      const expectedRemoteId = connectionConfiguration.couchUrl.endsWith('/')
+        ? connectionConfiguration.couchUrl +
+          connectionConfiguration.databaseName
+        : `${connectionConfiguration.couchUrl}/${connectionConfiguration.databaseName}`;
+      if (remote.remoteDbId === expectedRemoteId) continue;
+
+      const localDb = databaseService.getLocalDatabase(dbInfo.localDbId);
+      if (!localDb) continue;
+
+      await rebindProjectRemoteDatabase({
+        project,
+        serverId: server.serverId,
+        localDb,
+        connectionConfiguration,
+        dispatch,
+      });
+    }
+  }
+}
+
+/**
  * After Conductor listing refresh, re-point activated remotes at the
  * advertised public Couch/proxy URL when it changed.
  *
@@ -3048,81 +3147,10 @@ export const setSyncMode = createAsyncThunk<
 export const reconcileRemoteCouchUrlAfterListing = createAsyncThunk<void, void>(
   'projects/reconcileRemoteCouchUrlAfterListing',
   async (_, {getState, dispatch}) => {
-    const state = (getState() as RootState).projects;
-    const appDispatch = dispatch as AppDispatch;
-
-    for (const server of Object.values(state.servers)) {
-      if (!server.couchDbUrl) continue;
-
-      for (const project of Object.values(server.activated)) {
-        if (!project.database?.remote) continue;
-        const dbInfo = project.database;
-        const remote = dbInfo.remote!;
-        const connectionConfiguration: DatabaseConnectionConfig = {
-          ...remote.connectionConfiguration,
-          couchUrl: server.couchDbUrl,
-        };
-        // remoteDbId is the opened connection string; listing may already have
-        // updated connectionConfiguration.couchUrl in Redux without recreating
-        // the live Pouch handle.
-        const expectedRemoteId = connectionConfiguration.couchUrl.endsWith('/')
-          ? connectionConfiguration.couchUrl +
-            connectionConfiguration.databaseName
-          : `${connectionConfiguration.couchUrl}/${connectionConfiguration.databaseName}`;
-        if (remote.remoteDbId === expectedRemoteId) continue;
-
-        const localDb = databaseService.getLocalDatabase(dbInfo.localDbId);
-        if (!localDb) continue;
-
-        if (remote.syncId) {
-          await databaseService.closeAndRemoveSync(remote.syncId);
-        }
-        await databaseService.closeAndRemoveRemoteDatabase(remote.remoteDbId);
-
-        const {db: remoteDb, id: remoteDbId} =
-          createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
-            connectionConfiguration
-          );
-        databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
-          tolerant: true,
-        });
-
-        let updatedSyncId: string | undefined;
-        if (isReplicating(dbInfo.syncMode)) {
-          const handlers = createSyncStateHandlers(
-            project.projectId,
-            project.serverId
-          );
-          const replication = createPouchDbReplication({
-            syncMode: dbInfo.syncMode,
-            attachmentDownload: dbInfo.isSyncingAttachments,
-            localDb,
-            remoteDb,
-            eventHandlers: handlers,
-          });
-          updatedSyncId = buildSyncId({
-            localId: dbInfo.localDbId,
-            remoteId: remoteDbId,
-          });
-          await databaseService.registerSync(updatedSyncId, replication, {
-            tolerant: true,
-          });
-        }
-
-        appDispatch(
-          updateDatabaseAuthSuccess({
-            projectId: project.projectId,
-            serverId: server.serverId,
-            connectionConfiguration,
-            remoteDbId,
-            syncId: updatedSyncId,
-            syncMode: dbInfo.syncMode,
-            isSyncingAttachments: dbInfo.isSyncingAttachments,
-            localDbId: dbInfo.localDbId,
-          })
-        );
-      }
-    }
+    await reconcileServerRemoteCouchUrls({
+      getState: getState as () => RootState,
+      dispatch: dispatch as AppDispatch,
+    });
   }
 );
 
@@ -3154,7 +3182,7 @@ export const rebuildDbs = async (
           db: localDb,
           config: {applyPermissions: false, forceWrite: true},
         });
-        databaseService.registerLocalDatabase(dbInfo.localDbId, localDb, {
+        await databaseService.registerLocalDatabase(dbInfo.localDbId, localDb, {
           tolerant: true,
         });
 
@@ -3168,13 +3196,20 @@ export const rebuildDbs = async (
             ...(server.couchDbUrl ? {couchUrl: server.couchDbUrl} : {}),
           };
           // creates the remote database (pouch remote)
-          const {db: remoteDb, id: remoteDbId} =
+          const {db: remoteDb} =
             createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
               connectionConfiguration
             );
-          databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
-            tolerant: true,
-          });
+          // Register under the persisted remoteDbId so Redux lookups and
+          // reconcileRemoteCouchUrlAfterListing close/replace this exact handle
+          // cleanly until Redux state is updated.
+          await databaseService.registerRemoteDatabase(
+            dbInfo.remote.remoteDbId,
+            remoteDb,
+            {
+              tolerant: true,
+            }
+          );
 
           // and the sync (if needed)
           if (isReplicating(dbInfo.syncMode) && dbInfo.remote.syncId) {

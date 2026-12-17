@@ -2,48 +2,7 @@
 
 import {cleanup} from '@testing-library/react';
 import {afterAll, afterEach, vi} from 'vitest';
-
-/**
- * Flush Emotion's singleton default cache between files when `isolate: false`
- * reuses the same jsdom document across test files. Without this, every MUI
- * test file leaves hundreds of `<style data-emotion>` tags in `document.head`
- * (1,200+ across a worker), making jsdom's `getComputedStyle` inside
- * `getByRole` / `userEvent` progressively slower on later files.
- */
-async function flushDefaultEmotionCache(): Promise<void> {
-  if (
-    typeof document === 'undefined' ||
-    !document.head?.querySelector('style[data-emotion]')
-  ) {
-    return;
-  }
-  const {CacheProvider} = await import('@emotion/react');
-  const cache = (
-    CacheProvider as unknown as {
-      _context?: {
-        _currentValue?: {
-          sheet?: {flush?: () => void};
-          inserted?: Record<string, string | true>;
-          registered?: Record<string, string>;
-        };
-      };
-    }
-  )._context?._currentValue;
-  if (!cache) {
-    return;
-  }
-  cache.sheet?.flush?.();
-  if (cache.inserted) {
-    for (const key of Object.keys(cache.inserted)) {
-      delete cache.inserted[key];
-    }
-  }
-  if (cache.registered) {
-    for (const key of Object.keys(cache.registered)) {
-      delete cache.registered[key];
-    }
-  }
-}
+import {flushDefaultEmotionCache} from '../../../scripts/vitest-helpers.mjs';
 
 interface SavedDescriptor {
   target: object;
@@ -140,5 +99,5 @@ afterAll(async () => {
     document.body.style.overflow = '';
     document.documentElement.style.overflow = '';
   }
-  await flushDefaultEmotionCache();
+  await flushDefaultEmotionCache(() => import('@emotion/react'));
 });

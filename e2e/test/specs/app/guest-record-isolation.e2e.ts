@@ -32,18 +32,11 @@ async function asPersonaOpenRed(persona: PersonaKey): Promise<void> {
 }
 
 async function expectNotesVisible(notes: string): Promise<void> {
-  const search = byTestId('record-search-input');
-  if (await search.isExisting()) {
-    const input = await search.$('input');
-    if (await input.isExisting()) {
-      await input.waitForDisplayed({timeout: 5000});
-      await input.setValue(notes);
-    }
-  }
+  await AppRecordsPage.filterRecordsByText(notes);
   await browser.waitUntil(
     async () => {
       const body = await $('body').getText();
-      return body.includes(notes) || body.includes(notes.slice(0, 12));
+      return body.includes(notes);
     },
     {
       timeout: 45000,
@@ -53,14 +46,7 @@ async function expectNotesVisible(notes: string): Promise<void> {
 }
 
 async function expectNotesAbsent(notes: string): Promise<void> {
-  const search = byTestId('record-search-input');
-  if (await search.isExisting()) {
-    const input = await search.$('input');
-    if (await input.isExisting()) {
-      await input.waitForDisplayed({timeout: 5000});
-      await input.setValue(notes);
-    }
-  }
+  await AppRecordsPage.filterRecordsByText(notes);
   await browser.pause(1500);
   const body = await $('body').getText();
   expect(body.includes(notes)).toBe(false);

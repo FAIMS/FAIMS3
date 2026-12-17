@@ -142,12 +142,16 @@ stop_docker_services() {
   fi
 }
 
-# Host migrate talks to published Couch on localhost even when api/.env was
-# previously rewritten for Docker DNS (`http://couchdb:5984`).
+# Host migrate talks to published Couch + proxy on localhost even when api/.env
+# was previously rewritten for Docker DNS (`http://couchdb:5984`,
+# `http://couch-auth-proxy:8000`).
 migrate_couchdb() {
+  local proxy_port="${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}"
   echo "Migrating CouchDB..."
-  echo "> COUCHDB_INTERNAL_URL=http://localhost:5984 pnpm run migrate-with-keys"
-  COUCHDB_INTERNAL_URL=http://localhost:5984 pnpm run migrate-with-keys
+  echo "> COUCHDB_INTERNAL_URL=http://localhost:5984 COUCH_AUTH_PROXY_INTERNAL_URL=http://localhost:${proxy_port} pnpm run migrate-with-keys"
+  COUCHDB_INTERNAL_URL=http://localhost:5984 \
+    COUCH_AUTH_PROXY_INTERNAL_URL="http://localhost:${proxy_port}" \
+    pnpm run migrate-with-keys
 }
 
 apply_docker_env_overrides() {
@@ -156,117 +160,34 @@ apply_docker_env_overrides() {
   echo "# Docker environment overrides" >>./api/.env
   echo "CONDUCTOR_INTERNAL_PORT=8000" >>./api/.env
   echo "COUCHDB_INTERNAL_URL=http://couchdb:5984" >>./api/.env
+  echo "COUCH_AUTH_PROXY_INTERNAL_URL=http://couch-auth-proxy:8000" >>./api/.env
   echo "ATTACHMENT_S3_ENDPOINT=http://rustfs:9000" >>./api/.env
   echo "ATTACHMENT_S3_PUBLIC_ENDPOINT=http://localhost:9000" >>./api/.env
 }
 
-wait_for_service() {
-  local start_time
-  local end_time
-  local current_time
-  local response
+wait_for_http() {
+  local label="$1"
+  local url="$2"
+  local timeout="${3:-30}"
+  local start_time end_time current_time response
+
   start_time=$(date +%s)
-  end_time=$((start_time + 30))
-  while true; do
-    current_time=$(date +%s)
-    if [ $current_time -ge $end_time ]; then
-      echo "Global timeout reached. Service did not become available within 30 seconds."
-      return 1
-    fi
-    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 http://localhost:8080/login); then
-      if [ "$response" -eq 200 ]; then
-        echo "Service is now available!"
-        return 0
-      fi
-    fi
-    echo "Service not yet available. Retrying in 2 seconds..."
-    sleep 2
-  done
-}
-
-wait_for_rustfs() {
-  local start_time
-  local end_time
-  local current_time
-  local response
-  start_time=$(date +%s)
-  end_time=$((start_time + 30))
-
-  RUSTFS_PORT=9000
-
-  echo "Waiting for RustFS on port ${RUSTFS_PORT}..."
+  end_time=$((start_time + timeout))
+  echo "Waiting for ${label} at ${url}..."
 
   while true; do
     current_time=$(date +%s)
-    if [ $current_time -ge $end_time ]; then
-      echo "Global timeout reached. RustFS did not become available within 30 seconds."
+    if [ "$current_time" -ge "$end_time" ]; then
+      echo "Global timeout reached. ${label} did not become available within ${timeout} seconds."
       return 1
     fi
-    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 http://localhost:${RUSTFS_PORT}/health); then
+    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "$url"); then
       if [ "$response" -eq 200 ]; then
-        echo "RustFS is now available!"
+        echo "${label} is now available!"
         return 0
       fi
     fi
-    echo "RustFS not yet available. Retrying in 2 seconds..."
-    sleep 2
-  done
-}
-
-wait_for_couchdb() {
-  local start_time
-  local end_time
-  local current_time
-  local response
-  start_time=$(date +%s)
-  end_time=$((start_time + 30))
-
-  COUCHDB_PORT="${COUCHDB_EXTERNAL_PORT:-5984}"
-
-  echo "Waiting for CouchDB on port ${COUCHDB_PORT}..."
-
-  while true; do
-    current_time=$(date +%s)
-    if [ $current_time -ge $end_time ]; then
-      echo "Global timeout reached. CouchDB did not become available within 30 seconds."
-      return 1
-    fi
-    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 http://localhost:${COUCHDB_PORT}/_up); then
-      if [ "$response" -eq 200 ]; then
-        echo "CouchDB is now available!"
-        return 0
-      fi
-    fi
-    echo "CouchDB not yet available. Retrying in 2 seconds..."
-    sleep 2
-  done
-}
-
-wait_for_couch_auth_proxy() {
-  local start_time
-  local end_time
-  local current_time
-  local response
-  start_time=$(date +%s)
-  end_time=$((start_time + 45))
-
-  PROXY_PORT="${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}"
-
-  echo "Waiting for couch-auth-proxy on port ${PROXY_PORT}..."
-
-  while true; do
-    current_time=$(date +%s)
-    if [ $current_time -ge $end_time ]; then
-      echo "Global timeout reached. couch-auth-proxy did not become available within 45 seconds."
-      return 1
-    fi
-    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://localhost:${PROXY_PORT}/_couch-auth-proxy/health"); then
-      if [ "$response" -eq 200 ]; then
-        echo "couch-auth-proxy is now available!"
-        return 0
-      fi
-    fi
-    echo "couch-auth-proxy not yet available. Retrying in 2 seconds..."
+    echo "${label} not yet available. Retrying in 2 seconds..."
     sleep 2
   done
 }
@@ -337,7 +258,7 @@ else
 fi
 
 echo "Waiting for CouchDB to become available..."
-if wait_for_couchdb; then
+if wait_for_http "CouchDB" "http://localhost:${COUCHDB_EXTERNAL_PORT:-5984}/_up" 30; then
   echo "CouchDB is ready!"
 else
   echo "Failed to connect to CouchDB. Exiting."
@@ -345,7 +266,7 @@ else
 fi
 
 echo "Waiting for couch-auth-proxy to become available..."
-if wait_for_couch_auth_proxy; then
+if wait_for_http "couch-auth-proxy" "http://localhost:${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}/_couch-auth-proxy/health" 45; then
   echo "couch-auth-proxy is ready!"
 else
   echo "Failed to connect to couch-auth-proxy. Exiting."
@@ -356,7 +277,7 @@ migrate_couchdb
 
 if [ "$NO_SPATIAL" = false ]; then
   echo "Waiting for RustFS to become available..."
-  if wait_for_rustfs; then
+  if wait_for_http "RustFS" "http://localhost:9000/health" 30; then
     echo "RustFS is ready!"
   else
     echo "Failed to connect to RustFS. Exiting."
@@ -404,7 +325,7 @@ else
   ${docker_prefix} up ${BUILD_FLAG} -d
 
   echo "Waiting for service to become available at http://localhost:8080..."
-  if wait_for_service; then
+  if wait_for_http "Service" "http://localhost:8080/login" 30; then
     echo "Continuing with the rest of the script..."
   else
     echo "Failed to connect to the service. Exiting."

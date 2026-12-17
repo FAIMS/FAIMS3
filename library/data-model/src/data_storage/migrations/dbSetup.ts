@@ -15,6 +15,7 @@
  * is still skipped so a forced run never downgrades.
  */
 import {initAuthDB} from '../authDB/init';
+import {buildDbAclOverlay} from '../dataDB/acl';
 import {initDataDB} from '../dataDB/init';
 import {initInvitesDB} from '../invitesDB/init';
 import {initMapAssetsDB} from '../mapAssetsDB/init';
@@ -68,6 +69,12 @@ export type DbSetupPartState = {
   updatedAtMs: number;
 };
 
+/** Recorded state of the proxy-managed `_design/acl.dbacl` overlay for a DATA DB. */
+export type ProxyAclSetupState = {
+  hash: string;
+  updatedAtMs: number;
+};
+
 export type DbSetupDoc = {
   _id: string;
   _rev?: string;
@@ -76,6 +83,7 @@ export type DbSetupDoc = {
   dbName: string;
   design?: DbSetupPartState;
   security?: DbSetupPartState;
+  proxyAcl?: ProxyAclSetupState;
   fingerprint?: string;
   apiVersion?: string;
   writerId?: string;
@@ -149,6 +157,15 @@ function isPartState(value: unknown): value is DbSetupPartState {
   );
 }
 
+function isProxyAclState(value: unknown): value is ProxyAclSetupState {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    typeof value.hash === 'string' && typeof value.updatedAtMs === 'number'
+  );
+}
+
 /** True for a `kind: 'db-setup'` document with the required identity fields. */
 export function isDbSetupDoc(doc: unknown): doc is DbSetupDoc {
   if (!isRecord(doc)) {
@@ -161,7 +178,8 @@ export function isDbSetupDoc(doc: unknown): doc is DbSetupDoc {
     isDbSetupType(doc.dbType) &&
     typeof doc.dbName === 'string' &&
     (doc.design === undefined || isPartState(doc.design)) &&
-    (doc.security === undefined || isPartState(doc.security))
+    (doc.security === undefined || isPartState(doc.security)) &&
+    (doc.proxyAcl === undefined || isProxyAclState(doc.proxyAcl))
   );
 }
 
@@ -443,6 +461,9 @@ export async function applyVersionedInitialisation({
             updatedAtMs,
           }
         : existing?.security,
+      ...(existing?.proxyAcl !== undefined
+        ? {proxyAcl: existing.proxyAcl}
+        : {}),
       ...(diagnostics?.fingerprint !== undefined
         ? {fingerprint: diagnostics.fingerprint}
         : {}),
@@ -458,6 +479,76 @@ export async function applyVersionedInitialisation({
       await setupStore.put(next);
       report();
       return {design: designAction, security: securityAction};
+    } catch (error) {
+      if (isPouchConflict(error) && attempt < maxAttempts) {
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+/** SHA-256 hash of a DATA DB's target `dbacl` overlay and proxy-enabled mode. */
+export async function hashProxyAclState({
+  projectId,
+  proxyEnabled,
+}: {
+  projectId: string;
+  proxyEnabled: boolean;
+}): Promise<string> {
+  return createHash(
+    stableCanonicalJson({
+      overlay: buildDbAclOverlay(projectId),
+      proxyEnabled,
+    })
+  );
+}
+
+/** True when the `db-setup` record for `dbName` already records `hash` for `proxyAcl`. */
+export async function isProxyAclUpToDate({
+  setupStore,
+  dbName,
+  hash,
+}: {
+  setupStore: DbSetupStore;
+  dbName: string;
+  hash: string;
+}): Promise<boolean> {
+  const existing = await readDbSetupDoc(setupStore, 'DATA', dbName);
+  return existing?.proxyAcl?.hash === hash;
+}
+
+/** Merge `proxyAcl` state onto a DATA DB's `db-setup` record, retrying on 409 conflicts. */
+export async function recordProxyAclState({
+  setupStore,
+  dbName,
+  hash,
+  now = Date.now,
+  maxAttempts = DB_SETUP_WRITE_ATTEMPTS,
+}: {
+  setupStore: DbSetupStore;
+  dbName: string;
+  hash: string;
+  now?: () => number;
+  maxAttempts?: number;
+}): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    const existing = await readDbSetupDoc(setupStore, 'DATA', dbName);
+    if (existing?.proxyAcl?.hash === hash) {
+      return;
+    }
+    const next: DbSetupDoc = {
+      ...(existing ?? {
+        _id: dbSetupDocId('DATA', dbName),
+        kind: DB_SETUP_DOC_KIND,
+        dbType: 'DATA',
+        dbName,
+      }),
+      proxyAcl: {hash, updatedAtMs: now()},
+    };
+    try {
+      await setupStore.put(next);
+      return;
     } catch (error) {
       if (isPouchConflict(error) && attempt < maxAttempts) {
         continue;

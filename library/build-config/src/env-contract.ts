@@ -221,6 +221,8 @@ const apiContract: Record<string, EnvResolver> = {
     runtime.endpoints.couchdbInternalUrl ?? 'http://localhost:5984',
   COUCHDB_PUBLIC_URL: runtime =>
     runtime.endpoints.couchdbPublicUrl ?? 'http://localhost:5984',
+  COUCH_AUTH_PROXY_INTERNAL_URL: runtime =>
+    runtime.endpoints.couchAuthProxyInternalUrl,
   COUCH_AUTH_PROXY_ENABLED: runtime =>
     runtime.couchdb.authProxyEnabled ?? false,
   CONDUCTOR_EXTERNAL_PORT: runtime =>

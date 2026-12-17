@@ -53,16 +53,6 @@ export type FaimsE2eHarness = {
     recordId: string,
     expectedAvpText?: string
   ): Promise<boolean | null>;
-  waitForLocalDoc(
-    projectId: string,
-    docId: string,
-    timeoutMs?: number
-  ): Promise<boolean>;
-  waitForRemoteDoc(
-    projectId: string,
-    docId: string,
-    timeoutMs?: number
-  ): Promise<boolean>;
 };
 
 declare global {
@@ -316,29 +306,6 @@ export function installE2eHarness(): void {
         return avpsContainText(remoteAvps, expectedAvpText);
       }
       return true;
-    },
-
-    async waitForLocalDoc(projectId, docId, timeoutMs = 45000) {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        if (await this.localHasDoc(projectId, docId)) {
-          return true;
-        }
-        await new Promise(r => setTimeout(r, 500));
-      }
-      return false;
-    },
-
-    async waitForRemoteDoc(projectId, docId, timeoutMs = 45000) {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        const present = await this.remoteHasDoc(projectId, docId);
-        if (present === true) {
-          return true;
-        }
-        await new Promise(r => setTimeout(r, 500));
-      }
-      return false;
     },
   };
 

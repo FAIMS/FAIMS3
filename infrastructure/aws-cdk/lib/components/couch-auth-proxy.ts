@@ -12,8 +12,39 @@ import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elb from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sm from 'aws-cdk-lib/aws-secretsmanager';
+import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import {Construct} from 'constructs';
 import {SharedBalancer} from './networking';
+
+/**
+ * Private Cloud Map DNS namespace for `couch-auth-proxy`:
+ * `proxy.internal.<baseDomain>` (distinct from `EC2CouchDB`'s
+ * `internal.<baseDomain>` private hosted zone so the two zones coexist in the
+ * same VPC without conflicting).
+ */
+export function couchAuthProxyInternalNamespace(baseDomain: string): string {
+  return `proxy.internal.${baseDomain}`;
+}
+
+/**
+ * Stable in-VPC hostname for `couch-auth-proxy` Fargate tasks:
+ * `couch-auth-proxy.proxy.internal.<baseDomain>`.
+ */
+export function couchAuthProxyInternalHostname(baseDomain: string): string {
+  return `couch-auth-proxy.${couchAuthProxyInternalNamespace(baseDomain)}`;
+}
+
+/**
+ * In-VPC proxy URL used as `COUCH_AUTH_PROXY_INTERNAL_URL`: plain HTTP on 8000
+ * so Conductor warms the proxy inside the VPC without hairpinning through the
+ * public ALB.
+ */
+export function couchAuthProxyInternalUrl(
+  baseDomain: string,
+  port = 8000
+): string {
+  return `http://${couchAuthProxyInternalHostname(baseDomain)}:${port}`;
+}
 
 /**
  * Properties for the CouchAuthProxy construct
@@ -25,6 +56,12 @@ export interface CouchAuthProxyProps {
   sharedBalancer: SharedBalancer;
   /** Public Couch hostname (same as before cutover), e.g. couch.example.com */
   domainName: string;
+  /**
+   * Public zone apex (`aws.domains.baseDomain`). Names the VPC-private Cloud
+   * Map namespace `proxy.internal.<baseDomain>` and service hostname
+   * `couch-auth-proxy.proxy.internal.<baseDomain>`.
+   */
+  baseDomain: string;
   /** The DNS certificate to use for Load Balancer */
   certificate: acm.ICertificate;
   /** Internal Couch base URL, e.g. http://10.0.x.x:5984 */
@@ -60,9 +97,13 @@ export class CouchAuthProxy extends Construct {
   public readonly externalPort: number = 443;
   /** Public HTTPS endpoint (format: https://domain:443) */
   public readonly publicEndpoint: string;
+  /** Stable VPC-private Cloud Map hostname (couch-auth-proxy.proxy.internal.<baseDomain>) */
+  public readonly internalHostname: string;
+  /** In-VPC HTTP endpoint for Conductor warming (http://<internalHostname>:8000) */
+  public readonly internalEndpoint: string;
   /** The Fargate service */
   public readonly service: ecs.FargateService;
-  /** Security group attached to the service (for Couch ingress) */
+  /** Security group attached to the service (for Couch ingress & Conductor warm ingress) */
   public readonly serviceSecurityGroup: ec2.SecurityGroup;
   /** ALB target group */
   public readonly targetGroup: elb.ApplicationTargetGroup;
@@ -73,6 +114,11 @@ export class CouchAuthProxy extends Construct {
     const couchPort = props.couchInternalPort ?? 5984;
 
     this.publicEndpoint = `https://${props.domainName}:${this.externalPort}`;
+    this.internalHostname = couchAuthProxyInternalHostname(props.baseDomain);
+    this.internalEndpoint = couchAuthProxyInternalUrl(
+      props.baseDomain,
+      this.internalPort
+    );
 
     const taskDefinition = new ecs.FargateTaskDefinition(
       this,
@@ -146,6 +192,17 @@ export class CouchAuthProxy extends Construct {
       }
     );
 
+    const privateNamespace = new servicediscovery.PrivateDnsNamespace(
+      this,
+      'CouchAuthProxyInternalNamespace',
+      {
+        name: couchAuthProxyInternalNamespace(props.baseDomain),
+        vpc: props.vpc,
+        description:
+          'VPC-private Cloud Map DNS for couch-auth-proxy (Conductor warm)',
+      }
+    );
+
     this.service = new ecs.FargateService(this, 'couch-auth-proxy-service', {
       cluster,
       taskDefinition,
@@ -153,6 +210,12 @@ export class CouchAuthProxy extends Construct {
       securityGroups: [this.serviceSecurityGroup],
       // Same as Conductor: public subnets, no NAT in this stack
       assignPublicIp: true,
+      cloudMapOptions: {
+        name: 'couch-auth-proxy',
+        cloudMapNamespace: privateNamespace,
+        dnsRecordType: servicediscovery.DnsRecordType.A,
+        dnsTtl: Duration.seconds(10),
+      },
     });
 
     this.targetGroup = new elb.ApplicationTargetGroup(
@@ -175,6 +238,12 @@ export class CouchAuthProxy extends Construct {
       }
     );
 
+    this.serviceSecurityGroup.connections.allowFrom(
+      props.sharedBalancer.alb,
+      ec2.Port.tcp(this.internalPort),
+      'Allow traffic from ALB to couch-auth-proxy'
+    );
+
     this.targetGroup.addTarget(this.service);
 
     // Own the public couch.* host rule (same priority Couch used previously)
@@ -184,12 +253,6 @@ export class CouchAuthProxy extends Construct {
       [elb.ListenerCondition.hostHeaders([props.domainName])],
       110,
       110
-    );
-
-    this.serviceSecurityGroup.connections.allowFrom(
-      props.sharedBalancer.alb,
-      ec2.Port.tcp(this.internalPort),
-      'Allow traffic from ALB to couch-auth-proxy'
     );
 
     props.couchSecurityGroup.connections.allowFrom(

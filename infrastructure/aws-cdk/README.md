@@ -29,7 +29,7 @@ The `EC2CouchDB` construct deploys CouchDB:
 - **VPC-private DNS**: A Route 53 private hosted zone `internal.<baseDomain>` associated with the stack VPC, plus an A record `couchdb.internal.<baseDomain>` → the instance private IP. Backend tasks (Conductor, spatial worker, capacity manager, TTL cleanup) and `couch-auth-proxy` use `http://couchdb.internal.<baseDomain>:5984` (plain HTTP on 5984; TLS already terminates at the ALB for the public hop).
 - **Instance ingress**: TCP 5984 from the Conductor task security group (shared by Conductor, spatial worker, capacity manager, and TTL cleanup), plus either the shared ALB security group (`couchAuthProxy.enabled: false`) or the `couch-auth-proxy` security group (`couchAuthProxy.enabled: true`). No `0.0.0.0/0` on 443 or 5984. `AmazonSSMManagedInstanceCore` stays on the instance role for `scripts/ssmCouchTunnel.sh`.
 
-Laptop processes cannot resolve `couchdb.internal.<baseDomain>`. After `api-env-from-cdk-stack.sh` copies ECS task env, when `couchAuthProxy.enabled` is false you can point `COUCHDB_INTERNAL_URL` at `COUCHDB_PUBLIC_URL` for laptop scripts. When `couch-auth-proxy` is deployed (`enabled: true`), the public URL is a proxy — laptop scripts must reach the internal Couch via `scripts/ssmCouchTunnel.sh` (`http://127.0.0.1:5984`) so they talk to the same service Conductor uses. Leave `COUCHDB_PUBLIC_URL` as the public HTTPS hostname.
+Laptop processes cannot resolve `couchdb.internal.<baseDomain>` or `couch-auth-proxy.proxy.internal.<baseDomain>`. After `api-env-from-cdk-stack.sh` copies ECS task env, when `couchAuthProxy.enabled` is false you can point `COUCHDB_INTERNAL_URL` at `COUCHDB_PUBLIC_URL` for laptop scripts. When `couch-auth-proxy` is deployed (`enabled: true`), the public URL is a proxy — laptop scripts must reach the internal Couch via `scripts/ssmCouchTunnel.sh` (`http://127.0.0.1:5984`) so they talk to the same service Conductor uses, and remove/unset `COUCH_AUTH_PROXY_INTERNAL_URL` so proxy warming falls back to `COUCHDB_PUBLIC_URL`. Leave `COUCHDB_PUBLIC_URL` as the public HTTPS hostname.
 
 ### couch-auth-proxy (public sync ACL — optional)
 
@@ -51,9 +51,16 @@ Fargate on the shared ALB:
   `CORS_ORIGINS` from faims + web HTTPS hosts plus Capacitor WebView origins
   (`https://localhost`, `capacitor://localhost`, `{appId}://localhost` for
   FAIMS `iosScheme: appId`).
+- **VPC-private DNS (Cloud Map)**: Private DNS namespace
+  `proxy.internal.<baseDomain>` with A-record service `couch-auth-proxy`
+  (`http://couch-auth-proxy.proxy.internal.<baseDomain>:8000`) and security
+  group ingress from Conductor tasks on `:8000`, so Conductor warms the proxy
+  inside the VPC without hairpinning through the public ALB.
 - **Image pin**: Default `ghcr.io/peterbaker0/couch-auth-proxy:2.1.0`
   (must match `docker-compose.yml` — image is source of truth for ACL map/validate_doc_update).
-- **Conductor**: `COUCH_AUTH_PROXY_ENABLED=true`, `COUCHDB_PUBLIC_URL` → proxy,
+- **Conductor**: `COUCH_AUTH_PROXY_ENABLED=true`, `COUCHDB_PUBLIC_URL` → proxy
+  (public ALB HTTPS), `COUCH_AUTH_PROXY_INTERNAL_URL` →
+  `http://couch-auth-proxy.proxy.internal.<baseDomain>:8000`,
   `COUCHDB_INTERNAL_URL` → `http://couchdb.internal.<baseDomain>:5984`.
 
 When **`enabled: false`**, the proxy service is **not** deployed; ALB → Couch
@@ -74,7 +81,7 @@ only if check reports drift). See
 The `FaimsConductor` construct sets up the API service:
 
 - **ECS Fargate**: Runs the Conductor API as a containerized service. Can either be built using CDK with a debug flag in the code, or preferably use a docker hub image (name and tag).
-- **Task Definition**: Configures the container with environment variables and secrets. `COUCHDB_PUBLIC_URL` is the public ALB HTTPS URL (proxy or ALB Couch); `COUCHDB_INTERNAL_URL` is the VPC HTTP URL above; `COUCH_AUTH_PROXY_ENABLED` reflects `aws.couchAuthProxy.enabled`. Spatial worker, capacity manager, and TTL cleanup reuse `conductor.environment` and do not overlay a second Couch URL.
+- **Task Definition**: Configures the container with environment variables and secrets. `COUCHDB_PUBLIC_URL` is the public ALB HTTPS URL (proxy or ALB Couch); `COUCHDB_INTERNAL_URL` is the VPC HTTP URL above; `COUCH_AUTH_PROXY_ENABLED` reflects `aws.couchAuthProxy.enabled`; when enabled, `COUCH_AUTH_PROXY_INTERNAL_URL` is the VPC-private Cloud Map HTTP URL for proxy warming. Spatial worker, capacity manager, and TTL cleanup reuse `conductor.environment` and do not overlay a second Couch URL.
 - **Load Balancer Integration**: Uses the shared ALB with a dedicated target group.
 - **Auto Scaling**: Configures service auto-scaling based on memory usage and CPU usage.
 - **Secrets**: Utilizes AWS Secrets Manager for sensitive data like cookie secrets and database credentials.
@@ -558,11 +565,11 @@ Remember to run this script and update your configuration whenever you need to r
 With AWS credentials active, from `infrastructure/aws-cdk`:
 
 ```bash
-# Conductor API env (ECS task + Secrets Manager) → api/.env.cdk-export
-./scripts/api-env-from-cdk-stack.sh <stack-name> -o ../../api/.env --region <region>
+# Conductor API env (ECS task + Secrets Manager) → api/.env.cdk-export (pass -o to override)
+./scripts/api-env-from-cdk-stack.sh <stack-name> --region <region>
 
-# App Vite env (VITE_* from the deployed static bundle) → app/.env.cdk-export
-./scripts/app-env-from-cdk-stack.sh <stack-name> -o ../../app/.env --region <region>
+# App Vite env (VITE_* from the deployed static bundle) → app/.env.cdk-export (pass -o to override)
+./scripts/app-env-from-cdk-stack.sh <stack-name> --region <region>
 ```
 
 Review the generated file before copying over an existing `.env`. The API export may still need local overrides (`COUCHDB_INTERNAL_URL` via VPN/tunnel, `KEY_SOURCE=file`, etc.). The app export is build-time values baked into the deployed JS — useful for local Vite or debug APK builds against that stack.

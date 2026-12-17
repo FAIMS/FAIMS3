@@ -21,6 +21,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 APP_DIR="${REPO_ROOT}/app"
 
+# shellcheck source=./_env-export-common.sh
+source "${SCRIPT_DIR}/_env-export-common.sh"
+
 usage() {
   sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
@@ -30,66 +33,11 @@ STACK_NAME=""
 OUTPUT_FILE="${APP_DIR}/.env.cdk-export"
 AWS_REGION="${AWS_REGION:-}"
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    -h|--help)
-      usage 0
-      ;;
-    -r|--region)
-      AWS_REGION="$2"
-      shift 2
-      ;;
-    -o|--output)
-      OUTPUT_FILE="$2"
-      shift 2
-      ;;
-    -*)
-      echo "Unknown option: $1" >&2
-      usage 1
-      ;;
-    *)
-      if [[ -z "$STACK_NAME" ]]; then
-        STACK_NAME="$1"
-      else
-        echo "Unexpected argument: $1" >&2
-        usage 1
-      fi
-      shift
-      ;;
-  esac
-done
-
-if [[ -z "$STACK_NAME" ]]; then
-  echo "Error: CDK stack name is required." >&2
-  echo "" >&2
-  usage 1
-fi
-
-if ! command -v aws >/dev/null 2>&1; then
-  echo "Error: aws CLI is not installed." >&2
-  exit 1
-fi
-
-if ! command -v jq >/dev/null 2>&1; then
-  echo "Error: jq is not installed." >&2
-  exit 1
-fi
-
-if ! command -v node >/dev/null 2>&1; then
-  echo "Error: node is not installed." >&2
-  exit 1
-fi
-
-if [[ -z "$AWS_REGION" ]]; then
-  AWS_REGION="$(aws cloudformation describe-stacks \
-    --stack-name "$STACK_NAME" \
-    --query 'Stacks[0].StackRegion' \
-    --output text 2>/dev/null || true)"
-  if [[ -z "$AWS_REGION" || "$AWS_REGION" == "None" ]]; then
-    echo "Error: could not determine region; set AWS_REGION or pass --region." >&2
-    exit 1
-  fi
-fi
+parse_cdk_env_export_args "$@"
+require_cmd aws
+require_cmd jq
+require_cmd node
+resolve_stack_region
 
 echo "Stack:  ${STACK_NAME}" >&2
 echo "Region: ${AWS_REGION}" >&2
@@ -120,9 +68,9 @@ if ! aws s3 cp "s3://${BUCKET_NAME}/index.html" "$INDEX_HTML" \
 fi
 
 # Vite emits <script type="module" … src="/assets/index-….js">
-ASSET_PATH="$(grep -oE 'src="(/assets/[^"]+\.js)"' "$INDEX_HTML" | head -1 | sed -E 's/^src="//; s/"$//')"
+ASSET_PATH="$({ grep -oE 'src="(/assets/[^"]+\.js)"' "$INDEX_HTML" || true; } | head -1 | sed -E 's/^src="//; s/"$//')"
 if [[ -z "$ASSET_PATH" ]]; then
-  ASSET_PATH="$(grep -oE '/assets/[^"[:space:]]+\.js' "$INDEX_HTML" | head -1 || true)"
+  ASSET_PATH="$({ grep -oE '/assets/[^"[:space:]]+\.js' "$INDEX_HTML" || true; } | head -1)"
 fi
 
 if [[ -z "$ASSET_PATH" ]]; then
@@ -140,39 +88,6 @@ if ! aws s3 cp "s3://${BUCKET_NAME}/${ASSET_KEY}" "$JS_FILE" \
   echo "Error: failed to download s3://${BUCKET_NAME}/${ASSET_KEY}" >&2
   exit 1
 fi
-
-# Escape a value for a double-quoted .env line (same convention as api script).
-escape_env_value() {
-  local v="$1"
-  v="${v//\\/\\\\}"
-  v="${v//$'\n'/\\n}"
-  v="${v//$'\r'/}"
-  v="${v//\"/\\\"}"
-  printf '%s' "$v"
-}
-
-# Write a single KEY=VALUE line (must be exactly one line in the output file).
-emit_env_line() {
-  local key="$1"
-  local value="$2"
-  local force_quote="${3:-0}"
-  local quote=$force_quote
-
-  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
-    quote=1
-  fi
-  [[ "$value" =~ [[:space:]#] ]] && quote=1
-  [[ "$value" == *\"* ]] && quote=1
-  [[ "$value" == *\'* ]] && quote=1
-  [[ "$value" == *'$'* ]] && quote=1
-  [[ "$value" == *'`'* ]] && quote=1
-
-  if ((quote)); then
-    printf '%s="%s"\n' "$key" "$(escape_env_value "$value")"
-  else
-    printf '%s=%s\n' "$key" "$value"
-  fi
-}
 
 # Extract first occurrence of each VITE_*:"…" pair from the Vite bundle.
 # import.meta.env is inlined as KEY:"value"; Zod schema fields use KEY:fn(…)

@@ -6,7 +6,7 @@ of CouchDB to enforce per-document sync access control.
 
 - Architecture and security model: [SyncAccessControl](SyncAccessControl.md)
 - RBAC overview: [PermissionModel](../PermissionModel.md)
-- AWS CDK infrastructure: [infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md)
+- AWS CDK infrastructure: [infrastructure/aws-cdk/README.md](../../../../../../infrastructure/aws-cdk/README.md)
 
 ---
 
@@ -25,6 +25,7 @@ The local stack wires CouchDB and `couch-auth-proxy` together by default:
    - `COUCH_AUTH_PROXY_ENABLED=true`
    - `COUCHDB_INTERNAL_URL=http://localhost:5984`
    - `COUCHDB_PUBLIC_URL=http://localhost:5985`
+   - In Docker Compose `--all` mode, `docker-compose.yml` (and `./localdev.sh --all`) additionally sets `COUCH_AUTH_PROXY_INTERNAL_URL=http://couch-auth-proxy:8000` so the containerized API warms the proxy over Docker DNS while browsers keep `COUCHDB_PUBLIC_URL=http://localhost:5985`.
 
 `./localdev.sh` starts both services and waits for
 `/_couch-auth-proxy/health` before running migrations and dev servers.
@@ -45,18 +46,21 @@ set `COUCH_AUTH_PROXY_ENABLED=false`, and set
 
 In AWS CDK, `couch-auth-proxy` is controlled by `aws.couchAuthProxy.enabled`
 in `aws.json` (default **`false`**). See
-[infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md)
+[infrastructure/aws-cdk/README.md](../../../../../../infrastructure/aws-cdk/README.md)
 and [DeployingAWSStack](../DeployingAWSStack.md).
 
-| `couchAuthProxy.enabled` | Public ALB `couch.*`             | Conductor environment                                                                                                                                     |
-| ------------------------ | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `false` (default)        | → CouchDB EC2                    | `COUCH_AUTH_PROXY_ENABLED=false`, `COUCHDB_PUBLIC_URL=https://couch.<base>`, `COUCHDB_INTERNAL_URL=http://couchdb.internal.<base>:5984`                   |
-| `true`                   | → `couch-auth-proxy` ECS Fargate | `COUCH_AUTH_PROXY_ENABLED=true`, `COUCHDB_PUBLIC_URL=https://couch.<base>`, `COUCHDB_INTERNAL_URL=http://couchdb.internal.<base>:5984` (VPC-only CouchDB) |
+| `couchAuthProxy.enabled` | Public ALB `couch.*`             | Conductor environment                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `false` (default)        | → CouchDB EC2                    | `COUCH_AUTH_PROXY_ENABLED=false`, `COUCHDB_PUBLIC_URL=https://couch.<base>`, `COUCHDB_INTERNAL_URL=http://couchdb.internal.<base>:5984`                                                                                               |
+| `true`                   | → `couch-auth-proxy` ECS Fargate | `COUCH_AUTH_PROXY_ENABLED=true`, `COUCHDB_PUBLIC_URL=https://couch.<base>`, `COUCH_AUTH_PROXY_INTERNAL_URL=http://couch-auth-proxy.proxy.internal.<base>:8000`, `COUCHDB_INTERNAL_URL=http://couchdb.internal.<base>:5984` (VPC-only) |
 
 When enabled, CouchDB `:5984` is detached from the public ALB and reachable
-only from the Conductor, worker, and proxy security groups. Laptop operational
-scripts (such as `migrate-with-keys`) must tunnel to CouchDB via
-`infrastructure/aws-cdk/scripts/ssmCouchTunnel.sh`.
+only from the Conductor, worker, and proxy security groups, and `couch-auth-proxy`
+registers a VPC-private Cloud Map endpoint (`couch-auth-proxy.proxy.internal.<base>:8000`)
+for in-VPC warming. Laptop operational scripts (such as `migrate-with-keys`)
+must tunnel to CouchDB via `infrastructure/aws-cdk/scripts/ssmCouchTunnel.sh`
+and remove/unset `COUCH_AUTH_PROXY_INTERNAL_URL` so warming falls back to
+`COUCHDB_PUBLIC_URL`.
 
 ### Production on DigitalOcean or custom infrastructure
 
@@ -89,6 +93,7 @@ To deploy `couch-auth-proxy` outside AWS CDK:
    - `COUCH_AUTH_PROXY_ENABLED=true`
    - `COUCHDB_INTERNAL_URL` → internal CouchDB URL (admin Basic auth)
    - `COUCHDB_PUBLIC_URL` → public proxy base URL (**no trailing slash**)
+   - `COUCH_AUTH_PROXY_INTERNAL_URL` → _(optional)_ internal proxy base URL for Conductor warm calls when `COUCHDB_PUBLIC_URL` is browser-only or behind a public load balancer (defaults to `COUCHDB_PUBLIC_URL`)
 
 ---
 
