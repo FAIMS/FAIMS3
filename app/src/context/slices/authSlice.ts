@@ -527,18 +527,23 @@ export const refreshAllUsers = createAsyncThunk<void, void>(
     // get all identities
     const connections = listAllConnections({state: state.auth});
 
-    // refresh all of them
+    // refresh all of them and wait for completion so callers (e.g.
+    // NetworkUpHandler -> reconcileDeferredPullCheckpoints) see updated tokens
+    const refreshes: Array<Promise<unknown>> = [];
     for (const conn of connections) {
       // Only dispatch a refresh operation if the token is going to expire soon
       if (shouldTokenRefresh(conn, config.tokenRefreshWindowMs)) {
-        appDispatch(
-          refreshToken({
-            serverId: conn.serverId,
-            username: conn.parsedToken.username,
-          })
+        refreshes.push(
+          appDispatch(
+            refreshToken({
+              serverId: conn.serverId,
+              username: conn.parsedToken.username,
+            })
+          )
         );
       }
     }
+    await Promise.allSettled(refreshes);
   }
 );
 

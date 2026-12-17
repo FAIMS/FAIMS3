@@ -234,11 +234,7 @@ export class FaimsInfraStack extends cdk.Stack {
     );
 
     if (couchAuthProxy) {
-      couchAuthProxy.serviceSecurityGroup.connections.allowFrom(
-        conductor.serviceSecurityGroup,
-        ec2.Port.tcp(couchAuthProxy.internalPort),
-        'Allow traffic from Conductor tasks to couch-auth-proxy'
-      );
+      couchAuthProxy.wireConductor(conductor);
     }
 
     // SPATIAL WORKERS

@@ -955,3 +955,30 @@ test('parseWebEnv parses VITE_EXCLUDED_TEAM_ROLES CSV and defaults to empty arra
     'TEAM_ADMIN',
   ]);
 });
+
+test('parseAppEnv VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE defaults true and round-trips false', () => {
+  assert.equal(
+    parseAppEnv(MINIMAL_APP).restartSyncCheckpointOnAuthUpgrade,
+    true
+  );
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE: 'false',
+    }).restartSyncCheckpointOnAuthUpgrade,
+    false
+  );
+
+  const env = generateEnv({
+    config: {
+      sync: {
+        restartSyncCheckpointOnAuthUpgrade: false,
+      },
+    },
+    platform: 'apps',
+  });
+  assert.equal(
+    parseAppEnv(envMap(env)).restartSyncCheckpointOnAuthUpgrade,
+    false
+  );
+});

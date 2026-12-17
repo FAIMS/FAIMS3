@@ -303,6 +303,12 @@ const SyncBuildConfigSchema = z
     forceRemoteDeletion: ForceRemoteDeletionSchema.default('never'),
     /** Wipe local Pouch data on manual deactivate. */
     deleteOnDeactivation: z.boolean().default(false),
+    /**
+     * Clear local PouchDB pull checkpoints when read visibility widens (e.g.
+     * guest -> contributor under couch-auth-proxy) so historical records are
+     * re-pulled from seq 0. Default true.
+     */
+    restartSyncCheckpointOnAuthUpgrade: z.boolean().default(true),
   })
   .strict();
 

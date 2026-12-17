@@ -118,6 +118,8 @@ const baseContract: Record<string, EnvResolver> = {
     runtime.sync.forceRemoteDeletion ?? 'never',
   VITE_DELETE_ON_DEACTIVATION: runtime =>
     runtime.sync.deleteOnDeactivation ?? false,
+  VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE: runtime =>
+    runtime.sync.restartSyncCheckpointOnAuthUpgrade ?? true,
   VITE_BUGSNAG_KEY: runtime => runtime.observability.bugsnagApiKey ?? '',
   VITE_SHOW_WIPE: runtime => runtime.app.showWipe ?? true,
   VITE_SHOW_POUCHDB_BROWSER: runtime =>

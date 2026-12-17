@@ -119,7 +119,7 @@ export async function initialise() {
   // Rebuild all of the databases (synchronously). Remotes may open against a
   // stale persisted public URL here (listing refresh has not run yet); we
   // re-point them after initialiseAllProjects updates couchDbUrl.
-  await rebuildDbs(store.getState().projects);
+  await rebuildDbs(store.getState().projects, store.dispatch);
 
   // Persisted compatibility tiers were written by whichever app version last
   // fetched each notebook; re-evaluate them against this build (offline-safe,

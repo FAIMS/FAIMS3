@@ -261,4 +261,24 @@ export class CouchAuthProxy extends Construct {
       'Allow couch-auth-proxy to CouchDB'
     );
   }
+
+  /**
+   * Wire Conductor tasks to reach `couch-auth-proxy` inside the VPC and order
+   * Conductor's ECS service after the proxy service stabilizes.
+   *
+   * `DependsOn` is scoped to `fargateService -> this.service` (not construct-
+   * level) so the SecurityGroupIngress rule added here does not introduce a
+   * CloudFormation circular dependency.
+   */
+  public wireConductor(conductor: {
+    serviceSecurityGroup: ec2.ISecurityGroup;
+    fargateService: ecs.FargateService;
+  }): void {
+    this.serviceSecurityGroup.connections.allowFrom(
+      conductor.serviceSecurityGroup,
+      ec2.Port.tcp(this.internalPort),
+      'Allow traffic from Conductor tasks to couch-auth-proxy'
+    );
+    conductor.fargateService.node.addDependency(this.service);
+  }
 }

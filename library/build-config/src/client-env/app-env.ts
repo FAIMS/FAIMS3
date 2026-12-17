@@ -100,6 +100,11 @@ export const AppEnvSchema = z
     ),
     /** Wipe local Pouch data on manual deactivate. */
     VITE_DELETE_ON_DEACTIVATION: boolWithDefault(false),
+    /**
+     * Clear local PouchDB pull checkpoints when a user's read visibility widens
+     * (e.g. guest -> contributor under couch-auth-proxy). Default true.
+     */
+    VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE: boolWithDefault(true),
     VITE_ATTACHMENT_SERVICE_TYPE: stringWithDefault('COUCH'),
     VITE_ATTACHMENT_DOCUMENT_ID_PREFIX: optionalEnvString(),
     VITE_MIGRATE_OLD_DATABASES: boolWithDefault(false),
@@ -224,6 +229,8 @@ export function parseAppEnv(
     migrateOldDatabases: env.VITE_MIGRATE_OLD_DATABASES,
     forceRemoteDeletion: env.VITE_FORCE_REMOTE_DELETION,
     deleteOnDeactivation: env.VITE_DELETE_ON_DEACTIVATION,
+    restartSyncCheckpointOnAuthUpgrade:
+      env.VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE,
     attachmentServiceType: env.VITE_ATTACHMENT_SERVICE_TYPE,
     attachmentDocumentIdPrefix: env.VITE_ATTACHMENT_DOCUMENT_ID_PREFIX,
     bugsnagKey: parseBugsnagKey(env.VITE_BUGSNAG_KEY),

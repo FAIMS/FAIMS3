@@ -146,11 +146,7 @@ function wireMinimalStack(options: WireOptions): Template {
   );
 
   if (proxy) {
-    proxy.serviceSecurityGroup.connections.allowFrom(
-      conductor.serviceSecurityGroup,
-      ec2.Port.tcp(proxy.internalPort),
-      'Allow Conductor to couch-auth-proxy (internal)'
-    );
+    proxy.wireConductor(conductor);
   }
 
   return Template.fromStack(stack);
@@ -276,8 +272,28 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
       IpProtocol: 'tcp',
       FromPort: 8000,
       ToPort: 8000,
-      Description: 'Allow Conductor to couch-auth-proxy (internal)',
+      Description: 'Allow traffic from Conductor tasks to couch-auth-proxy',
     });
+  });
+
+  it('orders Conductor ECS service after couch-auth-proxy service stabilizes', () => {
+    const services = template.findResources('AWS::ECS::Service');
+    const entries = Object.entries(services) as Array<
+      [string, {DependsOn?: string | string[]}]
+    >;
+    const proxyEntry = entries.find(([logicalId]) =>
+      logicalId.includes('couchauthproxyservice')
+    );
+    const conductorEntry = entries.find(([logicalId]) =>
+      logicalId.includes('conductorservice')
+    );
+
+    expect(proxyEntry).toBeDefined();
+    expect(conductorEntry).toBeDefined();
+
+    const rawDeps = conductorEntry![1].DependsOn;
+    const deps = Array.isArray(rawDeps) ? rawDeps : rawDeps ? [rawDeps] : [];
+    expect(deps).toContain(proxyEntry![0]);
   });
 
   it('wires ALB → proxy :8000 and proxy → Couch :5984 SGs while removing ALB → Couch :5984', () => {

@@ -35,7 +35,9 @@ import authReducer, {
   selectIsAuthenticated,
 } from './slices/authSlice';
 import {databaseService} from './slices/helpers/databaseService';
-import projectsReducer from './slices/projectSlice';
+import projectsReducer, {
+  reconcileDeferredPullCheckpoints,
+} from './slices/projectSlice';
 import {PROJECTS_PERSIST_BLACKLIST} from './projectsPersistConfig';
 import {
   migrateProjectsActivationSplitV3,
@@ -325,6 +327,9 @@ const NetworkUpHandler: React.FC = () => {
         // similar concerns - avoids us needing to worry about reading state
         // synchronously here
         await dispatch(refreshAllUsers());
+        // Resume any pull-checkpoint reset that was deferred while offline
+        // (pure in-memory no-op when nothing is pending).
+        await dispatch(reconcileDeferredPullCheckpoints());
       } finally {
         // Always check authentication status after refresh attempt
         dispatch(refreshIsAuthenticated({}));

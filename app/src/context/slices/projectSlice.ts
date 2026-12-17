@@ -45,6 +45,12 @@ import {
 } from './helpers/databaseHelpers';
 import {databaseService} from './helpers/databaseService';
 import {PouchDBWrapper} from './helpers/pouchDBWrapper';
+import {
+  derivePullCheckpointScope,
+  doesScopeChangeRequirePullReset,
+  PullCheckpointScope,
+  reconcilePullCheckpointBeforeReplication,
+} from './helpers/pullCheckpointReset';
 import {replaceProjectReplication} from './helpers/replicationLifecycle';
 import {syncStateService} from './helpers/syncStateService';
 import {addAlert} from './alertSlice';
@@ -159,6 +165,21 @@ export interface DatabaseConnection {
   // Remote database connection (this is always defined since we will always
   // have a remoteDb even if sync is not active)
   remote: RemoteCouchConnection;
+
+  /**
+   * Access scope (username + READ_ALL_PROJECT_RECORDS) under which the local
+   * pull checkpoint was last established. Used by `pullCheckpointReset` to
+   * detect permission upgrades (e.g. guest -> contributor) or cross-guest
+   * switches and clear stale `_local/` pull checkpoints.
+   */
+  pullCheckpointScope?: PullCheckpointScope;
+
+  /**
+   * Last authoritative `remoteDb.id()` (`uuid + dbName`) observed while
+   * online. Cached so pull checkpoints can be cleared locally even if a user
+   * switch occurs while offline.
+   */
+  pullCheckpointRemoteId?: string;
 }
 
 // Maps a project ID -> project (either map on {@link Server})
@@ -950,6 +971,8 @@ const projectsSlice = createSlice({
         syncId,
         syncMode,
         recordCount,
+        pullCheckpointScope,
+        pullCheckpointRemoteId,
       } = action.payload;
       const mergedOfflineMapRegion =
         'offlineMapRegion' in action.payload
@@ -975,6 +998,8 @@ const projectsSlice = createSlice({
             remoteDbId: remoteDbId,
             syncId: syncId,
           },
+          ...(pullCheckpointScope ? {pullCheckpointScope} : {}),
+          ...(pullCheckpointRemoteId ? {pullCheckpointRemoteId} : {}),
         },
         recordCount: mergeRecordCount(recordCount, project.recordCount),
       };
@@ -1139,6 +1164,8 @@ const projectsSlice = createSlice({
         syncMode: SyncMode;
         isSyncingAttachments: boolean;
         localDbId: string;
+        pullCheckpointScope?: PullCheckpointScope;
+        pullCheckpointRemoteId?: string;
       }>
     ) => {
       const {
@@ -1158,6 +1185,15 @@ const projectsSlice = createSlice({
         return;
       }
 
+      const pullCheckpointScope =
+        'pullCheckpointScope' in action.payload
+          ? action.payload.pullCheckpointScope
+          : project.database.pullCheckpointScope;
+      const pullCheckpointRemoteId =
+        'pullCheckpointRemoteId' in action.payload
+          ? action.payload.pullCheckpointRemoteId
+          : project.database.pullCheckpointRemoteId;
+
       // updates the state with all of this new information
       state.servers[serverId].activated[projectId] = {
         ...retainedActivatedFields(project),
@@ -1171,8 +1207,33 @@ const projectsSlice = createSlice({
             remoteDbId,
             syncId,
           },
+          ...(pullCheckpointScope ? {pullCheckpointScope} : {}),
+          ...(pullCheckpointRemoteId ? {pullCheckpointRemoteId} : {}),
         },
       };
+    },
+
+    /**
+     * Persist updated pull checkpoint metadata after cold-start `rebuildDbs`
+     * reconciles stale local checkpoints.
+     */
+    updatePullCheckpointState: (
+      state: ProjectsState,
+      action: PayloadAction<{
+        projectId: string;
+        serverId: string;
+        pullCheckpointScope?: PullCheckpointScope;
+        pullCheckpointRemoteId?: string;
+      }>
+    ) => {
+      const {projectId, serverId, pullCheckpointScope, pullCheckpointRemoteId} =
+        action.payload;
+      const project = projectByIdentity(state, {projectId, serverId});
+      if (!project || !isActivatedProject(project)) {
+        return;
+      }
+      project.database.pullCheckpointScope = pullCheckpointScope;
+      project.database.pullCheckpointRemoteId = pullCheckpointRemoteId;
     },
 
     setSyncModeSuccess: (state, action: PayloadAction<ActivatedProject>) => {
@@ -1193,6 +1254,12 @@ const projectsSlice = createSlice({
             remoteDbId: project.database.remote.remoteDbId,
             syncId: project.database.remote.syncId,
           },
+          ...(project.database.pullCheckpointScope
+            ? {pullCheckpointScope: project.database.pullCheckpointScope}
+            : {}),
+          ...(project.database.pullCheckpointRemoteId
+            ? {pullCheckpointRemoteId: project.database.pullCheckpointRemoteId}
+            : {}),
         },
       };
     },
@@ -1299,6 +1366,12 @@ const projectsSlice = createSlice({
             remoteDbId: project.database.remote.remoteDbId,
             syncId: updatedSyncId,
           },
+          ...(project.database.pullCheckpointScope
+            ? {pullCheckpointScope: project.database.pullCheckpointScope}
+            : {}),
+          ...(project.database.pullCheckpointRemoteId
+            ? {pullCheckpointRemoteId: project.database.pullCheckpointRemoteId}
+            : {}),
         },
       };
     },
@@ -1412,6 +1485,12 @@ const projectsSlice = createSlice({
             remoteDbId: project.database.remote.remoteDbId,
             syncId: updatedSyncId,
           },
+          ...(project.database.pullCheckpointScope
+            ? {pullCheckpointScope: project.database.pullCheckpointScope}
+            : {}),
+          ...(project.database.pullCheckpointRemoteId
+            ? {pullCheckpointRemoteId: project.database.pullCheckpointRemoteId}
+            : {}),
         },
       };
     },
@@ -1740,24 +1819,33 @@ export const updateDatabaseCredentials = createAsyncThunk<
           );
         }
 
-        // Step 2: Create new connection configuration
-        const connectionConfiguration: DatabaseConnectionConfig = {
-          // push in the specified jwt
-          jwtToken: token,
-          // these are not configurable from this thunk
-          couchUrl: server.couchDbUrl || '',
-          databaseName: getRemoteDatabaseNameFromId({
-            projectId: project.projectId,
-          }),
-        };
-
-        // Steps 3–6: Close old handles, open new remote + sync, update Redux
+        // Step 2–6: Serialise per project, close old handles, open new remote
+        // + sync, and update Redux
         await rebindProjectRemoteDatabase({
-          project,
           serverId,
-          localDb,
-          connectionConfiguration,
+          projectId: project.projectId,
+          getState: getState as () => RootState,
           dispatch: appDispatch,
+          resolveConnectionConfiguration: ({
+            server: freshServer,
+            project: freshProject,
+          }) => {
+            const couchUrl =
+              freshServer.couchDbUrl ||
+              freshProject.database.remote.connectionConfiguration.couchUrl;
+            if (!couchUrl) {
+              return undefined;
+            }
+            return {
+              // push in the specified jwt
+              jwtToken: token,
+              // these are not configurable from this thunk
+              couchUrl,
+              databaseName: getRemoteDatabaseNameFromId({
+                projectId: freshProject.projectId,
+              }),
+            };
+          },
         });
       } catch (error) {
         console.error(
@@ -1869,6 +1957,24 @@ async function runActivateProject(
   await databaseService.registerRemoteDatabase(remoteDbId, remoteDb);
 
   const initialSyncMode = activationSync.syncMode;
+
+  // Clear any leftover pull checkpoints (e.g. if a previous guest activation
+  // was deactivated with deleteOnDeactivation=false, leaving the local IDB on
+  // disk) and record the initial pull visibility scope + remote Pouch ID.
+  const nextScope = derivePullCheckpointScope(
+    payload.jwtToken,
+    payload.projectId
+  );
+  const checkpointResult = await reconcilePullCheckpointBeforeReplication({
+    localDb: localDb.db,
+    remoteDb,
+    previousScope: undefined,
+    nextScope,
+    cachedRemotePouchId: undefined,
+    connectionConfiguration,
+    pullActive: syncModeIncludesPull(initialSyncMode),
+  });
+
   const handlers = createSyncStateHandlers(payload.projectId, payload.serverId);
   let syncId: string | undefined;
   if (isReplicating(initialSyncMode)) {
@@ -1904,6 +2010,12 @@ async function runActivateProject(
         remoteDbId,
         syncId: undefined,
       },
+      ...(checkpointResult.pullCheckpointScope
+        ? {pullCheckpointScope: checkpointResult.pullCheckpointScope}
+        : {}),
+      ...(checkpointResult.pullCheckpointRemoteId
+        ? {pullCheckpointRemoteId: checkpointResult.pullCheckpointRemoteId}
+        : {}),
     },
   };
 
@@ -1917,6 +2029,8 @@ async function runActivateProject(
       syncId: syncId ?? undefined,
       syncMode: initialSyncMode,
       recordCount: activationSync.recordCount,
+      pullCheckpointScope: checkpointResult.pullCheckpointScope,
+      pullCheckpointRemoteId: checkpointResult.pullCheckpointRemoteId,
       ...(activationSync.offlineMapRegionSynced
         ? {offlineMapRegion: activationSync.offlineMapRegion}
         : {}),
@@ -1989,6 +2103,8 @@ interface ActivateProjectSuccessPayload {
   syncMode: SyncMode;
   recordCount?: number;
   offlineMapRegion?: OfflineMapRegion;
+  pullCheckpointScope?: PullCheckpointScope;
+  pullCheckpointRemoteId?: string;
 }
 
 /**
@@ -2945,6 +3061,8 @@ export const setSyncMode = createAsyncThunk<
 
   const oldSyncId = project.database.remote.syncId;
   let newSyncId: string | undefined;
+  let pullCheckpointScope = project.database.pullCheckpointScope;
+  let pullCheckpointRemoteId = project.database.pullCheckpointRemoteId;
 
   if (!isReplicating(syncMode)) {
     if (oldSyncId) {
@@ -2970,6 +3088,38 @@ export const setSyncMode = createAsyncThunk<
       );
     }
 
+    // Tear down any previous sync BEFORE reconciling pull checkpoints so the
+    // old handle cannot race and write a stale checkpoint after deletion.
+    let pendingOldSyncId = oldSyncId;
+    if (syncModeIncludesPull(syncMode)) {
+      if (pendingOldSyncId) {
+        await databaseService.closeAndRemoveSync(pendingOldSyncId);
+        pendingOldSyncId = undefined;
+      }
+      const nextScope = derivePullCheckpointScope(
+        project.database.remote.connectionConfiguration.jwtToken,
+        identity.projectId
+      );
+      const checkpointResult = await reconcilePullCheckpointBeforeReplication({
+        localDb: localDb.db,
+        remoteDb,
+        previousScope: project.database.pullCheckpointScope,
+        nextScope,
+        cachedRemotePouchId: project.database.pullCheckpointRemoteId,
+        connectionConfiguration:
+          project.database.remote.connectionConfiguration,
+        pullActive: true,
+      });
+      pullCheckpointScope = checkpointResult.pullCheckpointScope;
+      pullCheckpointRemoteId = checkpointResult.pullCheckpointRemoteId;
+      if (checkpointResult.status === 'cleared') {
+        syncStateService.resetPullCaughtUp(
+          identity.serverId,
+          identity.projectId
+        );
+      }
+    }
+
     const handlers = createSyncStateHandlers(
       identity.projectId,
       identity.serverId
@@ -2982,7 +3132,7 @@ export const setSyncMode = createAsyncThunk<
       localDbId: project.database.localDbId,
       remoteDbId: project.database.remote.remoteDbId,
       eventHandlers: handlers,
-      oldSyncId,
+      oldSyncId: pendingOldSyncId,
     });
     newSyncId = result.syncId;
   }
@@ -2996,6 +3146,8 @@ export const setSyncMode = createAsyncThunk<
         ...project.database.remote,
         syncId: newSyncId,
       },
+      pullCheckpointScope,
+      pullCheckpointRemoteId,
     },
   };
 
@@ -3003,76 +3155,161 @@ export const setSyncMode = createAsyncThunk<
 });
 
 /**
+ * Per-project serialization queue for remote DB / replication rebinds so
+ * concurrent callers (`updateDatabaseCredentials`,
+ * `reconcileRemoteCouchUrlAfterListing`, `reconcileDeferredPullCheckpoints`)
+ * cannot overlap across async checkpoint reconciliation, close each other's
+ * live handles, or overwrite fresher Redux state.
+ */
+const projectRebindQueue = new Map<string, Promise<void>>();
+
+async function withProjectRebindLock(
+  serverId: string,
+  projectId: string,
+  work: () => Promise<void>
+): Promise<void> {
+  const key = `${serverId}:${projectId}`;
+  const previous = projectRebindQueue.get(key) ?? Promise.resolve();
+  let releaseCurrent!: () => void;
+  const current = new Promise<void>(resolve => {
+    releaseCurrent = resolve;
+  });
+  const tail = previous.then(() => current);
+  projectRebindQueue.set(key, tail);
+
+  await previous;
+  try {
+    await work();
+  } finally {
+    releaseCurrent();
+    if (projectRebindQueue.get(key) === tail) {
+      projectRebindQueue.delete(key);
+    }
+  }
+}
+
+/**
  * Tear down an activated project's existing remote DB and replication handle,
- * open and register replacements for `connectionConfiguration`, and update
- * Redux state via {@link updateDatabaseAuthSuccess}.
+ * open and register replacements for `resolveConnectionConfiguration(...)`,
+ * and update Redux state via {@link updateDatabaseAuthSuccess}.
+ *
+ * Serialised per `(serverId, projectId)` and re-reads fresh Redux state inside
+ * the lock so queued callers never close a concurrent caller's remote DB or
+ * overwrite fresher tokens / checkpoint metadata.
  */
 async function rebindProjectRemoteDatabase({
-  project,
   serverId,
-  localDb,
-  connectionConfiguration,
+  projectId,
+  getState,
   dispatch,
+  resolveConnectionConfiguration,
 }: {
-  project: ActivatedProject;
   serverId: string;
-  localDb: NonNullable<ReturnType<typeof databaseService.getLocalDatabase>>;
-  connectionConfiguration: DatabaseConnectionConfig;
+  projectId: string;
+  getState: () => RootState;
   dispatch: AppDispatch;
+  resolveConnectionConfiguration: (params: {
+    server: Server;
+    project: ActivatedProject;
+  }) => DatabaseConnectionConfig | undefined;
 }): Promise<void> {
-  const dbInfo = project.database;
-  const remote = dbInfo?.remote;
-  if (!dbInfo || !remote) {
-    return;
-  }
+  await withProjectRebindLock(serverId, projectId, async () => {
+    const server = getState().projects.servers[serverId];
+    const project = server?.activated[projectId];
+    const dbInfo = project?.database;
+    const remote = dbInfo?.remote;
+    if (!server || !project || !dbInfo || !remote) {
+      return;
+    }
 
-  if (remote.syncId) {
-    await databaseService.closeAndRemoveSync(remote.syncId);
-  }
-  await databaseService.closeAndRemoveRemoteDatabase(remote.remoteDbId);
-
-  const {db: remoteDb, id: remoteDbId} =
-    createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
-      connectionConfiguration
-    );
-  await databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
-    tolerant: true,
-  });
-
-  let updatedSyncId: string | undefined;
-  if (isReplicating(dbInfo.syncMode)) {
-    const handlers = createSyncStateHandlers(
-      project.projectId,
-      project.serverId
-    );
-    const replication = createPouchDbReplication({
-      syncMode: dbInfo.syncMode,
-      attachmentDownload: dbInfo.isSyncingAttachments,
-      localDb,
-      remoteDb,
-      eventHandlers: handlers,
+    const connectionConfiguration = resolveConnectionConfiguration({
+      server,
+      project,
     });
-    updatedSyncId = buildSyncId({
-      localId: dbInfo.localDbId,
-      remoteId: remoteDbId,
-    });
-    await databaseService.registerSync(updatedSyncId, replication, {
+    if (!connectionConfiguration) {
+      return;
+    }
+
+    const localDb = databaseService.getLocalDatabase(dbInfo.localDbId);
+    if (!localDb) {
+      return;
+    }
+
+    if (remote.syncId) {
+      await databaseService.closeAndRemoveSync(remote.syncId);
+    }
+    await databaseService.closeAndRemoveRemoteDatabase(remote.remoteDbId);
+
+    const {db: remoteDb, id: remoteDbId} =
+      createRemotePouchDbFromConnectionInfo<ProjectDataObject>(
+        connectionConfiguration
+      );
+    await databaseService.registerRemoteDatabase(remoteDbId, remoteDb, {
       tolerant: true,
     });
-  }
 
-  dispatch(
-    updateDatabaseAuthSuccess({
-      projectId: project.projectId,
-      serverId,
+    // Reconcile local pull checkpoints AFTER closing the old sync handle and
+    // BEFORE starting the new replication. When read visibility widened (e.g.
+    // guest -> contributor via token refresh, invite redemption, or user
+    // switch), clearing `_local/<repId>` causes PouchDB's normal live pull to
+    // walk `/_changes?since=0` immediately without blocking or losing local data.
+    const nextScope = derivePullCheckpointScope(
+      connectionConfiguration.jwtToken,
+      project.projectId
+    );
+    const checkpointResult = await reconcilePullCheckpointBeforeReplication({
+      localDb: localDb.db,
+      remoteDb,
+      previousScope: dbInfo.pullCheckpointScope,
+      nextScope,
+      cachedRemotePouchId: dbInfo.pullCheckpointRemoteId,
       connectionConfiguration,
-      remoteDbId,
-      syncId: updatedSyncId,
-      syncMode: dbInfo.syncMode,
-      isSyncingAttachments: dbInfo.isSyncingAttachments,
-      localDbId: dbInfo.localDbId,
-    })
-  );
+      pullActive: syncModeIncludesPull(dbInfo.syncMode),
+    });
+    if (
+      checkpointResult.status === 'cleared' &&
+      syncModeIncludesPull(dbInfo.syncMode)
+    ) {
+      syncStateService.resetPullCaughtUp(serverId, project.projectId);
+    }
+
+    let updatedSyncId: string | undefined;
+    if (isReplicating(dbInfo.syncMode)) {
+      const handlers = createSyncStateHandlers(
+        project.projectId,
+        project.serverId
+      );
+      const replication = createPouchDbReplication({
+        syncMode: dbInfo.syncMode,
+        attachmentDownload: dbInfo.isSyncingAttachments,
+        localDb,
+        remoteDb,
+        eventHandlers: handlers,
+      });
+      updatedSyncId = buildSyncId({
+        localId: dbInfo.localDbId,
+        remoteId: remoteDbId,
+      });
+      await databaseService.registerSync(updatedSyncId, replication, {
+        tolerant: true,
+      });
+    }
+
+    dispatch(
+      updateDatabaseAuthSuccess({
+        projectId: project.projectId,
+        serverId,
+        connectionConfiguration,
+        remoteDbId,
+        syncId: updatedSyncId,
+        syncMode: dbInfo.syncMode,
+        isSyncingAttachments: dbInfo.isSyncingAttachments,
+        localDbId: dbInfo.localDbId,
+        pullCheckpointScope: checkpointResult.pullCheckpointScope,
+        pullCheckpointRemoteId: checkpointResult.pullCheckpointRemoteId,
+      })
+    );
+  });
 }
 
 async function reconcileServerRemoteCouchUrls({
@@ -3106,28 +3343,35 @@ async function reconcileServerRemoteCouchUrls({
       if (!project.database?.remote) continue;
       const dbInfo = project.database;
       const remote = dbInfo.remote!;
-      const connectionConfiguration: DatabaseConnectionConfig = {
-        ...remote.connectionConfiguration,
-        couchUrl: server.couchDbUrl,
-      };
-      // remoteDbId is the opened connection string; listing may already have
-      // updated connectionConfiguration.couchUrl in Redux without recreating
-      // the live Pouch handle.
-      const expectedRemoteId = connectionConfiguration.couchUrl.endsWith('/')
-        ? connectionConfiguration.couchUrl +
-          connectionConfiguration.databaseName
-        : `${connectionConfiguration.couchUrl}/${connectionConfiguration.databaseName}`;
+      // Fast pre-check before acquiring per-project rebind lock.
+      const expectedRemoteId = server.couchDbUrl.endsWith('/')
+        ? server.couchDbUrl + remote.connectionConfiguration.databaseName
+        : `${server.couchDbUrl}/${remote.connectionConfiguration.databaseName}`;
       if (remote.remoteDbId === expectedRemoteId) continue;
 
-      const localDb = databaseService.getLocalDatabase(dbInfo.localDbId);
-      if (!localDb) continue;
+      if (!databaseService.getLocalDatabase(dbInfo.localDbId)) continue;
 
       await rebindProjectRemoteDatabase({
-        project,
         serverId: server.serverId,
-        localDb,
-        connectionConfiguration,
+        projectId: project.projectId,
+        getState,
         dispatch,
+        resolveConnectionConfiguration: ({
+          server: freshServer,
+          project: freshProject,
+        }) => {
+          if (!freshServer.couchDbUrl) return undefined;
+          const freshRemote = freshProject.database.remote;
+          const freshExpectedId = freshServer.couchDbUrl.endsWith('/')
+            ? freshServer.couchDbUrl +
+              freshRemote.connectionConfiguration.databaseName
+            : `${freshServer.couchDbUrl}/${freshRemote.connectionConfiguration.databaseName}`;
+          if (freshRemote.remoteDbId === freshExpectedId) return undefined;
+          return {
+            ...freshRemote.connectionConfiguration,
+            couchUrl: freshServer.couchDbUrl,
+          };
+        },
       });
     }
   }
@@ -3154,14 +3398,121 @@ export const reconcileRemoteCouchUrlAfterListing = createAsyncThunk<void, void>(
   }
 );
 
+let deferredPullReconcileInFlight: Promise<void> | undefined;
+
+/**
+ * Resume any pull-checkpoint resets that were previously deferred while
+ * offline (when neither `remoteDb.info()` nor a cached `pullCheckpointRemoteId`
+ * was available).
+ *
+ * Designed to run from `NetworkUpHandler` on browser `'online'` events:
+ * performs only pure in-memory JWT scope checks per activated project and
+ * touches zero PouchDB/network resources when nothing is deferred.
+ */
+export const reconcileDeferredPullCheckpoints = createAsyncThunk<void, void>(
+  'projects/reconcileDeferredPullCheckpoints',
+  async (_, {getState, dispatch}) => {
+    if (!config.restartSyncCheckpointOnAuthUpgrade) {
+      return;
+    }
+    if (deferredPullReconcileInFlight) {
+      await deferredPullReconcileInFlight;
+      return;
+    }
+
+    const run = async () => {
+      const rootState = getState() as RootState;
+      const servers = Object.values(rootState.projects.servers);
+
+      for (const server of servers) {
+        const projectIds = Object.keys(server.activated);
+        for (const projectId of projectIds) {
+          // Re-read fresh state in case a concurrent refresh already resolved it
+          const freshServer = (getState() as RootState).projects.servers[
+            server.serverId
+          ];
+          const project = freshServer?.activated[projectId];
+          const dbInfo = project?.database;
+          const remote = dbInfo?.remote;
+          if (!project || !dbInfo || !remote) continue;
+
+          const nextScope = derivePullCheckpointScope(
+            remote.connectionConfiguration.jwtToken,
+            project.projectId
+          );
+          if (
+            !doesScopeChangeRequirePullReset(
+              dbInfo.pullCheckpointScope,
+              nextScope
+            )
+          ) {
+            continue;
+          }
+
+          if (!databaseService.getLocalDatabase(dbInfo.localDbId)) continue;
+
+          try {
+            await rebindProjectRemoteDatabase({
+              serverId: server.serverId,
+              projectId: project.projectId,
+              getState: getState as () => RootState,
+              dispatch: dispatch as AppDispatch,
+              resolveConnectionConfiguration: ({
+                server: lockedServer,
+                project: lockedProject,
+              }) => {
+                const lockedDb = lockedProject.database;
+                const lockedRemote = lockedDb.remote;
+                const lockedScope = derivePullCheckpointScope(
+                  lockedRemote.connectionConfiguration.jwtToken,
+                  lockedProject.projectId
+                );
+                if (
+                  !doesScopeChangeRequirePullReset(
+                    lockedDb.pullCheckpointScope,
+                    lockedScope
+                  )
+                ) {
+                  return undefined;
+                }
+                return {
+                  ...lockedRemote.connectionConfiguration,
+                  ...(lockedServer.couchDbUrl
+                    ? {couchUrl: lockedServer.couchDbUrl}
+                    : {}),
+                };
+              },
+            });
+          } catch (error) {
+            console.error(
+              `Failed to reconcile deferred pull checkpoints for project ${project.projectId}:`,
+              error
+            );
+          }
+        }
+      }
+    };
+
+    deferredPullReconcileInFlight = run();
+    try {
+      await deferredPullReconcileInFlight;
+    } finally {
+      deferredPullReconcileInFlight = undefined;
+    }
+  }
+);
+
 /**
  * As part of initialisation, rebuilds and registers all databases (local,
  * remote) and sync objects, based on the current store configuration.
  *
- * Does not make any change to store state. Hence, it is not a reducer.
+ * When `dispatch` is provided, also persists updated `pullCheckpointScope` /
+ * `pullCheckpointRemoteId` if a previously deferred pull-checkpoint reset
+ * completes during startup.
  */
 export const rebuildDbs = async (
-  state: Readonly<ProjectsState>
+  state: Readonly<ProjectsState>,
+  dispatch?: AppDispatch
 ): Promise<void> => {
   // For all DBs in the project, create local, sync and remote as configured
   for (const server of Object.values(state.servers)) {
@@ -3210,6 +3561,48 @@ export const rebuildDbs = async (
               tolerant: true,
             }
           );
+
+          // Reconcile any pending/legacy pull checkpoint mismatch before
+          // starting live replication.
+          const nextScope = derivePullCheckpointScope(
+            connectionConfiguration.jwtToken,
+            project.projectId
+          );
+          const checkpointResult =
+            await reconcilePullCheckpointBeforeReplication({
+              localDb: localDb.db,
+              remoteDb,
+              previousScope: dbInfo.pullCheckpointScope,
+              nextScope,
+              cachedRemotePouchId: dbInfo.pullCheckpointRemoteId,
+              connectionConfiguration,
+              pullActive: syncModeIncludesPull(dbInfo.syncMode),
+            });
+          if (
+            checkpointResult.status === 'cleared' &&
+            syncModeIncludesPull(dbInfo.syncMode)
+          ) {
+            syncStateService.resetPullCaughtUp(
+              server.serverId,
+              project.projectId
+            );
+          }
+          if (
+            dispatch &&
+            (checkpointResult.pullCheckpointScope !==
+              dbInfo.pullCheckpointScope ||
+              checkpointResult.pullCheckpointRemoteId !==
+                dbInfo.pullCheckpointRemoteId)
+          ) {
+            dispatch(
+              updatePullCheckpointState({
+                serverId: server.serverId,
+                projectId: project.projectId,
+                pullCheckpointScope: checkpointResult.pullCheckpointScope,
+                pullCheckpointRemoteId: checkpointResult.pullCheckpointRemoteId,
+              })
+            );
+          }
 
           // and the sync (if needed)
           if (isReplicating(dbInfo.syncMode) && dbInfo.remote.syncId) {
@@ -3306,7 +3699,8 @@ export function createSyncStateHandlers(
 }
 
 // Private reducers
-const {activateProjectSuccess, setSyncModeSuccess} = projectsSlice.actions;
+const {activateProjectSuccess, setSyncModeSuccess, updatePullCheckpointState} =
+  projectsSlice.actions;
 
 // Public reducers
 export const {
