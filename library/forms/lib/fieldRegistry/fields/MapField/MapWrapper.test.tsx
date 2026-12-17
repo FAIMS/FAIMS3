@@ -53,7 +53,7 @@ describe('MapWrapper', () => {
         config={{
           mapSource: 'osm',
           mapSourceKey: '',
-          mapStyle: 'osm',
+          mapStyle: 'openstreetmap',
         }}
         label="Select Line"
         featureType="LineString"
