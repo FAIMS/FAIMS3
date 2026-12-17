@@ -178,7 +178,10 @@ export const v1AvpDBFieldsSchema = z
   .object({
     avp_format_version: z.number(),
     type: z.string(),
-    data: z.unknown(),
+    // Optional: PouchDB/JSON serialization omits keys whose value is
+    // `undefined`, and Zod 4 treats bare `z.unknown()` as required
+    // (`nonoptional`), which would fail parsing AVPs stored without `data`.
+    data: z.unknown().optional(),
     revision_id: z.string(),
     record_id: z.string(),
     annotations: annotationsSchema.optional(),
@@ -631,8 +634,8 @@ export const hydratedDataFieldSchema = z.object({
   _rev: z.string(),
   /** Type identifier for this field */
   type: z.string(),
-  /** The actual field value (can be any valid JSON type) */
-  data: z.unknown(),
+  /** The actual field value (can be any valid JSON type; omitted when unset) */
+  data: z.unknown().optional(),
   /** The revision ID this AVP belongs to */
   revisionId: z.string(),
   /** The record ID this AVP belongs to */

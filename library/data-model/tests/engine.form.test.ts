@@ -1798,4 +1798,96 @@ describe('Form Operations', () => {
       );
     });
   });
+
+  describe('AVPs with omitted/undefined data', () => {
+    test('subsequent updateRevision and hydration succeed after saving a field with data: undefined', async () => {
+      const created = await engine.form.createRecord({
+        formId: 'A',
+        createdBy: 'user-1',
+      });
+
+      // First save writes a field whose data is undefined (e.g. empty map
+      // selection or an annotation/attachment added to an unset field).
+      // PouchDB strips keys whose value is undefined when persisting.
+      const rev1 = await engine.form.updateRevision({
+        revisionId: created.revision._id,
+        recordId: created.record._id,
+        update: {
+          'First-1': {data: undefined},
+          'Second-1': {data: 'initial'},
+        },
+        mode: 'new',
+        updatedBy: 'user-1',
+      });
+
+      const avpId = rev1.avps['First-1'];
+      expect(avpId).toBeDefined();
+
+      // Confirm the raw document in PouchDB actually lacks a `data` key.
+      const rawDoc = await db.get(avpId);
+      expect(Object.prototype.hasOwnProperty.call(rawDoc, 'data')).toBe(false);
+
+      // Hydrating and reading the AVP directly must still succeed.
+      const avp = await engine.core.getAvp(avpId);
+      expect(avp._id).toBe(avpId);
+      expect(avp.data).toBeUndefined();
+
+      const hydrated = await engine.hydrated.getHydratedRecord({
+        recordId: created.record._id,
+        revisionId: created.revision._id,
+      });
+      expect(hydrated.data['First-1'].data).toBeUndefined();
+      expect(hydrated.data['Second-1'].data).toBe('initial');
+
+      // A subsequent save on the same record (e.g. Finish / editing another
+      // field) must hydrate the existing AVP and succeed without rewriting it.
+      const rev2 = await engine.form.updateRevision({
+        revisionId: created.revision._id,
+        recordId: created.record._id,
+        update: {
+          'First-1': {data: undefined},
+          'Second-1': {data: 'updated'},
+        },
+        mode: 'new',
+        updatedBy: 'user-1',
+      });
+      expect(rev2.avps['First-1']).toBe(avpId);
+
+      const hydratedAfter = await engine.hydrated.getHydratedRecord({
+        recordId: created.record._id,
+        revisionId: created.revision._id,
+      });
+      expect(hydratedAfter.data['First-1'].data).toBeUndefined();
+      expect(hydratedAfter.data['Second-1'].data).toBe('updated');
+    });
+
+    test('annotation-only field (missing data key) persists and re-hydrates cleanly', async () => {
+      const created = await engine.form.createRecord({
+        formId: 'A',
+        createdBy: 'user-1',
+      });
+
+      const rev = await engine.form.updateRevision({
+        revisionId: created.revision._id,
+        recordId: created.record._id,
+        update: {
+          'First-1': {
+            annotation: {annotation: 'Note on unset field', uncertainty: false},
+          },
+        },
+        mode: 'new',
+        updatedBy: 'user-1',
+      });
+
+      const hydrated = await engine.hydrated.getHydratedRecord({
+        recordId: created.record._id,
+        revisionId: rev._id,
+      });
+      expect(hydrated.data['First-1'].data).toBeUndefined();
+      expect(hydrated.data['First-1'].annotations).toEqual({
+        annotation: 'Note on unset field',
+        uncertainty: false,
+      });
+    });
+  });
 });
