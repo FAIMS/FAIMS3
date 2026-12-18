@@ -72,6 +72,7 @@ const renderEditor = (
     value: string;
     onChange: (value: string) => void;
     insertOptions: InsertOption[];
+    placeholder: string;
   }> = {}
 ) => {
   const handle = createRef<ExpressionEditorHandle>();
@@ -84,6 +85,7 @@ const renderEditor = (
         onChange={onChange}
         catalog={catalog}
         insertOptions={props.insertOptions}
+        placeholder={props.placeholder}
       />
     </ThemeProvider>
   );
@@ -491,5 +493,21 @@ describe('ExpressionEditor @ popup', () => {
     expect(document.querySelector(`.${EXPR_CHIP_CLASS}`)?.textContent).toBe(
       'Width'
     );
+  });
+});
+
+describe('ExpressionEditor placeholder', () => {
+  afterEach(() => cleanup());
+
+  it('shows the placeholder only while the expression is empty', () => {
+    renderEditor({value: '', placeholder: 'Type @ to insert'});
+    expect(document.querySelector('.cm-placeholder')?.textContent).toBe(
+      'Type @ to insert'
+    );
+
+    act(() => {
+      viewFromEditor().dispatch({changes: {from: 0, insert: '1'}});
+    });
+    expect(document.querySelector('.cm-placeholder')).toBeNull();
   });
 });

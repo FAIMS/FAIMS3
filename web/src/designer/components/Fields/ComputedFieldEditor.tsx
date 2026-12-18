@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
-  Alert,
-  Box,
-  FormHelperText,
-  Typography,
-} from '@mui/material';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import {Alert, Box, Typography} from '@mui/material';
 import {useMemo, useState} from 'react';
 import {
   buildParentFieldTypes,
@@ -32,6 +23,9 @@ import {
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
+import {config} from '@/constants';
+import {computedFieldDocsUrl} from '@/lib/computed-field-docs';
+import {ExpressionSyntaxHelp} from '../../features/expression-editor/ExpressionSyntaxHelp';
 import {InsertKindFilter} from '../../features/expression-editor/InsertKindFilter';
 import {
   type InsertKind,
@@ -53,6 +47,23 @@ import {
   createChipCatalog,
   ExpressionEditor,
 } from '../../features/expression-editor';
+
+/** Shown in the empty expression box. */
+const AT_PLACEHOLDER = 'Type @ to insert a field, function or constant';
+
+/** The `@` in the hint under the expression, drawn as a keyboard key. */
+const atKeySx = {
+  px: 0.75,
+  py: 0.25,
+  border: 1,
+  borderColor: 'divider',
+  borderBottomWidth: 2,
+  borderRadius: 0.5,
+  bgcolor: 'action.hover',
+  fontFamily: 'monospace',
+  fontSize: '0.9em',
+  fontWeight: 700,
+};
 
 /** Props for {@link ComputedFieldEditor}. `viewId` is unused (form comes from `viewsetId`). */
 type PropType = {
@@ -81,7 +92,7 @@ const isReferenceableField = (field: {
  * Property editor shared by ComputedNumber and ComputedText.
  *
  * Adds a chip expression editor under {@link BaseFieldEditor}. The stored
- * value is still `{storageId}`; chips and pickers are display/insert only.
+ * value is still `{storageId}`; chips and the `@` popup are display/insert only.
  * The expression is compiled on change and errors show inline.
  */
 export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
@@ -290,13 +301,21 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
           onChange={updateExpression}
           catalog={catalog}
           insertOptions={popupOptions}
+          placeholder={AT_PLACEHOLDER}
           error={validationError !== null}
         />
-        <FormHelperText error={validationError !== null}>
-          {isText
-            ? 'Text expression over other fields. Type @ to insert a field, function or constant. Hover on a field or constant to get more details.'
-            : 'Numeric expression over other fields. Type @ to insert a field, function or constant. Hover on a field or constant to get more details.'}
-        </FormHelperText>
+        <Typography
+          variant="body2"
+          sx={{mt: 0.75}}
+          data-testid="expression-at-hint"
+        >
+          Type{' '}
+          <Box component="kbd" sx={atKeySx}>
+            @
+          </Box>{' '}
+          to insert a field, function or constant. Hover a chip for its details
+          or to set its value when blank.
+        </Typography>
         <InsertKindFilter
           options={insertOptions}
           hiddenKinds={hiddenKinds}
@@ -307,81 +326,16 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
             {validationError}
           </Alert>
         )}
-        <Accordion
-          disableGutters
-          elevation={0}
-          sx={{mt: 1, '&:before': {display: 'none'}, background: 'none'}}
-        >
-          <AccordionSummary
-            expandIcon={<ExpandMoreIcon fontSize="small" />}
-            sx={{minHeight: 0, p: 0, '& .MuiAccordionSummary-content': {m: 0}}}
-          >
-            <Typography variant="caption" color="text.secondary">
-              Expression syntax
-            </Typography>
-          </AccordionSummary>
-          <AccordionDetails sx={{p: 0, pb: 1}}>
-            <Typography
-              variant="caption"
-              component="div"
-              color="text.secondary"
-            >
-              Reference fields in braces, e.g. {'{Width}'}. Operators:
-              <ul style={{margin: '4px 0', paddingLeft: 18}}>
-                <li>Arithmetic (numbers): + - * / % ^</li>
-                <li>
-                  Join text: &amp; — e.g. {'{Site-Code}'} &amp; '-' &amp;{' '}
-                  {'{Plot}'}
-                </li>
-                <li>
-                  Compare: &lt; &gt; &lt;= &gt;= (two numbers or two texts), ==
-                  != (matching types)
-                </li>
-                <li>Logic (true/false): &amp;&amp; || !</li>
-                <li>Conditional: condition ? ifTrue : ifFalse</li>
-                <li>
-                  Parent record fields: {'{_PARENT.Field-ID}'} - value from the
-                  record's parent
-                </li>
-                <li>
-                  Linked record fields: {'{Link-Field-ID.Field-ID}'} - value
-                  from the record linked through a single-link Related Records
-                  field
-                </li>
-                <li>
-                  Constants: {'{_CONSTANT.PI}'} - also E, SQRT2, SQRT1_2, LN2,
-                  LN10, LOG2E, LOG10E
-                </li>
-                <li>
-                  Value when blank: hover a field chip and enter a value to use
-                  when that field is blank
-                </li>
-                <li>
-                  Blank check: isBlank({'{Depth}'}) - true when the field has no
-                  value
-                </li>
-                <li>
-                  Functions: avg, sum, min, max, count - e.g. avg({'{A}'},{' '}
-                  {'{B}'}, {'{C}'}) uses only the fields that have a value. Type
-                  @ to add the function, then each field
-                </li>
-              </ul>
-              A blank field makes the result blank, unless it has a default or
-              is used in isBlank or one of the functions. The result must be{' '}
-              {isText ? 'text' : 'a number'}.
-            </Typography>
-          </AccordionDetails>
-        </Accordion>
+        <ExpressionSyntaxHelp
+          isText={isText}
+          docsUrl={computedFieldDocsUrl(config.docsUrl, isText)}
+        />
         {referenceableFieldCount === 0 && (
           <Alert severity="info" sx={{mt: 2}}>
             No referenceable fields in this form. Add number, text, or checkbox
             fields to reference them in the expression.
           </Alert>
         )}
-        <FormHelperText>
-          Field references appear as chips. The stored expression uses each
-          field's storage id in braces.
-        </FormHelperText>
       </Box>
     </BaseFieldEditor>
   );

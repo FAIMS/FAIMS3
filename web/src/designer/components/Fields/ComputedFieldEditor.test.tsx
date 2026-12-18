@@ -248,6 +248,21 @@ describe('ComputedFieldEditor', () => {
     expect(screen.queryByTestId('insert-kind-filter')).toBeNull();
   });
 
+  it('explains @ and links to the full syntax guide', () => {
+    renderEditor(storeWithComputed());
+
+    expect(screen.getByTestId('expression-at-hint').textContent).toContain(
+      'Type @ to insert'
+    );
+    expect(document.querySelector('.cm-placeholder')?.textContent).toContain(
+      'Type @'
+    );
+    expect(
+      screen.getByRole('link', {name: /Full syntax guide/}).getAttribute('href')
+    ).toContain('computed-number-field');
+    expect(screen.queryByText(/Field references appear as chips/)).toBeNull();
+  });
+
   it('accepts a reference to another computed field', () => {
     renderEditor(storeWithComputed(`{${TOTAL_ID}} + 1`, `{${WIDTH_ID}} * 2`));
     expect(screen.queryByTestId('expression-error')).toBeNull();

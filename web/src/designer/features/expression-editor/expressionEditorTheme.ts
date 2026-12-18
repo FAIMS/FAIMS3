@@ -70,6 +70,9 @@ export const expressionEditorTheme = (theme: Theme) =>
     '.cm-gutters': {
       display: 'none',
     },
+    '.cm-placeholder': {
+      color: theme.palette.text.disabled,
+    },
     [`.${EXPR_CHIP_CLASS}`]: {
       display: 'inline-flex',
       alignItems: 'center',

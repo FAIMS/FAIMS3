@@ -6,7 +6,11 @@
 
 import {defaultKeymap, history, historyKeymap} from '@codemirror/commands';
 import {Compartment, EditorState, Prec, Transaction} from '@codemirror/state';
-import {EditorView, keymap} from '@codemirror/view';
+import {
+  EditorView,
+  keymap,
+  placeholder as placeholderExtension,
+} from '@codemirror/view';
 import {Box, Paper, Popper} from '@mui/material';
 import {useTheme} from '@mui/material/styles';
 import debounce from 'lodash/debounce';
@@ -60,6 +64,8 @@ export type ExpressionEditorProps = {
   catalog: ChipCatalog;
   /** Options for the `@` popup (see buildInsertOptions). */
   insertOptions?: InsertOption[];
+  /** Shown while the expression is empty. Read once, when the editor mounts. */
+  placeholder?: string;
   /** Outlined error appearance; compile messages stay outside this component. */
   error?: boolean;
   /** When true, the editor is not editable and chips stay visible. */
@@ -145,6 +151,7 @@ export const ExpressionEditor = forwardRef<
     onChange,
     catalog,
     insertOptions = NO_INSERT_OPTIONS,
+    placeholder,
     error = false,
     disabled = false,
     'data-testid': testId = 'expression-editor',
@@ -217,6 +224,7 @@ export const ExpressionEditor = forwardRef<
           refChipExtension,
           insertOptionsOf(insertOptions),
           atCompletionExtension,
+          ...(placeholder ? [placeholderExtension(placeholder)] : []),
           themeCompartment.current.of(expressionEditorTheme(theme)),
           editableCompartment.current.of(EditorView.editable.of(!disabled)),
           EditorView.updateListener.of(update => {
