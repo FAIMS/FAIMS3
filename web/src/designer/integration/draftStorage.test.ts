@@ -10,6 +10,7 @@ import {
   getDraft,
   hasUnpublishedDesignerDraft,
   isUnpublishedDraft,
+  readLocalDraftBackup,
   setDraft,
   type DesignerDraftKey,
 } from './draftStorage';
@@ -46,6 +47,38 @@ describe('draftStorage', () => {
     expect(await getDraft(key)).toEqual(legacy);
     expect(localStorage.getItem(id)).toBeNull();
     expect(await getDraft(key)).toEqual(legacy);
+  });
+
+  it('reads a legacy draft for download when migration fails', async () => {
+    const id = designerDraftStorageKey(key);
+    const legacy = {
+      version: 1 as const,
+      draft: edited,
+      published,
+      publishedHash,
+      savedAt: 123,
+    };
+    localStorage.setItem(id, JSON.stringify(legacy));
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(() => {
+      throw new DOMException('Out of space', 'QuotaExceededError');
+    });
+    await expect(getDraft(key)).rejects.toThrow('Out of space');
+    expect(await readLocalDraftBackup(key)).toEqual(legacy);
+    expect(localStorage.getItem(id)).toBe(JSON.stringify(legacy));
+  });
+
+  it('returns the newer readable copy when legacy and IndexedDB both exist', async () => {
+    const id = designerDraftStorageKey(key);
+    await setDraft(key, {draft: edited, published, publishedHash});
+    const newer = {
+      version: 1 as const,
+      draft: edited,
+      published,
+      publishedHash,
+      savedAt: Date.now() + 60_000,
+    };
+    localStorage.setItem(id, JSON.stringify(newer));
+    expect((await readLocalDraftBackup(key))?.savedAt).toBe(newer.savedAt);
   });
 
   it('keeps the legacy copy when migration fails', async () => {

@@ -41,10 +41,12 @@ import {downloadFile} from '@/lib/utils';
 import {
   designerDraftStorageKey,
   getDraft,
+  readLocalDraftBackup,
   type DesignerDraftKey,
   type DesignerDraftRecord,
   type DesignerResourceKind,
 } from './integration/draftStorage';
+import {DesignerDraftUnreadableDialog} from './components/designer-draft-unreadable-dialog';
 import {DesignerPublishDialog} from './components/designer-publish-dialog';
 import {designerOverlayCloseButtonSx} from './components/designer-style';
 import {DesignerCloseDraftDialog} from './components/designer-close-draft-dialog';
@@ -161,6 +163,39 @@ function notebookExportBase(exportBaseName?: string): string {
   );
 }
 
+const DRAFT_READ_ERROR =
+  'Could not read the local draft. Download a JSON copy before you continue.';
+
+function draftReadDismissKey(id: string): string {
+  return `faims3:designer-draft-unreadable:${id}`;
+}
+
+/** Remember a dismissed unreadable-draft notice for this tab, including remounts. */
+function isDraftReadDismissed(id: string): boolean {
+  try {
+    return sessionStorage.getItem(draftReadDismissKey(id)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function dismissDraftRead(id: string) {
+  try {
+    sessionStorage.setItem(draftReadDismissKey(id), '1');
+  } catch {
+    // Dismissal still sticks for this mounted editor.
+  }
+}
+
+function downloadNotebookJson(notebook: Notebook, exportBaseName?: string) {
+  const json = JSON.stringify(notebook, null, 2);
+  const base = notebookExportBase(exportBaseName);
+  void downloadFile(
+    new Blob([json], {type: 'application/json'}),
+    `${base}-draft-backup.json`
+  );
+}
+
 function notebookJsonFile(exported: Notebook, exportBaseName?: string): File {
   const json = JSON.stringify(exported, null, 2);
   const filename = `${notebookExportBase(exportBaseName)}.json`;
@@ -169,12 +204,34 @@ function notebookJsonFile(exported: Notebook, exportBaseName?: string): File {
   });
 }
 
+function useDesignerTheme(themeOverride: DesignerWidgetProps['themeOverride']) {
+  const baseTheme = useMemo(() => createDesignerTheme(THEME), []);
+  return useMemo(() => {
+    if (typeof themeOverride === 'function') {
+      return themeOverride(baseTheme);
+    }
+    return {...baseTheme, ...themeOverride};
+  }, [baseTheme, themeOverride]);
+}
+
+type DesignerTheme = ReturnType<typeof useDesignerTheme>;
+
+/** Full-size centered region for draft lookup states inside the designer shell. */
+const draftLookupShellSx = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  height: '100%',
+  width: '100%',
+} as const;
+
 /**
  * Start a separate draft session for each user and resource. Without a
  * complete identity, open the editor without local draft persistence.
  */
 export function DesignerWidget(props: DesignerWidgetProps) {
-  const {userId, resourceKind, resourceId} = props;
+  const {userId, resourceKind, resourceId, themeOverride} = props;
+  const theme = useDesignerTheme(themeOverride);
   const identity = useMemo(
     () =>
       userId && resourceKind && resourceId
@@ -182,51 +239,86 @@ export function DesignerWidget(props: DesignerWidgetProps) {
         : undefined,
     [userId, resourceKind, resourceId]
   );
-  if (!identity) return <DesignerEditor {...props} />;
+  if (!identity) return <DesignerEditor {...props} theme={theme} />;
   return (
     <DraftLoader
+      {...props}
       key={designerDraftStorageKey(identity)}
       identity={identity}
-      {...props}
+      theme={theme}
     />
   );
 }
 
 /**
- * Wait for the draft lookup before mounting the editor. A failed read must
- * not let edits to the server copy overwrite an unread local draft.
+ * Wait for the draft lookup before mounting the editor. A failed read opens
+ * the editor without replacing an unreadable draft, and offers a JSON download.
  */
 function DraftLoader({
   identity,
+  theme,
   ...props
-}: DesignerWidgetProps & {identity: DesignerDraftKey}) {
+}: DesignerWidgetProps & {identity: DesignerDraftKey; theme: DesignerTheme}) {
+  const storageKey = designerDraftStorageKey(identity);
   const [stored, setStored] = useState<DesignerDraftRecord | undefined | null>(
     null
   );
-  const [failed, setFailed] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const [dialogDismissed, setDialogDismissed] = useState(() =>
+    isDraftReadDismissed(storageKey)
+  );
   useEffect(() => {
     let active = true;
     getDraft(identity).then(
       draft => {
         if (active) setStored(draft);
       },
-      () => {
-        if (active) setFailed(true);
+      async () => {
+        const backup = await readLocalDraftBackup(identity).catch(
+          () => undefined
+        );
+        if (!active) return;
+        setReadFailed(true);
+        setStored(backup);
       }
     );
     return () => {
       active = false;
     };
   }, [identity]);
-  if (failed)
-    return (
-      <Alert severity="error" onClose={() => props.onClose(undefined)}>
-        Could not read local drafts. Close and reopen the designer to retry.
-      </Alert>
-    );
   if (stored === null)
-    return <CircularProgress aria-label="Loading local draft" />;
-  return <DesignerEditor {...props} stored={stored} />;
+    return (
+      <ThemeProvider theme={theme}>
+        <Box sx={draftLookupShellSx}>
+          <CircularProgress aria-label="Loading local draft" />
+        </Box>
+      </ThemeProvider>
+    );
+  return (
+    <>
+      <DesignerEditor
+        {...props}
+        theme={theme}
+        stored={stored}
+        draftReadFailed={readFailed}
+      />
+      <ThemeProvider theme={theme}>
+        <DesignerDraftUnreadableDialog
+          open={readFailed && !dialogDismissed}
+          animationDuration={props.animationDuration ?? 300}
+          onDownload={
+            stored
+              ? () => downloadNotebookJson(stored.draft, props.exportBaseName)
+              : undefined
+          }
+          onDismiss={() => {
+            dismissDraftRead(storageKey);
+            setDialogDismissed(true);
+          }}
+        />
+      </ThemeProvider>
+    </>
+  );
 }
 
 /**
@@ -235,12 +327,13 @@ function DraftLoader({
  */
 function DesignerEditor({
   stored,
+  draftReadFailed = false,
+  theme,
   notebook,
   designerMode = 'project',
   exportBaseName,
   existingRecordCount,
   onClose,
-  themeOverride,
   debug = false,
   loadingDuration = 1000,
   animationDuration = 300,
@@ -252,8 +345,13 @@ function DesignerEditor({
   publishNotebook,
   liveUiSpecHash,
   refreshLiveDesign,
-}: DesignerWidgetProps & {stored?: DesignerDraftRecord}) {
-  const baseTheme = useMemo(() => createDesignerTheme(THEME), []);
+}: DesignerWidgetProps & {
+  stored?: DesignerDraftRecord;
+  /** The indexed read failed. `stored` is a backup copy when one could be read. */
+  draftReadFailed?: boolean;
+  theme: DesignerTheme;
+}) {
+  const storageBlocked = draftReadFailed && !stored;
   const identity =
     userId && resourceKind && resourceId
       ? {userId, resourceKind, resourceId}
@@ -331,6 +429,8 @@ function DesignerEditor({
     identity,
     initialPublished: session.published,
     publishedHash: session.publishedHash,
+    initialError: draftReadFailed ? DRAFT_READ_ERROR : undefined,
+    blockStorageWrites: storageBlocked,
   });
 
   const [loading, setLoading] = useState(true);
@@ -348,13 +448,6 @@ function DesignerEditor({
     }, loadingDuration);
     return () => window.clearTimeout(timer);
   }, [loadingDuration]);
-
-  const mergedTheme = useMemo(() => {
-    if (typeof themeOverride === 'function') {
-      return themeOverride(baseTheme);
-    }
-    return {...baseTheme, ...themeOverride};
-  }, [baseTheme, themeOverride]);
 
   const doClose = useCallback(
     (file: File | undefined) => onClose(file),
@@ -378,12 +471,16 @@ function DesignerEditor({
     draftSession.isDraftWriteInFlight;
 
   const requestClose = useCallback(() => {
+    if (storageBlocked) {
+      closeOverlay(undefined);
+      return;
+    }
     if (unpublishedOrWriting) {
       setCloseDialogOpen(true);
       return;
     }
     closeOverlay(undefined);
-  }, [closeOverlay, unpublishedOrWriting]);
+  }, [closeOverlay, storageBlocked, unpublishedOrWriting]);
 
   /** Close only after the current edits have been saved successfully. */
   const handleCloseKeepDraft = useCallback(async () => {
@@ -423,13 +520,7 @@ function DesignerEditor({
   }, [draftSession, notebookIdentity, refreshLiveDesign]);
 
   const handleDownloadDraftBackup = useCallback(() => {
-    const exported = draftSession.exportPresentNotebook();
-    const json = JSON.stringify(exported, null, 2);
-    const base = notebookExportBase(exportBaseName);
-    void downloadFile(
-      new Blob([json], {type: 'application/json'}),
-      `${base}-draft-backup.json`
-    );
+    downloadNotebookJson(draftSession.exportPresentNotebook(), exportBaseName);
   }, [draftSession, exportBaseName]);
 
   const handlePublishRequest = useCallback(() => {
@@ -512,11 +603,13 @@ function DesignerEditor({
       publishDisabled: !draftSession.isUnpublished || publishing,
       draftStatus: draftSession.status,
       draftErrorMessage: draftSession.errorMessage,
+      onDownloadDraftJson: handleDownloadDraftBackup,
     }),
     [
       draftSession.errorMessage,
       draftSession.isUnpublished,
       draftSession.status,
+      handleDownloadDraftBackup,
       handlePublishRequest,
       publishing,
     ]
@@ -569,7 +662,7 @@ function DesignerEditor({
     <ReduxProvider store={store}>
       <DesignerActionsProvider value={designerActions}>
         <DesignerEditingProvider value={editingContextValue}>
-          <ThemeProvider theme={mergedTheme}>
+          <ThemeProvider theme={theme}>
             <ScopedCssBaseline />
             <Box
               data-testid="web-designer-shell"

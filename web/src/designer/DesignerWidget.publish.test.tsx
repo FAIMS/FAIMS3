@@ -10,6 +10,7 @@ import {downloadFile} from '@/lib/utils';
 import {DesignerWidget} from './DesignerWidget';
 import {toPublishedNotebook} from './domain/notebook/adapters';
 import {
+  designerDraftStorageKey,
   discardDraft,
   getDesignerDraftHostStatus,
   getDraft,
@@ -106,6 +107,7 @@ const renderWidget = (
 describe('DesignerWidget publish', () => {
   afterEach(async () => {
     localStorage.clear();
+    sessionStorage.clear();
     await discardDraft(identity);
     vi.mocked(downloadFile).mockClear();
     vi.restoreAllMocks();
@@ -283,8 +285,59 @@ describe('DesignerWidget publish', () => {
         screen.getByTestId('web-designer-draft-status').textContent
       ).toMatch(/storage is full/i)
     );
+    fireEvent.click(screen.getByTestId('web-designer-draft-download-json'));
+    expect(downloadFile).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     expect(await getDraft(identity)).toBeDefined();
+  });
+
+  it('dismisses the unreadable-draft notice once and leaves Download JSON beside the error', async () => {
+    const draft = structuredClone(sampleNotebook) as Notebook;
+    draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
+      DRAFT_LABEL;
+    localStorage.setItem(
+      designerDraftStorageKey(identity),
+      JSON.stringify({
+        version: 1,
+        draft,
+        published: toPublishedNotebook(serverNotebook()),
+        publishedHash: HASH_A,
+        savedAt: 50,
+      })
+    );
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(() => {
+      throw new DOMException('idb down', 'UnknownError');
+    });
+    const {unmount} = renderWidget();
+
+    fireEvent.click(
+      await screen.findByTestId('web-designer-draft-unreadable-continue')
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('web-designer-draft-unreadable-continue')
+      ).toBeNull()
+    );
+    expect(
+      (await screen.findByTestId('web-designer-draft-status')).textContent
+    ).toMatch(/Could not read the local draft/);
+    fireEvent.click(screen.getByTestId('web-designer-draft-download-json'));
+    const saved = vi.mocked(downloadFile).mock.calls.at(-1);
+    expect(saved?.[1]).toMatch(/draft-backup\.json$/);
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(saved?.[0] as Blob);
+    });
+    expect(text).toContain(DRAFT_LABEL);
+
+    unmount();
+    renderWidget();
+    await screen.findByTestId('web-designer-shell');
+    expect(
+      screen.queryByRole('heading', {name: 'Could not read the local draft'})
+    ).toBeNull();
   });
 
   it('opens the publish dialog from Publish changes and does not close the editor', async () => {

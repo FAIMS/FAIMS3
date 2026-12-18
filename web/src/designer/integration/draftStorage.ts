@@ -32,6 +32,7 @@ export type DesignerDraftRecord = {
 };
 
 const DRAFT_RECORD_VERSION = 1;
+/** IndexedDB database name and cross-tab BroadcastChannel for designer drafts. */
 export const DRAFT_CHANNEL = 'faims3-designer-drafts';
 
 interface DraftDatabase extends DBSchema {
@@ -141,6 +142,7 @@ function isDraftRecord(value: unknown): value is DesignerDraftRecord {
 }
 
 /**
+ * Read a stored draft for this user and resource, or `undefined` if missing.
  * Migrate on first access. Check and insert in one transaction so another
  * tab's newer IndexedDB draft always wins. Never remove an uncommitted copy.
  */
@@ -173,6 +175,40 @@ export async function getDraft(
   ]);
   removeLegacy(id);
   return record;
+}
+
+/**
+ * Read a draft for download without writing or deleting. Used when {@link getDraft}
+ * fails, so a legacy copy or an existing IndexedDB record can still be saved as a file.
+ * When both are readable, the newer `savedAt` is returned.
+ */
+export async function readLocalDraftBackup(
+  key: DesignerDraftKey
+): Promise<DesignerDraftRecord | undefined> {
+  const id = designerDraftStorageKey(key);
+  let legacy: DesignerDraftRecord | undefined;
+  try {
+    const raw = defaultStorage()?.getItem(id);
+    const parsed = raw ? JSON.parse(raw) : undefined;
+    if (isDraftRecord(parsed)) legacy = parsed;
+  } catch {
+    // Unreadable legacy storage still leaves IndexedDB as a backup source.
+  }
+  let stored: DesignerDraftRecord | undefined;
+  try {
+    const record = await (await database()).get('drafts', id);
+    if (isDraftRecord(record)) stored = record;
+  } catch {
+    // IndexedDB may be the reason the normal read failed.
+  }
+  if (legacy && stored) {
+    return savedAt(legacy) >= savedAt(stored) ? legacy : stored;
+  }
+  return stored ?? legacy;
+}
+
+function savedAt(record: DesignerDraftRecord): number {
+  return typeof record.savedAt === 'number' ? record.savedAt : 0;
 }
 
 /**

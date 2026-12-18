@@ -185,16 +185,26 @@ export function useDesignerDraftSession({
   identity,
   initialPublished,
   publishedHash,
+  initialError,
+  blockStorageWrites = false,
 }: {
   store: DesignerStore;
   identity?: DesignerSessionIdentity;
   initialPublished?: Notebook;
   publishedHash?: string;
+  /** Shown until a later local write succeeds. */
+  initialError?: string;
+  /** Refuse local writes and deletes so an unread draft cannot be replaced. */
+  blockStorageWrites?: boolean;
 }): DesignerDraftSession {
   const identityRef = useRef(identity);
   identityRef.current = identity;
   const publishedRef = useRef(initialPublished);
   const publishedHashRef = useRef(publishedHash);
+  const initialErrorRef = useRef(initialError);
+  initialErrorRef.current = initialError;
+  const blockWritesRef = useRef(blockStorageWrites);
+  blockWritesRef.current = blockStorageWrites;
   const discardedRef = useRef(false);
   const flushingRef = useRef(false);
   const writeVersion = useRef(0);
@@ -204,10 +214,13 @@ export function useDesignerDraftSession({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [published, setPublished] = useState(initialPublished);
-  const [writeStatus, setWriteStatus] =
-    useState<DesignerDraftWriteStatus>('saved');
+  const [writeStatus, setWriteStatus] = useState<DesignerDraftWriteStatus>(
+    initialError ? 'error' : 'saved'
+  );
   const [hasPublishedThisSession, setHasPublishedThisSession] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | undefined>();
+  const [errorMessage, setErrorMessage] = useState<string | undefined>(
+    initialError
+  );
   const [debouncePending, setDebouncePending] = useState(false);
   const [writeInFlight, setWriteInFlight] = useState(false);
   const [exportSignature, setExportSignature] = useState(() =>
@@ -254,6 +267,16 @@ export function useDesignerDraftSession({
       setWriteStatus('error');
       setErrorMessage('The local draft could not be saved.');
       return {ok: false, error: 'The local draft could not be saved.'};
+    }
+
+    if (blockWritesRef.current) {
+      const error =
+        initialErrorRef.current ?? 'The local draft could not be saved.';
+      setDebouncePending(false);
+      setWriteInFlight(false);
+      setWriteStatus('error');
+      setErrorMessage(error);
+      return {ok: false, error};
     }
 
     const version = ++writeVersion.current;
@@ -311,9 +334,9 @@ export function useDesignerDraftSession({
       store.getState().notebook
     );
     setExportSignature(signature);
-    setWriteStatus('saved');
+    setWriteStatus(initialErrorRef.current ? 'error' : 'saved');
     setHasPublishedThisSession(false);
-    setErrorMessage(undefined);
+    setErrorMessage(initialErrorRef.current);
     setDebouncePending(false);
     setWriteInFlight(false);
 
@@ -355,6 +378,13 @@ export function useDesignerDraftSession({
 
   /** Stop autosave before deleting the draft and resume it if deletion fails. */
   const handleDiscard = useCallback(async (): Promise<DraftWriteResult> => {
+    if (blockWritesRef.current) {
+      const error =
+        initialErrorRef.current ?? 'The local draft could not be saved.';
+      setWriteStatus('error');
+      setErrorMessage(error);
+      return {ok: false, error};
+    }
     discardedRef.current = true;
     const version = ++writeVersion.current;
     if (timerRef.current !== null) {
