@@ -100,6 +100,8 @@ export function recomputeComputedFields({
     fieldName: string;
     expressionFn: (scope: Map<string, ExprValue>) => ExprValue | null;
     references: string[];
+    // References the expression allows to be blank.
+    optional: Set<string>;
     order?: number;
   }[] = [];
 
@@ -130,6 +132,7 @@ export function recomputeComputedFields({
         fieldName,
         expressionFn,
         references,
+        optional: new Set(fieldDetails.expressionOptionalRefs ?? []),
         order: fieldDetails.expressionOrder,
       });
     }
@@ -201,46 +204,36 @@ export function recomputeComputedFields({
   let changes = false;
   const updates: Record<string, ExprValue | null> = {};
 
-  for (const {fieldName, expressionFn, references} of computedFields) {
-    // Build the scope from referenced symbols: parent references resolve from
-    // the parent record's values, local references from fields in this form.
-    // A reference with no usable value leaves the result blank; any other
-    // symbol is treated as unknown.
+  for (const {
+    fieldName,
+    expressionFn,
+    references,
+    optional,
+  } of computedFields) {
+    // Build the scope from referenced symbols: parent, metadata and linked
+    // references resolve from the record context, local references from
+    // fields in this form; any other symbol is unknown and skipped. A
+    // reference with no usable value leaves the result blank, unless the
+    // expression allows it to be blank, in which case it gets no entry.
     const scope = new Map<string, ExprValue>();
     let incomplete = false;
     for (const ref of references) {
+      let value: ExprValue | null;
       if (isParentRef(ref)) {
-        const value = resolveParentRef(ref);
-        if (value === null) {
-          incomplete = true;
-          break;
-        }
-        scope.set(ref, value);
+        value = resolveParentRef(ref);
+      } else if (isMetadataRef(ref)) {
+        value = resolveMetadataRef(ref);
+      } else if (formFields.has(ref)) {
+        value = resolveField(ref);
+      } else if (isRelatedRef(ref)) {
+        value = resolveRelatedRef(ref);
+      } else {
         continue;
       }
-      if (isMetadataRef(ref)) {
-        const value = resolveMetadataRef(ref);
-        if (value === null) {
-          incomplete = true;
-          break;
-        }
-        scope.set(ref, value);
-        continue;
-      }
-      if (!formFields.has(ref)) {
-        // Not local: a related reference resolves from linked values; any
-        // other symbol is unknown and skipped.
-        if (!isRelatedRef(ref)) continue;
-        const value = resolveRelatedRef(ref);
-        if (value === null) {
-          incomplete = true;
-          break;
-        }
-        scope.set(ref, value);
-        continue;
-      }
-      const value = resolveField(ref);
       if (value === null) {
+        if (optional.has(ref)) {
+          continue;
+        }
         incomplete = true;
         break;
       }

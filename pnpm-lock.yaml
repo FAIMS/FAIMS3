@@ -978,6 +978,9 @@ importers:
       '@bugsnag/plugin-react':
         specifier: ^7.19.0
         version: 7.25.0(@bugsnag/core@7.25.0)
+      '@codemirror/autocomplete':
+        specifier: ^6.20.3
+        version: 6.20.3
       '@codemirror/commands':
         specifier: 6.11.1
         version: 6.11.1

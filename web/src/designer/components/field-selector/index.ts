@@ -2,5 +2,3 @@
 export {FieldSearchAutocomplete} from './FieldSearchAutocomplete';
 export type {FieldSearchAutocompleteProps} from './FieldSearchAutocomplete';
 export {FieldSearchOption} from './FieldSearchAutocomplete';
-export {ConstantSearchAutocomplete} from './ConstantSearchAutocomplete';
-export type {ConstantSearchAutocompleteProps} from './ConstantSearchAutocomplete';

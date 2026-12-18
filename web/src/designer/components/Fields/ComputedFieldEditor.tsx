@@ -1,19 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
-  Alert,
-  Box,
-  FormHelperText,
-  Typography,
-  FormControl,
-  InputLabel,
-  MenuItem,
-  Select,
-} from '@mui/material';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import {useMemo, useRef} from 'react';
+import {Alert, Box, Typography} from '@mui/material';
+import {useMemo, useState} from 'react';
 import {
   buildParentFieldTypes,
   buildRelatedFieldTypes,
@@ -36,11 +23,18 @@ import {
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
+import {config} from '@/constants';
+import {computedFieldDocsUrl} from '@/lib/computed-field-docs';
+import {ExpressionSyntaxHelp} from '../../features/expression-editor/ExpressionSyntaxHelp';
+import {InsertKindFilter} from '../../features/expression-editor/InsertKindFilter';
 import {
-  ConstantSearchAutocomplete,
-  FieldSearchAutocomplete,
-} from '../field-selector';
-import {applyFieldFilters} from '../../features/field-search';
+  type InsertKind,
+  visibleInsertOptions,
+} from '../../features/expression-editor/insertOptions';
+import {
+  applyFieldFilters,
+  buildFieldSearchEntries,
+} from '../../features/field-search';
 import {
   selectUiFields,
   selectUiViews,
@@ -49,10 +43,27 @@ import {
 } from '../../store/selectors';
 import {BaseFieldEditor} from './BaseFieldEditor';
 import {
+  buildInsertOptions,
   createChipCatalog,
   ExpressionEditor,
-  type ExpressionEditorHandle,
 } from '../../features/expression-editor';
+
+/** Shown in the empty expression box. */
+const AT_PLACEHOLDER = 'Type @ to insert a field, function or constant';
+
+/** The `@` in the hint under the expression, drawn as a keyboard key. */
+const atKeySx = {
+  px: 0.75,
+  py: 0.25,
+  border: 1,
+  borderColor: 'divider',
+  borderBottomWidth: 2,
+  borderRadius: 0.5,
+  bgcolor: 'action.hover',
+  fontFamily: 'monospace',
+  fontSize: '0.9em',
+  fontWeight: 700,
+};
 
 /** Props for {@link ComputedFieldEditor}. `viewId` is unused (form comes from `viewsetId`). */
 type PropType = {
@@ -81,7 +92,7 @@ const isReferenceableField = (field: {
  * Property editor shared by ComputedNumber and ComputedText.
  *
  * Adds a chip expression editor under {@link BaseFieldEditor}. The stored
- * value is still `{storageId}`; chips and pickers are display/insert only.
+ * value is still `{storageId}`; chips and the `@` popup are display/insert only.
  * The expression is compiled on change and errors show inline.
  */
 export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
@@ -93,7 +104,6 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   const views = useAppSelector(selectUiViews);
   const viewsets = useAppSelector(selectUiViewSets);
   const dispatch = useAppDispatch();
-  const expressionEditorRef = useRef<ExpressionEditorHandle>(null);
 
   /** Designer slices cast to the data-model uiSpec shape for compile helpers. */
   const uiSpecForCompile = useMemo(
@@ -120,7 +130,7 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
     [fieldName]
   );
 
-  /** Fields the "Insert field" picker offers for this form. */
+  /** Fields of this form that the expression can reference. */
   const referenceableFieldIds = useMemo(
     () =>
       applyFieldFilters(
@@ -246,13 +256,39 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
     dispatch(fieldUpdated({fieldName, newField}));
   };
 
-  /**
-   * Insert `{id}` at the caret. Do not also call {@link updateExpression} —
-   * the editor emits `onChange` so Redux echo does not fight the caret.
-   */
-  const insertFieldRef = (id: string) => {
-    expressionEditorRef.current?.insertRef(id);
-  };
+  /** Everything the `@` popup can offer for this field. */
+  const insertOptions = useMemo(
+    () =>
+      buildInsertOptions({
+        fields: buildFieldSearchEntries(
+          referenceableFieldIds,
+          allFields,
+          views,
+          viewsets
+        ),
+        parentFields: parentFieldOptions,
+        linkedFields: relatedFieldOptions,
+        metadata: metadataOptions,
+      }),
+    [
+      referenceableFieldIds,
+      allFields,
+      views,
+      viewsets,
+      parentFieldOptions,
+      relatedFieldOptions,
+      metadataOptions,
+    ]
+  );
+
+  /** Kinds unticked in the `@` popup's filter. */
+  const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<InsertKind>>(
+    new Set()
+  );
+  const popupOptions = useMemo(
+    () => visibleInsertOptions(insertOptions, hiddenKinds),
+    [insertOptions, hiddenKinds]
+  );
 
   return (
     <BaseFieldEditor fieldName={fieldName}>
@@ -261,181 +297,45 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
           Expression
         </Typography>
         <ExpressionEditor
-          ref={expressionEditorRef}
           value={expression}
           onChange={updateExpression}
           catalog={catalog}
+          insertOptions={popupOptions}
+          placeholder={AT_PLACEHOLDER}
           error={validationError !== null}
         />
-        <FormHelperText error={validationError !== null}>
-          {isText
-            ? 'Text expression over other fields. Hover on a field or constant to get more details.'
-            : 'Numeric expression over other fields. Hover on a field or constant to get more details.'}
-        </FormHelperText>
+        <Typography
+          variant="body2"
+          sx={{mt: 0.75}}
+          data-testid="expression-at-hint"
+        >
+          Type{' '}
+          <Box component="kbd" sx={atKeySx}>
+            @
+          </Box>{' '}
+          to insert a field, function or constant. Hover a chip for its details
+          or to set its value when blank.
+        </Typography>
+        <InsertKindFilter
+          options={insertOptions}
+          hiddenKinds={hiddenKinds}
+          onChange={setHiddenKinds}
+        />
         {validationError && (
           <Alert severity="error" sx={{mt: 1}} data-testid="expression-error">
             {validationError}
           </Alert>
         )}
-        <Accordion
-          disableGutters
-          elevation={0}
-          sx={{mt: 1, '&:before': {display: 'none'}, background: 'none'}}
-        >
-          <AccordionSummary
-            expandIcon={<ExpandMoreIcon fontSize="small" />}
-            sx={{minHeight: 0, p: 0, '& .MuiAccordionSummary-content': {m: 0}}}
-          >
-            <Typography variant="caption" color="text.secondary">
-              Expression syntax
-            </Typography>
-          </AccordionSummary>
-          <AccordionDetails sx={{p: 0, pb: 1}}>
-            <Typography
-              variant="caption"
-              component="div"
-              color="text.secondary"
-            >
-              Reference fields in braces, e.g. {'{Width}'}. Operators:
-              <ul style={{margin: '4px 0', paddingLeft: 18}}>
-                <li>Arithmetic (numbers): + - * / % ^</li>
-                <li>
-                  Join text: &amp; — e.g. {'{Site-Code}'} &amp; '-' &amp;{' '}
-                  {'{Plot}'}
-                </li>
-                <li>
-                  Compare: &lt; &gt; &lt;= &gt;= (two numbers or two texts), ==
-                  != (matching types)
-                </li>
-                <li>Logic (true/false): &amp;&amp; || !</li>
-                <li>Conditional: condition ? ifTrue : ifFalse</li>
-                <li>
-                  Parent record fields: {'{_PARENT.Field-ID}'} - value from the
-                  record's parent
-                </li>
-                <li>
-                  Linked record fields: {'{Link-Field-ID.Field-ID}'} - value
-                  from the record linked through a single-link Related Records
-                  field
-                </li>
-                <li>
-                  Constants: {'{_CONSTANT.PI}'} - also E, SQRT2, SQRT1_2, LN2,
-                  LN10, LOG2E, LOG10E
-                </li>
-              </ul>
-              The result must be {isText ? 'text' : 'a number'}.
-            </Typography>
-          </AccordionDetails>
-        </Accordion>
-        {referenceableFieldCount > 0 ? (
-          <>
-            <Box sx={{mt: 2, maxWidth: 400}}>
-              <FieldSearchAutocomplete
-                value={null}
-                onChange={fieldId => {
-                  if (fieldId) insertFieldRef(fieldId);
-                }}
-                scope={{kind: 'viewset', viewsetId}}
-                filters={referenceableFieldFilters}
-                label="Insert field"
-                placeholder="Search fields…"
-                size="small"
-                clearOnSelect
-                noOptionsText="No field search results"
-                data-testid="computed-field-insert"
-              />
-            </Box>
-            {parentFieldOptions.length > 0 && (
-              <Box sx={{mt: 1, maxWidth: 400}}>
-                <FormControl fullWidth size="small">
-                  <InputLabel id="parent-field-insert-label">
-                    Insert parent field
-                  </InputLabel>
-                  <Select
-                    labelId="parent-field-insert-label"
-                    label="Insert parent field"
-                    value=""
-                    data-testid="computed-parent-field-insert"
-                    onChange={e => {
-                      if (e.target.value) insertFieldRef(e.target.value);
-                    }}
-                  >
-                    {parentFieldOptions.map(({ref, label}) => (
-                      <MenuItem key={ref} value={ref}>
-                        {label} ({ref})
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Box>
-            )}
-            {relatedFieldOptions.length > 0 && (
-              <Box sx={{mt: 1, maxWidth: 400}}>
-                <FormControl fullWidth size="small">
-                  <InputLabel id="related-field-insert-label">
-                    Insert linked record field
-                  </InputLabel>
-                  <Select
-                    labelId="related-field-insert-label"
-                    label="Insert linked record field"
-                    value=""
-                    data-testid="computed-related-field-insert"
-                    onChange={e => {
-                      if (e.target.value) insertFieldRef(e.target.value);
-                    }}
-                  >
-                    {relatedFieldOptions.map(({ref, label}) => (
-                      <MenuItem key={ref} value={ref}>
-                        {label} ({ref})
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Box>
-            )}
-            {metadataOptions.length > 0 && (
-              <Box sx={{mt: 1, maxWidth: 400}}>
-                <FormControl fullWidth size="small">
-                  <InputLabel id="metadata-insert-label">
-                    Insert notebook metadata
-                  </InputLabel>
-                  <Select
-                    labelId="metadata-insert-label"
-                    label="Insert notebook metadata"
-                    value=""
-                    data-testid="computed-metadata-insert"
-                    onChange={e => {
-                      if (e.target.value) insertFieldRef(e.target.value);
-                    }}
-                  >
-                    {metadataOptions.map(({ref, label}) => (
-                      <MenuItem key={ref} value={ref}>
-                        {label} ({ref})
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Box>
-            )}
-            <Box sx={{mt: 1, maxWidth: 400}}>
-              <ConstantSearchAutocomplete
-                onSelect={insertFieldRef}
-                data-testid="computed-constant-insert"
-              />
-            </Box>
-          </>
-        ) : (
+        <ExpressionSyntaxHelp
+          isText={isText}
+          docsUrl={computedFieldDocsUrl(config.docsUrl, isText)}
+        />
+        {referenceableFieldCount === 0 && (
           <Alert severity="info" sx={{mt: 2}}>
             No referenceable fields in this form. Add number, text, or checkbox
             fields to reference them in the expression.
           </Alert>
         )}
-        <FormHelperText>
-          Field references appear as chips. The stored expression uses each
-          field's storage id in braces.
-          {referenceableFieldCount > 0 &&
-            ' Use the field picker above to insert a reference at the cursor.'}
-        </FormHelperText>
       </Box>
     </BaseFieldEditor>
   );
