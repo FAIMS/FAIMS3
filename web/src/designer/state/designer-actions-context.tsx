@@ -9,6 +9,8 @@ export type DesignerActionsValue = {
   publishDisabled: boolean;
   draftStatus: DesignerDraftStatus;
   draftErrorMessage?: string;
+  /** Export the open notebook when local save has failed. */
+  onDownloadDraftJson?: () => void;
 };
 
 const DesignerActionsContext = createContext<DesignerActionsValue>({

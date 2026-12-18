@@ -4,13 +4,22 @@
  * plus local-draft restore.
  */
 
+import 'fake-indexeddb/auto';
 import {migrateNotebook} from '@faims3/data-model';
-import {render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {ReactNode} from 'react';
 import {useStore} from 'react-redux';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DesignerWidget} from './DesignerWidget';
-import {setDraft, type DesignerDraftKey} from './integration/draftStorage';
+import {downloadFile} from '@/lib/utils';
+import {
+  discardDraft,
+  getDraft,
+  setDraft,
+  type DesignerDraftKey,
+} from './integration/draftStorage';
+import {createDesignerTheme} from './theme';
+import {THEME} from '../lib/theme';
 import type {
   AppState,
   Notebook,
@@ -24,6 +33,38 @@ const seen = vi.hoisted(() => ({
   storeIds: [] as string[][],
   labels: [] as string[][],
 }));
+
+const realGetDraft = vi.hoisted(() => ({
+  current: null as
+    | ((
+        key: import('./integration/draftStorage').DesignerDraftKey
+      ) => Promise<
+        import('./integration/draftStorage').DesignerDraftRecord | undefined
+      >)
+    | null,
+}));
+
+vi.mock('@/lib/utils', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/utils')>();
+  return {
+    ...actual,
+    downloadFile: vi.fn().mockResolvedValue(undefined),
+  };
+});
+
+vi.mock('./integration/draftStorage', async () => {
+  const actual = await vi.importActual<
+    typeof import('./integration/draftStorage')
+  >('./integration/draftStorage');
+  realGetDraft.current = actual.getDraft;
+  return {
+    ...actual,
+    getDraft: vi.fn(
+      (key: import('./integration/draftStorage').DesignerDraftKey) =>
+        actual.getDraft(key)
+    ),
+  };
+});
 
 vi.mock('./state/editing-context', () => ({
   DesignerEditingProvider: ({
@@ -82,11 +123,16 @@ const identity: DesignerDraftKey = {
 const publishedHash = 'a'.repeat(64);
 
 describe('DesignerWidget', () => {
-  afterEach(() => {
+  afterEach(async () => {
     seen.contextIds.length = 0;
     seen.storeIds.length = 0;
     seen.labels.length = 0;
     localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(downloadFile).mockClear();
+    vi.mocked(getDraft).mockReset();
+    vi.mocked(getDraft).mockImplementation(key => realGetDraft.current!(key));
+    await discardDraft(identity);
   });
 
   it('keeps originalFieldIdentifiers in step with the store after a same-notebook refetch', async () => {
@@ -133,7 +179,7 @@ describe('DesignerWidget', () => {
     const draft = structuredClone(sampleNotebook) as Notebook;
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'DRAFT-ONLY-LABEL';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook) as Notebook,
       publishedHash,
@@ -159,7 +205,7 @@ describe('DesignerWidget', () => {
     const draft = structuredClone(sampleNotebook) as Notebook;
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'DRAFT-ONLY-LABEL';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook) as Notebook,
       publishedHash,
@@ -186,7 +232,7 @@ describe('DesignerWidget', () => {
     const draft = structuredClone(sampleNotebook) as Notebook;
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'DRAFT-ONLY-LABEL';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook) as Notebook,
       publishedHash,
@@ -208,4 +254,91 @@ describe('DesignerWidget', () => {
     expect(seen.labels.at(-1)).not.toContain('DRAFT-ONLY-LABEL');
     expect(seen.labels.at(-1)).toContain('Location Description');
   });
+
+  it('centers the lookup spinner in the designer theme primary color', () => {
+    vi.mocked(getDraft).mockReturnValue(new Promise(() => {}));
+    render(
+      <DesignerWidget
+        onClose={() => {}}
+        userId={identity.userId}
+        resourceKind={identity.resourceKind}
+        resourceId={identity.resourceId}
+      />
+    );
+
+    const spinner = screen.getByRole('progressbar', {
+      name: 'Loading local draft',
+    });
+    const theme = createDesignerTheme(THEME);
+    expect(window.getComputedStyle(spinner).color).toBe(
+      hexToRgb(theme.palette.primary.main)
+    );
+    const shell = window.getComputedStyle(spinner.parentElement!);
+    expect(shell.display).toBe('flex');
+    expect(shell.alignItems).toBe('center');
+    expect(shell.justifyContent).toBe('center');
+    expect(shell.height).toBe('100%');
+    expect(shell.width).toBe('100%');
+  });
+
+  it('offers a one-time download when the draft read fails, then keeps the editor open', async () => {
+    const edited = structuredClone(sampleNotebook);
+    edited.uiSpec.fields['New-Text-Field']['component-parameters'].label =
+      'Kept draft';
+    await setDraft(identity, {
+      draft: edited,
+      published: structuredClone(sampleNotebook),
+      publishedHash,
+    });
+    vi.mocked(getDraft).mockRejectedValue(new Error('idb down'));
+    const onClose = vi.fn();
+    const props = {
+      notebook: fetchNotebook(),
+      onClose,
+      loadingDuration: 0,
+      animationDuration: 0,
+      userId: identity.userId,
+      resourceKind: identity.resourceKind,
+      resourceId: identity.resourceId,
+    };
+    const {unmount} = render(<DesignerWidget {...props} />);
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Could not read the local draft',
+      })
+    ).toBeTruthy();
+    expect(screen.queryByText(/Close and reopen the designer/i)).toBeNull();
+    fireEvent.click(
+      screen.getByTestId('web-designer-draft-unreadable-download')
+    );
+    expect(downloadFile).toHaveBeenCalledTimes(1);
+    const filename = vi.mocked(downloadFile).mock.calls[0][1];
+    expect(filename).toMatch(/draft-backup\.json$/);
+
+    fireEvent.click(
+      screen.getByTestId('web-designer-draft-unreadable-continue')
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('heading', {name: 'Could not read the local draft'})
+      ).toBeNull()
+    );
+    expect(onClose).not.toHaveBeenCalled();
+
+    unmount();
+    render(<DesignerWidget {...props} />);
+    await screen.findByTestId('web-designer-shell');
+    expect(
+      screen.queryByRole('heading', {name: 'Could not read the local draft'})
+    ).toBeNull();
+  });
 });
+
+function hexToRgb(hex: string): string {
+  const value = hex.replace('#', '');
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return `rgb(${r}, ${g}, ${b})`;
+}
