@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'fake-indexeddb/auto';
 import {migrateNotebook} from '@faims3/data-model';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {ComponentProps} from 'react';
@@ -9,6 +10,7 @@ import {downloadFile} from '@/lib/utils';
 import {DesignerWidget} from './DesignerWidget';
 import {toPublishedNotebook} from './domain/notebook/adapters';
 import {
+  designerDraftStorageKey,
   discardDraft,
   getDesignerDraftHostStatus,
   getDraft,
@@ -63,14 +65,14 @@ const serverNotebook = (): NotebookWithHistory => {
   } as NotebookWithHistory;
 };
 
-const seedUnpublishedDraft = (
+const seedUnpublishedDraft = async (
   key: DesignerDraftKey = identity,
   label = DRAFT_LABEL,
   publishedHash = HASH_A
 ) => {
   const draft = structuredClone(sampleNotebook) as Notebook;
   draft.uiSpec.fields['New-Text-Field']['component-parameters'].label = label;
-  setDraft(key, {
+  await setDraft(key, {
     draft,
     published: toPublishedNotebook(serverNotebook()),
     publishedHash,
@@ -103,8 +105,10 @@ const renderWidget = (
 };
 
 describe('DesignerWidget publish', () => {
-  afterEach(() => {
+  afterEach(async () => {
     localStorage.clear();
+    sessionStorage.clear();
+    await discardDraft(identity);
     vi.mocked(downloadFile).mockClear();
     vi.restoreAllMocks();
   });
@@ -118,7 +122,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('opens a project confirmation, publishes once, and stays open', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     const {onClose, publishNotebook} = renderWidget();
     const publish = await screen.findByTestId('web-designer-save-button');
     await waitFor(() => expect(isButtonDisabled(publish)).toBe(false));
@@ -154,7 +158,7 @@ describe('DesignerWidget publish', () => {
     const file = publishNotebook.mock.calls[0][0] as File;
     expect(file.name).toMatch(/\.json$/);
     expect(
-      getDraft(identity)?.published.uiSpec.fields['New-Text-Field'][
+      (await getDraft(identity))?.published.uiSpec.fields['New-Text-Field'][
         'component-parameters'
       ].label
     ).toBe(DRAFT_LABEL);
@@ -171,7 +175,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('aligns the stored draft with the new live hash so close does not look stale', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     const {publishNotebook} = renderWidget({liveUiSpecHash: HASH_A});
     publishNotebook.mockResolvedValue({
       uiSpecProperties: {hash: HASH_B},
@@ -185,15 +189,19 @@ describe('DesignerWidget publish', () => {
     );
 
     await waitFor(() => expect(publishNotebook).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(getDraft(identity)?.publishedHash).toBe(HASH_B));
-    expect(getDesignerDraftHostStatus(identity, {uiSpecHash: HASH_B})).toEqual({
+    await waitFor(async () =>
+      expect((await getDraft(identity))?.publishedHash).toBe(HASH_B)
+    );
+    expect(
+      await getDesignerDraftHostStatus(identity, {uiSpecHash: HASH_B})
+    ).toEqual({
       unpublished: false,
       stale: false,
     });
   });
 
   it('uses template confirmation copy in template mode', async () => {
-    seedUnpublishedDraft({
+    await seedUnpublishedDraft({
       userId: 'user-1',
       resourceKind: 'templates',
       resourceId: 'tmpl-1',
@@ -221,7 +229,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('warns that existing survey records can be lost', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     renderWidget({existingRecordCount: 3});
     const publish = await screen.findByTestId('web-designer-save-button');
     await waitFor(() => expect(isButtonDisabled(publish)).toBe(false));
@@ -235,7 +243,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('warns on close when unpublished, keeps the draft, and discard clears storage', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     const {onClose, publishNotebook} = renderWidget();
     await screen.findByTestId('web-designer-shell');
 
@@ -259,11 +267,81 @@ describe('DesignerWidget publish', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(onClose.mock.calls[0][0]).toBeUndefined();
     expect(publishNotebook).not.toHaveBeenCalled();
-    expect(getDraft(identity)).toBeDefined();
+    expect(await getDraft(identity)).toBeDefined();
+  });
+
+  it('keeps the editor open if Save draft & exit cannot commit', async () => {
+    await seedUnpublishedDraft();
+    const {onClose} = renderWidget();
+    fireEvent.click(await screen.findByTestId('web-designer-close-button'));
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('Out of space', 'QuotaExceededError');
+    });
+    fireEvent.click(
+      await screen.findByTestId('web-designer-close-keep-draft-button')
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('web-designer-draft-status').textContent
+      ).toMatch(/storage is full/i)
+    );
+    fireEvent.click(screen.getByTestId('web-designer-draft-download-json'));
+    expect(downloadFile).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await getDraft(identity)).toBeDefined();
+  });
+
+  it('dismisses the unreadable-draft notice once and leaves Download JSON beside the error', async () => {
+    const draft = structuredClone(sampleNotebook) as Notebook;
+    draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
+      DRAFT_LABEL;
+    localStorage.setItem(
+      designerDraftStorageKey(identity),
+      JSON.stringify({
+        version: 1,
+        draft,
+        published: toPublishedNotebook(serverNotebook()),
+        publishedHash: HASH_A,
+        savedAt: 50,
+      })
+    );
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(() => {
+      throw new DOMException('idb down', 'UnknownError');
+    });
+    const {unmount} = renderWidget();
+
+    fireEvent.click(
+      await screen.findByTestId('web-designer-draft-unreadable-continue')
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('web-designer-draft-unreadable-continue')
+      ).toBeNull()
+    );
+    expect(
+      (await screen.findByTestId('web-designer-draft-status')).textContent
+    ).toMatch(/Could not read the local draft/);
+    fireEvent.click(screen.getByTestId('web-designer-draft-download-json'));
+    const saved = vi.mocked(downloadFile).mock.calls.at(-1);
+    expect(saved?.[1]).toMatch(/draft-backup\.json$/);
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(saved?.[0] as Blob);
+    });
+    expect(text).toContain(DRAFT_LABEL);
+
+    unmount();
+    renderWidget();
+    await screen.findByTestId('web-designer-shell');
+    expect(
+      screen.queryByRole('heading', {name: 'Could not read the local draft'})
+    ).toBeNull();
   });
 
   it('opens the publish dialog from Publish changes and does not close the editor', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     const {onClose, publishNotebook} = renderWidget();
     await screen.findByTestId('web-designer-shell');
     fireEvent.click(screen.getByTestId('web-designer-close-button'));
@@ -281,7 +359,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('discard draft removes storage and closes without PUT', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     const {onClose, publishNotebook} = renderWidget();
     await screen.findByTestId('web-designer-shell');
     fireEvent.click(screen.getByTestId('web-designer-close-button'));
@@ -291,7 +369,7 @@ describe('DesignerWidget publish', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(onClose.mock.calls[0][0]).toBeUndefined();
     expect(publishNotebook).not.toHaveBeenCalled();
-    expect(getDraft(identity)).toBeUndefined();
+    expect(await getDraft(identity)).toBeUndefined();
   });
 
   it('closes with no warning when the draft matches the published snapshot', async () => {
@@ -311,7 +389,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('registers beforeunload while unpublished', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     const addSpy = vi.spyOn(window, 'addEventListener');
     renderWidget();
     await screen.findByTestId('web-designer-shell');
@@ -331,7 +409,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('keeps Saved draft visible on Info while unpublished', async () => {
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     renderWidget();
     await screen.findByTestId('web-designer-save-button');
     fireEvent.click(screen.getByRole('tab', {name: 'Info'}));
@@ -341,7 +419,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('does not warn on open when a stored draft has no unpublished changes', async () => {
-    setDraft(identity, {
+    await setDraft(identity, {
       draft: structuredClone(sampleNotebook) as Notebook,
       published: structuredClone(sampleNotebook) as Notebook,
       publishedHash: HASH_A,
@@ -355,7 +433,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('warns on open when the local draft is based on an older live hash', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     renderWidget({liveUiSpecHash: HASH_B, exportBaseName: 'Field Survey'});
     expect(
       await screen.findByRole('button', {
@@ -374,14 +452,14 @@ describe('DesignerWidget publish', () => {
     expect(vi.mocked(downloadFile).mock.calls[0][1]).toBe(
       'Field-Survey-draft-backup.json'
     );
-    expect(getDraft(identity)).toBeDefined();
+    expect(await getDraft(identity)).toBeDefined();
     expect(
       screen.getByTestId('web-designer-stale-load-live-button')
     ).toBeTruthy();
   });
 
   it('continues with the stale draft and shows a warning banner', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     renderWidget({liveUiSpecHash: HASH_B});
     fireEvent.click(
       await screen.findByTestId('web-designer-stale-continue-button')
@@ -389,7 +467,7 @@ describe('DesignerWidget publish', () => {
     expect(
       await screen.findByTestId('web-designer-stale-draft-banner')
     ).toBeTruthy();
-    expect(getDraft(identity)).toBeDefined();
+    expect(await getDraft(identity)).toBeDefined();
     await waitFor(() =>
       expect(
         screen.queryByTestId('web-designer-stale-load-live-button')
@@ -398,30 +476,30 @@ describe('DesignerWidget publish', () => {
   });
 
   it('closes the overlay from the stale dialog without discarding the draft', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     const {onClose} = renderWidget({liveUiSpecHash: HASH_B});
     fireEvent.click(
       await screen.findByTestId('web-designer-stale-dismiss-button')
     );
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(onClose.mock.calls[0][0]).toBeUndefined();
-    expect(getDraft(identity)).toBeDefined();
+    expect(await getDraft(identity)).toBeDefined();
   });
 
   it('discards the local draft and loads the latest design', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     renderWidget({liveUiSpecHash: HASH_B});
     fireEvent.click(
       await screen.findByTestId('web-designer-stale-load-live-button')
     );
-    await waitFor(() => expect(getDraft(identity)).toBeUndefined());
+    await waitFor(async () => expect(await getDraft(identity)).toBeUndefined());
     expect(
       screen.queryByTestId('web-designer-stale-load-live-button')
     ).toBeNull();
   });
 
   it('sends If-Match from the stored published hash', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     const {publishNotebook} = renderWidget({liveUiSpecHash: HASH_A});
     const publish = await screen.findByTestId('web-designer-save-button');
     await waitFor(() => expect(isButtonDisabled(publish)).toBe(false));
@@ -434,7 +512,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('opens a conflict dialog on 409 and overwrites without If-Match', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     const {publishNotebook} = renderWidget({liveUiSpecHash: HASH_A});
     publishNotebook.mockRejectedValueOnce(new DesignerUiSpecConflictError());
     publishNotebook.mockResolvedValueOnce({
@@ -466,7 +544,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('downloads a JSON backup of the local draft without publishing again', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     const {publishNotebook} = renderWidget({
       liveUiSpecHash: HASH_A,
       exportBaseName: 'Field Survey',
@@ -491,11 +569,11 @@ describe('DesignerWidget publish', () => {
     expect(
       screen.getByTestId('web-designer-conflict-overwrite-button')
     ).toBeTruthy();
-    expect(getDraft(identity)).toBeDefined();
+    expect(await getDraft(identity)).toBeDefined();
   });
 
   it('returns to the editor from a publish conflict without overwriting', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     const {onClose, publishNotebook} = renderWidget({liveUiSpecHash: HASH_A});
     publishNotebook.mockRejectedValueOnce(new DesignerUiSpecConflictError());
 
@@ -516,12 +594,12 @@ describe('DesignerWidget publish', () => {
     );
     expect(publishNotebook).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
-    expect(getDraft(identity)).toBeDefined();
+    expect(await getDraft(identity)).toBeDefined();
     expect(screen.getByTestId('web-designer-shell')).toBeTruthy();
   });
 
   it('switches to the live design from a publish conflict without publishing', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     const {publishNotebook} = renderWidget({liveUiSpecHash: HASH_A});
     publishNotebook.mockRejectedValueOnce(new DesignerUiSpecConflictError());
 
@@ -535,7 +613,7 @@ describe('DesignerWidget publish', () => {
     fireEvent.click(
       await screen.findByTestId('web-designer-conflict-switch-latest-button')
     );
-    await waitFor(() => expect(getDraft(identity)).toBeUndefined());
+    await waitFor(async () => expect(await getDraft(identity)).toBeUndefined());
     expect(publishNotebook).toHaveBeenCalledTimes(1);
     await waitFor(() =>
       expect(
@@ -545,7 +623,7 @@ describe('DesignerWidget publish', () => {
   });
 
   it('refetches the live design when switching to latest after a 409', async () => {
-    seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
+    await seedUnpublishedDraft(identity, DRAFT_LABEL, HASH_A);
     const refreshLiveDesign = vi.fn().mockResolvedValue({
       notebook: serverNotebook(),
       liveUiSpecHash: HASH_B,
@@ -574,13 +652,13 @@ describe('DesignerWidget publish', () => {
           .getAttribute('data-published-hash')
       ).toBe(HASH_B)
     );
-    expect(getDraft(identity)).toBeUndefined();
+    expect(await getDraft(identity)).toBeUndefined();
     expect(publishNotebook).toHaveBeenCalledTimes(1);
   });
 
   it('does not call fetch during restore of an unpublished draft', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    seedUnpublishedDraft();
+    await seedUnpublishedDraft();
     renderWidget();
     await screen.findByTestId('web-designer-save-button');
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -588,13 +666,14 @@ describe('DesignerWidget publish', () => {
 });
 
 describe('discard then reopen', () => {
-  afterEach(() => {
+  afterEach(async () => {
     localStorage.clear();
+    await discardDraft(identity);
   });
 
-  it('loads the server design after discard', () => {
-    seedUnpublishedDraft();
-    discardDraft(identity);
-    expect(getDraft(identity)).toBeUndefined();
+  it('loads the server design after discard', async () => {
+    await seedUnpublishedDraft();
+    await discardDraft(identity);
+    expect(await getDraft(identity)).toBeUndefined();
   });
 });

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'fake-indexeddb/auto';
 import {migrateNotebook} from '@faims3/data-model';
-import {act, render, renderHook, screen} from '@testing-library/react';
+import {render, renderHook, screen} from '@testing-library/react';
+import {act} from 'react';
 import {ActionCreators} from 'redux-undo';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {config} from '@/constants';
@@ -10,7 +12,12 @@ import {toPublishedNotebook} from '../domain/notebook/adapters';
 import type {Notebook, NotebookWithHistory} from '../state/initial';
 import {sampleNotebook} from '../test-notebook';
 import {fieldUpdated} from '../store/slices/uiSpec';
-import {getDraft, setDraft, type DesignerDraftKey} from './draftStorage';
+import {
+  discardDraft,
+  getDraft,
+  setDraft,
+  type DesignerDraftKey,
+} from './draftStorage';
 import {notebookDefinitionToDesignerHistory} from './notebookAdapters';
 import {registerPendingEditFlush} from '../state/pendingEditFlush';
 import {
@@ -83,14 +90,15 @@ function Harness({
 }
 
 describe('useDesignerDraftSession', () => {
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers();
     localStorage.clear();
+    await discardDraft(identity);
     vi.restoreAllMocks();
   });
 
-  it('hides status until an edit, then shows Saving draft… then Saved draft', () => {
-    vi.useFakeTimers();
+  it('hides status until an edit, then shows Saving draft… then Saved draft', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const store = createDesignerStore(historyFromSample());
     const published = toPublishedNotebook(store.getState().notebook);
@@ -105,19 +113,20 @@ describe('useDesignerDraftSession', () => {
     expect(screen.getByTestId('status').textContent).toBe('Saving draft…');
     expect(screen.getByTestId('unpublished').textContent).toBe('true');
 
-    act(() => {
+    await act(async () => {
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      await getDraft(identity);
     });
     expect(screen.getByTestId('status').textContent).toBe('Saved draft');
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(
-      getDraft(identity)?.draft.uiSpec.fields['New-Text-Field'][
+      (await getDraft(identity))?.draft.uiSpec.fields['New-Text-Field'][
         'component-parameters'
       ].label
     ).toBe('Autosaved label');
   });
 
-  it('shows the branded published copy after markPublished', () => {
+  it('shows the branded published copy after markPublished', async () => {
     const store = createDesignerStore(historyFromSample());
     const published = toPublishedNotebook(store.getState().notebook);
     render(<Harness store={store} initialPublished={published} />);
@@ -125,8 +134,9 @@ describe('useDesignerDraftSession', () => {
     act(() => {
       editFieldLabel(store, 'Ready to publish');
     });
-    act(() => {
+    await act(async () => {
       screen.getByTestId('mark-published').click();
+      await getDraft(identity);
     });
     expect(screen.getByTestId('unpublished').textContent).toBe('false');
     expect(screen.getByTestId('status').textContent).toBe(
@@ -134,8 +144,8 @@ describe('useDesignerDraftSession', () => {
     );
   });
 
-  it('rewrites the stored snapshot and hash after publish so the live design is not stale', () => {
-    vi.useFakeTimers();
+  it('rewrites the stored snapshot and hash after publish so the live design is not stale', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const nextHash = 'b'.repeat(64);
     const store = createDesignerStore(historyFromSample());
     const published = toPublishedNotebook(store.getState().notebook);
@@ -151,24 +161,25 @@ describe('useDesignerDraftSession', () => {
     act(() => {
       editFieldLabel(store, 'Ready to publish');
     });
-    act(() => {
+    await act(async () => {
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      await getDraft(identity);
     });
-    expect(getDraft(identity)?.publishedHash).toBe(LIVE_HASH);
+    expect((await getDraft(identity))?.publishedHash).toBe(LIVE_HASH);
     expect(
-      getDraft(identity)?.published.uiSpec.fields['New-Text-Field'][
+      (await getDraft(identity))?.published.uiSpec.fields['New-Text-Field'][
         'component-parameters'
       ].label
     ).not.toBe('Ready to publish');
 
-    act(() => {
-      result.current.markPublished(
+    await act(async () => {
+      await result.current.markPublished(
         result.current.exportPresentNotebook(),
         nextHash
       );
     });
 
-    const stored = getDraft(identity);
+    const stored = await getDraft(identity);
     expect(stored?.publishedHash).toBe(nextHash);
     expect(
       stored?.draft.uiSpec.fields['New-Text-Field']['component-parameters']
@@ -181,8 +192,8 @@ describe('useDesignerDraftSession', () => {
     expect(result.current.isUnpublished).toBe(false);
   });
 
-  it('persists the live uiSpec hash with the draft', () => {
-    vi.useFakeTimers();
+  it('persists the live uiSpec hash with the draft', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const hash = 'a'.repeat(64);
     const store = createDesignerStore(historyFromSample());
     const published = toPublishedNotebook(store.getState().notebook);
@@ -197,14 +208,15 @@ describe('useDesignerDraftSession', () => {
     act(() => {
       editFieldLabel(store, 'Hashed draft');
     });
-    act(() => {
+    await act(async () => {
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      await getDraft(identity);
     });
-    expect(getDraft(identity)?.publishedHash).toBe(hash);
+    expect((await getDraft(identity))?.publishedHash).toBe(hash);
   });
 
-  it('disables unpublished after undo back to the published snapshot', () => {
-    vi.useFakeTimers();
+  it('disables unpublished after undo back to the published snapshot', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const store = createDesignerStore(historyFromSample());
     const published = toPublishedNotebook(store.getState().notebook);
     render(<Harness store={store} initialPublished={published} />);
@@ -217,13 +229,14 @@ describe('useDesignerDraftSession', () => {
     act(() => {
       store.dispatch(ActionCreators.undo());
     });
-    act(() => {
+    await act(async () => {
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      await getDraft(identity);
     });
     expect(screen.getByTestId('unpublished').textContent).toBe('false');
   });
 
-  it('flushes pending editors before persist and export', () => {
+  it('flushes pending editors before persist and export', async () => {
     const store = createDesignerStore(historyFromSample());
     const published = toPublishedNotebook(store.getState().notebook);
     const unregister = registerPendingEditFlush(() => {
@@ -246,20 +259,20 @@ describe('useDesignerDraftSession', () => {
       exported?.uiSpec.fields['New-Text-Field']['component-parameters'].label
     ).toBe('Flushed keystroke');
 
-    act(() => {
-      result.current.persistDraftNow();
+    await act(async () => {
+      await result.current.persistDraftNow();
     });
     expect(
-      getDraft(identity)?.draft.uiSpec.fields['New-Text-Field'][
+      (await getDraft(identity))?.draft.uiSpec.fields['New-Text-Field'][
         'component-parameters'
       ].label
     ).toBe('Flushed keystroke');
     unregister();
   });
 
-  it('surfaces a quota failure in the status copy', () => {
-    vi.useFakeTimers();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+  it('surfaces a quota failure in the status copy', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
       throw new DOMException(
         'The quota has been exceeded.',
         'QuotaExceededError'
@@ -272,8 +285,9 @@ describe('useDesignerDraftSession', () => {
     act(() => {
       editFieldLabel(store, 'Will not persist');
     });
-    act(() => {
+    await act(async () => {
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      await getDraft(identity);
     });
     expect(screen.getByTestId('status').textContent).toMatch(
       /full|quota|Couldn't save/i
@@ -328,23 +342,24 @@ describe('resolveDesignerDraftDisplayStatus', () => {
 });
 
 describe('resolveDesignerSessionNotebook', () => {
-  afterEach(() => {
+  afterEach(async () => {
     localStorage.clear();
+    await discardDraft(identity);
   });
 
-  it('restores a stored draft instead of the server notebook', () => {
+  it('restores a stored draft instead of the server notebook', async () => {
     const server = historyFromSample();
     const draft = structuredClone(sampleNotebook);
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'Restored draft';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: toPublishedNotebook(server),
       publishedHash: LIVE_HASH,
     });
 
     const resolved = resolveDesignerSessionNotebook({
-      identity,
+      stored: await getDraft(identity),
       serverNotebook: server,
       mode: 'project',
     });
@@ -357,18 +372,18 @@ describe('resolveDesignerSessionNotebook', () => {
     expect(resolved.isStale).toBe(false);
   });
 
-  it('marks a restored draft stale when the live hash has moved', () => {
+  it('marks a restored draft stale when the live hash has moved', async () => {
     const server = historyFromSample();
     const draft = structuredClone(sampleNotebook);
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'Old draft';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook),
       publishedHash: 'a'.repeat(64),
     });
     const resolved = resolveDesignerSessionNotebook({
-      identity,
+      stored: await getDraft(identity),
       serverNotebook: server,
       liveUiSpecHash: 'b'.repeat(64),
     });
@@ -376,16 +391,16 @@ describe('resolveDesignerSessionNotebook', () => {
     expect(resolved.publishedHash).toBe('a'.repeat(64));
   });
 
-  it('loads the live design when the stored draft has no unpublished changes', () => {
+  it('loads the live design when the stored draft has no unpublished changes', async () => {
     const server = historyFromSample();
-    setDraft(identity, {
+    await setDraft(identity, {
       draft: toPublishedNotebook(server),
       published: toPublishedNotebook(server),
       publishedHash: 'a'.repeat(64),
     });
 
     const resolved = resolveDesignerSessionNotebook({
-      identity,
+      stored: await getDraft(identity),
       serverNotebook: server,
       liveUiSpecHash: 'b'.repeat(64),
     });
@@ -393,19 +408,19 @@ describe('resolveDesignerSessionNotebook', () => {
     expect(resolved.publishedHash).toBe('b'.repeat(64));
   });
 
-  it('does not restore a draft for a different resource id', () => {
+  it('does not restore a draft for a different resource id', async () => {
     const server = historyFromSample();
     const draft = structuredClone(sampleNotebook);
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'Other project';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook),
       publishedHash: LIVE_HASH,
     });
 
     const resolved = resolveDesignerSessionNotebook({
-      identity: {...identity, resourceId: 'proj-2'},
+      stored: await getDraft({...identity, resourceId: 'proj-2'}),
       serverNotebook: server,
       mode: 'project',
     });

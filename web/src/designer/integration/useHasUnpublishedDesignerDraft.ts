@@ -2,6 +2,7 @@
 
 import {useEffect, useState} from 'react';
 import {
+  DRAFT_CHANNEL,
   designerDraftStorageKey,
   getDesignerDraftHostStatus,
   type DesignerDraftHostStatus,
@@ -18,20 +19,31 @@ export function useDesignerDraftHostStatus(
   live?: DesignerLiveDesignRef,
   refreshToken?: unknown
 ): DesignerDraftHostStatus {
-  const [status, setStatus] = useState(() =>
-    getDesignerDraftHostStatus(key, live)
-  );
+  const [status, setStatus] = useState({unpublished: false, stale: false});
 
   useEffect(() => {
-    const read = () => setStatus(getDesignerDraftHostStatus(key, live));
-    read();
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === designerDraftStorageKey(key)) {
-        read();
-      }
+    let generation = 0;
+    /** Ignore results superseded by a newer lookup or effect cleanup. */
+    const read = async () => {
+      const current = ++generation;
+      const next = await getDesignerDraftHostStatus(key, live).catch(() => ({
+        unpublished: false,
+        stale: false,
+      }));
+      if (current === generation) setStatus(next);
     };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    read();
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(DRAFT_CHANNEL)
+        : undefined;
+    channel?.addEventListener('message', event => {
+      if (event.data === designerDraftStorageKey(key)) read();
+    });
+    return () => {
+      generation++;
+      channel?.close();
+    };
   }, [
     key.resourceId,
     key.resourceKind,
