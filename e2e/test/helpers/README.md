@@ -18,6 +18,7 @@ duplicating env reads, waits, or screenshot logic in specs.
 | `hooks.ts`      | WDIO hooks wired from conf files                                                                                                           |
 | `seed.ts`       | Optional API helpers: invites, notebooks, tombstones, project roles                                                                        |
 | `couch.ts`      | Node-side Couch writes the API will not accept (stamp `schemaVersion`)                                                                     |
+| `syncProbe.ts`  | Auth-proxy sync probes via `window.__FAIMS_E2E__` (local + public Couch)                                                                   |
 
 ## Screenshot modes (`SCREENSHOT_MODE`)
 

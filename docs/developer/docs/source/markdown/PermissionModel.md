@@ -38,6 +38,37 @@ CouchDB uses these roles in the `validate_doc_update` design document function a
 
 Map-layer (`MAP_ASSET`) roles are **not** written into the JWT or `_couchdb.roles`. The map-assets database is API-only; Conductor always has database access, so team proxy and `createdBy` ownership are applied at request time (`isAuthorizedForMapAsset`) instead of exploding every layer id into the token.
 
+### Sync enforcement (couch-auth-proxy)
+
+CouchDB `_security` membership alone cannot enforce per-document reads (e.g.
+guest = own records only). Membership still means “may talk to this DB”; the
+public sync URL (`COUCHDB_PUBLIC_URL`) points at
+[`couch-auth-proxy`](https://github.com/PeterBaker0/couch-auth-proxy), which
+answers “which docs?”.
+
+**FAIMS owns policy; the proxy owns the sync filter and ACL-field protocol.**
+Role/action lists stay in `@faims3/data-model`. `couch-auth-proxy` v2.1+ is
+configured with `ACL_FIELD_ID_CREATOR=created_by` and
+`ACL_FIELD_ID_INHERIT=record_id` so it reads FAIMS's existing fields directly;
+FAIMS patches project `dbacl` and enforces field integrity via
+`_design/faims_acl_shape`, while the proxy image owns `_design/acl`
+map/validate_doc_update. Full architecture:
+[SyncAccessControl](Authorisation/SyncAccessControl.md).
+
+| Grant                          | Source                                                                                                                                        |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Own record graph               | Doc `created_by` (`ACL_FIELD_ID_CREATOR`) on `rec-*`; children inherit via `record_id` (`ACL_FIELD_ID_INHERIT`)                               |
+| Read/edit/delete all           | `_design/acl` `dbacl` from `necessaryActionToCouchRoleList` (`*_ALL_*`) — FAIMS patches; proxy owns map/validate_doc_update                   |
+| Write my/all on `created_by`   | `_design/permissions` `validate_doc_update`                                                                                                   |
+| Require `created_by` on create | Proxy `_design/acl` validate_doc_update when `ACL_REQUIRE_CREATOR=true`                                                                       |
+| ACL field integrity & shape    | `_design/faims_acl_shape` — requires/locks `created_by` & `record_id`, forbids `record_id` on records, forbids explicit `acl:r*` grant arrays |
+
+Conductor keeps `COUCHDB_INTERNAL_URL` (admin, bypasses the proxy). API
+`canReadRecord` and app `shouldDisplayRecord` remain defense-in-depth / UX.
+
+- **Architecture / ownership:** [SyncAccessControl](Authorisation/SyncAccessControl.md)
+- **Deployment & operations:** [CouchAuthProxyDeployment](Authorisation/CouchAuthProxyDeployment.md)
+
 ## Usage Examples
 
 ### Checking User Permissions

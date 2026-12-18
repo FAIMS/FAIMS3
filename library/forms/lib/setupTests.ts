@@ -2,6 +2,7 @@
 
 import {cleanup} from '@testing-library/react';
 import {afterAll, afterEach, vi} from 'vitest';
+import {flushDefaultEmotionCache} from '../../../scripts/vitest-helpers.mjs';
 
 interface SavedDescriptor {
   target: object;
@@ -73,7 +74,7 @@ afterEach(() => {
   cleanup();
 });
 
-afterAll(() => {
+afterAll(async () => {
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -98,4 +99,5 @@ afterAll(() => {
     document.body.style.overflow = '';
     document.documentElement.style.overflow = '';
   }
+  await flushDefaultEmotionCache(() => import('@emotion/react'));
 });

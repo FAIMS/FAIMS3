@@ -65,6 +65,12 @@ export interface EC2CouchDBProps {
    * `couchdb.internal.<baseDomain>`.
    */
   baseDomain: string;
+  /**
+   * When true (default), register this instance on the shared ALB for
+   * `domainName` (legacy public Couch). Set false when couch-auth-proxy owns
+   * the public host rule — DNS alias to the ALB is still created here.
+   */
+  attachToPublicAlb?: boolean;
 }
 
 /** Private Route 53 zone name: `internal.<baseDomain>`. */
@@ -91,24 +97,28 @@ export function couchInternalUrl(baseDomain: string): string {
 export class EC2CouchDB extends Construct {
   /** The EC2 instance running CouchDB */
   public readonly instance: ec2.Instance;
-  /** The public endpoint for accessing CouchDB */
+  /**
+   * Public HTTPS endpoint for the couch hostname (ALB). When the proxy is
+   * enabled this hostname terminates on couch-auth-proxy; otherwise on this
+   * instance's target group.
+   */
   public readonly couchEndpoint: string;
-  /** The exposed HTTPS port */
+  /** The exposed HTTPS port (ALB) */
   public readonly exposedPort: number = 443;
-  /** Port CouchDB listens on inside the VPC (ALB target and backend tasks). */
+  /** Port CouchDB listens on inside the VPC (ALB target, proxy, and backend tasks). */
   public readonly internalPort: number = 5984;
   /** VPC-only hostname `couchdb.internal.<baseDomain>`. */
   public readonly internalHostname: string;
   /** In-VPC HTTP URL (`http://couchdb.internal.<baseDomain>:5984`). */
   public readonly internalEndpoint: string;
-  /** Instance security group (5984 from ALB + Conductor task SG). */
+  /** Instance security group (5984 from ALB when attachToPublicAlb, plus Conductor/proxy SGs). */
   public readonly securityGroup: ec2.SecurityGroup;
   /** The secret containing the CouchDB admin user/password */
   public readonly passwordSecret: sm.Secret;
   /** Shared ALB */
   private readonly sharedBalancer: SharedBalancer;
-  /** EC2 Target group */
-  private readonly targetGroup: elb.ApplicationTargetGroup;
+  /** EC2 Target group (only when attachToPublicAlb) */
+  private readonly targetGroup?: elb.ApplicationTargetGroup;
   /** The path where CouchDB data will be stored */
   private readonly couchDataPath: string = '/opt/couchdb/data';
   /** The device name for the EBS data volume */
@@ -171,6 +181,7 @@ methods = GET, PUT, POST, HEAD, DELETE
     // Expose variables
     this.sharedBalancer = props.sharedBalancer;
     this.monitoringConfig = props.monitoring;
+    const attachToPublicAlb = props.attachToPublicAlb !== false;
     this.internalHostname = couchInternalHostname(props.baseDomain);
     this.internalEndpoint = couchInternalUrl(props.baseDomain);
 
@@ -461,40 +472,51 @@ EOL`,
 
     // LOAD BALANCING SETUP
     // =========================
+    // When couch-auth-proxy is enabled, the proxy construct owns the public
+    // ALB host rule for domainName. We still publish DNS to the shared ALB.
 
-    // Create the target group for the CouchDB instances
-    this.targetGroup = new elb.ApplicationTargetGroup(this, 'CouchTG', {
-      port: this.internalPort,
-      protocol: elb.ApplicationProtocol.HTTP,
-      targetType: elb.TargetType.INSTANCE,
-      healthCheck: {
-        enabled: true,
-        healthyHttpCodes: '200',
-        protocol: elb.Protocol.HTTP,
-        interval: Duration.seconds(30),
-        timeout: Duration.seconds(5),
-        port: this.internalPort.toString(),
-        path: '/',
-      },
-      vpc: props.vpc,
-    });
+    if (attachToPublicAlb) {
+      // Create the target group for the CouchDB instances (legacy public path)
+      this.targetGroup = new elb.ApplicationTargetGroup(this, 'CouchTG', {
+        port: this.internalPort,
+        protocol: elb.ApplicationProtocol.HTTP,
+        targetType: elb.TargetType.INSTANCE,
+        healthCheck: {
+          enabled: true,
+          healthyHttpCodes: '200',
+          protocol: elb.Protocol.HTTP,
+          interval: Duration.seconds(30),
+          timeout: Duration.seconds(5),
+          port: this.internalPort.toString(),
+          path: '/',
+        },
+        vpc: props.vpc,
+      });
 
-    // Add the EC2 instance to the target group
-    this.targetGroup.addTarget(new elbTargets.InstanceTarget(this.instance));
+      // Add the EC2 instance to the target group
+      this.targetGroup.addTarget(new elbTargets.InstanceTarget(this.instance));
 
-    // Add HTTP redirected HTTPS service to ALB against target group
-    props.sharedBalancer.addHttpRedirectedConditionalHttpsTarget(
-      'couch',
-      this.targetGroup,
-      [elb.ListenerCondition.hostHeaders([props.domainName])],
-      110, // TODO: Understand and consider priorities
-      110
-    );
+      // Add HTTP redirected HTTPS service to ALB against target group
+      props.sharedBalancer.addHttpRedirectedConditionalHttpsTarget(
+        'couch',
+        this.targetGroup,
+        [elb.ListenerCondition.hostHeaders([props.domainName])],
+        110, // TODO: Understand and consider priorities
+        110
+      );
+
+      // Allow inbound traffic from the ALB to the CouchDB instances
+      this.securityGroup.connections.allowFrom(
+        props.sharedBalancer.alb,
+        ec2.Port.tcp(this.internalPort),
+        'Allow traffic from ALB to CouchDB instances'
+      );
+    }
 
     // DNS ROUTES
     // ===========
+    // Public couch.* DNS → shared ALB (proxy or instance TG owns the host rule).
 
-    // Create a DNS record for the CouchDB endpoint
     new route53.ARecord(this, 'CouchDBAliasRecord', {
       zone: props.hz,
       recordName: props.domainName,
@@ -552,18 +574,6 @@ EOL`,
       iam.ManagedPolicy.fromAwsManagedPolicyName('CloudWatchAgentServerPolicy')
     );
 
-    // NETWORK SECURITY
-    // ================
-
-    // Allow inbound traffic from the ALB to the CouchDB instances.
-    // Conductor / spatial-worker / capacity-manager / TTL-cleanup 5984 is
-    // attached in FaimsInfraStack after the shared task security group exists.
-    this.securityGroup.connections.allowFrom(
-      props.sharedBalancer.alb,
-      ec2.Port.tcp(this.internalPort),
-      'Allow traffic from ALB to CouchDB instances'
-    );
-
     // MONITORING
     // ==========
 
@@ -590,7 +600,7 @@ EOL`,
     // OUTPUTS
     // ================
 
-    // Set the public endpoint for CouchDB
+    // Public hostname (ALB → proxy or this instance, depending on attachToPublicAlb).
     this.couchEndpoint = `https://${props.domainName}:${this.exposedPort}`;
     this.dataVolume = dataVolume;
   }
@@ -706,24 +716,29 @@ EOL`,
       alarmDescription: 'CouchDB instance network out is high',
     });
 
-    // HTTP 5xx Errors Alarm
-    this.createAlarm('CouchDBHttp5xxAlarm', {
-      metric: new cloudwatch.Metric({
-        namespace: 'AWS/ApplicationELB',
-        metricName: 'HTTPCode_Target_5XX_Count',
-        dimensionsMap: {
-          LoadBalancer: this.sharedBalancer.alb.loadBalancerFullName,
-          TargetGroup: this.targetGroup.targetGroupFullName,
-        },
-        statistic: 'Sum',
-        period: Duration.minutes(5),
-      }),
-      threshold: this.monitoringConfig?.http5xx?.threshold ?? 10,
-      evaluationPeriods: this.monitoringConfig?.http5xx?.evaluationPeriods ?? 5,
-      datapointsToAlarm: this.monitoringConfig?.http5xx?.datapointsToAlarm ?? 3,
-      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-      alarmDescription: 'CouchDB is returning a high number of 5xx errors',
-    });
+    // HTTP 5xx Errors Alarm (only when this construct owns the public TG)
+    if (this.targetGroup) {
+      this.createAlarm('CouchDBHttp5xxAlarm', {
+        metric: new cloudwatch.Metric({
+          namespace: 'AWS/ApplicationELB',
+          metricName: 'HTTPCode_Target_5XX_Count',
+          dimensionsMap: {
+            LoadBalancer: this.sharedBalancer.alb.loadBalancerFullName,
+            TargetGroup: this.targetGroup.targetGroupFullName,
+          },
+          statistic: 'Sum',
+          period: Duration.minutes(5),
+        }),
+        threshold: this.monitoringConfig?.http5xx?.threshold ?? 10,
+        evaluationPeriods:
+          this.monitoringConfig?.http5xx?.evaluationPeriods ?? 5,
+        datapointsToAlarm:
+          this.monitoringConfig?.http5xx?.datapointsToAlarm ?? 3,
+        comparisonOperator:
+          cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        alarmDescription: 'CouchDB is returning a high number of 5xx errors',
+      });
+    }
   }
 
   /**
@@ -749,7 +764,7 @@ EOL`,
 
     const instanceId = this.instance.instanceId;
     const albFullName = this.sharedBalancer.alb.loadBalancerFullName;
-    const targetGroupFullName = this.targetGroup.targetGroupFullName;
+    const targetGroupFullName = this.targetGroup?.targetGroupFullName;
 
     // Helper function to create a left annotation for alarm thresholds
     const createLeftAnnotation = (value: number, label: string) => ({
@@ -910,56 +925,6 @@ EOL`,
         height: 6,
       }),
       new GraphWidget({
-        title: 'ALB HTTP Error Codes',
-        left: [
-          new Metric({
-            namespace: 'AWS/ApplicationELB',
-            metricName: 'HTTPCode_Target_4XX_Count',
-            dimensionsMap: {
-              LoadBalancer: albFullName,
-              TargetGroup: targetGroupFullName,
-            },
-            statistic: 'Sum',
-            period: Duration.minutes(5),
-          }),
-          new Metric({
-            namespace: 'AWS/ApplicationELB',
-            metricName: 'HTTPCode_Target_5XX_Count',
-            dimensionsMap: {
-              LoadBalancer: albFullName,
-              TargetGroup: targetGroupFullName,
-            },
-            statistic: 'Sum',
-            period: Duration.minutes(5),
-          }),
-        ],
-        leftAnnotations: [
-          createLeftAnnotation(
-            this.monitoringConfig?.http5xx?.threshold ?? 10,
-            '5XX Error Alarm Threshold'
-          ),
-        ],
-        width: 8,
-        height: 6,
-      }),
-      new GraphWidget({
-        title: 'ALB Healthy Host Count',
-        left: [
-          new Metric({
-            namespace: 'AWS/ApplicationELB',
-            metricName: 'HealthyHostCount',
-            dimensionsMap: {
-              LoadBalancer: albFullName,
-              TargetGroup: targetGroupFullName,
-            },
-            statistic: 'Average',
-            period: Duration.minutes(5),
-          }),
-        ],
-        width: 12,
-        height: 6,
-      }),
-      new GraphWidget({
         title: 'ALB Processed Bytes',
         left: [
           new Metric({
@@ -970,9 +935,65 @@ EOL`,
             period: Duration.minutes(5),
           }),
         ],
-        width: 12,
+        width: 8,
         height: 6,
       })
     );
+
+    // Target-group widgets only when this construct owns the public Couch TG
+    if (targetGroupFullName) {
+      dashboard.addWidgets(
+        new GraphWidget({
+          title: 'ALB HTTP Error Codes',
+          left: [
+            new Metric({
+              namespace: 'AWS/ApplicationELB',
+              metricName: 'HTTPCode_Target_4XX_Count',
+              dimensionsMap: {
+                LoadBalancer: albFullName,
+                TargetGroup: targetGroupFullName,
+              },
+              statistic: 'Sum',
+              period: Duration.minutes(5),
+            }),
+            new Metric({
+              namespace: 'AWS/ApplicationELB',
+              metricName: 'HTTPCode_Target_5XX_Count',
+              dimensionsMap: {
+                LoadBalancer: albFullName,
+                TargetGroup: targetGroupFullName,
+              },
+              statistic: 'Sum',
+              period: Duration.minutes(5),
+            }),
+          ],
+          leftAnnotations: [
+            createLeftAnnotation(
+              this.monitoringConfig?.http5xx?.threshold ?? 10,
+              '5XX Error Alarm Threshold'
+            ),
+          ],
+          width: 8,
+          height: 6,
+        }),
+        new GraphWidget({
+          title: 'ALB Healthy Host Count',
+          left: [
+            new Metric({
+              namespace: 'AWS/ApplicationELB',
+              metricName: 'HealthyHostCount',
+              dimensionsMap: {
+                LoadBalancer: albFullName,
+                TargetGroup: targetGroupFullName,
+              },
+              statistic: 'Average',
+              period: Duration.minutes(5),
+            }),
+          ],
+          width: 12,
+          height: 6,
+        })
+      );
+    }
   }
 }

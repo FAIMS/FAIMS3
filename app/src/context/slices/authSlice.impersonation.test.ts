@@ -30,9 +30,11 @@ vi.mock('../../users', () => ({
 
 import {TokenContents} from '@faims3/data-model';
 import {parseToken} from '../../users';
+import {requestTokenRefresh} from '../../utils/apiOperations/auth';
 import {impersonateUser} from '../../utils/apiOperations/users';
 import authReducer, {
   assignServerConnection,
+  refreshAllUsers,
   selectIsImpersonating,
   setActiveUser,
   startImpersonation,
@@ -231,5 +233,55 @@ describe('authSlice impersonation thunks', () => {
     expect(state.activeUser?.impersonatingUser).toBeUndefined();
     // impersonated connection removed
     expect(state.servers[SERVER]?.users[TARGET]).toBeUndefined();
+  });
+
+  it('refreshAllUsers awaits in-flight refreshToken requests before resolving', async () => {
+    const store = makeStore();
+    const expiredParsed = {
+      ...fakeToken(ADMIN),
+      exp: Math.floor(Date.now() / 1000) - 60,
+    } as TokenContents;
+    const freshParsed = {
+      ...fakeToken(ADMIN),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    } as TokenContents;
+
+    store.dispatch(
+      assignServerConnection({
+        serverId: SERVER,
+        username: ADMIN,
+        token: 'expired-jwt',
+        refreshToken: 'valid-refresh',
+        parsedToken: expiredParsed,
+      })
+    );
+
+    let resolveRefresh!: (val: {token: string}) => void;
+    vi.mocked(requestTokenRefresh).mockImplementationOnce(
+      () =>
+        new Promise<{token: string}>(resolve => {
+          resolveRefresh = resolve;
+        })
+    );
+    vi.mocked(parseToken).mockReturnValueOnce(freshParsed);
+
+    let refreshAllSettled = false;
+    const refreshAllPromise = store.dispatch(refreshAllUsers()).then(() => {
+      refreshAllSettled = true;
+    });
+
+    // Give microtasks a turn: refreshAllUsers must still be pending until
+    // requestTokenRefresh completes.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(refreshAllSettled).toBe(false);
+
+    resolveRefresh({token: 'fresh-jwt'});
+    await refreshAllPromise;
+
+    expect(refreshAllSettled).toBe(true);
+    expect(store.getState().auth.servers[SERVER].users[ADMIN].token).toBe(
+      'fresh-jwt'
+    );
   });
 });
