@@ -13,10 +13,10 @@ type DesignerDraftUnreadableDialogProps = {
 };
 
 const WITH_COPY =
-  'Browser storage did not load this draft. Download a JSON copy, then continue. This notice will not appear again. If saving still fails, Download JSON stays next to the save error.';
+  'There was an issue loading your draft. Download a JSON backup to save your work. Please contact support if this issue persists.';
 
 const WITHOUT_COPY =
-  'Browser storage did not load this draft, and no readable copy was found. Continue with the published design. The stored draft will not be overwritten.';
+  'There was an issue loading your old draft. This data is not recoverable. Continue with the published design. Contact support if this issue persists.';
 
 /**
  * One-time notice when the local draft cannot be read. Dismissing it is permanent
