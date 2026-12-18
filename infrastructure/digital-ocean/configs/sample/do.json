@@ -1,0 +1,80 @@
+{
+  "region": "syd1",
+  "couch": {
+    "version": "3.5.3",
+    "dropletImage": "ubuntu-24-04-x64",
+    "dropletSize": "s-2vcpu-4gb-intel",
+    "volumeSize": 400,
+    "swapSize": 2,
+    "adminSshCidrs": ["198.51.100.42/32"]
+  },
+  "conductor": {
+    "imageTag": "v1.2.3",
+    "instanceSize": "basic-m",
+    "image": {
+      "registryType": "GHCR",
+      "registry": "faims",
+      "repository": "faims3-api"
+    }
+  },
+  "webapps": {
+    "repository": "FAIMS/FAIMS3",
+    "branch": "main",
+    "deployOnPush": false,
+    "sourceDir": "/",
+    "appOutputDir": "app/build",
+    "webOutputDir": "web/dist"
+  },
+  "docs": {
+    "repository": "FAIMS/FAIMS3",
+    "branch": "main"
+  },
+  "appNames": {
+    "api": "api-example",
+    "app": "app-example",
+    "web": "web-example",
+    "docs": "docs-example",
+    "capacityManager": "cm-example"
+  },
+  "ttlCleanup": {
+    "enabled": true,
+    "instanceSize": "basic-xxs",
+    "dryRun": true,
+    "compact": false,
+    "includeLongLived": false,
+    "deleteExhaustedInvites": false,
+    "batchSize": 100
+  },
+  "spatialCapacity": {
+    "provider": "DO_APP_PLATFORM",
+    "appName": "cm-example",
+    "managerInstanceSize": "basic-xxs",
+    "workerInstanceSize": "basic-s",
+    "workerDeleteIdleMs": 300000,
+    "doApp": {
+      "workerName": "spatial-worker",
+      "apiBaseUrl": "https://api.digitalocean.com/v2",
+      "retryMaxAttempts": 3,
+      "retryBaseDelayMs": 250
+    }
+  },
+  "storage": {
+    "bucket": "fieldmark-map-assets",
+    "endpoint": "https://syd1.digitaloceanspaces.com"
+  },
+  "backup": {
+    "bucket": "fieldmark-example-backups",
+    "endpoint": "https://syd1.digitaloceanspaces.com",
+    "schedule": {
+      "onCalendar": "*-*-* 03:00:00",
+      "randomizedDelayMinutes": 15
+    },
+    "retention": {
+      "daily": 7,
+      "weekly": 4,
+      "monthly": 12
+    },
+    "tag": "couchdb-backup",
+    "logDir": "/var/log/couchdb-backup"
+  }
+}

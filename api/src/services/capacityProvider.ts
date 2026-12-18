@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import {ECSClient, ListTasksCommand, RunTaskCommand} from '@aws-sdk/client-ecs';
 
 /**
  * Where the capacity manager asks for spatial workers.
@@ -7,12 +6,35 @@ import {ECSClient, ListTasksCommand, RunTaskCommand} from '@aws-sdk/client-ecs';
  * `ECS` starts Fargate tasks (they exit themselves when idle).
  * `FIXED` is an always-on pool (compose / on-prem); ensure is a no-op.
  * `MOCK` records calls in memory for tests.
- * A DigitalOcean provider can be added later without changing the manager.
+ * `DO_APP_PLATFORM` uses DigitalOcean App Platform to manage workers.
  */
+
+import {ECSClient, ListTasksCommand, RunTaskCommand} from '@aws-sdk/client-ecs';
+import {
+  DoAppPlatformCapacityProvider,
+  DoAppWorkerControlPlaneHttp,
+  prepareNewWorkerSpec,
+  type DoAppPlatformCapacityProviderConfig,
+  type DoAppWorkerControlPlane,
+  type DoScaleRetryConfig,
+} from './doCapacityProvider';
+
+export {
+  DoAppPlatformCapacityProvider,
+  DoAppWorkerControlPlaneHttp,
+  prepareNewWorkerSpec,
+};
+export type {
+  DoAppPlatformCapacityProviderConfig,
+  DoAppWorkerControlPlane,
+  DoScaleRetryConfig,
+};
+
 export enum CapacityProviderType {
   ECS = 'ECS',
   FIXED = 'FIXED',
   MOCK = 'MOCK',
+  DO_APP_PLATFORM = 'DO_APP_PLATFORM',
 }
 
 /** Workers that exist or are still starting. The manager must not stop them. */
@@ -26,11 +48,9 @@ export type CapacitySnapshot = {
  * workers — idle exit is the worker's job.
  */
 export interface ICapacityProvider {
+  readonly supportsScaleDown: boolean;
   getCapacity(): Promise<CapacitySnapshot>;
-  /**
-   * Ensure at least `desired` workers exist. A no-op when that many are
-   * already running or pending. Must not scale down.
-   */
+  setDesiredCapacity(desired: number): Promise<void>;
   ensureCapacity(desired: number): Promise<void>;
 }
 
@@ -38,23 +58,20 @@ export interface ICapacityProvider {
  * Abstract base for capacity providers.
  */
 export abstract class BaseCapacityProvider implements ICapacityProvider {
+  // AWS doesn't need to support scale down because Fargate tasks exit themselves when idle.
+  readonly supportsScaleDown = false;
   abstract getCapacity(): Promise<CapacitySnapshot>;
   abstract ensureCapacity(desired: number): Promise<void>;
+  async setDesiredCapacity(desired: number): Promise<void> {
+    await this.ensureCapacity(desired);
+  }
 }
 
 /** Always-on pool. `ensureCapacity` does not start or stop anything. */
-export interface FixedCapacityProviderConfig {
-  /** Replica count reported by {@link FixedCapacityProvider.getCapacity}. */
-  replicas: number;
-}
-
-/**
- * Fixed pool (docker compose, on-prem). The workers are already running.
- */
 export class FixedCapacityProvider extends BaseCapacityProvider {
   private readonly replicas: number;
-
-  constructor({replicas}: FixedCapacityProviderConfig) {
+  /** Replica count reported by {@link FixedCapacityProvider.getCapacity}. */
+  constructor({replicas}: {replicas: number}) {
     super();
     this.replicas = replicas;
   }
@@ -290,42 +307,78 @@ export class EcsCapacityProvider extends BaseCapacityProvider {
   }
 }
 
-export interface CreateCapacityProviderParams {
-  serviceType: CapacityProviderType;
-  /** Used when `serviceType` is FIXED. Defaults to 1. */
-  fixedReplicas?: number;
-  /** Required when `serviceType` is ECS. */
-  ecs?: EcsCapacityProviderConfig;
-  /** Test double for the ECS client. Ignored unless type is ECS. */
+/**
+ * A union type for capacity provider input types.
+ */
+export type FixedCapacityProviderInput = {
+  type: CapacityProviderType.FIXED;
+  replicas?: number;
+};
+export type EcsCapacityProviderInput = {
+  type: CapacityProviderType.ECS;
+  ecs: EcsCapacityProviderConfig;
   ecsClient?: EcsControlPlane;
-}
+};
+export type MockCapacityProviderInput = {
+  type: CapacityProviderType.MOCK;
+};
+export type DoAppPlatformCapacityProviderInput = {
+  type: CapacityProviderType.DO_APP_PLATFORM;
+  doAppPlatform: DoAppPlatformCapacityProviderConfig;
+  doControlPlane?: DoAppWorkerControlPlane;
+  doToken?: string;
+  doApiBaseUrl?: string;
+  doRetry?: Pick<DoScaleRetryConfig, 'maxAttempts' | 'baseDelayMs'>;
+};
+export type CapacityProviderInput =
+  | FixedCapacityProviderInput
+  | EcsCapacityProviderInput
+  | MockCapacityProviderInput
+  | DoAppPlatformCapacityProviderInput;
 
 /**
  * Creates the capacity provider selected by env / the caller.
  * @throws Error if ECS is selected without config, or the type is unknown.
  */
-export function createCapacityProvider({
-  serviceType,
-  fixedReplicas = 1,
-  ecs,
-  ecsClient,
-}: CreateCapacityProviderParams): ICapacityProvider {
-  switch (serviceType) {
+export function createCapacityProvider(
+  input: CapacityProviderInput
+): ICapacityProvider {
+  const providerType = input.type;
+  switch (providerType) {
     case CapacityProviderType.ECS:
-      if (!ecs) {
-        throw new Error(
-          'ECS capacity configuration is required when CAPACITY_PROVIDER is ECS'
-        );
-      }
       return new EcsCapacityProvider({
-        config: ecs,
-        ...(ecsClient ? {ecs: ecsClient} : {}),
+        config: input.ecs,
+        ...(input.ecsClient ? {ecs: input.ecsClient} : {}),
       });
     case CapacityProviderType.FIXED:
-      return new FixedCapacityProvider({replicas: fixedReplicas});
+      return new FixedCapacityProvider({replicas: input.replicas ?? 1});
     case CapacityProviderType.MOCK:
       return new MockCapacityProvider();
-    default:
-      throw new Error(`Unsupported capacity provider type: ${serviceType}`);
+    case CapacityProviderType.DO_APP_PLATFORM: {
+      const controlPlane =
+        input.doControlPlane ??
+        (() => {
+          if (!input.doToken) {
+            throw new Error(
+              'DO API token is required when CAPACITY_PROVIDER is DO_APP_PLATFORM'
+            );
+          }
+          return new DoAppWorkerControlPlaneHttp({
+            token: input.doToken,
+            ...(input.doApiBaseUrl ? {baseUrl: input.doApiBaseUrl} : {}),
+          });
+        })();
+      return new DoAppPlatformCapacityProvider({
+        config: input.doAppPlatform,
+        controlPlane,
+        deleteIdleBufferMs:
+          input.doAppPlatform.deleteIdleBufferMs ?? 5 * 60 * 1000,
+      });
+    }
+    default: {
+      throw new Error(
+        `Unsupported capacity provider type: ${String(providerType)}`
+      );
+    }
   }
 }
