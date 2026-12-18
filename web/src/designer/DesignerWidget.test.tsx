@@ -4,13 +4,18 @@
  * plus local-draft restore.
  */
 
+import 'fake-indexeddb/auto';
 import {migrateNotebook} from '@faims3/data-model';
 import {render, screen, waitFor} from '@testing-library/react';
 import {ReactNode} from 'react';
 import {useStore} from 'react-redux';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DesignerWidget} from './DesignerWidget';
-import {setDraft, type DesignerDraftKey} from './integration/draftStorage';
+import {
+  discardDraft,
+  setDraft,
+  type DesignerDraftKey,
+} from './integration/draftStorage';
 import type {
   AppState,
   Notebook,
@@ -82,11 +87,12 @@ const identity: DesignerDraftKey = {
 const publishedHash = 'a'.repeat(64);
 
 describe('DesignerWidget', () => {
-  afterEach(() => {
+  afterEach(async () => {
     seen.contextIds.length = 0;
     seen.storeIds.length = 0;
     seen.labels.length = 0;
     localStorage.clear();
+    await discardDraft(identity);
   });
 
   it('keeps originalFieldIdentifiers in step with the store after a same-notebook refetch', async () => {
@@ -133,7 +139,7 @@ describe('DesignerWidget', () => {
     const draft = structuredClone(sampleNotebook) as Notebook;
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'DRAFT-ONLY-LABEL';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook) as Notebook,
       publishedHash,
@@ -159,7 +165,7 @@ describe('DesignerWidget', () => {
     const draft = structuredClone(sampleNotebook) as Notebook;
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'DRAFT-ONLY-LABEL';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook) as Notebook,
       publishedHash,
@@ -186,7 +192,7 @@ describe('DesignerWidget', () => {
     const draft = structuredClone(sampleNotebook) as Notebook;
     draft.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'DRAFT-ONLY-LABEL';
-    setDraft(identity, {
+    await setDraft(identity, {
       draft,
       published: structuredClone(sampleNotebook) as Notebook,
       publishedHash,

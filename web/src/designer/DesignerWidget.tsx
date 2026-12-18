@@ -39,7 +39,10 @@ import {config} from '@/constants';
 import {FeedbackButton} from '@/components/feedback/feedback-dialog';
 import {downloadFile} from '@/lib/utils';
 import {
-  discardDraft,
+  designerDraftStorageKey,
+  getDraft,
+  type DesignerDraftKey,
+  type DesignerDraftRecord,
   type DesignerResourceKind,
 } from './integration/draftStorage';
 import {DesignerPublishDialog} from './components/designer-publish-dialog';
@@ -167,10 +170,71 @@ function notebookJsonFile(exported: Notebook, exportBaseName?: string): File {
 }
 
 /**
- * Standalone designer shell: hydrates notebook data, mounts Redux + router, and
- * serialises without `designerIdentifier` on publish.
+ * Start a separate draft session for each user and resource. Without a
+ * complete identity, open the editor without local draft persistence.
  */
-export function DesignerWidget({
+export function DesignerWidget(props: DesignerWidgetProps) {
+  const {userId, resourceKind, resourceId} = props;
+  const identity = useMemo(
+    () =>
+      userId && resourceKind && resourceId
+        ? {userId, resourceKind, resourceId}
+        : undefined,
+    [userId, resourceKind, resourceId]
+  );
+  if (!identity) return <DesignerEditor {...props} />;
+  return (
+    <DraftLoader
+      key={designerDraftStorageKey(identity)}
+      identity={identity}
+      {...props}
+    />
+  );
+}
+
+/**
+ * Wait for the draft lookup before mounting the editor. A failed read must
+ * not let edits to the server copy overwrite an unread local draft.
+ */
+function DraftLoader({
+  identity,
+  ...props
+}: DesignerWidgetProps & {identity: DesignerDraftKey}) {
+  const [stored, setStored] = useState<DesignerDraftRecord | undefined | null>(
+    null
+  );
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getDraft(identity).then(
+      draft => {
+        if (active) setStored(draft);
+      },
+      () => {
+        if (active) setFailed(true);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [identity]);
+  if (failed)
+    return (
+      <Alert severity="error" onClose={() => props.onClose(undefined)}>
+        Could not read local drafts. Close and reopen the designer to retry.
+      </Alert>
+    );
+  if (stored === null)
+    return <CircularProgress aria-label="Loading local draft" />;
+  return <DesignerEditor {...props} stored={stored} />;
+}
+
+/**
+ * Initialise the editor from an unpublished draft or the live notebook,
+ * then manage autosave, publishing and conflict resolution for this session.
+ */
+function DesignerEditor({
+  stored,
   notebook,
   designerMode = 'project',
   exportBaseName,
@@ -188,7 +252,7 @@ export function DesignerWidget({
   publishNotebook,
   liveUiSpecHash,
   refreshLiveDesign,
-}: DesignerWidgetProps) {
+}: DesignerWidgetProps & {stored?: DesignerDraftRecord}) {
   const baseTheme = useMemo(() => createDesignerTheme(THEME), []);
   const identity =
     userId && resourceKind && resourceId
@@ -221,7 +285,7 @@ export function DesignerWidget({
 
   const session = useMemo(() => {
     const resolved = resolveDesignerSessionNotebook({
-      identity: forceLive ? undefined : identity,
+      stored: forceLive ? undefined : stored,
       serverNotebook: serverNotebookRef.current,
       mode: designerMode,
       liveUiSpecHash: liveHashRef.current,
@@ -321,14 +385,16 @@ export function DesignerWidget({
     closeOverlay(undefined);
   }, [closeOverlay, unpublishedOrWriting]);
 
-  const handleCloseKeepDraft = useCallback(() => {
-    draftSession.persistDraftNow();
-    closeOverlay(undefined);
+  /** Close only after the current edits have been saved successfully. */
+  const handleCloseKeepDraft = useCallback(async () => {
+    if ((await draftSession.persistDraftNow()).ok) closeOverlay(undefined);
+    else setCloseDialogOpen(false);
   }, [closeOverlay, draftSession]);
 
-  const handleDiscardDraft = useCallback(() => {
-    draftSession.discardDraft();
-    closeOverlay(undefined);
+  /** Keep the editor open if deleting the local draft fails. */
+  const handleDiscardDraft = useCallback(async () => {
+    if ((await draftSession.discardDraft()).ok) closeOverlay(undefined);
+    else setCloseDialogOpen(false);
   }, [closeOverlay, draftSession]);
 
   const handleWorkOnMyVersion = useCallback(() => {
@@ -337,10 +403,7 @@ export function DesignerWidget({
 
   const handleDiscardStaleAndLoadLive = useCallback(async () => {
     setConflictOpen(false);
-    draftSession.discardDraft();
-    if (identity) {
-      discardDraft(identity);
-    }
+    if (!(await draftSession.discardDraft()).ok) return;
     if (refreshLiveDesign) {
       try {
         const fresh = await refreshLiveDesign();
@@ -357,7 +420,7 @@ export function DesignerWidget({
     setLoadLiveForIdentity(notebookIdentity);
     setStaleAckForIdentity(notebookIdentity);
     setLiveSnapshotVersion(version => version + 1);
-  }, [draftSession, identity, notebookIdentity, refreshLiveDesign]);
+  }, [draftSession, notebookIdentity, refreshLiveDesign]);
 
   const handleDownloadDraftBackup = useCallback(() => {
     const exported = draftSession.exportPresentNotebook();
@@ -388,8 +451,10 @@ export function DesignerWidget({
       const result = await publishNotebook(file, {
         ifMatch: draftSession.publishedHash,
       });
-      draftSession.markPublished(exported, uiSpecHashFromPublishResult(result));
-      draftSession.persistDraftNow();
+      await draftSession.markPublished(
+        exported,
+        uiSpecHashFromPublishResult(result)
+      );
       setPublishDialogOpen(false);
       setConflictOpen(false);
     } catch (error) {
@@ -415,8 +480,10 @@ export function DesignerWidget({
       const result = await publishNotebook(
         notebookJsonFile(exported, exportBaseName)
       );
-      draftSession.markPublished(exported, uiSpecHashFromPublishResult(result));
-      draftSession.persistDraftNow();
+      await draftSession.markPublished(
+        exported,
+        uiSpecHashFromPublishResult(result)
+      );
       setConflictOpen(false);
     } catch {
       // Host toast already ran; keep the overlay and draft.
