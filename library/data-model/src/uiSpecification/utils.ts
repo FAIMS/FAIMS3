@@ -726,6 +726,7 @@ export function compileUiSpecConditionals(
           });
           fieldDef.expressionFn = compiled.evaluate;
           fieldDef.expressionRefs = compiled.references;
+          fieldDef.expressionOptionalRefs = compiled.optionalReferences;
         } catch (e) {
           // Invalid expression: leave unset so recompute yields a blank value.
           console.warn(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {act, renderHook} from '@testing-library/react';
+import 'fake-indexeddb/auto';
+import {renderHook, waitFor} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
 import {sampleNotebook} from '../test-notebook';
 import {discardDraft, setDraft, type DesignerDraftKey} from './draftStorage';
@@ -17,60 +18,58 @@ const key: DesignerDraftKey = {
 
 const publishedHash = 'a'.repeat(64);
 
-afterEach(() => {
+afterEach(async () => {
   localStorage.clear();
+  await discardDraft(key);
 });
 
 describe('useHasUnpublishedDesignerDraft', () => {
-  it('becomes true after a draft is stored and false after discard on refresh', () => {
+  it('becomes true after a draft is stored and false after discard on refresh', async () => {
     const {result, rerender} = renderHook(
       ({refresh}: {refresh: number}) =>
         useHasUnpublishedDesignerDraft(key, refresh),
       {initialProps: {refresh: 0}}
     );
-    expect(result.current).toBe(false);
+    await waitFor(() => expect(result.current).toBe(false));
 
     const edited = structuredClone(sampleNotebook);
     edited.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'Unpublished';
-    setDraft(key, {
+    await setDraft(key, {
       draft: edited,
       published: structuredClone(sampleNotebook),
       publishedHash,
     });
     rerender({refresh: 1});
-    expect(result.current).toBe(true);
+    await waitFor(() => expect(result.current).toBe(true));
 
-    discardDraft(key);
+    await discardDraft(key);
     rerender({refresh: 2});
-    expect(result.current).toBe(false);
+    await waitFor(() => expect(result.current).toBe(false));
   });
 
-  it('updates when another tab writes the matching storage key', () => {
+  it('updates when another tab writes the matching storage key', async () => {
     const {result} = renderHook(() => useHasUnpublishedDesignerDraft(key));
-    expect(result.current).toBe(false);
+    await waitFor(() => expect(result.current).toBe(false));
 
     const edited = structuredClone(sampleNotebook);
     edited.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'From other tab';
-    setDraft(key, {
+    await setDraft(key, {
       draft: edited,
       published: structuredClone(sampleNotebook),
       publishedHash,
     });
-    act(() => {
-      window.dispatchEvent(new StorageEvent('storage', {key: null}));
-    });
-    expect(result.current).toBe(true);
+    await waitFor(() => expect(result.current).toBe(true));
   });
 });
 
 describe('useDesignerDraftHostStatus', () => {
-  it('marks unpublished drafts stale when the live hash has moved', () => {
+  it('marks unpublished drafts stale when the live hash has moved', async () => {
     const edited = structuredClone(sampleNotebook);
     edited.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'Old draft';
-    setDraft(key, {
+    await setDraft(key, {
       draft: edited,
       published: structuredClone(sampleNotebook),
       publishedHash: 'a'.repeat(64),
@@ -81,9 +80,13 @@ describe('useDesignerDraftHostStatus', () => {
         useDesignerDraftHostStatus(key, {uiSpecHash: hash}),
       {initialProps: {hash: 'a'.repeat(64)}}
     );
-    expect(result.current).toEqual({unpublished: true, stale: false});
+    await waitFor(() =>
+      expect(result.current).toEqual({unpublished: true, stale: false})
+    );
 
     rerender({hash: 'b'.repeat(64)});
-    expect(result.current).toEqual({unpublished: true, stale: true});
+    await waitFor(() =>
+      expect(result.current).toEqual({unpublished: true, stale: true})
+    );
   });
 });

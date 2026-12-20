@@ -5,6 +5,7 @@
  */
 
 import {stableStringify} from '@faims3/data-model';
+import {openDB, type DBSchema, type IDBPDatabase} from 'idb';
 import type {Notebook} from '../state/initial';
 
 /** Host resource collection used in draft keys and React Query cache keys. */
@@ -17,7 +18,7 @@ export type DesignerDraftKey = {
   resourceId: string;
 };
 
-/** Result of a localStorage write: success, or an observable failure. */
+/** Success means the IndexedDB transaction has committed. */
 export type DraftWriteResult = {ok: true} | {ok: false; error: string};
 
 /** Persisted working copy plus the last successfully published snapshot. */
@@ -31,9 +32,42 @@ export type DesignerDraftRecord = {
 };
 
 const DRAFT_RECORD_VERSION = 1;
+/** IndexedDB database name and cross-tab BroadcastChannel for designer drafts. */
+export const DRAFT_CHANNEL = 'faims3-designer-drafts';
+
+interface DraftDatabase extends DBSchema {
+  drafts: {key: string; value: DesignerDraftRecord};
+}
+
+let connection: Promise<IDBPDatabase<DraftDatabase>> | undefined;
 
 /**
- * localStorage key for one designer draft. Encodes each segment so user ids
+ * Share one IndexedDB connection across draft operations. A failed open or
+ * closed connection clears the cache so the next operation can retry.
+ */
+function database() {
+  return (connection ??= openDB<DraftDatabase>(DRAFT_CHANNEL, 1, {
+    /** Create the draft store when the database is first opened. */
+    upgrade(db) {
+      db.createObjectStore('drafts');
+    },
+    /** Release this tab's connection so another tab can upgrade the database. */
+    blocking(_old, _next, event) {
+      (event.target as IDBDatabase).close();
+      connection = undefined;
+    },
+    /** Forget a connection unexpectedly closed by the browser. */
+    terminated() {
+      connection = undefined;
+    },
+  }).catch(error => {
+    connection = undefined;
+    throw error;
+  }));
+}
+
+/**
+ * Shared IndexedDB and legacy localStorage key. Encodes each segment so user ids
  * and resource ids cannot collide across `:` or other reserved characters.
  */
 export function designerDraftStorageKey(key: DesignerDraftKey): string {
@@ -108,34 +142,83 @@ function isDraftRecord(value: unknown): value is DesignerDraftRecord {
 }
 
 /**
- * Read a stored draft for this user and resource, or `undefined` if missing
- * or unreadable.
+ * Read a stored draft for this user and resource, or `undefined` if missing.
+ * Migrate on first access. Check and insert in one transaction so another
+ * tab's newer IndexedDB draft always wins. Never remove an uncommitted copy.
  */
-export function getDraft(
-  key: DesignerDraftKey,
-  storage: Storage | undefined = defaultStorage()
-): DesignerDraftRecord | undefined {
-  if (!storage) {
-    return undefined;
-  }
+export async function getDraft(
+  key: DesignerDraftKey
+): Promise<DesignerDraftRecord | undefined> {
+  const db = await database();
+  const id = designerDraftStorageKey(key);
+  let legacy: unknown;
   try {
-    const raw = storage.getItem(designerDraftStorageKey(key));
-    if (!raw) {
-      return undefined;
-    }
-    const parsed: unknown = JSON.parse(raw);
-    return isDraftRecord(parsed) ? parsed : undefined;
+    const raw = defaultStorage()?.getItem(id);
+    if (raw) legacy = JSON.parse(raw);
   } catch {
-    return undefined;
+    // Invalid or inaccessible legacy storage must not prevent IndexedDB reads.
   }
+  if (!isDraftRecord(legacy)) {
+    const record = await db.get('drafts', id);
+    return isDraftRecord(record) ? record : undefined;
+  }
+  const tx = db.transaction('drafts', 'readwrite');
+  const [record] = await Promise.all([
+    tx.store.get(id).then(async stored => {
+      if (stored) return stored;
+      // A discard may have committed while this transaction was queued.
+      if (!defaultStorage()?.getItem(id)) return undefined;
+      await tx.store.add(legacy, id);
+      return legacy;
+    }),
+    tx.done,
+  ]);
+  removeLegacy(id);
+  return record;
+}
+
+/**
+ * Read a draft for download without writing or deleting. Used when {@link getDraft}
+ * fails, so a legacy copy or an existing IndexedDB record can still be saved as a file.
+ * When both are readable, the newer `savedAt` is returned.
+ */
+export async function readLocalDraftBackup(
+  key: DesignerDraftKey
+): Promise<DesignerDraftRecord | undefined> {
+  const id = designerDraftStorageKey(key);
+  let legacy: DesignerDraftRecord | undefined;
+  try {
+    const raw = defaultStorage()?.getItem(id);
+    const parsed = raw ? JSON.parse(raw) : undefined;
+    if (isDraftRecord(parsed)) legacy = parsed;
+  } catch {
+    // Unreadable legacy storage still leaves IndexedDB as a backup source.
+  }
+  let stored: DesignerDraftRecord | undefined;
+  try {
+    const record = await (await database()).get('drafts', id);
+    if (isDraftRecord(record)) stored = record;
+  } catch {
+    // IndexedDB may be the reason the normal read failed.
+  }
+  if (legacy && stored) {
+    return savedAt(legacy) >= savedAt(stored) ? legacy : stored;
+  }
+  return stored ?? legacy;
+}
+
+function savedAt(record: DesignerDraftRecord): number {
+  return typeof record.savedAt === 'number' ? record.savedAt : 0;
 }
 
 /**
  * True when this user and resource have a stored draft that differs from the
  * last published snapshot.
  */
-export function hasUnpublishedDesignerDraft(key: DesignerDraftKey): boolean {
-  return getDesignerDraftHostStatus(key).unpublished;
+export async function hasUnpublishedDesignerDraft(
+  key: DesignerDraftKey
+): Promise<boolean> {
+  return (await getDesignerDraftHostStatus(key)).unpublished;
 }
 
 /** Live design hash used to detect a draft based on an older published design. */
@@ -163,11 +246,11 @@ export type DesignerDraftHostStatus = {
 };
 
 /** Read unpublished/stale status for this user and resource. */
-export function getDesignerDraftHostStatus(
+export async function getDesignerDraftHostStatus(
   key: DesignerDraftKey,
   live?: DesignerLiveDesignRef
-): DesignerDraftHostStatus {
-  const stored = getDraft(key);
+): Promise<DesignerDraftHostStatus> {
+  const stored = await getDraft(key);
   if (!stored || !isUnpublishedDraft(stored.draft, stored.published)) {
     return {unpublished: false, stale: false};
   }
@@ -177,46 +260,59 @@ export function getDesignerDraftHostStatus(
   };
 }
 
+/** Remove the legacy localStorage copy after the IndexedDB transaction commits. */
+function removeLegacy(id: string) {
+  try {
+    defaultStorage()?.removeItem(id);
+  } catch {
+    // IndexedDB is authoritative once committed.
+  }
+}
+
 /**
- * Write the present notebook export and last-published snapshot. Quota or
- * `setItem` failures are returned, never swallowed.
+ * Save the record, or delete the draft when no record is supplied.
+ * Notify listeners only after commit and return any storage failure to the caller.
  */
+async function writeDraft(
+  key: DesignerDraftKey,
+  record?: DesignerDraftRecord
+): Promise<DraftWriteResult> {
+  const id = designerDraftStorageKey(key);
+  try {
+    const db = await database();
+    if (record) await db.put('drafts', record, id);
+    else await db.delete('drafts', id);
+  } catch (error) {
+    return {ok: false, error: writeErrorMessage(error)};
+  }
+  removeLegacy(id);
+  try {
+    const channel = new BroadcastChannel(DRAFT_CHANNEL);
+    channel.postMessage(id);
+    channel.close();
+  } catch {
+    // Hosts also refresh on editor close if messaging is unavailable.
+  }
+  return {ok: true};
+}
+
+/** Save a timestamped working copy alongside its last published snapshot and hash. */
 export function setDraft(
   key: DesignerDraftKey,
-  record: {draft: Notebook; published: Notebook; publishedHash: string},
-  storage: Storage | undefined = defaultStorage()
-): DraftWriteResult {
-  if (!storage) {
-    return {ok: false, error: 'Browser storage is not available.'};
-  }
-  const payload: DesignerDraftRecord = {
+  record: {draft: Notebook; published: Notebook; publishedHash: string}
+): Promise<DraftWriteResult> {
+  return writeDraft(key, {
     version: DRAFT_RECORD_VERSION,
     draft: record.draft,
     published: record.published,
     savedAt: Date.now(),
     publishedHash: record.publishedHash,
-  };
-  try {
-    storage.setItem(designerDraftStorageKey(key), JSON.stringify(payload));
-    return {ok: true};
-  } catch (error) {
-    return {ok: false, error: writeErrorMessage(error)};
-  }
+  });
 }
 
 /**
  * Remove the stored draft for this user and resource.
  */
-export function discardDraft(
-  key: DesignerDraftKey,
-  storage: Storage | undefined = defaultStorage()
-): void {
-  if (!storage) {
-    return;
-  }
-  try {
-    storage.removeItem(designerDraftStorageKey(key));
-  } catch {
-    // Discard is best-effort; a missing key is already the desired state.
-  }
+export function discardDraft(key: DesignerDraftKey): Promise<DraftWriteResult> {
+  return writeDraft(key);
 }

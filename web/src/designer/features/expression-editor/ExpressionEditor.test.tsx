@@ -2,10 +2,11 @@
 /**
  * @file Component tests for chips, atomic delete, caret insert, and debounce.
  */
+import {currentCompletions, startCompletion} from '@codemirror/autocomplete';
 import {deleteCharBackward, undo} from '@codemirror/commands';
 import {EditorView} from '@codemirror/view';
 import {ThemeProvider} from '@mui/material/styles';
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {createRef} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import globalTheme from '../../theme/index';
@@ -21,6 +22,7 @@ import {
   truncateChipLabel,
 } from './refChipExtension';
 import type {FieldType} from '../../state/initial';
+import type {InsertOption} from './insertOptions';
 
 /** Minimal number field for editor tests. */
 const field = (id: string, label: string): FieldType =>
@@ -69,6 +71,8 @@ const renderEditor = (
   props: Partial<{
     value: string;
     onChange: (value: string) => void;
+    insertOptions: InsertOption[];
+    placeholder: string;
   }> = {}
 ) => {
   const handle = createRef<ExpressionEditorHandle>();
@@ -80,6 +84,8 @@ const renderEditor = (
         value={props.value ?? '{f_abc} * 2'}
         onChange={onChange}
         catalog={catalog}
+        insertOptions={props.insertOptions}
+        placeholder={props.placeholder}
       />
     </ThemeProvider>
   );
@@ -146,6 +152,84 @@ describe('ExpressionEditor', () => {
   it('does not rewrite a {Title} that arrives without user input', () => {
     const {handle} = renderEditor({value: '{Width}'});
     expect(handle.current?.getValue()).toBe('{Width}');
+  });
+
+  it('shows the default of a {ref, default} on the chip', () => {
+    renderEditor({value: '{f_xyz, 0} + 1'});
+    const chip = document.querySelector(`.${EXPR_CHIP_CLASS}`);
+    expect(chip?.textContent).toBe('Width, 0');
+    expect(chip?.getAttribute('data-ref')).toBe('f_xyz');
+    expect(chip?.getAttribute('aria-label')).toContain('default 0');
+  });
+
+  it('keeps the default when a typed {Title, default} is rewritten', () => {
+    renderEditor({value: ''});
+    const view = viewFromEditor();
+    act(() => {
+      view.dispatch({
+        changes: {from: 0, insert: '{Width, 0}'},
+        userEvent: 'input.type',
+      });
+    });
+    expect(view.state.doc.toString()).toBe('{f_xyz, 0}');
+  });
+
+  /** The nth chip in the editor. */
+  const chipAt = (index: number): HTMLElement => {
+    const chip = document.querySelectorAll(`.${EXPR_CHIP_CLASS}`)[index];
+    if (!(chip instanceof HTMLElement)) throw new Error('Chip not found');
+    return chip;
+  };
+
+  it('sets a default on a chip from its popover', () => {
+    const {onChange} = renderEditor({value: '{f_xyz} + 1'});
+    fireEvent.mouseOver(chipAt(0));
+    const input = screen.getByLabelText('Value when blank');
+    fireEvent.change(input, {target: {value: '5'}});
+    fireEvent.keyDown(input, {key: 'Enter'});
+    expect(viewFromEditor().state.doc.toString()).toBe('{f_xyz, 5} + 1');
+    expect(onChange).toHaveBeenCalledWith('{f_xyz, 5} + 1');
+    expect(screen.queryByLabelText('Value when blank')).toBeNull();
+    expect(chipAt(0).textContent).toBe('Width, 5');
+  });
+
+  it('shows the current default and removes it when cleared', () => {
+    renderEditor({value: '1 + {f_xyz, 5}'});
+    fireEvent.mouseOver(chipAt(0));
+    const input = screen.getByLabelText('Value when blank');
+    expect(input).toHaveProperty('value', '5');
+    fireEvent.change(input, {target: {value: ''}});
+    fireEvent.keyDown(input, {key: 'Enter'});
+    expect(viewFromEditor().state.doc.toString()).toBe('1 + {f_xyz}');
+  });
+
+  it('sets the default on the hovered chip when a field is used twice', () => {
+    renderEditor({value: '{f_xyz} + {f_xyz}'});
+    fireEvent.mouseOver(chipAt(1));
+    const input = screen.getByLabelText('Value when blank');
+    fireEvent.change(input, {target: {value: '0'}});
+    fireEvent.blur(input);
+    expect(viewFromEditor().state.doc.toString()).toBe('{f_xyz} + {f_xyz, 0}');
+  });
+
+  it('builds a function call from the pickers', () => {
+    const {handle, onChange} = renderEditor({value: ''});
+    act(() => handle.current?.insertFunction('avg'));
+    expect(viewFromEditor().state.doc.toString()).toBe('avg()');
+    act(() => handle.current?.insertRef('f_abc'));
+    act(() => handle.current?.insertRef('f_xyz'));
+    expect(viewFromEditor().state.doc.toString()).toBe('avg({f_abc}, {f_xyz})');
+    expect(onChange).toHaveBeenLastCalledWith('avg({f_abc}, {f_xyz})');
+  });
+
+  it('discards a default edit on Escape', () => {
+    renderEditor({value: '{f_xyz} + 1'});
+    fireEvent.mouseOver(chipAt(0));
+    const input = screen.getByLabelText('Value when blank');
+    fireEvent.change(input, {target: {value: '7'}});
+    fireEvent.keyDown(input, {key: 'Escape'});
+    expect(screen.queryByLabelText('Value when blank')).toBeNull();
+    expect(viewFromEditor().state.doc.toString()).toBe('{f_xyz} + 1');
   });
 
   it('deletes an entire chip on backspace', () => {
@@ -364,5 +448,66 @@ describe('ExpressionEditor', () => {
     } finally {
       window.removeEventListener('keydown', onWindowKeyDown);
     }
+  });
+});
+
+describe('ExpressionEditor @ popup', () => {
+  afterEach(() => cleanup());
+
+  /** One field option, shaped as buildInsertOptions would return it. */
+  const widthOption: InsertOption = {
+    kind: 'field',
+    key: 'field:f_xyz',
+    value: 'f_xyz',
+    name: 'Width',
+    detail: '',
+    location: 'Form A > Section A',
+    keywords: [],
+    keywordText: '',
+  };
+
+  it('offers the insert options after @ and inserts the chosen one', async () => {
+    renderEditor({value: '', insertOptions: [widthOption]});
+    const view = viewFromEditor();
+    act(() => {
+      view.dispatch({
+        changes: {from: 0, insert: '@wid'},
+        selection: {anchor: 4},
+        userEvent: 'input.type',
+      });
+      startCompletion(view);
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(view.state)).toHaveLength(1);
+    });
+
+    const [completion] = currentCompletions(view.state);
+    expect(completion.label).toBe('Width');
+    const {apply} = completion;
+    if (typeof apply !== 'function') {
+      throw new Error('Expected an apply function');
+    }
+    act(() => apply(view, completion, 0, 4));
+
+    expect(view.state.doc.toString()).toBe('{f_xyz}');
+    expect(document.querySelector(`.${EXPR_CHIP_CLASS}`)?.textContent).toBe(
+      'Width'
+    );
+  });
+});
+
+describe('ExpressionEditor placeholder', () => {
+  afterEach(() => cleanup());
+
+  it('shows the placeholder only while the expression is empty', () => {
+    renderEditor({value: '', placeholder: 'Type @ to insert'});
+    expect(document.querySelector('.cm-placeholder')?.textContent).toBe(
+      'Type @ to insert'
+    );
+
+    act(() => {
+      viewFromEditor().dispatch({changes: {from: 0, insert: '1'}});
+    });
+    expect(document.querySelector('.cm-placeholder')).toBeNull();
   });
 });

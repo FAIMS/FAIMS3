@@ -50,8 +50,13 @@ export type PreviewOutletContext = {
 };
 
 export const NotebookEditor = () => {
-  const {onPublish, publishDisabled, draftStatus, draftErrorMessage} =
-    useDesignerActions();
+  const {
+    onPublish,
+    publishDisabled,
+    draftStatus,
+    draftErrorMessage,
+    onDownloadDraftJson,
+  } = useDesignerActions();
   const {pathname} = useLocation();
   const isDesignRoute = pathname.startsWith('/design/');
   const [previewForm, setPreviewForm] = useState(false);
@@ -260,6 +265,7 @@ export const NotebookEditor = () => {
               <DesignerDraftStatusLabel
                 status={draftStatus}
                 errorMessage={draftErrorMessage}
+                onDownloadJson={onDownloadDraftJson}
               />
             </Stack>
             {isDesignRoute && (

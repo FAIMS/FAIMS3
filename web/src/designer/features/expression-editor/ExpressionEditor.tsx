@@ -6,7 +6,11 @@
 
 import {defaultKeymap, history, historyKeymap} from '@codemirror/commands';
 import {Compartment, EditorState, Prec, Transaction} from '@codemirror/state';
-import {EditorView, keymap} from '@codemirror/view';
+import {
+  EditorView,
+  keymap,
+  placeholder as placeholderExtension,
+} from '@codemirror/view';
 import {Box, Paper, Popper} from '@mui/material';
 import {useTheme} from '@mui/material/styles';
 import debounce from 'lodash/debounce';
@@ -24,8 +28,17 @@ import {
 import {INPUT_LIMITS} from '../../lib/input-limits';
 import {registerPendingEditFlush} from '../../state/pendingEditFlush';
 import {outlinedFieldHostSx} from '../../theme/outlinedFieldStyles';
+import {
+  atCompletionExtension,
+  insertOptionsOf,
+  reconfigureInsertOptions,
+} from './atCompletion';
+import {pickerInsert} from './callInsert';
+import {ChipDefaultEditor} from './ChipDefaultEditor';
+import {setSpanDefault, spanAtChip} from './chipDefault';
 import {fallbackChipModel, type ChipCatalog, type ChipModel} from './chipModel';
 import {expressionEditorTheme} from './expressionEditorTheme';
+import type {InsertOption} from './insertOptions';
 import {ExprChipTooltip} from './ExprChipTooltip';
 import {
   catalogOf,
@@ -38,6 +51,8 @@ import {
 const DEBOUNCE_MS = 200;
 /** Delay before hiding the chip popover so the pointer can enter it. */
 const HOVER_CLOSE_MS = 160;
+/** Stable default so an editor with no `@` options does not reconfigure. */
+const NO_INSERT_OPTIONS: InsertOption[] = [];
 
 /** Props for {@link ExpressionEditor}. `value` is the stored raw expression. */
 export type ExpressionEditorProps = {
@@ -47,6 +62,10 @@ export type ExpressionEditorProps = {
   onChange: (value: string) => void;
   /** Label / kind lookup; swapped via a CM compartment when fields change. */
   catalog: ChipCatalog;
+  /** Options for the `@` popup (see buildInsertOptions). */
+  insertOptions?: InsertOption[];
+  /** Shown while the expression is empty. Read once, when the editor mounts. */
+  placeholder?: string;
   /** Outlined error appearance; compile messages stay outside this component. */
   error?: boolean;
   /** When true, the editor is not editable and chips stay visible. */
@@ -58,6 +77,8 @@ export type ExpressionEditorProps = {
 export type ExpressionEditorHandle = {
   /** Insert `{id}` at the selection (space-prefixed if needed) and focus. */
   insertRef: (id: string) => void;
+  /** Insert `name()` at the selection with the caret between the brackets. */
+  insertFunction: (name: string) => void;
   /** Focus the CodeMirror content. */
   focus: () => void;
   /** Current document, including un-debounced keystrokes. */
@@ -65,20 +86,28 @@ export type ExpressionEditorHandle = {
 };
 
 /**
- * Insert `{id}` at the main selection, space-separated from any adjacent
- * non-whitespace so it never fuses with a neighbouring token (`{a}{b}`).
+ * Insert picker text at the main selection and focus. Spacing and the comma
+ * between function arguments are worked out by {@link pickerInsert}.
+ *
+ * @param text - Text to insert, e.g. `{f_abc}` or `avg()`.
+ * @param caretOffset - Caret position within `text`; defaults to its end.
  */
-const insertTokenAtCursor = (view: EditorView, id: string) => {
-  const {doc} = view.state;
+const insertAtCursor = (
+  view: EditorView,
+  text: string,
+  caretOffset?: number
+) => {
   const {from, to} = view.state.selection.main;
-  const before = from > 0 ? doc.sliceString(from - 1, from) : '';
-  const after = to < doc.length ? doc.sliceString(to, to + 1) : '';
-  const insert = `${before && !/\s/.test(before) ? ' ' : ''}{${id}}${
-    after && !/\s/.test(after) ? ' ' : ''
-  }`;
+  const edit = pickerInsert(
+    view.state.doc.toString(),
+    from,
+    to,
+    text,
+    caretOffset
+  );
   view.dispatch({
-    changes: {from, to, insert},
-    selection: {anchor: from + insert.length},
+    changes: {from: edit.from, to: edit.to, insert: edit.insert},
+    selection: {anchor: edit.caret},
   });
   view.focus();
 };
@@ -121,6 +150,8 @@ export const ExpressionEditor = forwardRef<
     value,
     onChange,
     catalog,
+    insertOptions = NO_INSERT_OPTIONS,
+    placeholder,
     error = false,
     disabled = false,
     'data-testid': testId = 'expression-editor',
@@ -136,6 +167,7 @@ export const ExpressionEditor = forwardRef<
   const themeCompartment = useRef(new Compartment());
   const editableCompartment = useRef(new Compartment());
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const [docValue, setDocValue] = useState(value);
   /** Active chip tooltip, or null when hidden. */
@@ -190,6 +222,9 @@ export const ExpressionEditor = forwardRef<
           ),
           catalogOf(catalog),
           refChipExtension,
+          insertOptionsOf(insertOptions),
+          atCompletionExtension,
+          ...(placeholder ? [placeholderExtension(placeholder)] : []),
           themeCompartment.current.of(expressionEditorTheme(theme)),
           editableCompartment.current.of(EditorView.editable.of(!disabled)),
           EditorView.updateListener.of(update => {
@@ -228,6 +263,12 @@ export const ExpressionEditor = forwardRef<
     if (!view) return;
     view.dispatch({effects: reconfigureCatalog(catalog)});
   }, [catalog]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({effects: reconfigureInsertOptions(insertOptions)});
+  }, [insertOptions]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -272,9 +313,16 @@ export const ExpressionEditor = forwardRef<
     insertRef(id: string) {
       const view = viewRef.current;
       if (!view) return;
-      insertTokenAtCursor(view, id);
+      insertAtCursor(view, `{${id}}`);
       // Picker insert used to write Redux immediately; flush so Save/undo
       // see the chip without waiting for the typing debounce.
+      debouncedEmit.flush();
+    },
+    insertFunction(name: string) {
+      const view = viewRef.current;
+      if (!view) return;
+      // Leave the caret between the brackets, ready for the first field.
+      insertAtCursor(view, `${name}()`, name.length + 1);
       debouncedEmit.flush();
     },
     focus() {
@@ -293,10 +341,19 @@ export const ExpressionEditor = forwardRef<
     }
   };
 
-  /** Hide the popover after {@link HOVER_CLOSE_MS} unless cleared. */
+  /** Whether focus is in the popover, i.e. its default input is in use. */
+  const isPopoverFocused = () =>
+    popoverRef.current?.contains(document.activeElement) ?? false;
+
+  /**
+   * Hide the popover after {@link HOVER_CLOSE_MS} unless cleared. It stays
+   * open while its input has focus.
+   */
   const scheduleClose = () => {
     clearCloseTimer();
-    closeTimerRef.current = setTimeout(() => setHover(null), HOVER_CLOSE_MS);
+    closeTimerRef.current = setTimeout(() => {
+      if (!isPopoverFocused()) setHover(null);
+    }, HOVER_CLOSE_MS);
   };
 
   /** Open / move the tooltip when the pointer is over a chip. */
@@ -305,6 +362,8 @@ export const ExpressionEditor = forwardRef<
       `.${EXPR_CHIP_CLASS}`
     );
     if (!(chip instanceof HTMLElement) || !chip.dataset.ref) return;
+    // Do not move the popover away from a default being edited.
+    if (isPopoverFocused()) return;
     clearCloseTimer();
     setHover({ref: chip.dataset.ref, anchorEl: chip});
   }, []);
@@ -328,6 +387,33 @@ export const ExpressionEditor = forwardRef<
   const hoverModel: ChipModel | null = hover
     ? (catalog.get(hover.ref) ?? fallbackChipModel(hover.ref))
     : null;
+
+  // The hovered chip's span, when its reference can take a default: a valid
+  // field, parent, linked or metadata reference in an editable editor.
+  const hoverSpan =
+    hover && viewRef.current && !disabled
+      ? spanAtChip(viewRef.current, hover.anchorEl)
+      : undefined;
+  const defaultType =
+    hoverSpan &&
+    hoverModel &&
+    !hoverModel.error &&
+    hoverModel.kind !== 'CONSTANT' &&
+    hoverModel.kind !== 'SYSTEM'
+      ? hoverModel.exprType
+      : undefined;
+
+  /** Write the hovered chip's default to the document and close. */
+  const commitDefault = (source: string | undefined) => {
+    const view = viewRef.current;
+    const span = view && hover ? spanAtChip(view, hover.anchorEl) : undefined;
+    if (view && span) {
+      setSpanDefault(view, span, source);
+      // Like a picker insert: let Save and undo see it straight away.
+      debouncedEmit.flush();
+    }
+    setHover(null);
+  };
 
   return (
     <>
@@ -371,11 +457,35 @@ export const ExpressionEditor = forwardRef<
         modifiers={[{name: 'offset', options: {offset: [0, 8]}}]}
       >
         <Paper
+          ref={popoverRef}
           elevation={3}
           onMouseEnter={clearCloseTimer}
           onMouseLeave={scheduleClose}
+          onBlur={event => {
+            // Focus left the popover: nothing is being edited any more.
+            if (
+              !(event.relatedTarget instanceof Node) ||
+              !event.currentTarget.contains(event.relatedTarget)
+            ) {
+              setHover(null);
+            }
+          }}
+          onKeyDown={(event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+              setHover(null);
+              viewRef.current?.focus();
+            }
+          }}
         >
           {hoverModel && <ExprChipTooltip model={hoverModel} />}
+          {hoverSpan && defaultType && (
+            <ChipDefaultEditor
+              key={`${hoverSpan.from}:${hoverSpan.defaultSource ?? ''}`}
+              exprType={defaultType}
+              defaultSource={hoverSpan.defaultSource}
+              onCommit={commitDefault}
+            />
+          )}
         </Paper>
       </Popper>
     </>
