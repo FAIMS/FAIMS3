@@ -27,7 +27,6 @@ import {
   Box,
   Button,
   InputAdornment,
-  Link,
   Paper,
   Stack,
   TextField,
@@ -270,29 +269,22 @@ const BearingStatusDisplay = ({
           >
             Captured bearing
           </Typography>
-          <Stack
-            direction="row"
-            spacing={0.75}
-            sx={{alignItems: 'center', flexWrap: 'wrap'}}
+          <Typography
+            variant="h6"
+            component="div"
+            sx={{fontWeight: 700, fontVariantNumeric: 'tabular-nums'}}
+            data-testid="captured-bearing-value"
           >
-            <BearingDirectionArrow bearingDeg={bearing} size={20} />
+            {formatBearing(bearing, precision)}{' '}
             <Typography
-              variant="h6"
-              component="div"
-              sx={{fontWeight: 700, fontVariantNumeric: 'tabular-nums'}}
-              data-testid="captured-bearing-value"
+              component="span"
+              variant="body1"
+              color="text.secondary"
+              sx={{fontWeight: 600}}
             >
-              {formatBearing(bearing, precision)}{' '}
-              <Typography
-                component="span"
-                variant="body1"
-                color="text.secondary"
-                sx={{fontWeight: 600}}
-              >
-                {bearingToCardinalLabel(bearing)}
-              </Typography>
+              {bearingToCardinalLabel(bearing)}
             </Typography>
-          </Stack>
+          </Typography>
         </Box>
       </Stack>
 
@@ -313,23 +305,19 @@ const BearingStatusDisplay = ({
         </Button>
 
         {!disabled && (
-          <Link
-            component="button"
-            type="button"
-            underline="hover"
+          <Button
+            variant="outlined"
+            color="inherit"
             onClick={onClear}
+            startIcon={<RestartAltIcon />}
             sx={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 0.5,
-              cursor: 'pointer',
-              color: theme.palette.text.secondary,
-              fontSize: 14,
+              minHeight: '40px',
+              fontWeight: 600,
+              textTransform: 'none',
             }}
           >
-            <RestartAltIcon sx={{fontSize: 18}} />
             Clear
-          </Link>
+          </Button>
         )}
       </Stack>
     </Paper>

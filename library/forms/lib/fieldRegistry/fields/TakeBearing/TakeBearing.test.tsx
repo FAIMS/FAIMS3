@@ -228,13 +228,13 @@ describe('TakeBearing component', () => {
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
         '142.5° South-East'
       );
-      expect(screen.getByTestId('bearing-direction-arrow')).toHaveAttribute(
-        'data-bearing',
-        '142.5'
-      );
+      expect(
+        screen.queryByTestId('bearing-direction-arrow')
+      ).not.toBeInTheDocument();
       expect(
         screen.getByRole('button', {name: /update bearing/i})
       ).toBeInTheDocument();
+      expect(screen.getByRole('button', {name: /clear/i})).toBeInTheDocument();
     });
 
     it('supports updating a captured bearing and cancelling back to the previous value', async () => {
@@ -306,10 +306,9 @@ describe('TakeBearing component', () => {
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
         '270.4° West'
       );
-      expect(screen.getByTestId('bearing-direction-arrow')).toHaveAttribute(
-        'data-bearing',
-        '270.4'
-      );
+      expect(
+        screen.queryByTestId('bearing-direction-arrow')
+      ).not.toBeInTheDocument();
     });
 
     it('allows updating and cancelling manual bearing from the status display', async () => {
