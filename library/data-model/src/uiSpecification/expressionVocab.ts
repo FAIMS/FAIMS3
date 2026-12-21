@@ -46,9 +46,18 @@ export type FieldVocab = {
 
 /** Structural subset of a field definition needed to inspect fixed vocabulary. */
 export type VocabFieldLike = {
+  'component-namespace'?: string;
   'component-name'?: string;
   'component-parameters'?: Record<string, unknown>;
 };
+
+/** Extracts fixed vocabulary options from a field definition, or `null` if none. */
+export type FieldVocabExtractor = (field: VocabFieldLike) => FieldVocab | null;
+
+/** Lookup function resolving a field's vocabulary (e.g. from `@faims3/forms`). */
+export type FieldVocabLookup = (
+  field: VocabFieldLike | undefined
+) => FieldVocab | null;
 
 /** One fixed-vocabulary validation issue found in an expression. */
 export type ExpressionVocabIssue = {
@@ -63,13 +72,6 @@ export type ExpressionVocabIssue = {
   /** Human-readable message for inline designer alerts. */
   message: string;
 };
-
-/** Choice components whose options live in `ElementProps.options`. */
-const CHOICE_FIELD_COMPONENTS = new Set([
-  'Select',
-  'RadioGroup',
-  'MultiSelect',
-]);
 
 /**
  * Prefix of a stored custom "Other" answer, e.g. `Other: loam`. Re-exported as
@@ -162,61 +164,92 @@ const flattenOptionTree = (
 };
 
 /**
- * Extracts the fixed vocabulary of a choice or hierarchical select field, or
- * `null` if the field does not have a fixed vocabulary.
- *
- * @param field Field definition from a uiSpec.
+ * Extracts fixed vocabulary from a flat choice field (`ElementProps.options`
+ * plus `ElementProps.enableOtherOption`). Referenced by `@faims3/forms`
+ * field specs (`RadioGroup`, `Select`, `MultiSelect`) so both packages share
+ * one implementation.
  */
-export const getFieldVocab = (
-  field: VocabFieldLike | undefined
-): FieldVocab | null => {
-  if (!field) return null;
-  const componentName = field['component-name'];
-  if (!componentName) return null;
+export const extractChoiceOptionsVocab: FieldVocabExtractor = field => {
   const params = field['component-parameters'];
   const elementProps =
     params && typeof params.ElementProps === 'object' && params.ElementProps
       ? (params.ElementProps as Record<string, unknown>)
       : undefined;
-
-  if (CHOICE_FIELD_COMPONENTS.has(componentName)) {
-    const rawOptions = Array.isArray(elementProps?.options)
-      ? elementProps.options
-      : [];
-    const options: FieldVocabOption[] = [];
-    for (const raw of rawOptions) {
-      if (!raw || typeof raw !== 'object') continue;
-      const opt = raw as {value?: unknown; label?: unknown};
-      if (typeof opt.value !== 'string') continue;
-      const label =
-        typeof opt.label === 'string' && opt.label.trim() !== ''
-          ? opt.label
-          : opt.value;
-      options.push({value: opt.value, label});
-    }
-    return {
-      options,
-      allowOther: elementProps?.enableOtherOption === true,
-    };
+  const rawOptions = Array.isArray(elementProps?.options)
+    ? elementProps.options
+    : [];
+  const options: FieldVocabOption[] = [];
+  for (const raw of rawOptions) {
+    if (!raw || typeof raw !== 'object') continue;
+    const opt = raw as {value?: unknown; label?: unknown};
+    if (typeof opt.value !== 'string') continue;
+    const label =
+      typeof opt.label === 'string' && opt.label.trim() !== ''
+        ? opt.label
+        : opt.value;
+    options.push({value: opt.value, label});
   }
+  return {
+    options,
+    allowOther: elementProps?.enableOtherOption === true,
+  };
+};
 
-  if (componentName === 'AdvancedSelect') {
-    const valuetype = params?.valuetype === 'child' ? 'child' : 'full';
-    const options: FieldVocabOption[] = [];
-    flattenOptionTree(
-      elementProps?.optiontree,
-      valuetype,
-      '',
-      options,
-      new Set()
-    );
-    return {
-      options,
-      allowOther: false,
-    };
-  }
+/**
+ * Extracts fixed vocabulary from a hierarchical select field
+ * (`ElementProps.optiontree` + `valuetype`). Referenced by `@faims3/forms`
+ * `advancedSelectFieldSpec` so both packages share one implementation.
+ */
+export const extractOptionTreeVocab: FieldVocabExtractor = field => {
+  const params = field['component-parameters'];
+  const elementProps =
+    params && typeof params.ElementProps === 'object' && params.ElementProps
+      ? (params.ElementProps as Record<string, unknown>)
+      : undefined;
+  const valuetype = params?.valuetype === 'child' ? 'child' : 'full';
+  const options: FieldVocabOption[] = [];
+  flattenOptionTree(
+    elementProps?.optiontree,
+    valuetype,
+    '',
+    options,
+    new Set()
+  );
+  return {
+    options,
+    allowOther: false,
+  };
+};
 
-  return null;
+/**
+ * Builtin fallback map used when callers in `@faims3/data-model` do not pass a
+ * `@faims3/forms` field-registry lookup (mirrors `BUILTIN_TEMPLATE_FUNCTIONS`
+ * in `derivedFields/templateFunctions.ts`).
+ */
+const BUILTIN_FIELD_VOCAB_EXTRACTORS = new Map<string, FieldVocabExtractor>([
+  ['Select', extractChoiceOptionsVocab],
+  ['RadioGroup', extractChoiceOptionsVocab],
+  ['MultiSelect', extractChoiceOptionsVocab],
+  ['AdvancedSelect', extractOptionTreeVocab],
+]);
+
+/**
+ * Extracts the fixed vocabulary of a choice or hierarchical select field, or
+ * `null` if the field does not have a fixed vocabulary.
+ *
+ * @param field Field definition from a uiSpec.
+ * @param vocabLookup Optional registry-backed lookup (e.g. `getFieldVocabFromRegistry` in `@faims3/forms`).
+ */
+export const getFieldVocab = (
+  field: VocabFieldLike | undefined,
+  vocabLookup?: FieldVocabLookup
+): FieldVocab | null => {
+  if (!field) return null;
+  if (vocabLookup) return vocabLookup(field);
+  const componentName = field['component-name'];
+  if (!componentName) return null;
+  const extractor = BUILTIN_FIELD_VOCAB_EXTRACTORS.get(componentName);
+  return extractor ? extractor(field) : null;
 };
 
 /**
@@ -327,11 +360,13 @@ export const validateExpressionVocab = ({
   fields,
   getFieldLabel,
   vocabCache,
+  getFieldVocab: vocabLookup,
 }: {
   source: string;
   fields: Record<string, VocabFieldLike>;
   getFieldLabel?: (fieldId: string) => string;
   vocabCache?: Map<string, VocabLookupEntry | null>;
+  getFieldVocab?: FieldVocabLookup;
 }): ExpressionVocabIssue[] => {
   if (source.trim() === '') return [];
 
@@ -353,7 +388,7 @@ export const validateExpressionVocab = ({
     if (cache.has(fieldId)) {
       return cache.get(fieldId) ?? null;
     }
-    const vocab = getFieldVocab(fields[fieldId]);
+    const vocab = getFieldVocab(fields[fieldId], vocabLookup);
     const entry = vocab
       ? {vocab, valueSet: new Set(vocab.options.map(opt => opt.value))}
       : null;

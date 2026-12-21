@@ -462,4 +462,47 @@ describe('validateExpressionVocab', () => {
     expect(callIssues).toHaveLength(1);
     expect(callIssues[0].value).toBe('nope');
   });
+
+  it('supports a custom FieldVocabLookup in getFieldVocab and validateExpressionVocab', () => {
+    const customField: VocabFieldLike = {
+      'component-name': 'CustomChoice',
+      'component-parameters': {label: 'Custom'},
+    };
+    const customLookup = (field: VocabFieldLike | undefined) =>
+      field?.['component-name'] === 'CustomChoice'
+        ? {options: [{value: 'valid', label: 'Valid'}], allowOther: false}
+        : null;
+
+    expect(getFieldVocab(customField, customLookup)).toEqual({
+      options: [{value: 'valid', label: 'Valid'}],
+      allowOther: false,
+    });
+    // Prototype keys on the builtin fallback map must never resolve as extractors
+    expect(
+      getFieldVocab({'component-name': 'toString', 'component-parameters': {}})
+    ).toBeNull();
+
+    const customFields: Record<string, VocabFieldLike> = {
+      f_custom: customField,
+      f_veg: choiceField('RadioGroup', 'Vegetation', [{value: 'forest'}]),
+    };
+
+    expect(
+      validateExpressionVocab({
+        source: "{f_custom} == 'valid' ? 1 : 0",
+        fields: customFields,
+        getFieldVocab: customLookup,
+      })
+    ).toEqual([]);
+
+    const issues = validateExpressionVocab({
+      source: "{f_custom} == 'bogus' && {f_veg} == 'anything' ? 1 : 0",
+      fields: customFields,
+      getFieldVocab: customLookup,
+    });
+    // CustomChoice is validated via customLookup; f_veg returns null from customLookup so it is skipped
+    expect(issues).toHaveLength(1);
+    expect(issues[0].fieldId).toBe('f_custom');
+    expect(issues[0].value).toBe('bogus');
+  });
 });

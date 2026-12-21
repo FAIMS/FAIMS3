@@ -15,6 +15,7 @@ import {
 } from '@mui/material';
 import {useRef, useState} from 'react';
 import {
+  getFieldConditionKind,
   isConditionRuleValueValid,
   isMultiValueOperator,
 } from '../../domain/conditions/conditionReferences';
@@ -38,28 +39,6 @@ const getSelectableOptions = (
   (fieldDef['component-parameters'] as {ElementProps?: ChoiceElementProps})
     .ElementProps?.options ?? [];
 
-/* Checks if a field has predefined options */
-const isPredefinedOptions = (fieldDef: FieldType | null): boolean => {
-  if (!fieldDef) return false;
-  return ['Select', 'RadioGroup', 'MultiSelect', 'Checkbox'].includes(
-    fieldDef['component-name']
-  );
-};
-
-const isNumberOrDateField = (fieldDef: FieldType | null): boolean => {
-  if (!fieldDef) return false;
-  // list our current number/date fields
-  // note that dates are stored as strings but we can still do greater/less comparisons on them
-  return [
-    'NumberField',
-    'PercentageSlider',
-    'DateTimePicker',
-    'DatePicker',
-    'MonthPicker',
-    'DateTimeNow',
-  ].includes(fieldDef['component-name']);
-};
-
 /**
  * Converts the stored rule value when switching between a single-value
  * operator (string) and a multi-value operator (string[]).
@@ -81,47 +60,43 @@ const coerceValueForOperator = (
   return value;
 };
 
-// Get the allowed operators for a field based on its type and parameters
+// Get the allowed operators for a field based on its registered conditionValueKind
 const getAllowedOperatorsForField = (
   fieldDef: FieldType | null
 ): ConditionRuleOperator[] => {
   if (!fieldDef) return [];
 
-  const cName = fieldDef['component-name'];
-
-  if (cName === 'MultiSelect') {
-    // these are the array operators
-    return [
-      'contains-one-of',
-      'does-not-contain-any-of',
-      'contains-all-of',
-      'does-not-contain-all-of',
-      'contains-regex',
-      'does-not-contain-regex',
-    ];
+  switch (getFieldConditionKind(fieldDef)) {
+    case 'multi-choice':
+      return [
+        'contains-one-of',
+        'does-not-contain-any-of',
+        'contains-all-of',
+        'does-not-contain-all-of',
+        'contains-regex',
+        'does-not-contain-regex',
+      ];
+    case 'boolean':
+      // Checkbox is true/false so only equal makes sense
+      return ['equal'];
+    case 'choice':
+      // Select single: equality, or membership in a list of options
+      return ['equal', 'not-equal', 'is-one-of', 'is-not-one-of'];
+    case 'ordered':
+      // Fields we can compare order for (numbers, dates) get greater/less as well
+      return ['equal', 'not-equal', 'greater', 'less'];
+    case 'text':
+      // otherwise use all string valued operators
+      return [
+        'equal',
+        'not-equal',
+        'greater',
+        'less',
+        'string-contains',
+        'string-does-not-contain',
+        'regex',
+      ];
   }
-  // Checkbox is true/false so only equal makes sense
-  if (cName === 'Checkbox') return ['equal'];
-  // Select single: equality, or membership in a list of options
-  if (cName === 'Select' || cName === 'RadioGroup') {
-    return ['equal', 'not-equal', 'is-one-of', 'is-not-one-of'];
-  }
-  // Other option fields (none currently) keep equality only
-  if (isPredefinedOptions(fieldDef)) return ['equal', 'not-equal'];
-  // Fields we can compare order for (numbers, dates) get greater/less as well
-  if (isNumberOrDateField(fieldDef)) {
-    return ['equal', 'not-equal', 'greater', 'less'];
-  }
-  // otherwise use all string valued operators
-  return [
-    'equal',
-    'not-equal',
-    'greater',
-    'less',
-    'string-contains',
-    'string-does-not-contain',
-    'regex',
-  ];
 };
 
 /**
@@ -130,15 +105,14 @@ const getAllowedOperatorsForField = (
 const getDefaultValueForField = (fieldDef: FieldType | null): unknown => {
   if (!fieldDef) return '';
 
-  if (fieldDef['component-name'] === 'Checkbox') return true;
+  const kind = getFieldConditionKind(fieldDef);
+  if (kind === 'boolean') return true;
 
-  if (isPredefinedOptions(fieldDef)) {
+  if (kind === 'choice' || kind === 'multi-choice') {
     const options = getSelectableOptions(fieldDef);
     if (options.length <= 0) return '';
 
-    return fieldDef['component-name'] === 'MultiSelect'
-      ? [options[0].value]
-      : options[0].value;
+    return kind === 'multi-choice' ? [options[0].value] : options[0].value;
   }
 
   return '';
@@ -234,7 +208,7 @@ const ValueEditor = (props: {
     showLabels = false,
   } = props;
 
-  const componentName = fieldDef['component-name'];
+  const conditionKind = getFieldConditionKind(fieldDef);
   const params = (fieldDef['component-parameters'] || {}) as {
     ElementProps?: ChoiceElementProps;
   };
@@ -246,13 +220,12 @@ const ValueEditor = (props: {
 
   const valueLabelId = `condition-value-label-${editorId}`;
 
-  switch (componentName) {
+  switch (conditionKind) {
     /**
      * Single-choice fields: a normal Select, or a multi-select when the
      * operator compares against a list of options.
      */
-    case 'Select':
-    case 'RadioGroup': {
+    case 'choice': {
       if (isMultiValueOperator(operator)) {
         return (
           <MultiValueSelect
@@ -301,7 +274,7 @@ const ValueEditor = (props: {
     /**
      * MultiSelect values are stored as an array.
      */
-    case 'MultiSelect': {
+    case 'multi-choice': {
       return (
         <MultiValueSelect
           editorId={editorId}
@@ -317,7 +290,7 @@ const ValueEditor = (props: {
     /**
      * Checkbox conditions compare against checked / not checked.
      */
-    case 'Checkbox': {
+    case 'boolean': {
       const booleanValue = typeof value === 'boolean' ? value : true;
 
       return (

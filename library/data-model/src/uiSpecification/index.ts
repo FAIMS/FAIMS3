@@ -36,6 +36,8 @@ export {
   isConstantRef,
 } from './expressionConstants';
 export {
+  extractChoiceOptionsVocab,
+  extractOptionTreeVocab,
   formatOptionTreeFullPath,
   formatOptionTreeNodeValue,
   getFieldVocab,
@@ -45,6 +47,8 @@ export {
   validateExpressionVocab,
   type ExpressionVocabIssue,
   type FieldVocab,
+  type FieldVocabExtractor,
+  type FieldVocabLookup,
   type FieldVocabOption,
   type VocabFieldLike,
   type VocabLookupEntry,

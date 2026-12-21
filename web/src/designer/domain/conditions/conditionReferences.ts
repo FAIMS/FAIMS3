@@ -5,6 +5,14 @@
  */
 
 import {getFieldLabel, isBooleanCondition} from '@/lib/conditionUtils';
+import {
+  isFreeformConditionOperator,
+  isMultiValueConditionOperator,
+} from '@faims3/data-model';
+import {
+  type FieldConditionValueKind,
+  getFieldConditionValueKind,
+} from '@faims3/forms';
 import type {FieldType} from '../../state/initial';
 import type {ConditionRuleOperator, ConditionType} from '../../types/condition';
 
@@ -233,19 +241,31 @@ export const updateConditionReferences = (
   return condition;
 };
 
-const CHOICE_CONDITION_COMPONENTS = new Set([
-  'Select',
-  'RadioGroup',
-  'MultiSelect',
-]);
+/**
+ * Resolves the registered condition value kind for a designer field from the
+ * `@faims3/forms` field registry (defaulting to `'text'` for unknown or nullish
+ * fields).
+ */
+export const getFieldConditionKind = (
+  field: FieldType | null | undefined
+): FieldConditionValueKind => {
+  if (!field) return 'text';
+  return getFieldConditionValueKind({
+    namespace: field['component-namespace'] ?? 'faims-custom',
+    name: field['component-name'],
+  });
+};
 
-const FREEFORM_CONDITION_OPERATORS = new Set<ConditionRuleOperator>([
-  'regex',
-  'contains-regex',
-  'does-not-contain-regex',
-  'string-contains',
-  'string-does-not-contain',
-]);
+/**
+ * True when the field's registered `conditionValueKind` represents a
+ * predefined choice list (`'choice'` or `'multi-choice'`).
+ */
+export const isChoiceConditionField = (
+  field: FieldType | null | undefined
+): boolean => {
+  const kind = getFieldConditionKind(field);
+  return kind === 'choice' || kind === 'multi-choice';
+};
 
 const choiceOptionValueSetCache = new WeakMap<FieldType, Set<string>>();
 
@@ -264,16 +284,19 @@ export const getChoiceOptionValueSet = (field: FieldType): Set<string> => {
 };
 
 /**
- * True for single-choice operators (`is-one-of` / `is-not-one-of`) whose
- * condition value is a list of options (`string[]`) rather than a scalar value.
+ * True for condition operators registered with `multiValue: true` in
+ * `@faims3/data-model` (whose RHS `value` is `string[]`, such as `is-one-of`,
+ * `is-not-one-of`, `contains-one-of`, `contains-all-of`, etc.).
  */
 export const isMultiValueOperator = (
   operator: ConditionRuleOperator
-): boolean => operator === 'is-one-of' || operator === 'is-not-one-of';
+): boolean => isMultiValueConditionOperator(operator);
 
 /**
  * Validates a single condition rule's stored `value` against the target
- * field's current definition (choice option list or Checkbox boolean).
+ * field's current definition (choice option list or Checkbox boolean), driven
+ * by the `@faims3/forms` field registry and `@faims3/data-model` condition
+ * operator registry.
  *
  * Shared by the condition rule editor (`ConditionRuleInputs`) for inline
  * invalid-value highlighting, `findInvalidConditionReferences` in
@@ -289,21 +312,21 @@ export const getConditionRuleValueError = (
 ): string | null => {
   if (!targetField) return null;
 
-  const componentName = targetField['component-name'];
+  const conditionKind = getFieldConditionKind(targetField);
   const fieldLabel =
     getFieldLabel(targetField) ||
     targetField['component-parameters'].name ||
     'field';
 
-  if (componentName === 'Checkbox') {
+  if (conditionKind === 'boolean') {
     return value === true || value === false
       ? null
       : `Condition on "${fieldLabel}" has an invalid boolean value.`;
   }
 
   if (
-    !CHOICE_CONDITION_COMPONENTS.has(componentName) ||
-    (operator !== undefined && FREEFORM_CONDITION_OPERATORS.has(operator))
+    (conditionKind !== 'choice' && conditionKind !== 'multi-choice') ||
+    (operator !== undefined && isFreeformConditionOperator(operator))
   ) {
     return null;
   }
@@ -318,11 +341,12 @@ export const getConditionRuleValueError = (
   }
 
   const validValues = getChoiceOptionValueSet(targetField);
+  const expectsMultiValue =
+    operator !== undefined
+      ? isMultiValueConditionOperator(operator)
+      : conditionKind === 'multi-choice';
 
-  if (
-    componentName === 'MultiSelect' ||
-    (operator !== undefined && isMultiValueOperator(operator))
-  ) {
+  if (expectsMultiValue) {
     if (!Array.isArray(value)) {
       return `Condition on "${fieldLabel}" expects a list of valid options.`;
     }

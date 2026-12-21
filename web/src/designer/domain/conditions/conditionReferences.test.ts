@@ -9,6 +9,8 @@ import {
   findOptionReferences,
   getChoiceOptionValueSet,
   getConditionRuleValueError,
+  getFieldConditionKind,
+  isChoiceConditionField,
   isConditionRuleValueValid,
   isFieldUsedInCondition,
   isMultiValueOperator,
@@ -300,11 +302,16 @@ describe('conditionReferences — rule value validation helpers', () => {
     'component-parameters': {name: 'flag', label: 'Flag'},
   };
 
-  it('identifies multi-value condition operators', () => {
+  it('identifies multi-value condition operators from the base registry', () => {
     expect(isMultiValueOperator('is-one-of')).toBe(true);
     expect(isMultiValueOperator('is-not-one-of')).toBe(true);
+    expect(isMultiValueOperator('contains-one-of')).toBe(true);
+    expect(isMultiValueOperator('does-not-contain-any-of')).toBe(true);
+    expect(isMultiValueOperator('contains-all-of')).toBe(true);
+    expect(isMultiValueOperator('does-not-contain-all-of')).toBe(true);
     expect(isMultiValueOperator('equal')).toBe(false);
-    expect(isMultiValueOperator('contains-one-of')).toBe(false);
+    expect(isMultiValueOperator('contains')).toBe(false);
+    expect(isMultiValueOperator('contains-regex')).toBe(false);
   });
 
   it('caches choice option value sets per FieldType instance', () => {
@@ -345,7 +352,7 @@ describe('conditionReferences — rule value validation helpers', () => {
       getConditionRuleValueError(radioField, ['Open', 'Gone'], 'is-not-one-of')
     ).toContain("'Gone'");
 
-    // MultiSelect
+    // MultiSelect: multi-value operators, scalar `contains`, and omitted operator
     expect(
       isConditionRuleValueValid(multiSelectField, ['Red'], 'contains-one-of')
     ).toBe(true);
@@ -359,6 +366,33 @@ describe('conditionReferences — rule value validation helpers', () => {
         'contains-all-of'
       )
     ).toContain("'Green'");
+    expect(isConditionRuleValueValid(multiSelectField, 'Red', 'contains')).toBe(
+      true
+    );
+    expect(
+      getConditionRuleValueError(multiSelectField, 'Green', 'contains')
+    ).toContain("invalid option 'Green'");
+    expect(isConditionRuleValueValid(multiSelectField, ['Red'])).toBe(true);
+    expect(getConditionRuleValueError(multiSelectField, 'Red')).toContain(
+      'expects a list'
+    );
+
+    // Registry-driven field kind helpers
+    expect(getFieldConditionKind(radioField)).toBe('choice');
+    expect(getFieldConditionKind(multiSelectField)).toBe('multi-choice');
+    expect(getFieldConditionKind(checkboxField)).toBe('boolean');
+    expect(getFieldConditionKind(dependentField)).toBe('text');
+    expect(
+      getFieldConditionKind({
+        ...dependentField,
+        'component-name': 'DateTimeNow',
+      })
+    ).toBe('ordered');
+    expect(getFieldConditionKind(null)).toBe('text');
+    expect(isChoiceConditionField(radioField)).toBe(true);
+    expect(isChoiceConditionField(multiSelectField)).toBe(true);
+    expect(isChoiceConditionField(checkboxField)).toBe(false);
+    expect(isChoiceConditionField(dependentField)).toBe(false);
 
     // Freeform operators bypass strict option matching
     expect(isConditionRuleValueValid(radioField, '^Op.*', 'regex')).toBe(true);

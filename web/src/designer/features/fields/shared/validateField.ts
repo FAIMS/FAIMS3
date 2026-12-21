@@ -42,9 +42,11 @@ import {
   getParentFormFieldIds,
   isComputedFieldName,
   isReferenceableMetadataKey,
+  RELATED_RECORD_SELECTOR,
   validateExpressionVocab,
   type VocabLookupEntry,
 } from '@faims3/data-model';
+import {getFieldVocabFromRegistry} from '@faims3/forms';
 import {createContext, useContext, useMemo} from 'react';
 import {getFieldLabel, isBooleanCondition} from '@/lib/conditionUtils';
 import {
@@ -254,6 +256,7 @@ export const createFormValidationContext = (
         fields: allFields,
         getFieldLabel: getFieldLabelFor,
         vocabCache,
+        getFieldVocab: getFieldVocabFromRegistry,
       });
       const vocabError = vocabIssues.find(issue => issue.severity === 'error');
       if (vocabError) {
@@ -325,7 +328,7 @@ export const createFormValidationContext = (
       }
     }
 
-    if (componentName === 'RelatedRecordSelector') {
+    if (componentName === RELATED_RECORD_SELECTOR.name) {
       const relatedType = params.related_type;
       if (
         typeof relatedType === 'string' &&

@@ -319,6 +319,7 @@ export const dateTimePickerFieldSpec: FieldInfo<DateTimeFieldFullProps> = {
   },
   fieldPropsSchema: dateTimePropsSchema,
   fieldDataSchemaFunction: dateTimeDataSchemaFunction,
+  conditionValueKind: 'ordered',
 };
 
 export const datePickerFieldSpec: FieldInfo<DateTimeFieldFullProps> = {
@@ -333,6 +334,7 @@ export const datePickerFieldSpec: FieldInfo<DateTimeFieldFullProps> = {
   },
   fieldPropsSchema: dateTimePropsSchema,
   fieldDataSchemaFunction: dateTimeDataSchemaFunction,
+  conditionValueKind: 'ordered',
 };
 
 export const monthPickerFieldSpec: FieldInfo<DateTimeFieldFullProps> = {
@@ -347,4 +349,5 @@ export const monthPickerFieldSpec: FieldInfo<DateTimeFieldFullProps> = {
   },
   fieldPropsSchema: dateTimePropsSchema,
   fieldDataSchemaFunction: dateTimeDataSchemaFunction,
+  conditionValueKind: 'ordered',
 };

@@ -28,6 +28,7 @@ import {z} from 'zod';
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {
   BaseFieldParametersSchema,
+  extractOptionTreeVocab,
   formatOptionTreeFullPath,
   formatOptionTreeNodeValue,
 } from '@faims3/data-model';
@@ -294,4 +295,5 @@ export const advancedSelectFieldSpec: FieldInfo<FieldProps> = {
   fieldPropsSchema: AdvancedSelectFieldPropsSchema,
   fieldDataSchemaFunction: valueSchema,
   view: {component: DefaultRenderer, config: {}},
+  extractVocab: extractOptionTreeVocab,
 };

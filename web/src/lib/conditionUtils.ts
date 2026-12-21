@@ -8,6 +8,7 @@
 import {
   getChoiceOptionValueSet,
   getFieldChoiceOptions,
+  isChoiceConditionField,
   isConditionRuleValueValid,
   isFieldUsedInCondition,
 } from '@/designer/domain/conditions/conditionReferences';
@@ -22,7 +23,10 @@ import {
   RuleCondition,
 } from '@/designer/types/condition';
 import {TemplatedStringProps} from '@faims3/forms';
-import {extractExpressionReferences} from '@faims3/data-model';
+import {
+  extractExpressionReferences,
+  isGroupConditionOperator,
+} from '@faims3/data-model';
 
 /**
  * Helpers for the condition editor.
@@ -177,8 +181,7 @@ const normalizeEditorTree = (root: ConditionGroupNode): ConditionGroupNode => {
  */
 const isBooleanOperator = (
   operator: string | undefined
-): operator is ConditionBooleanOperator =>
-  operator === 'and' || operator === 'or';
+): operator is ConditionBooleanOperator => isGroupConditionOperator(operator);
 
 /**
  * Checks whether a saved condition is a boolean group condition.
@@ -1308,11 +1311,7 @@ export function findInvalidConditionReferences(
   const invalidConditions: string[] = [];
 
   // Only need to check fields with predefined choices
-  if (
-    !['Select', 'RadioGroup', 'MultiSelect'].includes(
-      targetField['component-name']
-    )
-  ) {
+  if (!isChoiceConditionField(targetField)) {
     return invalidConditions;
   }
 
