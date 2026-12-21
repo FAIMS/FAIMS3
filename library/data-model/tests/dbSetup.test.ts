@@ -10,9 +10,12 @@ import {
   dbSetupDocId,
   decideSetupAction,
   hashDesignDocuments,
+  hashProxyAclState,
   hashSecurityDocument,
   isDbSetupDoc,
+  isProxyAclUpToDate,
   readDbSetupDoc,
+  recordProxyAclState,
   unregisterDbSetupDoc,
   type DbSetupDoc,
   type DbSetupEvent,
@@ -316,5 +319,93 @@ describe('contentForSetupType', () => {
       expect(Array.isArray(payload.designDocuments)).toBe(true);
       expect(payload.securityDocument.admins).toBeDefined();
     }
+  });
+});
+
+describe('proxyAcl setup tracking', () => {
+  let target: DatabaseInterface;
+  let setupDb: DatabaseInterface;
+  let counter = 0;
+
+  const setupStore = (): DbSetupStore => setupDb as unknown as DbSetupStore;
+
+  beforeEach(() => {
+    counter += 1;
+    target = new PouchDB(`proxy-acl-target-${counter}`, {
+      adapter: 'memory',
+    }) as DatabaseInterface;
+    setupDb = new PouchDB(`proxy-acl-store-${counter}`, {
+      adapter: 'memory',
+    }) as DatabaseInterface;
+  });
+
+  afterEach(async () => {
+    await Promise.all([target.destroy(), setupDb.destroy()]);
+  });
+
+  it('tracks proxyAcl hash across proxyEnabled toggles and preserves it during design updates', async () => {
+    const projectId = 'proj-proxy-acl';
+    const dbName = `data-${projectId}`;
+    const enabledHash = await hashProxyAclState({
+      projectId,
+      proxyEnabled: true,
+    });
+    const disabledHash = await hashProxyAclState({
+      projectId,
+      proxyEnabled: false,
+    });
+    expect(enabledHash).not.toBe(disabledHash);
+
+    await applyVersionedInitialisation({
+      db: target,
+      content: content(),
+      setupType: 'DATA',
+      dbName,
+      setupStore: setupStore(),
+      applyPermissions: false,
+      now: () => 1000,
+    });
+    expect(
+      await isProxyAclUpToDate({
+        setupStore: setupStore(),
+        dbName,
+        hash: enabledHash,
+      })
+    ).toBe(false);
+
+    await recordProxyAclState({
+      setupStore: setupStore(),
+      dbName,
+      hash: enabledHash,
+      now: () => 2000,
+    });
+    expect(
+      await isProxyAclUpToDate({
+        setupStore: setupStore(),
+        dbName,
+        hash: enabledHash,
+      })
+    ).toBe(true);
+    expect(
+      await isProxyAclUpToDate({
+        setupStore: setupStore(),
+        dbName,
+        hash: disabledHash,
+      })
+    ).toBe(false);
+
+    // Re-running applyVersionedInitialisation preserves recorded proxyAcl state
+    await applyVersionedInitialisation({
+      db: target,
+      content: content(),
+      setupType: 'DATA',
+      dbName,
+      setupStore: setupStore(),
+      applyPermissions: false,
+      forceSetup: true,
+      now: () => 3000,
+    });
+    const doc = await readDbSetupDoc(setupStore(), 'DATA', dbName);
+    expect(doc?.proxyAcl).toEqual({hash: enabledHash, updatedAtMs: 2000});
   });
 });

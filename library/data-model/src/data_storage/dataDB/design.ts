@@ -4,6 +4,7 @@
 
 import {Action, necessaryActionToCouchRoleList} from '../../permission';
 import {convertToCouchDBString} from '../utils';
+import {faimsAclShapeDocument} from './faimsAclShape';
 
 /**
  * Design document for filtering attachments
@@ -340,4 +341,6 @@ export const dataDbDesignDocuments = {
   permissionsDocument,
   indexDocument,
   recordAuditDocument,
+  /** Enforces `created_by` / `record_id` ACL field integrity — see {@link faimsAclShapeDocument}. */
+  faimsAclShapeDocument,
 };

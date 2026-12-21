@@ -178,3 +178,38 @@ ${unmocks}
     },
   };
 }
+
+/**
+ * Flush Emotion's singleton default cache between files when `isolate: false`
+ * reuses the same jsdom document across test files. Without this, every MUI
+ * test file leaves hundreds of `<style data-emotion>` tags in `document.head`,
+ * making jsdom's `getComputedStyle` inside `getByRole` / `userEvent`
+ * progressively slower on later files.
+ *
+ * Callers pass `() => import('@emotion/react')` so each workspace package
+ * flushes its own resolved `@emotion/react` singleton instance.
+ */
+export async function flushDefaultEmotionCache(loadEmotion) {
+  if (
+    typeof document === 'undefined' ||
+    !document.head?.querySelector('style[data-emotion]')
+  ) {
+    return;
+  }
+  const {CacheProvider} = await loadEmotion();
+  const cache = CacheProvider?._context?._currentValue;
+  if (!cache) {
+    return;
+  }
+  cache.sheet?.flush?.();
+  if (cache.inserted) {
+    for (const key of Object.keys(cache.inserted)) {
+      delete cache.inserted[key];
+    }
+  }
+  if (cache.registered) {
+    for (const key of Object.keys(cache.registered)) {
+      delete cache.registered[key];
+    }
+  }
+}

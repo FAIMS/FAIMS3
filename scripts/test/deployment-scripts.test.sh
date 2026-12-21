@@ -40,6 +40,73 @@ set -e
 assert_eq "1" "$GEN_CODE" "generateDevEnv.sh exits 1 when core.json is missing"
 assert_contains "$GEN_OUT" "Config file not found" "generateDevEnv.sh reports missing config"
 
+# --- generateDevEnv.sh: --help / unknown flag / --secrets ----------------
+GEN_HELP_OUT="$(bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --help)"
+assert_contains "$GEN_HELP_OUT" "--secrets" "generateDevEnv.sh --help documents --secrets"
+
+set +e
+GEN_BAD_OUT="$(bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --bogus 2>&1)"
+GEN_BAD_CODE=$?
+set -e
+assert_eq "1" "$GEN_BAD_CODE" "generateDevEnv.sh exits 1 on unknown flag"
+assert_contains "$GEN_BAD_OUT" "Unknown option" "generateDevEnv.sh reports unknown option"
+
+mkdir -p "${GEN_DIR}/config/dev"
+printf '%s\n' '{"couchdb":{"user":"admin"},"branding":{"shortTitle":"Dev"}}' > "${GEN_DIR}/config/dev/core.json"
+
+set +e
+GEN_NO_SEC_OUT="$(cd "$GEN_DIR" && bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --secrets 2>&1)"
+GEN_NO_SEC_CODE=$?
+set -e
+assert_eq "1" "$GEN_NO_SEC_CODE" "generateDevEnv.sh --secrets exits 1 when no secrets file exists"
+assert_contains "$GEN_NO_SEC_OUT" "Secrets file not found" "generateDevEnv.sh --secrets reports missing secrets file"
+
+printf '%s\n' '{"couchdb":{"password":"super-secret"}}' > "${GEN_DIR}/config/dev/secrets.json"
+(
+  cd "$GEN_DIR"
+  pnpm() {
+    local out=""
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--out" ]]; then
+        out="$2"
+        shift 2
+      else
+        shift
+      fi
+    done
+    mkdir -p "$(dirname "$out")"
+    cat > "$out"
+  }
+  export -f pnpm
+  bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --secrets
+)
+assert_eq "admin" "$(jq -r '.couchdb.user' "${GEN_DIR}/api/.env")" "generateDevEnv.sh --secrets preserves core.json keys"
+assert_eq "super-secret" "$(jq -r '.couchdb.password' "${GEN_DIR}/api/.env")" "generateDevEnv.sh --secrets merges secrets.json keys"
+assert_eq "super-secret" "$(jq -r '.couchdb.password' "${GEN_DIR}/app/.env")" "generateDevEnv.sh --secrets passes merged config to app"
+assert_eq "super-secret" "$(jq -r '.couchdb.password' "${GEN_DIR}/web/.env")" "generateDevEnv.sh --secrets passes merged config to web"
+assert_eq "super-secret" "$(jq -r '.couchdb.password' "${GEN_DIR}/docs/.env")" "generateDevEnv.sh --secrets passes merged config to docs"
+
+printf '%s\n' '{"couchdb":{"password":"custom-secret"}}' > "${GEN_DIR}/custom-secrets.json"
+(
+  cd "$GEN_DIR"
+  pnpm() {
+    local out=""
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--out" ]]; then
+        out="$2"
+        shift 2
+      else
+        shift
+      fi
+    done
+    mkdir -p "$(dirname "$out")"
+    cat > "$out"
+  }
+  export -f pnpm
+  bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --secrets "${GEN_DIR}/custom-secrets.json"
+)
+assert_eq "custom-secret" "$(jq -r '.couchdb.password' "${GEN_DIR}/api/.env")" "generateDevEnv.sh --secrets <path> merges explicit secrets file"
+
 # --- sync-deployment-config.sh: help / missing env -----------------------
 HELP_OUT="$("${ROOT_DIR}/scripts/sync-deployment-config.sh" --help)"
 assert_contains "$HELP_OUT" "push|pull|diff" "sync --help prints usage"

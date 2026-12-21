@@ -23,6 +23,9 @@ services:
     environment:
       # Override this so that the API refers to the internal DNS name
       - COUCHDB_INTERNAL_URL=http://couchdb:5984
+      # Keep COUCHDB_PUBLIC_URL=http://localhost:5985 for browsers, but warm
+      # couch-auth-proxy over Docker DNS from inside the API container.
+      - COUCH_AUTH_PROXY_INTERNAL_URL=http://couch-auth-proxy:8000
       - ATTACHMENT_S3_ENDPOINT=http://rustfs:9000
       # Browsers cannot resolve `rustfs`; sign download URLs for localhost.
       - ATTACHMENT_S3_PUBLIC_ENDPOINT=http://localhost:9000
@@ -40,6 +43,8 @@ services:
     command: pnpm run watch-api
     depends_on:
       couchdb:
+        condition: service_healthy
+      couch-auth-proxy:
         condition: service_healthy
       rustfs:
         condition: service_started
@@ -151,6 +156,8 @@ services:
         source: couchdb_data
         target: /opt/couchdb/data
     ports:
+      # Direct Couch for Conductor admin / local debugging. App sync should use
+      # couch-auth-proxy (COUCHDB_PUBLIC_URL), not this port.
       - '0.0.0.0:${COUCHDB_EXTERNAL_PORT}:5984'
     # CouchDB holds several file descriptors per open database (about 8 per
     # project data DB here) and keeps recently used databases open. Docker's
@@ -166,6 +173,66 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+
+  # Per-document ACL reverse proxy for Pouch↔Couch sync (guest my/all reads).
+  # Optional for local: if you skip this service, set api/.env
+  # COUCH_AUTH_PROXY_ENABLED=false and COUCHDB_PUBLIC_URL=http://localhost:5984.
+  # Pin must match CDK `couchAuthProxy.imageTag` (2.1.0+ supports configurable
+  # ACL_FIELD_ID_* env vars; image owns `_design/acl` map/validate_doc_update +
+  # ACL_REQUIRE_CREATOR). FAIMS patches `dbacl` only and enforces `created_by` /
+  # `record_id` integrity via `_design/faims_acl_shape`. Prefer digest pins in prod.
+  couch-auth-proxy:
+    image: ghcr.io/peterbaker0/couch-auth-proxy:2.1.0
+    # Image is currently linux/amd64-only; explicit platform allows running on Apple Silicon macOS.
+    platform: linux/amd64
+    environment:
+      COUCH_URL: http://couchdb:5984
+      # Must match Couch admin in api/.env (COUCHDB_USER / COUCHDB_PASSWORD).
+      # Compose interpolates these from the project-root `.env` / shell — keep
+      # root `.env` and `api/.env` passwords in sync (both .env.dist match).
+      COUCH_ADMIN_USER: ${COUCHDB_USER:-admin}
+      COUCH_ADMIN_PASSWORD: ${COUCHDB_PASSWORD:-aSecretPasswordThatCantBeGuessed}
+      ACL_DB_INCLUDE: '/^data-/'
+      # `root` = GET / (PouchDB remote id() reads Couch uuid during sync).
+      ACL_ROUTE_INCLUDE: pouch-sync,session,root
+      # Proxy installs/migrates `_design/acl`; FAIMS only patches `dbacl`.
+      ACL_AUTO_INSTALL: 'true'
+      # Fail-closed: non-admin creates must include creator field (validate_doc_update in _design/acl).
+      ACL_REQUIRE_CREATOR: 'true'
+      # Map proxy ACL fields directly onto FAIMS's existing document fields.
+      ACL_FIELD_ID_CREATOR: created_by
+      ACL_FIELD_ID_INHERIT: record_id
+      # Boot-warm matching DBs (1.6.0+): at start, /_all_dbs → ensureDb so
+      # `_design/acl` is installed without waiting for a Conductor/client ping
+      # (union with COUCH_PRELOAD_DBS). Still filtered by ACL_DB_* / system DBs.
+      COUCH_PRELOAD_DB_INCLUDE: '/^data-/'
+      AUTH_RESOLVE_VIA_COUCH_SESSION: 'true'
+      # Browser PWA + Control Centre. Capacitor native WebViews typically use
+      # https://localhost / capacitor://localhost — add those if testing native.
+      CORS_ORIGINS: ${COUCH_AUTH_PROXY_CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,https://localhost,capacitor://localhost}
+      # Default on; set COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED=false for parallel
+      # localhost E2E runs so concurrent Chrome workers do not share the
+      # 100 req / 10s per-IP bucket.
+      RATE_LIMIT_ENABLED: ${COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED:-true}
+      PORT: '8000'
+      HOST: '0.0.0.0'
+    ports:
+      - '0.0.0.0:${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}:8000'
+    depends_on:
+      couchdb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'wget',
+          '-qO-',
+          'http://127.0.0.1:8000/_couch-auth-proxy/health',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
   # S3-compatible object store for map-layer files. The API talks to it
   # with the same S3 client used against AWS in production.

@@ -18,6 +18,7 @@ import PouchDBAdaptorMemory from 'pouchdb-adapter-memory';
 import {ProjectID} from '@faims3/data-model';
 import {cleanup} from '@testing-library/react';
 import {afterAll, afterEach, vi} from 'vitest';
+import {flushDefaultEmotionCache} from '../../scripts/vitest-helpers.mjs';
 PouchDB.plugin(PouchDBAdaptorMemory);
 
 afterEach(() => {
@@ -69,7 +70,7 @@ function getInitialDescriptors(): SavedDescriptor[] {
 
 const initialDescriptors = getInitialDescriptors();
 
-afterAll(() => {
+afterAll(async () => {
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -94,6 +95,7 @@ afterAll(() => {
     document.body.style.overflow = '';
     document.documentElement.style.overflow = '';
   }
+  await flushDefaultEmotionCache(() => import('@emotion/react'));
 });
 
 const projdbs: any = {};

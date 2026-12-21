@@ -75,6 +75,14 @@ const EndpointsBuildConfigSchema = z
     conductorUrls: z.array(z.string()).default([]),
     couchdbInternalUrl: z.string().default('http://localhost:5984'),
     couchdbPublicUrl: z.string().default('http://localhost:5984'),
+    /**
+     * Optional internal URL Conductor uses to warm `couch-auth-proxy`
+     * (`COUCH_AUTH_PROXY_INTERNAL_URL`). When omitted, warming falls back to
+     * `couchdbPublicUrl`. Set when Conductor runs in a container or VPC where
+     * `couchdbPublicUrl` is browser-only (e.g. Docker Compose) or to avoid
+     * hairpinning through a public load balancer.
+     */
+    couchAuthProxyInternalUrl: z.string().optional(),
     androidAppPublicUrl: z.string().default(''),
     iosAppPublicUrl: z.string().default(''),
     /** Allowed OAuth/local-login redirect origins. Derived from public URLs if omitted. */
@@ -295,6 +303,12 @@ const SyncBuildConfigSchema = z
     forceRemoteDeletion: ForceRemoteDeletionSchema.default('never'),
     /** Wipe local Pouch data on manual deactivate. */
     deleteOnDeactivation: z.boolean().default(false),
+    /**
+     * Clear local PouchDB pull checkpoints when read visibility widens (e.g.
+     * guest -> contributor under couch-auth-proxy) so historical records are
+     * re-pulled from seq 0. Default true.
+     */
+    restartSyncCheckpointOnAuthUpgrade: z.boolean().default(true),
   })
   .strict();
 
@@ -792,6 +806,13 @@ const CouchdbBuildConfigSchema = z
       .int()
       .positive()
       .default(SHARED_DEFAULTS.couchdbExternalPort),
+    /**
+     * When true, Conductor warms couch-auth-proxy via
+     * `COUCH_AUTH_PROXY_INTERNAL_URL` (falling back to `COUCHDB_PUBLIC_URL`)
+     * before patching `dbacl` on per-project data DBs. On AWS CDK this is
+     * overlaid from `aws.couchAuthProxy.enabled`.
+     */
+    authProxyEnabled: z.boolean().default(false),
   })
   .strict();
 

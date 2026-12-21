@@ -16,3 +16,7 @@ export function vitestMaxWorkers(options?: {
 export function muiSubpathPlugin(resolveFromDir: string): VitestTransformPlugin;
 
 export function autoUnmockPlugin(): VitestTransformPlugin;
+
+export function flushDefaultEmotionCache(
+  loadEmotion: () => Promise<{CacheProvider?: unknown}>
+): Promise<void>;

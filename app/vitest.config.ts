@@ -43,6 +43,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: path.resolve(rootDir, 'src/setupTests.ts'),
     css: false,
+    testTimeout: 15_000,
     pool: 'threads',
     maxWorkers: vitestMaxWorkers({turboDivisor: 2}),
     isolate: false,

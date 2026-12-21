@@ -233,6 +233,36 @@ export function requiredEnvUrl(
   });
 }
 
+/** Optional URL. Blank or missing yields `undefined`; non-blank must parse as a URL. */
+export function optionalEnvUrl(
+  envKey: string,
+  options: {stripSlash?: boolean} = {}
+) {
+  const stripSlash = options.stripSlash ?? true;
+  return z
+    .unknown()
+    .optional()
+    .transform((value, ctx): string | undefined => {
+      if (isBlankEnv(value)) {
+        return undefined;
+      }
+      const trimmed = (asEnvString(value) ?? '').trim();
+      if (!trimmed) {
+        return undefined;
+      }
+      try {
+        new URL(trimmed);
+      } catch {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Invalid URL for ${envKey}: "${trimmed}"`,
+        });
+        return z.NEVER;
+      }
+      return stripSlash ? stripTrailingSlash(trimmed) : trimmed;
+    });
+}
+
 /**
  * CSV of URLs. Requires at least one entry; each entry must parse as a URL
  * (http(s) or a custom scheme such as `org.example.app://auth-return`).
