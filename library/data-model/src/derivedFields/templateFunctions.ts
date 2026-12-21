@@ -8,6 +8,7 @@
  */
 
 import {AddressValueSchema} from '../addressTypes';
+import {extractBearingNumber} from '../bearingTypes';
 import {logWarn} from '../logging';
 
 export type TemplateFunction = (value: unknown) => string;
@@ -44,9 +45,16 @@ export function addressValueForTemplate(value: unknown): string {
   return parsed.data.display_name.trim();
 }
 
+/** Template expansion for TakeBearing: extract numeric degrees as a string. */
+export function bearingValueForTemplate(value: unknown): string {
+  const bearing = extractBearingNumber(value);
+  return bearing === null ? '' : String(bearing);
+}
+
 // Keyed by namespace::component-name, matching the field registry identity.
 const BUILTIN_TEMPLATE_FUNCTIONS: Record<string, TemplateFunction> = {
   'faims-custom::AddressField': addressValueForTemplate,
+  'faims-custom::TakeBearing': bearingValueForTemplate,
 };
 
 export const getBuiltinTemplateFunction: TemplateFunctionLookup = ({

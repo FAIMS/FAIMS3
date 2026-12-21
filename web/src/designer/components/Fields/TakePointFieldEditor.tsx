@@ -8,17 +8,12 @@
  */
 
 import {Grid} from '@mui/material';
-import {useAppDispatch, useAppSelector} from '../../state/hooks';
-import DebouncedTextField from '../debounced-text-field';
+import {TakePointFieldProps} from '@faims3/forms';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
+import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {fieldUpdated} from '../../store/slices/uiSpec';
 import {BaseFieldEditor} from './BaseFieldEditor';
-import {SimpleFieldWrapper} from './SimpleFieldWrapper';
-import {useTextFieldLengthLimit} from '@/hooks/use-input-char-limit';
-import {TakePointFieldProps} from '@faims3/forms';
-
-// Max allowable num of characters for the map action button
-const MAX_NUM_CHARACTERS_BUTTON_LENGTH = 40;
+import {ButtonLabelField} from './ButtonLabelField';
 
 /**
  * GPS capture field: custom “button label” plus standard {@link BaseFieldEditor} props.
@@ -44,38 +39,16 @@ export const TakePointFieldEditor = ({fieldName}: {fieldName: string}) => {
     dispatch(fieldUpdated({fieldName, newField}));
   };
 
-  const {
-    errorText: buttonLabelErrorTxt,
-    inputValue: buttonLabelValue,
-    validateAndUpdate: validateAndUpdateButtonLabelText,
-  } = useTextFieldLengthLimit({
-    maxLength: MAX_NUM_CHARACTERS_BUTTON_LENGTH,
-    initialValue: buttonLabelText,
-  });
-
   return (
     <BaseFieldEditor fieldName={fieldName}>
       <Grid container>
         <Grid size={{xs: 12, sm: 6}}>
-          <SimpleFieldWrapper
-            heading="Button Label Text"
+          <ButtonLabelField
+            value={buttonLabelText}
             helperText="Custom text for the button. If empty, the field heading will be used."
-          >
-            <DebouncedTextField
-              variant="outlined"
-              label=""
-              value={buttonLabelValue}
-              error={!!buttonLabelErrorTxt}
-              helperText={buttonLabelErrorTxt}
-              placeholder="Leave empty to use the field heading"
-              onChange={e =>
-                validateAndUpdateButtonLabelText(
-                  e.target.value,
-                  updateButtonLabel
-                )
-              }
-            />
-          </SimpleFieldWrapper>
+            placeholder="Leave empty to use the field heading"
+            onChange={updateButtonLabel}
+          />
         </Grid>
       </Grid>
     </BaseFieldEditor>

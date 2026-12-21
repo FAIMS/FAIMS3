@@ -42,14 +42,23 @@ const isPredefinedOptions = (fieldDef: FieldType | null): boolean => {
   );
 };
 
-const isNumberOrDateField = (fieldDef: FieldType | null): boolean => {
+/** Fields that evaluate to a number, so their condition value must be one too. */
+const isNumberField = (fieldDef: FieldType | null): boolean => {
   if (!fieldDef) return false;
-  // list our current number/date fields
-  // note that dates are stored as strings but we can still do greater/less comparisons on them
   return [
     'NumberField',
     'PercentageSlider',
     'TakeBearing',
+    'ComputedNumber',
+  ].includes(fieldDef['component-name']);
+};
+
+const isNumberOrDateField = (fieldDef: FieldType | null): boolean => {
+  if (!fieldDef) return false;
+  if (isNumberField(fieldDef)) return true;
+  // list our current date fields
+  // note that dates are stored as strings but we can still do greater/less comparisons on them
+  return [
     'DateTimePicker',
     'DatePicker',
     'MonthPicker',
@@ -262,7 +271,8 @@ const MultiValueSelect = (props: {
  * Renders the value input for a condition rule.
  *
  * The input type depends on the selected field component and operator:
- * - text input for free-text, number, and date-like fields
+ * - text input for free-text and date-like fields
+ * - number input for number fields, storing a number ('' when blank)
  * - select input for single-choice fields (equal / not-equal)
  * - multi-select input for MultiSelect fields and is-one-of / is-not-one-of
  * - boolean select input for Checkbox fields
@@ -297,6 +307,36 @@ const ValueEditor = (props: {
   };
 
   const valueLabelId = `condition-value-label-${editorId}`;
+
+  if (isNumberField(fieldDef)) {
+    // A saved non-numeric string can't be shown by a number input, so call it
+    // out instead of silently rendering a blank box.
+    const isInvalidNumber =
+      value !== '' &&
+      value !== undefined &&
+      value !== null &&
+      !Number.isFinite(Number(value));
+
+    return (
+      <TextField
+        variant="outlined"
+        type="number"
+        data-testid="value-input"
+        label={showLabels ? 'Value' : undefined}
+        placeholder="Value"
+        value={isInvalidNumber ? '' : (value ?? '')}
+        onChange={event => {
+          // The browser reports '' for blank or partial input such as "-".
+          const text = event.target.value;
+          updateValue(text === '' ? '' : Number(text));
+        }}
+        slotProps={{htmlInput: {step: 'any'}}}
+        sx={{minWidth: 0, width: '100%'}}
+        error={isInvalidNumber}
+        helperText={isInvalidNumber ? `Invalid value: "${String(value)}"` : ''}
+      />
+    );
+  }
 
   switch (componentName) {
     /**

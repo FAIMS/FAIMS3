@@ -85,5 +85,44 @@ describe('TakeBearingFieldEditor', () => {
         'component-parameters'
       ].precision
     ).toBe(1);
+
+    fireEvent.mouseDown(selectTrigger);
+    fireEvent.click(
+      screen.getByRole('option', {name: /3 — Thousandths of a degree/i})
+    );
+
+    expect(
+      store.getState().notebook.uiSpec.present.fields[FIELD_ID][
+        'component-parameters'
+      ].precision
+    ).toBe(3);
+  });
+
+  it('defaults allowManualOverride to true and updates store when toggled', () => {
+    const store = createStoreWithTakeBearing();
+
+    render(
+      <WithProviders store={store}>
+        <TakeBearingFieldEditor fieldName={FIELD_ID} />
+      </WithProviders>
+    );
+
+    const checkbox = screen.getByRole('checkbox', {
+      name: /allow manual override/i,
+    }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(
+      store.getState().notebook.uiSpec.present.fields[FIELD_ID][
+        'component-parameters'
+      ].allowManualOverride
+    ).toBe(true);
+
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+    expect(
+      store.getState().notebook.uiSpec.present.fields[FIELD_ID][
+        'component-parameters'
+      ].allowManualOverride
+    ).toBe(false);
   });
 });

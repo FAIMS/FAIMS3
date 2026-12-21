@@ -11,7 +11,6 @@
 import {
   CompiledUiSpecModel,
   ExprValue,
-  FAIMS_TYPE_TO_EXPR_TYPE,
   fieldIdsForViewset,
   decodeParentRef,
   isParentRef,
@@ -20,6 +19,12 @@ import {
   ValuesObject,
 } from '../uiSpecification';
 import {logWarn} from '../logging';
+import {
+  FieldValueMapperLookup,
+  getBuiltinFieldValueMapper,
+  getFieldExprType,
+  mapFieldValueForEvaluation,
+} from './fieldValueMappers';
 import {RecordContext} from './recordContext';
 import {TEMPLATED_STRING_FIELD_NAME} from './templatedFields';
 import {coerceToExprType, hasComputedValueChanged} from './valueUtils';
@@ -83,11 +88,13 @@ export function recomputeComputedFields({
   uiSpecification,
   formId,
   context,
+  getValueMapper = getBuiltinFieldValueMapper,
 }: {
   values: ValuesObject;
   uiSpecification: CompiledUiSpecModel;
   formId: string;
   context?: RecordContext;
+  getValueMapper?: FieldValueMapperLookup;
 }): {changes: boolean; updates: Record<string, ExprValue | null>} {
   // Fields in this form: the union of its views' field lists.
   const formFieldNames = fieldIdsForViewset(uiSpecification, formId);
@@ -144,6 +151,17 @@ export function recomputeComputedFields({
   // Results so far this pass, read by later computed fields.
   const computedResults = new Map<string, ExprValue | null>();
 
+  const resolveRawFieldValue = (
+    raw: unknown,
+    fieldId: string
+  ): ExprValue | null => {
+    const fieldDef = uiSpecification.fields[fieldId];
+    return coerceToExprType(
+      mapFieldValueForEvaluation(raw, fieldDef, getValueMapper),
+      getFieldExprType(fieldDef, getValueMapper)
+    );
+  };
+
   // Resolves a local field name to a typed value, or null when missing,
   // mistyped, or derived and not yet evaluated.
   const resolveField = (name: string): ExprValue | null => {
@@ -153,10 +171,7 @@ export function recomputeComputedFields({
     if (derivedFields.has(name)) {
       return null;
     }
-    return coerceToExprType(
-      values[name],
-      FAIMS_TYPE_TO_EXPR_TYPE[uiSpecification.fields[name]?.['type-returned']]
-    );
+    return resolveRawFieldValue(values[name], name);
   };
 
   // Resolves a _PARENT.<Field-ID> reference from the parent's stored values.
@@ -169,11 +184,9 @@ export function recomputeComputedFields({
     if (parentFieldId === null) {
       return null;
     }
-    return coerceToExprType(
+    return resolveRawFieldValue(
       context?.parentValues?.[parentFieldId],
-      FAIMS_TYPE_TO_EXPR_TYPE[
-        uiSpecification.fields[parentFieldId]?.['type-returned']
-      ]
+      parentFieldId
     );
   };
 
@@ -193,11 +206,9 @@ export function recomputeComputedFields({
   const resolveRelatedRef = (ref: string): ExprValue | null => {
     const parts = splitRelatedReference(ref);
     if (!parts) return null;
-    return coerceToExprType(
+    return resolveRawFieldValue(
       context?.relatedValues?.[parts.relFieldId]?.[parts.fieldId],
-      FAIMS_TYPE_TO_EXPR_TYPE[
-        uiSpecification.fields[parts.fieldId]?.['type-returned']
-      ]
+      parts.fieldId
     );
   };
 

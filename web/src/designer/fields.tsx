@@ -416,7 +416,7 @@ const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
   TakeBearing: {
     'component-namespace': 'faims-custom',
     'component-name': 'TakeBearing',
-    'type-returned': 'faims-core::Number',
+    'type-returned': 'faims-core::JSON',
     'component-parameters': {
       name: 'take-bearing-field',
       helperText: '',
@@ -424,6 +424,7 @@ const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
       label: 'Take bearing',
       required: false,
       precision: 0,
+      allowManualOverride: true,
     },
     initialValue: null,
     humanReadableName: 'Take bearing',

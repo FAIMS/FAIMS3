@@ -297,4 +297,22 @@ describe('ComputedFieldEditor', () => {
 
     expect(storedExpression(store)).toBe(`{${WIDTH_ID}} * 2`);
   });
+
+  it('includes TakeBearing in @ completions and accepts it in numeric expressions', async () => {
+    const store = storeWithComputed();
+    const uiSpec = structuredClone(store.getState().notebook.uiSpec.present);
+    const bearing = getFieldSpec('TakeBearing');
+    bearing['component-parameters'].name = 'f_bearing';
+    bearing['component-parameters'].label = 'Compass Bearing';
+    bearing.exportName = 'Compass-Bearing';
+    bearing.designerIdentifier = 'designer-id-6';
+    uiSpec.fields['f_bearing'] = bearing;
+    uiSpec.views.sectionA.fields.push('f_bearing');
+    store.dispatch(loaded(uiSpec));
+
+    renderEditor(store);
+
+    const labels = (await typeAt('Compass')).map(c => c.label);
+    expect(labels).toContain('Compass Bearing');
+  });
 });

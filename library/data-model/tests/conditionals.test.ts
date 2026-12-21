@@ -65,6 +65,36 @@ describe('compiling expressions', () => {
     expect(fn({surveyArea: 'Zone Beta; '})).toBe(true);
   });
 
+  it.each([
+    // numbers match their numeric string form, in either direction
+    [90, 90, true],
+    ['90', 90, true],
+    ['90.0', 90, true],
+    [90, '90', true],
+    ['91', 90, false],
+    // but blank, null, boolean and non-numeric values never match a number
+    ['', 0, false],
+    [' ', 0, false],
+    [0, '', false],
+    [0, null, false],
+    [0, false, false],
+    ['abc', 90, false],
+    // two strings are still compared exactly
+    ['90.0', '90', false],
+  ])(
+    'equality of condition value %j and field value %j is %s',
+    (value, fieldValue, expected) => {
+      const equal = compileExpression({operator: 'equal', field: 'n', value});
+      const notEqual = compileExpression({
+        operator: 'not-equal',
+        field: 'n',
+        value,
+      });
+      expect(equal({n: fieldValue})).toBe(expected);
+      expect(notEqual({n: fieldValue})).toBe(!expected);
+    }
+  );
+
   it('compiles a string-contains expression', () => {
     const expr = {
       operator: 'string-contains',

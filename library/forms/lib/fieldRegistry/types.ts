@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {FormDataEntry} from '@faims3/data-model';
+import {FieldValueMapper, FormDataEntry} from '@faims3/data-model';
 import z from 'zod';
 import {FullFieldProps} from '../formModule/types';
 import {DataViewFieldRegistryEntry} from '../rendering/types';
@@ -44,6 +44,15 @@ export interface FieldInfo<T extends FullFieldProps = FullFieldProps> {
    * server-side evaluation stays identical to the form's.
    */
   templateFunction?: (value: unknown) => string;
+  /**
+   * When set, maps the field's raw stored value (e.g. a JSON object) to a
+   * scalar value (`number` | `string` | `boolean` | `null`) for conditional
+   * logic and computed expressions, and declares its expression type.
+   * Define the mapper in `@faims3/data-model`'s builtin value mapper map
+   * (`derivedFields/fieldValueMappers.ts`) and reference it here so
+   * server-side, designer, and form evaluation stay identical.
+   */
+  valueMapper?: FieldValueMapper;
   /**
    * When true, this field type is not offered as a source for
    * ParentFieldDisplay (e.g. relationship fields, display-only fields with
