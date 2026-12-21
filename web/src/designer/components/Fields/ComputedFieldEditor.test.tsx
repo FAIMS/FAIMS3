@@ -287,9 +287,6 @@ describe('ComputedFieldEditor', () => {
     expect(screen.getByTestId('expression-at-hint').textContent).toContain(
       'Type @ to insert'
     );
-    expect(screen.getByTestId('expression-at-hint').textContent).toContain(
-      'pick an option from the popup'
-    );
     expect(document.querySelector('.cm-placeholder')?.textContent).toContain(
       'Type @'
     );

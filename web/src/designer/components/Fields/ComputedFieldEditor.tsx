@@ -4,14 +4,8 @@ import {useMemo, useState} from 'react';
 import {
   buildParentFieldTypes,
   buildRelatedFieldTypes,
-  compileComputedExpressionForForm,
-  computedFieldOrder,
-  decodeMetadataRef,
   decodeParentRef,
   encodeMetadataRef,
-  ExpressionError,
-  ExprType,
-  extractExpressionReferences,
   FAIMS_TYPE_TO_EXPR_TYPE,
   fieldIdsForViewset,
   isComputedFieldName,
@@ -19,10 +13,10 @@ import {
   isReferenceableMetadataKey,
   splitRelatedReference,
   UiSpecModel,
-  validateExpressionVocab,
 } from '@faims3/data-model';
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
+import {validateComputedFieldExpression} from '../../features/fields/shared/validateField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
 import {config} from '@/constants';
 import {computedFieldDocsUrl} from '@/lib/computed-field-docs';
@@ -121,7 +115,6 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   const expression =
     (field['component-parameters'].expression as string | undefined) || '';
   const isText = field['component-name'] === 'ComputedText';
-  const requiredType: ExprType = isText ? 'string' : 'number';
 
   const referenceableFieldFilters = useMemo(
     () => ({
@@ -191,91 +184,19 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
    * Empty source is not an error. Uses the per-form wrapper so `{_PARENT…}`
    * is checked against this form.
    */
-  const {validationError, validationWarnings} = useMemo<{
-    validationError: string | null;
-    validationWarnings: string[];
-  }>(() => {
-    if (expression.trim() === '') {
-      return {validationError: null, validationWarnings: []};
-    }
-    try {
-      compileComputedExpressionForForm({
-        source: expression,
-        uiSpecification: uiSpecForCompile,
-        formId: viewsetId,
-        requiredType,
-      });
-      // The compile pass types any key; only the designer knows which exist.
-      const metadataKeys = extractExpressionReferences(expression)
-        .map(decodeMetadataRef)
-        .filter((key): key is string => key !== null);
-      const missing = metadataKeys.find(key => !(key in custom));
-      if (missing) {
-        return {
-          validationError: `{${encodeMetadataRef(missing)}}: "${missing}" is not a custom metadata key on this notebook (see the Info panel)`,
-          validationWarnings: [],
-        };
-      }
-      const unsafe = metadataKeys.find(key => !isReferenceableMetadataKey(key));
-      if (unsafe) {
-        return {
-          validationError: `{${encodeMetadataRef(unsafe)}}: "${unsafe}" cannot be referenced - rename it to use only letters, numbers, hyphens and underscores`,
-          validationWarnings: [],
-        };
-      }
-      // A cycle through this field has no evaluation order.
-      const cycle = computedFieldOrder({
-        fields: uiSpecForCompile.fields,
-        fieldIds: fieldIdsForViewset({views, viewsets}, viewsetId),
-      }).cycles.find(path => path.includes(fieldName));
-      if (cycle) {
-        // Show the chain starting and ending at this field.
-        const loop = cycle.slice(0, -1);
-        const start = loop.indexOf(fieldName);
-        const chain = [
-          ...loop.slice(start),
-          ...loop.slice(0, start),
-          fieldName,
-        ];
-        return {
-          validationError: `Circular reference: ${chain.map(getFieldLabelFor).join(' -> ')}. These fields depend on each other, so none of them can be calculated.`,
-          validationWarnings: [],
-        };
-      }
-      // Check fixed-vocabulary comparisons and defaults against field options.
-      const vocabIssues = validateExpressionVocab({
-        source: expression,
-        fields: allFields,
-        getFieldLabel: getFieldLabelFor,
-      });
-      const vocabError = vocabIssues.find(issue => issue.severity === 'error');
-      if (vocabError) {
-        return {validationError: vocabError.message, validationWarnings: []};
-      }
-      return {
-        validationError: null,
-        validationWarnings: vocabIssues
-          .filter(issue => issue.severity === 'warning')
-          .map(issue => issue.message),
-      };
-    } catch (e) {
-      return {
-        validationError:
-          e instanceof ExpressionError ? e.message : 'Invalid expression',
-        validationWarnings: [],
-      };
-    }
-  }, [
-    expression,
-    uiSpecForCompile,
-    viewsetId,
-    requiredType,
-    custom,
-    allFields,
-    views,
-    viewsets,
-    fieldName,
-  ]);
+  const {error: validationError, warnings: validationWarnings} = useMemo(
+    () =>
+      validateComputedFieldExpression({
+        fieldName,
+        field,
+        allFields,
+        views,
+        viewsets,
+        viewsetId,
+        customMetadata: custom,
+      }),
+    [fieldName, field, allFields, views, viewsets, viewsetId, custom]
+  );
 
   /** Label/kind lookup for chips; rebuilt when fields or metadata change. */
   const catalog = useMemo(

@@ -24,6 +24,7 @@ export {
 export {
   getFieldVocab,
   OTHER_VALUE_PREFIX,
+  parseStringDefaultLiteral,
   resolveVocabFieldId,
   validateExpressionVocab,
   type ExpressionVocabIssue,

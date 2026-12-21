@@ -481,4 +481,66 @@ describe('applyOptionValue & live popup', () => {
     expect(labels).toEqual(['Other: @custom']);
     expect(labels).not.toContain('Vegetation');
   });
+
+  it('offers a special "Default value: ..." option when the ref declares a string default', async () => {
+    const doc = "{f_veg, 'not answered'} == '";
+    expect(matchOptionComparison(doc, doc.length)).toEqual({
+      ref: 'f_veg',
+      defaultValue: 'not answered',
+      quote: "'",
+      quoteStart: doc.length - 1,
+      query: '',
+    });
+
+    const view = editorWith("{f_veg, 'not answered'} == ");
+    view.focus();
+    const insertPos = "{f_veg, 'not answered'} == ".length;
+    view.dispatch({
+      changes: {from: insertPos, insert: "'"},
+      selection: {anchor: insertPos + 1},
+      userEvent: 'input.type',
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(view.state).length).toBeGreaterThan(0);
+    });
+    const browsing = currentCompletions(view.state);
+    const defaultComp = browsing.find(c => c.label === 'not answered');
+    expect(defaultComp?.displayLabel).toBe('Default value: not answered');
+
+    // Typing a query matching the default filters down to it and inserts the raw default literal
+    view.dispatch({
+      changes: {from: insertPos + 1, insert: 'not'},
+      selection: {anchor: insertPos + 4},
+      userEvent: 'input.type',
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(view.state).map(c => c.displayLabel)).toEqual([
+        'Default value: not answered',
+      ]);
+    });
+    const [top] = currentCompletions(view.state);
+    if (typeof top.apply !== 'function') throw new Error('No apply function');
+    top.apply(view, top, insertPos, insertPos + 4);
+    expect(view.state.doc.toString()).toBe(
+      "{f_veg, 'not answered'} == 'not answered'"
+    );
+  });
+
+  it('does not offer a redundant custom "Other:" entry when the query matches the ref default', async () => {
+    const prefix = "{f_soil, 'not answered'} == ";
+    const view = editorWith(prefix);
+    view.focus();
+    view.dispatch({
+      changes: {from: prefix.length, insert: "'not answered"},
+      selection: {anchor: prefix.length + 13},
+      userEvent: 'input.type',
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(view.state).length).toBeGreaterThan(0);
+    });
+    const completions = currentCompletions(view.state);
+    expect(completions.map(c => c.displayLabel)).toEqual([
+      'Default value: not answered',
+    ]);
+  });
 });

@@ -2,6 +2,7 @@
 
 import {
   getFieldVocab,
+  parseStringDefaultLiteral,
   resolveVocabFieldId,
   validateExpressionVocab,
   type VocabFieldLike,
@@ -373,5 +374,51 @@ describe('validateExpressionVocab', () => {
       fields,
     });
     expect(issues).toHaveLength(1);
+  });
+
+  it('accepts comparisons against the reference string default value', () => {
+    expect(parseStringDefaultLiteral("'not answered'")).toBe('not answered');
+    expect(parseStringDefaultLiteral('"not answered"')).toBe('not answered');
+    expect(parseStringDefaultLiteral("'can\\'t tell'")).toBe("can't tell");
+    expect(parseStringDefaultLiteral("''")).toBe('');
+    expect(parseStringDefaultLiteral('0')).toBeNull();
+    expect(parseStringDefaultLiteral(undefined)).toBeNull();
+
+    // Strict fixed-vocab field with default value
+    expect(
+      validateExpressionVocab({
+        source: "{f_veg, 'not answered'} == 'not answered' ? 1 : 0",
+        fields,
+      })
+    ).toEqual([]);
+    // Reversed operand order, !=, and different quote style
+    expect(
+      validateExpressionVocab({
+        source: '"not answered" != {f_veg, \'not answered\'} ? 1 : 0',
+        fields,
+      })
+    ).toEqual([]);
+    // Empty string default
+    expect(
+      validateExpressionVocab({
+        source: "{f_veg, ''} == '' ? 1 : 0",
+        fields,
+      })
+    ).toEqual([]);
+    // Field with "Other" enabled should not emit a warning for its own default
+    expect(
+      validateExpressionVocab({
+        source: "{f_soil, 'unknown'} == 'unknown' ? 1 : 0",
+        fields,
+      })
+    ).toEqual([]);
+    // Still rejects values that match neither options nor the default
+    const invalid = validateExpressionVocab({
+      source: "{f_veg, 'not answered'} == 'something else' ? 1 : 0",
+      fields,
+    });
+    expect(invalid).toHaveLength(1);
+    expect(invalid[0].severity).toBe('error');
+    expect(invalid[0].message).toContain("'not answered' (default)");
   });
 });

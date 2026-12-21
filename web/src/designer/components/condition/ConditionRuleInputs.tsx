@@ -14,6 +14,10 @@ import {
   TextField,
 } from '@mui/material';
 import {useRef, useState} from 'react';
+import {
+  isConditionRuleValueValid,
+  isMultiValueOperator,
+} from '../../domain/conditions/conditionReferences';
 import type {FieldType} from '../../state/initial';
 import {
   allOperators,
@@ -55,10 +59,6 @@ const isNumberOrDateField = (fieldDef: FieldType | null): boolean => {
     'DateTimeNow',
   ].includes(fieldDef['component-name']);
 };
-
-/** Operators whose condition value is a list of options, not a single value. */
-const isMultiValueOperator = (operator: ConditionRuleOperator): boolean =>
-  operator === 'is-one-of' || operator === 'is-not-one-of';
 
 /**
  * Converts the stored rule value when switching between a single-value
@@ -142,57 +142,6 @@ const getDefaultValueForField = (fieldDef: FieldType | null): unknown => {
   }
 
   return '';
-};
-
-/**
- * Checks whether the stored condition value still matches the target field's
- * current option list.
- */
-const isValueValidForField = (
-  // targetFieldDef
-  fieldDef: FieldType | null,
-  // condition rule value
-  value: unknown,
-  operator?: ConditionRuleOperator
-): boolean => {
-  if (!fieldDef) return true;
-
-  const cName = fieldDef['component-name'];
-  const params = (fieldDef['component-parameters'] || {}) as {
-    ElementProps?: ChoiceElementProps;
-  };
-  const possibleOptions = params.ElementProps?.options ?? [];
-  const enableOtherOption = params.ElementProps?.enableOtherOption ?? false;
-
-  if (
-    enableOtherOption &&
-    ['Select', 'MultiSelect', 'RadioGroup'].includes(cName)
-  ) {
-    return true;
-  }
-
-  const isListedOption = (item: unknown) =>
-    possibleOptions.some(option => option.value === item);
-
-  if (cName === 'Select' || cName === 'RadioGroup') {
-    if (operator && isMultiValueOperator(operator)) {
-      if (!Array.isArray(value)) return false;
-      return value.every(isListedOption);
-    }
-    return isListedOption(value);
-  }
-
-  if (cName === 'MultiSelect') {
-    if (!Array.isArray(value)) return false;
-
-    return value.every(isListedOption);
-  }
-
-  if (cName === 'Checkbox') {
-    return value === true || value === false;
-  }
-
-  return true;
 };
 
 /**
@@ -479,7 +428,7 @@ export const ConditionRuleInputs = (props: ConditionRuleInputsProps) => {
 
   const targetFieldDef = rule.field ? (allFields[rule.field] ?? null) : null;
   const allowedOperators = getAllowedOperatorsForField(targetFieldDef);
-  const valueMismatch = !isValueValidForField(
+  const valueMismatch = !isConditionRuleValueValid(
     targetFieldDef,
     rule.value,
     rule.operator

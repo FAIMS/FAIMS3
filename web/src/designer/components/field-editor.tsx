@@ -9,6 +9,7 @@ import ArrowDropUpRoundedIcon from '@mui/icons-material/ArrowDropUpRounded';
 import ArrowForwardIosRoundedIcon from '@mui/icons-material/ArrowForwardIosRounded';
 import DeleteRoundedIcon from '@mui/icons-material/DeleteRounded';
 import MoveRoundedIcon from '@mui/icons-material/DriveFileMoveRounded';
+import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import LockRounded from '@mui/icons-material/LockRounded';
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -62,7 +63,9 @@ import {
 import DebouncedTextField from './debounced-text-field';
 import {keyframes} from '@emotion/react';
 import {renderFieldEditor} from '../features/design/field-editor-registry';
+import {getFieldErrors} from '../features/fields/shared/validateField';
 import {designerFieldSelector} from '../features/navigation/designerElementIds';
+import {selectCustomMetadata} from '../store/selectors';
 import {scrollToDesignerElement} from '../features/navigation/scrollToElements';
 import {
   designerCancelButtonSx,
@@ -140,6 +143,29 @@ const FieldEditorComponent = ({
   );
   const allFviews = useAppSelector(
     state => state.notebook.uiSpec.present.views
+  );
+  const customMetadata = useAppSelector(selectCustomMetadata);
+
+  const fieldErrors = useMemo(
+    () =>
+      getFieldErrors({
+        fieldName,
+        field,
+        allFields,
+        views: allFviews,
+        viewsets,
+        viewsetId: viewSetId,
+        customMetadata,
+      }),
+    [
+      fieldName,
+      field,
+      allFields,
+      allFviews,
+      viewsets,
+      viewSetId,
+      customMetadata,
+    ]
   );
 
   const invalidRefs = useMemo(() => {
@@ -729,6 +755,36 @@ const FieldEditorComponent = ({
                         alpha(theme.palette.warning.main, 0.06),
                     }}
                   />
+                )}
+                {fieldErrors.length > 0 && (
+                  <Tooltip
+                    title={
+                      <span style={{whiteSpace: 'pre-line'}}>
+                        {fieldErrors.join('\n')}
+                      </span>
+                    }
+                  >
+                    <Chip
+                      data-testid="field-error-chip"
+                      icon={<ErrorOutlineRoundedIcon />}
+                      label="Error"
+                      size="small"
+                      color="error"
+                      sx={{
+                        fontWeight: 700,
+                        fontSize: '0.68rem',
+                        height: 23,
+                        '& .MuiChip-label': {
+                          px: 0.75,
+                        },
+                        '& .MuiChip-icon': {
+                          fontSize: '0.95rem',
+                          ml: 0.6,
+                          mr: -0.25,
+                        },
+                      }}
+                    />
+                  </Tooltip>
                 )}
               </Stack>
             </Stack>

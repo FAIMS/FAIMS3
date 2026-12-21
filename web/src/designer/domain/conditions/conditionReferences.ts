@@ -4,9 +4,9 @@
  * @file Pure helpers for walking and rewriting visibility conditions (field + option refs).
  */
 
-import {isBooleanCondition} from '@/lib/conditionUtils';
+import {getFieldLabel, isBooleanCondition} from '@/lib/conditionUtils';
 import type {FieldType} from '../../state/initial';
-import type {ConditionType} from '../../types/condition';
+import type {ConditionRuleOperator, ConditionType} from '../../types/condition';
 
 /**
  * True if any leaf in the tree compares against `fieldName`.
@@ -232,3 +232,103 @@ export const updateConditionReferences = (
 
   return condition;
 };
+
+const CHOICE_CONDITION_COMPONENTS = new Set([
+  'Select',
+  'RadioGroup',
+  'MultiSelect',
+]);
+
+const FREEFORM_CONDITION_OPERATORS = new Set<ConditionRuleOperator>([
+  'regex',
+  'contains-regex',
+  'does-not-contain-regex',
+  'string-contains',
+  'string-does-not-contain',
+]);
+
+/**
+ * Operators whose condition value is a list of options (`string[]`) rather
+ * than a single scalar option value.
+ */
+export const isMultiValueOperator = (
+  operator: ConditionRuleOperator
+): boolean => operator === 'is-one-of' || operator === 'is-not-one-of';
+
+/**
+ * Validates a single condition rule's stored `value` against the target
+ * field's current definition (choice option list or Checkbox boolean).
+ *
+ * Shared by the condition rule editor (`ConditionRuleInputs`) for inline
+ * invalid-value highlighting and by designer field validation (`validateField`)
+ * for the field header Error chip.
+ *
+ * @returns A human-readable error message, or `null` when the value is valid.
+ */
+export const getConditionRuleValueError = (
+  targetField: FieldType | null | undefined,
+  value: unknown,
+  operator?: ConditionRuleOperator
+): string | null => {
+  if (!targetField) return null;
+
+  const componentName = targetField['component-name'];
+  const fieldLabel =
+    getFieldLabel(targetField) ||
+    targetField['component-parameters'].name ||
+    'field';
+
+  if (componentName === 'Checkbox') {
+    return value === true || value === false
+      ? null
+      : `Condition on "${fieldLabel}" has an invalid boolean value.`;
+  }
+
+  if (
+    !CHOICE_CONDITION_COMPONENTS.has(componentName) ||
+    (operator !== undefined && FREEFORM_CONDITION_OPERATORS.has(operator))
+  ) {
+    return null;
+  }
+
+  const elementProps = (
+    targetField['component-parameters'] as {
+      ElementProps?: {enableOtherOption?: boolean};
+    }
+  ).ElementProps;
+  if (elementProps?.enableOtherOption === true) {
+    return null;
+  }
+
+  const validValues = new Set(
+    getFieldChoiceOptions(targetField).map(option => option.value)
+  );
+
+  if (
+    componentName === 'MultiSelect' ||
+    (operator !== undefined && isMultiValueOperator(operator))
+  ) {
+    if (!Array.isArray(value)) {
+      return `Condition on "${fieldLabel}" expects a list of valid options.`;
+    }
+    const invalid = value.filter(
+      item => typeof item !== 'string' || !validValues.has(item)
+    );
+    return invalid.length > 0
+      ? `Condition on "${fieldLabel}" uses invalid option(s): ${invalid.map(v => `'${String(v)}'`).join(', ')}.`
+      : null;
+  }
+
+  return typeof value === 'string' && validValues.has(value)
+    ? null
+    : `Condition on "${fieldLabel}" uses invalid option '${String(value)}'.`;
+};
+
+/**
+ * Boolean convenience wrapper around {@link getConditionRuleValueError}.
+ */
+export const isConditionRuleValueValid = (
+  targetField: FieldType | null | undefined,
+  value: unknown,
+  operator?: ConditionRuleOperator
+): boolean => getConditionRuleValueError(targetField, value, operator) === null;

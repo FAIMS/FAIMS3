@@ -4,12 +4,24 @@
  * Filename: expressionVocab.ts
  * Description:
  *   Fixed-vocabulary extraction for choice and hierarchical select fields,
- *   plus AST-based validation ensuring computed-field expressions compare
- *   fixed-vocab fields against valid option values (respecting "Other", whose
- *   custom answers are stored as `Other: text`).
+ *   plus AST-based semantic validation ensuring computed-field expressions
+ *   compare fixed-vocab fields against valid option values (respecting
+ *   `{ref, 'default'}` string defaults and "Other", whose custom answers are
+ *   stored as `Other: text`).
+ *
+ *   Role vs. Zod schemas and expression compilation:
+ *   - Zod schemas (`types.ts`) only validate JSON structure and persistable
+ *     field shapes; they do not parse expression strings or cross-check them
+ *     against another field's `ElementProps.options`.
+ *   - The expression compiler (`expressions.ts`) validates syntax and types
+ *     (`string == string`), and must stay permissive toward string literal
+ *     values so existing notebooks still evaluate at runtime.
+ *   - This module provides an optional, pure cross-field semantic pass in
+ *     `@faims3/data-model` consumed by the designer's live validation and
+ *     autocomplete (`validateField.ts` and `optionCompletion.ts`).
  */
 
-import type jsep from 'jsep';
+import jsep from 'jsep';
 import {isConstantRef} from './expressionConstants';
 import {parseExpressionAst, type BracedReference} from './expressions';
 import {isMetadataRef} from './metadataReferences';
@@ -235,9 +247,35 @@ const stringLiteralFromNode = (node: jsep.Expression): string | undefined => {
 };
 
 /**
+ * Parses the `defaultSource` of a braced reference `{ref, 'default'}` as a
+ * string literal, or returns `null` when no valid string default is present.
+ *
+ * Kept separate from `compileDefault` in `expressions.ts` because authoring
+ * checks and live autocomplete must tolerate incomplete/non-string defaults
+ * without throwing `ExpressionError`.
+ */
+export const parseStringDefaultLiteral = (
+  defaultSource: string | undefined
+): string | null => {
+  if (defaultSource === undefined || defaultSource.trim() === '') return null;
+  try {
+    const node = jsep(defaultSource);
+    if (node.type === 'Literal') {
+      const value = (node as unknown as {value: unknown}).value;
+      if (typeof value === 'string') return value;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+/**
  * Validates that string literals compared against fixed-vocabulary fields
  * (`==`, `!=`) are valid options for those fields. Blank defaults
- * (`{ref, 'default'}`) are not checked: they can be any text.
+ * (`{ref, 'default'}`) are not checked themselves — they can be any text — and
+ * the default value itself is accepted in comparisons against that reference
+ * (e.g. `{damageLevel, 'not answered'} == 'not answered'`).
  *
  * - When a field does NOT have "Other" enabled, an unknown option produces an
  *   `'error'` issue.
@@ -274,13 +312,18 @@ export const validateExpressionVocab = ({
   const issues: ExpressionVocabIssue[] = [];
   const seen = new Set<string>();
 
-  const checkValue = (ref: string, literalValue: string) => {
+  const checkValue = (refNode: BracedReference, literalValue: string) => {
+    const {ref, defaultSource} = refNode;
     const fieldId = resolveVocabFieldId(ref, fields);
     if (!fieldId) return;
     const vocab = getFieldVocab(fields[fieldId]);
     if (!vocab) return;
 
     if (vocab.options.some(opt => opt.value === literalValue)) {
+      return;
+    }
+    const defaultValue = parseStringDefaultLiteral(defaultSource);
+    if (defaultValue !== null && literalValue === defaultValue) {
       return;
     }
     if (
@@ -300,12 +343,19 @@ export const validateExpressionVocab = ({
 
     const fieldLabel = labelFor(fieldId);
     const subject = `'${literalValue}'`;
+    const hasCustomDefault =
+      defaultValue !== null &&
+      !vocab.options.some(opt => opt.value === defaultValue);
 
     let message: string;
     if (vocab.allowOther) {
       message = `"${fieldLabel}": ${subject} is not a predefined option and will never match. Custom "Other" answers are stored as '${OTHER_VALUE_PREFIX}${literalValue}'.`;
-    } else if (vocab.options.length === 0) {
+    } else if (vocab.options.length === 0 && !hasCustomDefault) {
       message = `"${fieldLabel}" has no options configured, so ${subject} is not a valid option.`;
+    } else if (vocab.options.length === 0 && hasCustomDefault) {
+      message = `"${fieldLabel}": ${subject} is not a valid option. Valid options: '${defaultValue}' (default).`;
+    } else if (hasCustomDefault) {
+      message = `"${fieldLabel}": ${subject} is not a valid option. Valid options: ${formatValidOptions(vocab.options)}, or '${defaultValue}' (default).`;
     } else {
       message = `"${fieldLabel}": ${subject} is not a valid option. Valid options: ${formatValidOptions(vocab.options)}.`;
     }
@@ -332,12 +382,12 @@ export const validateExpressionVocab = ({
           const leftRef = placeholderFromNode(n.left, parsed.placeholders);
           const rightStr = stringLiteralFromNode(n.right);
           if (leftRef && rightStr !== undefined) {
-            checkValue(leftRef.ref, rightStr);
+            checkValue(leftRef, rightStr);
           }
           const rightRef = placeholderFromNode(n.right, parsed.placeholders);
           const leftStr = stringLiteralFromNode(n.left);
           if (rightRef && leftStr !== undefined) {
-            checkValue(rightRef.ref, leftStr);
+            checkValue(rightRef, leftStr);
           }
         }
         walk(n.left);

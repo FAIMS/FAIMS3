@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file Autocomplete popup for fixed-vocabulary field comparisons: when the
- * author writes `{SelectField} == '` or `!= '` (single or double quotes),
- * offers a fuzzy-searchable dropdown of that field's options.
+ * author writes `{SelectField} == '` or `!= '` (single or double quotes, or
+ * reversed `'...' == {SelectField}`), offers a fuzzy-searchable dropdown of
+ * that field's options.
  *
- * Fields with "Other" enabled (`allowOther: true`) also allow custom manual
- * values; strict fixed-vocab fields encourage picking a valid option.
+ * Authoring-assist counterpart to {@link validateExpressionVocab} in
+ * `@faims3/data-model`:
+ * - Strict fixed-vocab fields (`allowOther: false`) guide authors to valid
+ *   predefined options.
+ * - Fields with "Other" enabled (`allowOther: true`) also offer a custom-value
+ *   entry formatted with the stored `Other: <text>` prefix.
+ * - References declaring a string blank default (`{ref, 'default'}`) also
+ *   surface a special `Default value: <default>` option so comparisons against
+ *   the fallback value are easy to author and match vocab validation.
  */
 
 import type {
@@ -17,6 +25,7 @@ import type {EditorView} from '@codemirror/view';
 import {
   OTHER_VALUE_PREFIX,
   parseBracedReference,
+  parseStringDefaultLiteral,
   type FieldVocabOption,
 } from '@faims3/data-model';
 import {chipCatalogFacet} from './refChipExtension';
@@ -34,6 +43,8 @@ export type QuoteChar = "'" | '"';
 export type OptionComparisonMatch = {
   /** Inner `{ref}` identifier (e.g. `f_abc`, `_PARENT.f_abc`, `rel.f_abc`). */
   ref: string;
+  /** String default value from `{ref, 'default'}`, when present. */
+  defaultValue?: string;
   /** Quote character (`'` or `"`) that opened the string literal. */
   quote: QuoteChar;
   /** Document offset of the opening quote. */
@@ -62,12 +73,25 @@ export const escapeOptionLiteral = (
   return `${quote}${escaped}${quote}`;
 };
 
+type ParsedRefWithDefault = {
+  ref: string;
+  defaultValue?: string;
+};
+
+/** Parses `{inner}` into its field ref and optional string default literal. */
+const parseRefWithDefault = (inner: string): ParsedRefWithDefault | null => {
+  const {ref, defaultSource} = parseBracedReference(inner);
+  if (ref.length === 0) return null;
+  const defaultValue = parseStringDefaultLiteral(defaultSource);
+  return defaultValue !== null ? {ref, defaultValue} : {ref};
+};
+
 /**
  * Extracts the `{ref}` immediately before an equality operator (`==` or `!=`)
  * in `prefix` (the text preceding the opening quote), allowing optional
  * whitespace and wrapping parentheses around `{ref}`.
  */
-const refBeforeOperator = (prefix: string): string | null => {
+const refBeforeOperator = (prefix: string): ParsedRefWithDefault | null => {
   const trimmed = prefix.trimEnd();
   if (!trimmed.endsWith('==') && !trimmed.endsWith('!=')) return null;
   // Guard against malformed `===` or `!==` prefixes.
@@ -86,8 +110,7 @@ const refBeforeOperator = (prefix: string): string | null => {
   if (inner.length === 0 || inner.includes('{') || inner.includes('}')) {
     return null;
   }
-  const {ref} = parseBracedReference(inner);
-  return ref.length > 0 ? ref : null;
+  return parseRefWithDefault(inner);
 };
 
 /**
@@ -140,11 +163,12 @@ export const findReplaceEnd = (
  * Extracts `{ref}` after a closed string literal for reversed comparisons like
  * `'hed|' == {f_veg}`.
  */
-const refAfterOperator = (afterClosingQuote: string): string | null => {
+const refAfterOperator = (
+  afterClosingQuote: string
+): ParsedRefWithDefault | null => {
   const match = /^\s*(?:==|!=)\s*\(*\s*\{([^{}]+)\}/.exec(afterClosingQuote);
   if (!match) return null;
-  const {ref} = parseBracedReference(match[1]);
-  return ref.length > 0 ? ref : null;
+  return parseRefWithDefault(match[1]);
 };
 
 /**
@@ -213,7 +237,7 @@ export const matchOptionComparison = (
   const query = unescapeQuery(doc.slice(quoteStart + 1, pos));
   const leftRef = refBeforeOperator(doc.slice(0, quoteStart));
   if (leftRef !== null) {
-    return {ref: leftRef, quote: inQuote, quoteStart, query};
+    return {...leftRef, quote: inQuote, quoteStart, query};
   }
 
   // Fallback for editing an existing reversed comparison: `'hed|' == {f_veg}`
@@ -221,7 +245,7 @@ export const matchOptionComparison = (
   if (replaceEnd > pos) {
     const rightRef = refAfterOperator(doc.slice(replaceEnd));
     if (rightRef !== null) {
-      return {ref: rightRef, quote: inQuote, quoteStart, query};
+      return {...rightRef, quote: inQuote, quoteStart, query};
     }
   }
 
@@ -316,62 +340,103 @@ export const optionCompletionSource = (
   const query = match.query;
   const trimmed = query.trim();
   const browsing = trimmed === '';
+  const defaultValue = match.defaultValue;
+  const defaultDisplayLabel =
+    defaultValue !== undefined
+      ? defaultValue === ''
+        ? "Default value: ''"
+        : `Default value: ${defaultValue}`
+      : undefined;
+  const hasCustomDefault =
+    defaultValue !== undefined &&
+    !vocabOptions.some(opt => opt.value === defaultValue);
+  const defaultSection = {name: 'Default value', rank: 1};
 
   const toCompletion = (
     opt: FieldVocabOption,
     section: Completion['section']
   ): Completion => ({
     label: opt.value,
+    displayLabel:
+      defaultValue !== undefined && opt.value === defaultValue
+        ? defaultDisplayLabel
+        : undefined,
     detail: opt.label !== opt.value ? opt.label : undefined,
     section,
     apply: (view, _completion, from, to) =>
       applyOptionValue(view, opt.value, match.quote, from, to),
   });
 
+  const toDefaultCompletion = (): Completion => ({
+    label: defaultValue ?? '',
+    displayLabel: defaultDisplayLabel,
+    section: defaultSection,
+    apply: (view, _completion, from, to) =>
+      applyOptionValue(view, defaultValue ?? '', match.quote, from, to),
+  });
+
+  const defaultMatchesQuery = (): boolean => {
+    if (!hasCustomDefault || defaultValue === undefined) return false;
+    if (browsing) return true;
+    return (
+      searchVocabOptions(
+        [{value: defaultValue, label: defaultDisplayLabel ?? defaultValue}],
+        query
+      ).length > 0
+    );
+  };
+
   if (!allowOther) {
-    if (vocabOptions.length === 0) return null;
+    if (vocabOptions.length === 0 && !hasCustomDefault) return null;
     const matches = searchVocabOptions(vocabOptions, query);
+    const includeDefault = defaultMatchesQuery();
 
     if (browsing) {
       const section = {
         name: `Options for ${model.label} — select one`,
         rank: 0,
       };
+      const options = matches.map(({option}) => toCompletion(option, section));
+      if (includeDefault) options.push(toDefaultCompletion());
       return {
         from: match.quoteStart,
         to: context.pos,
-        options: matches.map(({option}) => toCompletion(option, section)),
+        options,
         filter: false,
       };
     }
 
-    if (matches.length > 0) {
+    if (matches.length > 0 || includeDefault) {
       const section = {name: `Options for ${model.label}`, rank: 0};
+      const options = matches.map(({option}) => toCompletion(option, section));
+      if (includeDefault) options.push(toDefaultCompletion());
       return {
         from: match.quoteStart,
         to: context.pos,
-        options: matches.map(({option}) => toCompletion(option, section)),
+        options,
         filter: false,
       };
     }
 
     // Nothing matched the typed text on a strict fixed-vocab field: keep the
-    // valid options visible to guide the author back to a valid choice.
+    // valid options (and any default value) visible to guide the author back.
     const fallbackSection = {
       name: `No match for "${trimmed}" — select a valid option`,
       rank: 0,
     };
+    const options = vocabOptions.map(option =>
+      toCompletion(option, fallbackSection)
+    );
+    if (hasCustomDefault) options.push(toDefaultCompletion());
     return {
       from: match.quoteStart,
       to: context.pos,
-      options: vocabOptions.map(option =>
-        toCompletion(option, fallbackSection)
-      ),
+      options,
       filter: false,
     };
   }
 
-  // "Other" is enabled: offer predefined options and allow custom values.
+  // "Other" is enabled: offer predefined options, default value, and custom values.
   const matches = searchVocabOptions(vocabOptions, query);
   const predefinedSection = {
     name: browsing
@@ -382,8 +447,13 @@ export const optionCompletionSource = (
   const completions: Completion[] = matches.map(({option}) =>
     toCompletion(option, predefinedSection)
   );
+  if (defaultMatchesQuery()) {
+    completions.push(toDefaultCompletion());
+  }
 
-  const hasExactMatch = vocabOptions.some(opt => opt.value === query);
+  const hasExactMatch =
+    vocabOptions.some(opt => opt.value === query) ||
+    (defaultValue !== undefined && query === defaultValue);
   const customValue = query.startsWith(OTHER_VALUE_PREFIX)
     ? query
     : `${OTHER_VALUE_PREFIX}${query}`;
@@ -396,7 +466,7 @@ export const optionCompletionSource = (
       label: customValue,
       displayLabel: `Use "${customValue}"`,
       detail: 'Custom "Other" value',
-      section: {name: 'Custom value (Other)', rank: 1},
+      section: {name: 'Custom value (Other)', rank: 2},
       apply: (view, _completion, from, to) =>
         applyOptionValue(view, customValue, match.quote, from, to),
     });
