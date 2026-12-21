@@ -17,7 +17,11 @@
  * - disabled: Whether the field is disabled.
  */
 
-import {BaseFieldParametersSchema, INPUT_LIMITS} from '@faims3/data-model';
+import {
+  BaseFieldParametersSchema,
+  extractChoiceOptionsVocab,
+  INPUT_LIMITS,
+} from '@faims3/data-model';
 import {
   Button,
   Dialog,
@@ -660,6 +664,8 @@ export const radioGroupFieldSpec: FieldInfo<FieldProps> = {
   fieldDataSchemaFunction: valueSchema,
   view: {component: DefaultRenderer, config: {}},
   consumesConditionValues: true,
+  conditionValueKind: 'choice',
+  extractVocab: extractChoiceOptionsVocab,
 };
 
 // We also register this as the 'Select' field for backward
@@ -674,4 +680,6 @@ export const selectFieldSpec: FieldInfo<FieldProps> = {
   fieldDataSchemaFunction: valueSchema,
   view: {component: DefaultRenderer, config: {}},
   consumesConditionValues: true,
+  conditionValueKind: 'choice',
+  extractVocab: extractChoiceOptionsVocab,
 };

@@ -4,9 +4,17 @@
  * @file Pure helpers for walking and rewriting visibility conditions (field + option refs).
  */
 
-import {isBooleanCondition} from '@/lib/conditionUtils';
+import {getFieldLabel, isBooleanCondition} from '@/lib/conditionUtils';
+import {
+  isFreeformConditionOperator,
+  isMultiValueConditionOperator,
+} from '@faims3/data-model';
+import {
+  type FieldConditionValueKind,
+  getFieldConditionValueKind,
+} from '@faims3/forms';
 import type {FieldType} from '../../state/initial';
-import type {ConditionType} from '../../types/condition';
+import type {ConditionRuleOperator, ConditionType} from '../../types/condition';
 
 /**
  * True if any leaf in the tree compares against `fieldName`.
@@ -232,3 +240,134 @@ export const updateConditionReferences = (
 
   return condition;
 };
+
+/**
+ * Resolves the registered condition value kind for a designer field from the
+ * `@faims3/forms` field registry (defaulting to `'text'` for unknown or nullish
+ * fields).
+ */
+export const getFieldConditionKind = (
+  field: FieldType | null | undefined
+): FieldConditionValueKind => {
+  if (!field) return 'text';
+  return getFieldConditionValueKind({
+    namespace: field['component-namespace'] ?? 'faims-custom',
+    name: field['component-name'],
+  });
+};
+
+/**
+ * True when the field's registered `conditionValueKind` represents a
+ * predefined choice list (`'choice'` or `'multi-choice'`).
+ */
+export const isChoiceConditionField = (
+  field: FieldType | null | undefined
+): boolean => {
+  const kind = getFieldConditionKind(field);
+  return kind === 'choice' || kind === 'multi-choice';
+};
+
+const choiceOptionValueSetCache = new WeakMap<FieldType, Set<string>>();
+
+/**
+ * Returns a cached `Set` of option values for a choice field, keyed by the
+ * immutable Redux `FieldType` reference so repeated condition validations do
+ * not rebuild the set per rule leaf.
+ */
+export const getChoiceOptionValueSet = (field: FieldType): Set<string> => {
+  let cached = choiceOptionValueSetCache.get(field);
+  if (!cached) {
+    cached = new Set(getFieldChoiceOptions(field).map(option => option.value));
+    choiceOptionValueSetCache.set(field, cached);
+  }
+  return cached;
+};
+
+/**
+ * True for condition operators registered with `multiValue: true` in
+ * `@faims3/data-model` (whose RHS `value` is `string[]`, such as `is-one-of`,
+ * `is-not-one-of`, `contains-one-of`, `contains-all-of`, etc.).
+ */
+export const isMultiValueOperator = (
+  operator: ConditionRuleOperator
+): boolean => isMultiValueConditionOperator(operator);
+
+/**
+ * Validates a single condition rule's stored `value` against the target
+ * field's current definition (choice option list or Checkbox boolean), driven
+ * by the `@faims3/forms` field registry and `@faims3/data-model` condition
+ * operator registry.
+ *
+ * Shared by the condition rule editor (`ConditionRuleInputs`) for inline
+ * invalid-value highlighting, `findInvalidConditionReferences` in
+ * `conditionUtils.ts`, and designer field validation (`validateField`) for the
+ * field header Error chip.
+ *
+ * @returns A human-readable error message, or `null` when the value is valid.
+ */
+export const getConditionRuleValueError = (
+  targetField: FieldType | null | undefined,
+  value: unknown,
+  operator?: ConditionRuleOperator
+): string | null => {
+  if (!targetField) return null;
+
+  const conditionKind = getFieldConditionKind(targetField);
+  const fieldLabel =
+    getFieldLabel(targetField) ||
+    targetField['component-parameters'].name ||
+    'field';
+
+  if (conditionKind === 'boolean') {
+    return value === true || value === false
+      ? null
+      : `Condition on "${fieldLabel}" has an invalid boolean value.`;
+  }
+
+  if (
+    (conditionKind !== 'choice' && conditionKind !== 'multi-choice') ||
+    (operator !== undefined && isFreeformConditionOperator(operator))
+  ) {
+    return null;
+  }
+
+  const elementProps = (
+    targetField['component-parameters'] as {
+      ElementProps?: {enableOtherOption?: boolean};
+    }
+  ).ElementProps;
+  if (elementProps?.enableOtherOption === true) {
+    return null;
+  }
+
+  const validValues = getChoiceOptionValueSet(targetField);
+  const expectsMultiValue =
+    operator !== undefined
+      ? isMultiValueConditionOperator(operator)
+      : conditionKind === 'multi-choice';
+
+  if (expectsMultiValue) {
+    if (!Array.isArray(value)) {
+      return `Condition on "${fieldLabel}" expects a list of valid options.`;
+    }
+    const invalid = value.filter(
+      item => typeof item !== 'string' || !validValues.has(item)
+    );
+    return invalid.length > 0
+      ? `Condition on "${fieldLabel}" uses invalid option(s): ${invalid.map(v => `'${String(v)}'`).join(', ')}.`
+      : null;
+  }
+
+  return typeof value === 'string' && validValues.has(value)
+    ? null
+    : `Condition on "${fieldLabel}" uses invalid option '${String(value)}'.`;
+};
+
+/**
+ * Boolean convenience wrapper around {@link getConditionRuleValueError}.
+ */
+export const isConditionRuleValueValid = (
+  targetField: FieldType | null | undefined,
+  value: unknown,
+  operator?: ConditionRuleOperator
+): boolean => getConditionRuleValueError(targetField, value, operator) === null;

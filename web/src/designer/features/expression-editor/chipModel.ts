@@ -24,10 +24,12 @@ import {
   ExprType,
   FAIMS_TYPE_TO_EXPR_TYPE,
   isReferenceableMetadataKey,
+  type FieldVocab,
   type RefType,
   resolveRefType,
   splitRelatedReference,
 } from '@faims3/data-model';
+import {getFieldVocabFromRegistry} from '@faims3/forms';
 import {getFieldLabel} from '@/lib/conditionUtils';
 import type {FieldType} from '../../state/initial';
 import {resolveFieldLocation} from '../field-search';
@@ -53,6 +55,8 @@ export type ChipModel = {
   location?: string;
   /** Folded numeric value for named constants. */
   constantValue?: number;
+  /** Fixed vocabulary options when the field is a select / choice field. */
+  vocab?: FieldVocab;
   /** Set when the ref is missing, unsafe, or malformed. */
   error?: string;
 };
@@ -332,6 +336,7 @@ export const buildChipModel = (
         exportName: field.exportName,
         exprType: exprTypeOf(field),
         location: fieldLocation(fieldId, ctx),
+        vocab: getFieldVocabFromRegistry(field) ?? undefined,
       };
     }
 
@@ -359,6 +364,7 @@ export const buildChipModel = (
         exportName: field.exportName,
         exprType: exprTypeOf(field),
         location: fieldLocation(parts.fieldId, ctx),
+        vocab: getFieldVocabFromRegistry(field) ?? undefined,
       };
     }
 
@@ -381,6 +387,7 @@ export const buildChipModel = (
         exportName: field.exportName,
         exprType: exprTypeOf(field),
         location: fieldLocation(ref, ctx),
+        vocab: getFieldVocabFromRegistry(field) ?? undefined,
       };
     }
   }

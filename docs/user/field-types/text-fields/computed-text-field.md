@@ -68,10 +68,26 @@ Tab to insert. Escape closes the popup. When the form also has parent
 fields, linked record fields or metadata, checkboxes under the expression
 let you hide the kinds you don't need.
 
-| Setting        | What It Does                                                                                                                                    |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Expression** | The generated text: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} & '-' & {f_c4d5e6}`). |
-| **@**          | Type `@` in the expression to search and insert fields, parent and linked record fields, notebook metadata, functions and constants.            |
+When you compare a choice field with `==` or `!=` and type a quote, a
+popup lists that field's options. Keep typing to search by stored value
+or display label, then press Enter or Tab to insert the stored value.
+Escape closes the popup. This works for choice fields on the same form
+and for parent or linked-record choice fields.
+
+If the choice field does not allow **Other**, a value that is not one of
+its options (or the reference's [blank default](#handling-blank-fields),
+such as `{Field, 'not answered'}`) is reported as an error in the Editor;
+a reference's blank default is also offered in the popup. If **Other** is
+enabled, custom values written as `Other: text` are accepted without
+warning (and offered by the popup), while a bare custom string is allowed
+with a warning because collectors' Other answers are stored with the
+`Other: ` prefix.
+
+| Setting            | What It Does                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Expression**     | The generated text: literals, operators, and field chips. The stored form uses single-brace storage ids (e.g. `{f_a1b2c3} & '-' & {f_c4d5e6}`). |
+| **@**              | Type `@` in the expression to search and insert fields, parent and linked record fields, notebook metadata, functions and constants.            |
+| **Choice options** | After `==` or `!=` on a choice field, type a quote to pick from that field's options.                                                           |
 
 The expression is typed and checked when the {{notebook}} is designed —
 mixing types is reported as an error in the Editor. The overall
@@ -210,6 +226,8 @@ records — see
 - **Type `@` to build expressions** rather than typing
   references by hand. Selecting a field by its Field Heading inserts the exact
   braced reference, so you avoid typos.
+- **Pick choice values from the popup** after `==` or `!=` so the stored
+  option value is exact.
 - **Nest ternaries for classifications** — thresholds like
   Low/Medium/High are a natural fit, as in the example above.
 - **The result stays blank until all referenced fields have values.**
