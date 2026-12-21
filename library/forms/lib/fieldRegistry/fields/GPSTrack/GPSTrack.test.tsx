@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: Apache-2.0
+import '@testing-library/jest-dom/vitest';
+import {act, fireEvent, render, screen} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+  BackgroundTaskProvider,
+  BackgroundTaskStore,
+  isActiveTaskStatus,
+  type BackgroundTaskServices,
+  type FormSessionHandle,
+} from '../../../backgroundTasks';
+import {GeoJSONFeatureOrCollectionSchema} from '../../../components/maps/types';
+import {GPSTrack, type GPSTrackFeature} from './index';
+import {
+  buildGPSTrackGeoJSON,
+  formatDistance,
+  haversineDistanceMeters,
+  shouldAcceptSample,
+} from './trackUtils';
+
+const {getCurrentPosition} = vi.hoisted(() => ({
+  getCurrentPosition: vi.fn(),
+}));
+
+vi.mock('@capacitor/geolocation', () => ({
+  Geolocation: {
+    getCurrentPosition,
+  },
+}));
+
+vi.mock('../../../components/maps/MapPreview', () => ({
+  MapPreview: ({value}: {value: GPSTrackFeature}) => (
+    <div data-testid="mock-map-preview">{value?.geometry?.type}</div>
+  ),
+}));
+
+const getActiveTasks = (store: BackgroundTaskStore) =>
+  store.getSnapshots().filter(t => isActiveTaskStatus(t.status));
+
+const getTask = (store: BackgroundTaskStore, id: string) =>
+  store.getTaskSnapshot(id);
+
+function makePosition(longitude: number, latitude: number, timestamp: number) {
+  return {
+    timestamp,
+    coords: {
+      longitude,
+      latitude,
+      accuracy: 4.5,
+      altitude: 120,
+      altitudeAccuracy: 3,
+      speed: 1.2,
+      heading: 90,
+    },
+  };
+}
+
+describe('GPSTrack trackUtils', () => {
+  it('emits valid RFC 7946 GeoJSON Point for 1 sample and LineString for 2+ samples', () => {
+    const s1 = {
+      timestamp: 1000,
+      longitude: 151.2,
+      latitude: -33.86,
+      altitude: 10,
+      accuracy: 4,
+      altitude_accuracy: null,
+      speed: null,
+      heading: null,
+    };
+    const s2 = {
+      ...s1,
+      timestamp: 6000,
+      longitude: 151.201,
+      latitude: -33.861,
+    };
+
+    const onePoint = buildGPSTrackGeoJSON({
+      samples: [s1],
+      startedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:01.000Z',
+      refreshRateSeconds: 5,
+      saveIntervalSeconds: 30,
+    });
+    expect(onePoint?.geometry.type).toBe('Point');
+    expect(onePoint?.geometry.coordinates).toEqual([151.2, -33.86]);
+    expect(GeoJSONFeatureOrCollectionSchema.safeParse(onePoint).success).toBe(
+      true
+    );
+
+    const lineTrack = buildGPSTrackGeoJSON({
+      samples: [s1, s2],
+      startedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:06.000Z',
+      refreshRateSeconds: 5,
+      saveIntervalSeconds: 30,
+    });
+    expect(lineTrack?.geometry.type).toBe('LineString');
+    expect(lineTrack?.geometry.coordinates).toEqual([
+      [151.2, -33.86],
+      [151.201, -33.861],
+    ]);
+    expect(lineTrack?.properties.pointCount).toBe(2);
+    expect(lineTrack?.properties.totalDistanceMeters).toBeGreaterThan(100);
+    expect(GeoJSONFeatureOrCollectionSchema.safeParse(lineTrack).success).toBe(
+      true
+    );
+  });
+
+  it('filters close samples when minDistanceMeters > 0 and formats distance', () => {
+    const base = {
+      timestamp: 1000,
+      longitude: 151.2,
+      latitude: -33.86,
+      altitude: null,
+      accuracy: 5,
+      altitude_accuracy: null,
+      speed: null,
+      heading: null,
+    };
+    const nearby = {...base, timestamp: 2000, longitude: 151.20001};
+    const far = {...base, timestamp: 3000, longitude: 151.201};
+
+    expect(
+      haversineDistanceMeters([151.2, -33.86], [151.20001, -33.86])
+    ).toBeLessThan(2);
+    expect(shouldAcceptSample(base, nearby, 10)).toBe(false);
+    expect(shouldAcceptSample(base, far, 10)).toBe(true);
+    expect(formatDistance(45)).toBe('45 m');
+    expect(formatDistance(1450)).toBe('1.45 km');
+  });
+});
+
+describe('GPSTrack background task integration', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('samples at configured refreshRateSeconds and interval-saves GeoJSON across attached and detached child-form states', async () => {
+    let callIndex = 0;
+    const coords = [
+      [151.2, -33.86],
+      [151.201, -33.86],
+      [151.202, -33.86],
+      [151.203, -33.86],
+    ];
+    getCurrentPosition.mockImplementation(async () => {
+      const [lon, lat] = coords[Math.min(callIndex, coords.length - 1)];
+      callIndex += 1;
+      return makePosition(lon, lat, 1000 + callIndex * 2000);
+    });
+
+    const revisions: Record<string, Record<string, any>> = {
+      'rev-1': {
+        siteName: {data: 'Transect North'},
+        track_field: {data: null},
+      },
+    };
+    const createRevision = vi.fn(async () => {
+      revisions['rev-2'] = structuredClone(revisions['rev-1']);
+      return {_id: 'rev-2'};
+    });
+    const updateRevision = vi.fn(
+      async ({
+        revisionId,
+        update,
+      }: {
+        revisionId: string;
+        update: Record<string, any>;
+      }) => {
+        revisions[revisionId] = structuredClone(update);
+      }
+    );
+
+    const services: BackgroundTaskServices = {
+      dataEngine: () =>
+        ({
+          form: {
+            createRevision,
+            getExistingFormData: async ({
+              revisionId,
+            }: {
+              revisionId?: string;
+            }) => ({
+              data: structuredClone(revisions[revisionId ?? 'rev-1']),
+              context: {
+                record: {_id: 'rec-parent', heads: [revisionId ?? 'rev-1']},
+                revision: {_id: revisionId ?? 'rev-1'},
+              },
+            }),
+            updateRevision,
+          },
+        }) as never,
+      attachmentEngine: () => ({}) as never,
+      platform: 'web',
+      user: 'surveyor',
+    };
+
+    const store = new BackgroundTaskStore({
+      projectId: 'proj-1',
+      mode: 'full',
+      services,
+    });
+
+    let attachedData: GPSTrackFeature | null = null;
+    const flushSave = vi.fn(async () => undefined);
+    const session: FormSessionHandle = {
+      projectId: 'proj-1',
+      recordId: 'rec-parent',
+      formId: 'TransectForm',
+      mode: 'parent',
+      activeUser: 'surveyor',
+      getWorkingRevisionId: () => 'rev-1',
+      hasCreatedWorkingRevision: () => false,
+      ensureWorkingRevision: async () => 'rev-1',
+      getFieldEntry: () => ({data: attachedData}),
+      updateFieldData: (_fieldId, updater) => {
+        attachedData = updater(attachedData) as GPSTrackFeature | null;
+      },
+      addAttachment: vi.fn(async () => 'unused'),
+      flushSave,
+    };
+    const unregister = store.registerFormSession(session);
+
+    const {unmount} = render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <GPSTrack
+          name="track_field"
+          fieldId="track_field"
+          label="Transect Track"
+          required={false}
+          disabled={false}
+          refreshRateSeconds={2}
+          saveIntervalSeconds={5}
+          enableHighAccuracy={true}
+          minDistanceMeters={0}
+          timeout={10000}
+          state={{value: {data: null}, meta: {errors: []}} as never}
+          setFieldData={vi.fn()}
+          setFieldAnnotation={vi.fn()}
+          addAttachment={vi.fn(async () => '')}
+          removeAttachment={vi.fn()}
+          handleBlur={vi.fn()}
+          trigger={{commit: vi.fn(async () => undefined)}}
+          config={
+            {
+              mode: 'full',
+              appName: 'FAIMS3',
+              recordId: 'rec-parent',
+              recordMode: 'parent',
+              mapConfig: () => ({
+                mapSource: 'osm',
+                mapSourceKey: '',
+                mapStyle: 'basic',
+              }),
+              taskContext: {
+                recordId: 'rec-parent',
+                formId: 'TransectForm',
+                recordLabel: 'Transect North',
+              },
+            } as never
+          }
+        />
+      </BackgroundTaskProvider>
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Start GPS Track'}));
+      await Promise.resolve();
+    });
+
+    // First sample is captured & saved immediately as a Point
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(attachedData?.geometry.type).toBe('Point');
+    expect(flushSave).toHaveBeenCalledTimes(1);
+
+    const active = getActiveTasks(store);
+    expect(active).toHaveLength(1);
+    expect(active[0].scope).toBe('lineage');
+
+    // Navigate away into a child form (unmount field & detach parent session)
+    unmount();
+    unregister();
+
+    // Advance 5.2 seconds -> samples at 2s & 4s, plus interval save at 5s
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5200);
+    });
+
+    expect(createRevision).toHaveBeenCalledTimes(1);
+    expect(updateRevision).toHaveBeenCalledTimes(1);
+    const savedDetached = revisions['rev-2'].track_field
+      .data as GPSTrackFeature;
+    expect(savedDetached.geometry.type).toBe('LineString');
+    expect(savedDetached.geometry.coordinates.length).toBeGreaterThanOrEqual(3);
+    expect(revisions['rev-2'].siteName.data).toBe('Transect North');
+
+    // Advance another 2s (one more sample) then stop & commit final track
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+      await store.stopTask(active[0].id);
+    });
+
+    const finalSaved = revisions['rev-2'].track_field.data as GPSTrackFeature;
+    expect(finalSaved.geometry.type).toBe('LineString');
+    expect(finalSaved.properties.pointCount).toBe(4);
+    expect(getTask(store, active[0].id)?.status).toBe('completed');
+  });
+});

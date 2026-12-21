@@ -273,7 +273,7 @@ export const getFieldToIdsMap = (
 };
 
 // Maintain this list of spatially relevant fields
-export const SPATIAL_FIELDS = ['MapFormField', 'TakePoint'];
+export const SPATIAL_FIELDS = ['MapFormField', 'TakePoint', 'GPSTrack'];
 
 /**
  * Extra CSV / GIS columns appended to a field's export name, keyed by
@@ -282,6 +282,13 @@ export const SPATIAL_FIELDS = ['MapFormField', 'TakePoint'];
  */
 export const EXTRA_EXPORT_COLUMN_SUFFIXES: Record<string, readonly string[]> = {
   'faims-custom::TakePoint': ['_latitude', '_longitude', '_accuracy'],
+  'faims-custom::GPSTrack': [
+    '_point_count',
+    '_start_latitude',
+    '_start_longitude',
+    '_end_latitude',
+    '_end_longitude',
+  ],
   'faims-custom::AddressField': [
     '_house_number',
     '_road',

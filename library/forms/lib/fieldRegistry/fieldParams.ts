@@ -29,6 +29,7 @@ export {
   TakePointFieldPropsSchema,
   type TakePointFieldProps,
 } from './fields/TakePoint';
+export {GPSTrackPropsSchema, type GPSTrackFieldProps} from './fields/GPSTrack';
 export {
   AddressFieldPropsSchema,
   type AddressFieldProps,

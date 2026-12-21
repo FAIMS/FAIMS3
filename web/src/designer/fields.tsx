@@ -413,6 +413,28 @@ const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
     order: 22,
   },
 
+  GPSTrack: {
+    'component-namespace': 'faims-custom',
+    'component-name': 'GPSTrack',
+    'type-returned': 'faims-core::JSON',
+    'component-parameters': {
+      name: 'gps-track-field',
+      helperText: '',
+      label: 'GPS Track',
+      refreshRateSeconds: 5,
+      saveIntervalSeconds: 30,
+      enableHighAccuracy: true,
+      minDistanceMeters: 0,
+    },
+    initialValue: null,
+    humanReadableName: 'GPS Track',
+    humanReadableDescription:
+      'Continuously record a GPS path in the background with real-time interval sync',
+    category: CategoryKey.LOCATION,
+    showInChooser: true,
+    order: 23,
+  },
+
   TemplatedStringField: {
     'component-namespace': 'faims-custom',
     'component-name': 'TemplatedStringField',
