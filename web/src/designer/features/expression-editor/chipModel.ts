@@ -23,7 +23,9 @@ import {
   EXPRESSION_CONSTANTS,
   ExprType,
   FAIMS_TYPE_TO_EXPR_TYPE,
+  getFieldVocab,
   isReferenceableMetadataKey,
+  type FieldVocab,
   type RefType,
   resolveRefType,
   splitRelatedReference,
@@ -53,6 +55,8 @@ export type ChipModel = {
   location?: string;
   /** Folded numeric value for named constants. */
   constantValue?: number;
+  /** Fixed vocabulary options when the field is a select / choice field. */
+  vocab?: FieldVocab;
   /** Set when the ref is missing, unsafe, or malformed. */
   error?: string;
 };
@@ -332,6 +336,7 @@ export const buildChipModel = (
         exportName: field.exportName,
         exprType: exprTypeOf(field),
         location: fieldLocation(fieldId, ctx),
+        vocab: getFieldVocab(field) ?? undefined,
       };
     }
 
@@ -359,6 +364,7 @@ export const buildChipModel = (
         exportName: field.exportName,
         exprType: exprTypeOf(field),
         location: fieldLocation(parts.fieldId, ctx),
+        vocab: getFieldVocab(field) ?? undefined,
       };
     }
 
@@ -381,6 +387,7 @@ export const buildChipModel = (
         exportName: field.exportName,
         exprType: exprTypeOf(field),
         location: fieldLocation(ref, ctx),
+        vocab: getFieldVocab(field) ?? undefined,
       };
     }
   }

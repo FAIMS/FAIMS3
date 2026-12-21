@@ -21,5 +21,15 @@ export {
   EXPRESSION_CONSTANTS,
   isConstantRef,
 } from './expressionConstants';
+export {
+  getFieldVocab,
+  OTHER_VALUE_PREFIX,
+  resolveVocabFieldId,
+  validateExpressionVocab,
+  type ExpressionVocabIssue,
+  type FieldVocab,
+  type FieldVocabOption,
+  type VocabFieldLike,
+} from './expressionVocab';
 export * from './uiSpecProperties';
 export * from './computedOrder';

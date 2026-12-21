@@ -721,6 +721,25 @@ function compileNode(
 }
 
 /**
+ * Parses an expression source into a jsep AST plus the placeholder-to-reference
+ * map produced by brace substitution. Throws {@link ExpressionError} on
+ * malformed braces or invalid syntax.
+ */
+export const parseExpressionAst = (
+  source: string
+): {
+  ast: jsep.Expression;
+  placeholders: Map<string, BracedReference>;
+} => {
+  const {processed, placeholders} = substituteReferences(source);
+  try {
+    return {ast: jsep(processed), placeholders};
+  } catch (e) {
+    throw new ExpressionError((e as Error).message);
+  }
+};
+
+/**
  * Parses and compiles a typed expression into a function that evaluates it
  * against a scope of field values. Field references are written in braces
  * ({Field ID}) and their types are supplied via fieldTypes; the expression is
@@ -742,14 +761,7 @@ export const compileComputedExpression = (
   fieldTypes: Map<string, ExprType>,
   requiredType?: ExprType
 ): CompiledExpression => {
-  const {processed, placeholders} = substituteReferences(source);
-
-  let ast: jsep.Expression;
-  try {
-    ast = jsep(processed);
-  } catch (e) {
-    throw new ExpressionError((e as Error).message);
-  }
+  const {ast, placeholders} = parseExpressionAst(source);
 
   const refs: RefCollector = {all: new Set(), optional: new Set()};
   const root = compileNode(ast, refs, placeholders, fieldTypes);

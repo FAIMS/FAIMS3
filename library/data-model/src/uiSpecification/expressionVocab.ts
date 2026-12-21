@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/*
+ * Filename: expressionVocab.ts
+ * Description:
+ *   Fixed-vocabulary extraction for choice and hierarchical select fields,
+ *   plus AST-based validation ensuring computed-field expressions compare
+ *   fixed-vocab fields against valid option values (respecting "Other", whose
+ *   custom answers are stored as `Other: text`).
+ */
+
+import type jsep from 'jsep';
+import {isConstantRef} from './expressionConstants';
+import {parseExpressionAst, type BracedReference} from './expressions';
+import {isMetadataRef} from './metadataReferences';
+import {decodeParentRef, isParentRef, isRelatedRef} from './parentReferences';
+import {splitRelatedReference} from './relatedForms';
+
+/** One selectable option in a fixed-vocabulary field. */
+export type FieldVocabOption = {
+  /** Stored / exported value that expressions compare against. */
+  value: string;
+  /** Human-readable display label (defaults to `value`). */
+  label: string;
+};
+
+/** Fixed vocabulary extracted from a select / multi-select / hierarchical field. */
+export type FieldVocab = {
+  /** Predefined options in field-defined order. */
+  options: FieldVocabOption[];
+  /** Whether the field's "Other" option is enabled (allowing custom values). */
+  allowOther: boolean;
+};
+
+/** Structural subset of a field definition needed to inspect fixed vocabulary. */
+export type VocabFieldLike = {
+  'component-name'?: string;
+  'component-parameters'?: Record<string, unknown>;
+};
+
+/** One fixed-vocabulary validation issue found in an expression. */
+export type ExpressionVocabIssue = {
+  /** 'error' when the field disallows "Other"; 'warning' when "Other" is enabled. */
+  severity: 'error' | 'warning';
+  /** The expression reference as written (e.g. `f_abc`, `_PARENT.f_abc`). */
+  ref: string;
+  /** The underlying field ID in `fields`. */
+  fieldId: string;
+  /** The literal string value found in the expression. */
+  value: string;
+  /** Human-readable message for inline designer alerts. */
+  message: string;
+};
+
+/** Choice components whose options live in `ElementProps.options`. */
+const CHOICE_FIELD_COMPONENTS = new Set([
+  'Select',
+  'RadioGroup',
+  'MultiSelect',
+]);
+
+/**
+ * Prefix of a stored custom "Other" answer, e.g. `Other: loam`. Must match
+ * `OTHER_PREFIX` in `@faims3/forms` (`lib/hooks/useOtherOption.ts`).
+ */
+export const OTHER_VALUE_PREFIX = 'Other: ';
+
+/** Max valid option values shown inline in an error message before truncating. */
+const MAX_SHOWN_OPTIONS = 6;
+
+type OptionTreeNode = {
+  name?: unknown;
+  label?: unknown;
+  type?: unknown;
+  children?: unknown;
+};
+
+/**
+ * Flattens an `AdvancedSelect` hierarchical `optiontree` into stored values
+ * matching `AdvancedSelect/index.tsx` (`full` path or `child` leaf).
+ */
+const flattenOptionTree = (
+  nodes: unknown,
+  valuetype: 'full' | 'child',
+  parentPath: string,
+  out: FieldVocabOption[],
+  seen: Set<string>
+): void => {
+  if (!Array.isArray(nodes)) return;
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object') continue;
+    const node = raw as OptionTreeNode;
+    if (typeof node.name !== 'string') continue;
+    const nodeLabel = typeof node.label === 'string' ? node.label : undefined;
+    const nodeType = typeof node.type === 'string' ? node.type : undefined;
+
+    const segment =
+      nodeType === 'image' && nodeLabel !== undefined
+        ? `${nodeLabel}(${node.name})`
+        : node.name;
+    const fullPath = parentPath !== '' ? `${parentPath} > ${segment}` : segment;
+
+    const value =
+      valuetype === 'child'
+        ? nodeType === 'image' && nodeLabel
+          ? `${nodeLabel}(${node.name})`
+          : node.name
+        : fullPath;
+
+    const label = valuetype === 'child' ? (nodeLabel ?? node.name) : fullPath;
+
+    if (!seen.has(value)) {
+      seen.add(value);
+      out.push({value, label});
+    }
+
+    if (Array.isArray(node.children)) {
+      flattenOptionTree(node.children, valuetype, fullPath, out, seen);
+    }
+  }
+};
+
+/**
+ * Extracts the fixed vocabulary of a choice or hierarchical select field, or
+ * `null` if the field does not have a fixed vocabulary.
+ *
+ * @param field Field definition from a uiSpec.
+ */
+export const getFieldVocab = (
+  field: VocabFieldLike | undefined
+): FieldVocab | null => {
+  if (!field) return null;
+  const componentName = field['component-name'];
+  if (!componentName) return null;
+  const params = field['component-parameters'];
+  const elementProps =
+    params && typeof params.ElementProps === 'object' && params.ElementProps
+      ? (params.ElementProps as Record<string, unknown>)
+      : undefined;
+
+  if (CHOICE_FIELD_COMPONENTS.has(componentName)) {
+    const rawOptions = Array.isArray(elementProps?.options)
+      ? elementProps.options
+      : [];
+    const options: FieldVocabOption[] = [];
+    for (const raw of rawOptions) {
+      if (!raw || typeof raw !== 'object') continue;
+      const opt = raw as {value?: unknown; label?: unknown};
+      if (typeof opt.value !== 'string') continue;
+      const label =
+        typeof opt.label === 'string' && opt.label.trim() !== ''
+          ? opt.label
+          : opt.value;
+      options.push({value: opt.value, label});
+    }
+    return {
+      options,
+      allowOther: elementProps?.enableOtherOption === true,
+    };
+  }
+
+  if (componentName === 'AdvancedSelect') {
+    const valuetype = params?.valuetype === 'child' ? 'child' : 'full';
+    const options: FieldVocabOption[] = [];
+    flattenOptionTree(
+      elementProps?.optiontree,
+      valuetype,
+      '',
+      options,
+      new Set()
+    );
+    return {
+      options,
+      allowOther: false,
+    };
+  }
+
+  return null;
+};
+
+/**
+ * Resolves an expression reference (`f_abc`, `_PARENT.f_abc`, `f_rel.f_abc`)
+ * to the underlying field ID in `fields`, or `null` for non-field / missing refs.
+ */
+export const resolveVocabFieldId = (
+  ref: string,
+  fields: Record<string, VocabFieldLike>
+): string | null => {
+  if (isConstantRef(ref) || isMetadataRef(ref)) return null;
+  if (isParentRef(ref)) {
+    const id = decodeParentRef(ref);
+    return id !== null && id in fields ? id : null;
+  }
+  if (ref in fields) return ref;
+  if (isRelatedRef(ref)) {
+    const parts = splitRelatedReference(ref);
+    return parts !== null && parts.fieldId in fields ? parts.fieldId : null;
+  }
+  return null;
+};
+
+/** Formats valid options for an error message, truncating long lists. */
+const formatValidOptions = (options: FieldVocabOption[]): string => {
+  const shown = options
+    .slice(0, MAX_SHOWN_OPTIONS)
+    .map(opt => `'${opt.value}'`)
+    .join(', ');
+  const remaining = options.length - MAX_SHOWN_OPTIONS;
+  return remaining > 0 ? `${shown}, ... (${options.length} total)` : shown;
+};
+
+/** Resolves a display label for a field ID. */
+const defaultFieldLabel = (
+  fieldId: string,
+  fields: Record<string, VocabFieldLike>
+): string => {
+  const label = fields[fieldId]?.['component-parameters']?.label;
+  return typeof label === 'string' && label.trim() !== '' ? label : fieldId;
+};
+
+/** Extracts a placeholder reference from an Identifier AST node, if present. */
+const placeholderFromNode = (
+  node: jsep.Expression,
+  placeholders: Map<string, BracedReference>
+): BracedReference | undefined =>
+  node.type === 'Identifier'
+    ? placeholders.get((node as unknown as {name: string}).name)
+    : undefined;
+
+/** Extracts a string literal value from a Literal AST node, if present. */
+const stringLiteralFromNode = (node: jsep.Expression): string | undefined => {
+  if (node.type !== 'Literal') return undefined;
+  const value = (node as unknown as {value: unknown}).value;
+  return typeof value === 'string' ? value : undefined;
+};
+
+/**
+ * Validates that string literals compared against fixed-vocabulary fields
+ * (`==`, `!=`) are valid options for those fields. Blank defaults
+ * (`{ref, 'default'}`) are not checked: they can be any text.
+ *
+ * - When a field does NOT have "Other" enabled, an unknown option produces an
+ *   `'error'` issue.
+ * - When a field DOES have "Other" enabled, `'Other: text'` is valid; a bare
+ *   unknown value produces a non-blocking `'warning'` issue, since custom
+ *   answers are stored with the {@link OTHER_VALUE_PREFIX}.
+ * - Syntax errors are ignored (return `[]`) because the expression compiler
+ *   already reports them.
+ */
+export const validateExpressionVocab = ({
+  source,
+  fields,
+  getFieldLabel,
+}: {
+  source: string;
+  fields: Record<string, VocabFieldLike>;
+  getFieldLabel?: (fieldId: string) => string;
+}): ExpressionVocabIssue[] => {
+  if (source.trim() === '') return [];
+
+  let parsed: {
+    ast: jsep.Expression;
+    placeholders: Map<string, BracedReference>;
+  };
+  try {
+    parsed = parseExpressionAst(source);
+  } catch {
+    return [];
+  }
+
+  const labelFor = (fieldId: string) =>
+    getFieldLabel ? getFieldLabel(fieldId) : defaultFieldLabel(fieldId, fields);
+
+  const issues: ExpressionVocabIssue[] = [];
+  const seen = new Set<string>();
+
+  const checkValue = (ref: string, literalValue: string) => {
+    const fieldId = resolveVocabFieldId(ref, fields);
+    if (!fieldId) return;
+    const vocab = getFieldVocab(fields[fieldId]);
+    if (!vocab) return;
+
+    if (vocab.options.some(opt => opt.value === literalValue)) {
+      return;
+    }
+    if (
+      vocab.allowOther &&
+      literalValue.startsWith(OTHER_VALUE_PREFIX) &&
+      literalValue.length > OTHER_VALUE_PREFIX.length
+    ) {
+      return;
+    }
+
+    const severity: 'error' | 'warning' = vocab.allowOther
+      ? 'warning'
+      : 'error';
+    const dedupeKey = `${severity}:${ref}:${literalValue}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+
+    const fieldLabel = labelFor(fieldId);
+    const subject = `'${literalValue}'`;
+
+    let message: string;
+    if (vocab.allowOther) {
+      message = `"${fieldLabel}": ${subject} is not a predefined option and will never match. Custom "Other" answers are stored as '${OTHER_VALUE_PREFIX}${literalValue}'.`;
+    } else if (vocab.options.length === 0) {
+      message = `"${fieldLabel}" has no options configured, so ${subject} is not a valid option.`;
+    } else {
+      message = `"${fieldLabel}": ${subject} is not a valid option. Valid options: ${formatValidOptions(vocab.options)}.`;
+    }
+
+    issues.push({
+      severity,
+      ref,
+      fieldId,
+      value: literalValue,
+      message,
+    });
+  };
+
+  const walk = (node: jsep.Expression): void => {
+    switch (node.type) {
+      case 'BinaryExpression':
+      case 'LogicalExpression': {
+        const n = node as unknown as {
+          operator: string;
+          left: jsep.Expression;
+          right: jsep.Expression;
+        };
+        if (n.operator === '==' || n.operator === '!=') {
+          const leftRef = placeholderFromNode(n.left, parsed.placeholders);
+          const rightStr = stringLiteralFromNode(n.right);
+          if (leftRef && rightStr !== undefined) {
+            checkValue(leftRef.ref, rightStr);
+          }
+          const rightRef = placeholderFromNode(n.right, parsed.placeholders);
+          const leftStr = stringLiteralFromNode(n.left);
+          if (rightRef && leftStr !== undefined) {
+            checkValue(rightRef.ref, leftStr);
+          }
+        }
+        walk(n.left);
+        walk(n.right);
+        break;
+      }
+      case 'UnaryExpression': {
+        const n = node as unknown as {argument: jsep.Expression};
+        walk(n.argument);
+        break;
+      }
+      case 'ConditionalExpression': {
+        const n = node as unknown as {
+          test: jsep.Expression;
+          consequent: jsep.Expression;
+          alternate: jsep.Expression;
+        };
+        walk(n.test);
+        walk(n.consequent);
+        walk(n.alternate);
+        break;
+      }
+      case 'CallExpression': {
+        const n = node as unknown as {arguments: jsep.Expression[]};
+        for (const arg of n.arguments) walk(arg);
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  walk(parsed.ast);
+  return issues;
+};

@@ -19,6 +19,7 @@ import {
   isReferenceableMetadataKey,
   splitRelatedReference,
   UiSpecModel,
+  validateExpressionVocab,
 } from '@faims3/data-model';
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
@@ -92,8 +93,9 @@ const isReferenceableField = (field: {
  * Property editor shared by ComputedNumber and ComputedText.
  *
  * Adds a chip expression editor under {@link BaseFieldEditor}. The stored
- * value is still `{storageId}`; chips and the `@` popup are display/insert only.
- * The expression is compiled on change and errors show inline.
+ * value is still `{storageId}`; chips, the `@` popup, and the fixed-vocab
+ * option popup are display/insert only. The expression is compiled on change
+ * and errors and vocab warnings show inline.
  */
 export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   const field = useAppSelector(
@@ -185,11 +187,17 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   );
 
   /**
-   * Compile error (or missing/unsafe metadata). Empty source is not an error.
-   * Uses the per-form wrapper so `{_PARENT…}` is checked against this form.
+   * Compile error, metadata/cycle checks, and fixed-vocab option validation.
+   * Empty source is not an error. Uses the per-form wrapper so `{_PARENT…}`
+   * is checked against this form.
    */
-  const validationError = useMemo(() => {
-    if (expression.trim() === '') return null;
+  const {validationError, validationWarnings} = useMemo<{
+    validationError: string | null;
+    validationWarnings: string[];
+  }>(() => {
+    if (expression.trim() === '') {
+      return {validationError: null, validationWarnings: []};
+    }
     try {
       compileComputedExpressionForForm({
         source: expression,
@@ -203,25 +211,59 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
         .filter((key): key is string => key !== null);
       const missing = metadataKeys.find(key => !(key in custom));
       if (missing) {
-        return `{${encodeMetadataRef(missing)}}: "${missing}" is not a custom metadata key on this notebook (see the Info panel)`;
+        return {
+          validationError: `{${encodeMetadataRef(missing)}}: "${missing}" is not a custom metadata key on this notebook (see the Info panel)`,
+          validationWarnings: [],
+        };
       }
       const unsafe = metadataKeys.find(key => !isReferenceableMetadataKey(key));
       if (unsafe) {
-        return `{${encodeMetadataRef(unsafe)}}: "${unsafe}" cannot be referenced - rename it to use only letters, numbers, hyphens and underscores`;
+        return {
+          validationError: `{${encodeMetadataRef(unsafe)}}: "${unsafe}" cannot be referenced - rename it to use only letters, numbers, hyphens and underscores`,
+          validationWarnings: [],
+        };
       }
       // A cycle through this field has no evaluation order.
       const cycle = computedFieldOrder({
         fields: uiSpecForCompile.fields,
         fieldIds: fieldIdsForViewset({views, viewsets}, viewsetId),
       }).cycles.find(path => path.includes(fieldName));
-      if (!cycle) return null;
-      // Show the chain starting and ending at this field.
-      const loop = cycle.slice(0, -1);
-      const start = loop.indexOf(fieldName);
-      const chain = [...loop.slice(start), ...loop.slice(0, start), fieldName];
-      return `Circular reference: ${chain.map(getFieldLabelFor).join(' -> ')}. These fields depend on each other, so none of them can be calculated.`;
+      if (cycle) {
+        // Show the chain starting and ending at this field.
+        const loop = cycle.slice(0, -1);
+        const start = loop.indexOf(fieldName);
+        const chain = [
+          ...loop.slice(start),
+          ...loop.slice(0, start),
+          fieldName,
+        ];
+        return {
+          validationError: `Circular reference: ${chain.map(getFieldLabelFor).join(' -> ')}. These fields depend on each other, so none of them can be calculated.`,
+          validationWarnings: [],
+        };
+      }
+      // Check fixed-vocabulary comparisons and defaults against field options.
+      const vocabIssues = validateExpressionVocab({
+        source: expression,
+        fields: allFields,
+        getFieldLabel: getFieldLabelFor,
+      });
+      const vocabError = vocabIssues.find(issue => issue.severity === 'error');
+      if (vocabError) {
+        return {validationError: vocabError.message, validationWarnings: []};
+      }
+      return {
+        validationError: null,
+        validationWarnings: vocabIssues
+          .filter(issue => issue.severity === 'warning')
+          .map(issue => issue.message),
+      };
     } catch (e) {
-      return e instanceof ExpressionError ? e.message : 'Invalid expression';
+      return {
+        validationError:
+          e instanceof ExpressionError ? e.message : 'Invalid expression',
+        validationWarnings: [],
+      };
     }
   }, [
     expression,
@@ -326,6 +368,17 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
             {validationError}
           </Alert>
         )}
+        {!validationError &&
+          validationWarnings.map((warning, index) => (
+            <Alert
+              key={index}
+              severity="warning"
+              sx={{mt: 1}}
+              data-testid="expression-warning"
+            >
+              {warning}
+            </Alert>
+          ))}
         <ExpressionSyntaxHelp
           isText={isText}
           docsUrl={computedFieldDocsUrl(config.docsUrl, isText)}
