@@ -4,8 +4,8 @@ set -e
 # then brings CouchDB (and optionally RustFS) up, migrates Couch, and starts the
 # rest of the stack (worker pool with --spatial, or every service with --all).
 # Usage: ./localdev.sh [--all] [--build] [--clear-db] [--spatial]
-# --spatial starts RustFS and the spatial worker pool alongside CouchDB
-# (default: CouchDB only; --all always includes the full stack).
+# --spatial starts RustFS and the spatial worker pool alongside CouchDB + couch-auth-proxy
+# (default: CouchDB + couch-auth-proxy only; --all always includes the full stack).
 
 # `wait -n` on the library watchers below needs bash 4.3+; macOS ships 3.2.
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3))); then
@@ -141,12 +141,16 @@ stop_docker_services() {
   fi
 }
 
-# Host migrate talks to published Couch on localhost even when api/.env was
-# previously rewritten for Docker DNS (`http://couchdb:5984`).
+# Host migrate talks to published Couch + proxy on localhost even when api/.env
+# was previously rewritten for Docker DNS (`http://couchdb:5984`,
+# `http://couch-auth-proxy:8000`).
 migrate_couchdb() {
+  local proxy_port="${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}"
   echo "Migrating CouchDB..."
-  echo "> COUCHDB_INTERNAL_URL=http://localhost:5984 pnpm run migrate-with-keys"
-  COUCHDB_INTERNAL_URL=http://localhost:5984 pnpm run migrate-with-keys
+  echo "> COUCHDB_INTERNAL_URL=http://localhost:5984 COUCH_AUTH_PROXY_INTERNAL_URL=http://localhost:${proxy_port} pnpm run migrate-with-keys"
+  COUCHDB_INTERNAL_URL=http://localhost:5984 \
+    COUCH_AUTH_PROXY_INTERNAL_URL="http://localhost:${proxy_port}" \
+    pnpm run migrate-with-keys
 }
 
 apply_docker_env_overrides() {
@@ -155,88 +159,34 @@ apply_docker_env_overrides() {
   echo "# Docker environment overrides" >>./api/.env
   echo "CONDUCTOR_INTERNAL_PORT=8000" >>./api/.env
   echo "COUCHDB_INTERNAL_URL=http://couchdb:5984" >>./api/.env
+  echo "COUCH_AUTH_PROXY_INTERNAL_URL=http://couch-auth-proxy:8000" >>./api/.env
   echo "ATTACHMENT_S3_ENDPOINT=http://rustfs:9000" >>./api/.env
   echo "ATTACHMENT_S3_PUBLIC_ENDPOINT=http://localhost:9000" >>./api/.env
 }
 
-wait_for_service() {
-  local start_time
-  local end_time
-  local current_time
-  local response
+wait_for_http() {
+  local label="$1"
+  local url="$2"
+  local timeout="${3:-30}"
+  local start_time end_time current_time response
+
   start_time=$(date +%s)
-  end_time=$((start_time + 30))
-  while true; do
-    current_time=$(date +%s)
-    if [ $current_time -ge $end_time ]; then
-      echo "Global timeout reached. Service did not become available within 30 seconds."
-      return 1
-    fi
-    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 http://localhost:8080/login); then
-      if [ "$response" -eq 200 ]; then
-        echo "Service is now available!"
-        return 0
-      fi
-    fi
-    echo "Service not yet available. Retrying in 2 seconds..."
-    sleep 2
-  done
-}
-
-wait_for_rustfs() {
-  local start_time
-  local end_time
-  local current_time
-  local response
-  start_time=$(date +%s)
-  end_time=$((start_time + 30))
-
-  RUSTFS_PORT=9000
-
-  echo "Waiting for RustFS on port ${RUSTFS_PORT}..."
+  end_time=$((start_time + timeout))
+  echo "Waiting for ${label} at ${url}..."
 
   while true; do
     current_time=$(date +%s)
-    if [ $current_time -ge $end_time ]; then
-      echo "Global timeout reached. RustFS did not become available within 30 seconds."
+    if [ "$current_time" -ge "$end_time" ]; then
+      echo "Global timeout reached. ${label} did not become available within ${timeout} seconds."
       return 1
     fi
-    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 http://localhost:${RUSTFS_PORT}/health); then
+    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "$url"); then
       if [ "$response" -eq 200 ]; then
-        echo "RustFS is now available!"
+        echo "${label} is now available!"
         return 0
       fi
     fi
-    echo "RustFS not yet available. Retrying in 2 seconds..."
-    sleep 2
-  done
-}
-
-wait_for_couchdb() {
-  local start_time
-  local end_time
-  local current_time
-  local response
-  start_time=$(date +%s)
-  end_time=$((start_time + 30))
-
-  COUCHDB_PORT=5984
-
-  echo "Waiting for CouchDB on port ${COUCHDB_PORT}..."
-
-  while true; do
-    current_time=$(date +%s)
-    if [ $current_time -ge $end_time ]; then
-      echo "Global timeout reached. CouchDB did not become available within 30 seconds."
-      return 1
-    fi
-    if response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 http://localhost:${COUCHDB_PORT}/_up); then
-      if [ "$response" -eq 200 ]; then
-        echo "CouchDB is now available!"
-        return 0
-      fi
-    fi
-    echo "CouchDB not yet available. Retrying in 2 seconds..."
+    echo "${label} not yet available. Retrying in 2 seconds..."
     sleep 2
   done
 }
@@ -299,18 +249,26 @@ echo "Starting docker service..."
 stop_docker_services
 
 if [ "$SPATIAL" = true ]; then
-  echo "Starting CouchDB and RustFS..."
-  ${docker_prefix} up ${BUILD_FLAG} -d couchdb rustfs
+  echo "Starting CouchDB, couch-auth-proxy, and RustFS..."
+  ${docker_prefix} up ${BUILD_FLAG} -d couchdb couch-auth-proxy rustfs
 else
-  echo "Starting CouchDB (skipping RustFS and spatial workers)..."
-  ${docker_prefix} up ${BUILD_FLAG} -d couchdb
+  echo "Starting CouchDB + couch-auth-proxy (skipping RustFS and spatial workers)..."
+  ${docker_prefix} up ${BUILD_FLAG} -d couchdb couch-auth-proxy
 fi
 
 echo "Waiting for CouchDB to become available..."
-if wait_for_couchdb; then
+if wait_for_http "CouchDB" "http://localhost:${COUCHDB_EXTERNAL_PORT:-5984}/_up" 30; then
   echo "CouchDB is ready!"
 else
   echo "Failed to connect to CouchDB. Exiting."
+  exit 1
+fi
+
+echo "Waiting for couch-auth-proxy to become available..."
+if wait_for_http "couch-auth-proxy" "http://localhost:${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}/_couch-auth-proxy/health" 45; then
+  echo "couch-auth-proxy is ready!"
+else
+  echo "Failed to connect to couch-auth-proxy. Exiting."
   exit 1
 fi
 
@@ -318,7 +276,7 @@ migrate_couchdb
 
 if [ "$SPATIAL" = true ]; then
   echo "Waiting for RustFS to become available..."
-  if wait_for_rustfs; then
+  if wait_for_http "RustFS" "http://localhost:9000/health" 30; then
     echo "RustFS is ready!"
   else
     echo "Failed to connect to RustFS. Exiting."
@@ -327,29 +285,34 @@ if [ "$SPATIAL" = true ]; then
 fi
 
 if [ "$ALL_SERVICES" = false ]; then
-  COUCHDB_PORT=5984
+  COUCHDB_PORT="${COUCHDB_EXTERNAL_PORT:-5984}"
+  PROXY_PORT="${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}"
   if [ "$SPATIAL" = true ]; then
     echo "Starting spatial worker pool..."
     ${docker_prefix} up ${BUILD_FLAG} -d capacity-manager spatial-worker
     RUSTFS_PORT=9000
     echo ""
     echo "=========================================="
-    echo "CouchDB is running:"
+    echo "CouchDB + couch-auth-proxy + RustFS are running:"
     echo "CouchDB Admin UI: http://localhost:${COUCHDB_PORT}/_utils"
+    echo "couch-auth-proxy (app sync): http://localhost:${PROXY_PORT}"
+    echo "Point COUCHDB_PUBLIC_URL at the proxy; COUCHDB_INTERNAL_URL at Couch."
     echo "RustFS S3 API: http://localhost:${RUSTFS_PORT}"
     echo "RustFS Console: http://localhost:9001"
     echo "=========================================="
     echo ""
-    echo "Note: CouchDB, RustFS, and the spatial worker pool are running."
+    echo "Note: CouchDB, couch-auth-proxy, RustFS, and the spatial worker pool are running."
     echo "To start all services in Docker, run with --all flag."
   else
     echo ""
     echo "=========================================="
-    echo "CouchDB is running:"
+    echo "CouchDB + couch-auth-proxy are running:"
     echo "CouchDB Admin UI: http://localhost:${COUCHDB_PORT}/_utils"
+    echo "couch-auth-proxy (app sync): http://localhost:${PROXY_PORT}"
+    echo "Point COUCHDB_PUBLIC_URL at the proxy; COUCHDB_INTERNAL_URL at Couch."
     echo "=========================================="
     echo ""
-    echo "Note: CouchDB only (pass --spatial to enable RustFS and the spatial"
+    echo "Note: CouchDB + proxy only (pass --spatial to enable RustFS and the spatial"
     echo "worker pool; map-layer ingest and object storage are unavailable)."
   fi
 else
@@ -361,7 +324,7 @@ else
   ${docker_prefix} up ${BUILD_FLAG} -d
 
   echo "Waiting for service to become available at http://localhost:8080..."
-  if wait_for_service; then
+  if wait_for_http "Service" "http://localhost:8080/login" 30; then
     echo "Continuing with the rest of the script..."
   else
     echo "Failed to connect to the service. Exiting."

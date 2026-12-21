@@ -1,10 +1,11 @@
 #!/bin/bash
 
-# Purge local install and compile artifacts.
+# Purge local install, compile, and env artifacts.
 #
-#   ./scripts/purge.sh .              # node_modules under <directory>
-#   ./scripts/purge.sh --build        # hardcoded build/dist/CDK caches
-#   ./scripts/purge.sh . --build      # both
+#   ./scripts/purge.sh .                # node_modules under <directory>
+#   ./scripts/purge.sh --build          # hardcoded build/dist/CDK caches
+#   ./scripts/purge.sh --env            # .env files (keeps .env.dist)
+#   ./scripts/purge.sh . --build --env  # all of the above
 #
 # --build paths are listed explicitly so we never glob a source tree named
 # build/ or dist/.
@@ -15,12 +16,14 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 
 usage() {
-  echo "Usage: $0 [--build] [<directory>]"
+  echo "Usage: $0 [--build] [--env] [<directory>]"
   echo
   echo "  <directory>  Recursively delete node_modules under this path."
-  echo "               Required unless --build is given alone."
+  echo "               Required unless --build or --env is given."
   echo "  --build      Delete hardcoded compile output, dist folders, and"
   echo "               CDK asset caches for this repo (see BUILD_PATHS)."
+  echo "  --env        Delete local-dev .env files via scripts/clearEnv.sh --env-only"
+  echo "               (keeps .env.dist, api/keys, local.ini, and deploy/ops .env files)."
 }
 
 # Compile / bundler / native / docs / CDK output only. Do not add source
@@ -96,13 +99,22 @@ remove_build_artifacts() {
   echo "Build purge complete. Removed $items_removed items."
 }
 
+remove_env_files() {
+  "$script_dir/clearEnv.sh" --env-only
+}
+
 purge_build=false
+purge_env=false
 directory=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --build)
       purge_build=true
+      shift
+      ;;
+    --env)
+      purge_env=true
       shift
       ;;
     -h | --help)
@@ -130,7 +142,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ -z "$directory" ] && [ "$purge_build" = false ]; then
+if [ -z "$directory" ] && [ "$purge_build" = false ] && [ "$purge_env" = false ]; then
   usage
   exit 1
 fi
@@ -146,4 +158,8 @@ fi
 
 if [ "$purge_build" = true ]; then
   remove_build_artifacts
+fi
+
+if [ "$purge_env" = true ]; then
+  remove_env_files
 fi

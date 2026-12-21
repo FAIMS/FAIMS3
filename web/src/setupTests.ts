@@ -2,6 +2,7 @@
 
 import {cleanup} from '@testing-library/react';
 import {afterAll, afterEach, vi} from 'vitest';
+import {flushDefaultEmotionCache} from '../../scripts/vitest-helpers.mjs';
 
 class ResizeObserverMock {
   observe(): void {}
@@ -61,7 +62,7 @@ function getInitialDescriptors(): SavedDescriptor[] {
 
 const initialDescriptors = getInitialDescriptors();
 
-afterAll(() => {
+afterAll(async () => {
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -88,4 +89,5 @@ afterAll(() => {
     document.body.style.overflow = '';
     document.documentElement.style.overflow = '';
   }
+  await flushDefaultEmotionCache(() => import('@emotion/react'));
 });

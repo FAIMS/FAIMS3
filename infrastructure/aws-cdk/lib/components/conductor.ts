@@ -81,6 +81,20 @@ export interface ConductorRuntimeEnvInput {
    * `couchDBEndpoint` — never fall back to the public hostname.
    */
   couchDBInternalUrl: string;
+  /**
+   * When true, Conductor warms couch-auth-proxy via
+   * `COUCH_AUTH_PROXY_INTERNAL_URL` (falling back to `COUCHDB_PUBLIC_URL`)
+   * before patching `dbacl` (`COUCH_AUTH_PROXY_ENABLED`). When false, skip
+   * proxy HTTP while still installing `_design/faims_acl_shape`.
+   */
+  couchAuthProxyEnabled?: boolean;
+  /**
+   * In-VPC HTTP URL for `couch-auth-proxy` (`COUCH_AUTH_PROXY_INTERNAL_URL`),
+   * e.g. `http://couch-auth-proxy.proxy.internal.<baseDomain>:8000`.
+   * Set when `couchAuthProxyEnabled` is true so Conductor warms the proxy
+   * inside the VPC instead of hairpinning through the public ALB.
+   */
+  couchAuthProxyInternalUrl?: string;
   couchDBPort: number;
   conductorExternalPort: number;
   conductorInternalPort: number;
@@ -138,6 +152,16 @@ export function buildConductorRuntimeEnv(
       : 'true';
   env.COUCHDB_PUBLIC_URL = input.couchDBEndpoint;
   env.COUCHDB_INTERNAL_URL = input.couchDBInternalUrl;
+  if (input.couchAuthProxyEnabled !== undefined) {
+    env.COUCH_AUTH_PROXY_ENABLED = input.couchAuthProxyEnabled
+      ? 'true'
+      : 'false';
+  }
+  if (input.couchAuthProxyInternalUrl) {
+    env.COUCH_AUTH_PROXY_INTERNAL_URL = input.couchAuthProxyInternalUrl;
+  } else {
+    delete env.COUCH_AUTH_PROXY_INTERNAL_URL;
+  }
   env.COUCHDB_EXTERNAL_PORT = String(input.couchDBPort);
   env.CONDUCTOR_EXTERNAL_PORT = String(input.conductorExternalPort);
   env.CONDUCTOR_INTERNAL_PORT = String(input.conductorInternalPort);
@@ -218,7 +242,11 @@ export interface FaimsConductorProps {
   couchDbAdminSecret: sm.Secret;
   /** CouchDB port (external / public ALB) */
   couchDBPort: number;
-  /** Public CouchDB endpoint (format: https://domain:port) */
+  /**
+   * Public CouchDB endpoint (format: https://domain:port). When
+   * couch-auth-proxy is enabled this is the proxy hostname; otherwise the
+   * ALB → Couch hostname.
+   */
   couchDBEndpoint: string;
   /**
    * In-VPC CouchDB URL (format: http://couchdb.internal.<baseDomain>:5984).
@@ -226,6 +254,18 @@ export interface FaimsConductorProps {
    * `environment` — do not overlay a second Couch URL on those tasks.
    */
   couchDBInternalUrl: string;
+  /**
+   * When true, Conductor warms couch-auth-proxy via
+   * `COUCH_AUTH_PROXY_INTERNAL_URL` (falling back to `COUCHDB_PUBLIC_URL`)
+   * before patching `dbacl` (`COUCH_AUTH_PROXY_ENABLED`). When false, skip
+   * proxy HTTP while still installing `_design/faims_acl_shape`.
+   */
+  couchAuthProxyEnabled?: boolean;
+  /**
+   * In-VPC HTTP URL for `couch-auth-proxy` (`COUCH_AUTH_PROXY_INTERNAL_URL`),
+   * e.g. `http://couch-auth-proxy.proxy.internal.<baseDomain>:8000`.
+   */
+  couchAuthProxyInternalUrl?: string;
   /** Public URL for the /web (new conductor) */
   webUrl: string;
   /** Public URL for web app */
@@ -402,6 +442,8 @@ export class FaimsConductor extends Construct {
       appId: props.appId,
       couchDBEndpoint: props.couchDBEndpoint,
       couchDBInternalUrl: props.couchDBInternalUrl,
+      couchAuthProxyEnabled: props.couchAuthProxyEnabled,
+      couchAuthProxyInternalUrl: props.couchAuthProxyInternalUrl,
       couchDBPort: props.couchDBPort,
       conductorExternalPort: this.externalPort,
       conductorInternalPort: this.internalPort,

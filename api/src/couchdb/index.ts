@@ -17,6 +17,7 @@ import {
   DATABASE_TYPE,
   DatabaseInterface,
   DatabaseType,
+  hashProxyAclState,
   initAuthDB,
   initDataDB,
   initInvitesDB,
@@ -28,12 +29,14 @@ import {
   initTemplatesDB,
   initTombstoneDB,
   InvitesDB,
+  isProxyAclUpToDate,
   GetDbById,
   collectProjectDataDbs,
   dataDbNameForProject,
   mapWithConcurrencyLimit,
   migrateDbs,
   ProjectDataDbRef,
+  recordProxyAclState,
   registerDbAtCurrentVersion,
   unregisterDbMigrationDoc,
   unregisterDbSetupDoc,
@@ -57,6 +60,10 @@ import Nano from 'nano';
 import {initialiseJWTKey} from '../auth/keySigning/initJWTKeys';
 import {config} from '../buildconfig';
 import * as Exceptions from '../exceptions';
+import {
+  createProxyAclReconciler,
+  ensureProjectDataDbAcl,
+} from './couchAuthProxyAcl';
 import {createDbSetupRunLogger, handleDbSetupEvent} from './dbSetupLog';
 import {getAllProjectsListing} from './notebooks';
 import type {StartupMigrationLockStore} from './startupMigrationLock';
@@ -497,6 +504,89 @@ export const DB_INIT_CONCURRENCY = 8;
  */
 const DATA_DB_MIGRATION_CONCURRENCY = 4;
 
+type PendingProxyAclTarget = {
+  projectId: string;
+  dbName: string;
+  dataDb: DatabaseInterface<ProjectDataObject>;
+  forceSetup?: boolean;
+};
+
+/**
+ * Ensure `dbacl` is patched onto `_design/acl` for one project data DB and
+ * record the resulting `proxyAcl` hash in `db-setup`. Shared by both
+ * `initialiseDataDb` and the background reconciler so there is one path.
+ *
+ * Returns `true` when up-to-date or patched (or when the proxy is disabled),
+ * and `false` when `_design/acl` is still missing or an error occurred while
+ * `COUCH_AUTH_PROXY_ENABLED` is true.
+ */
+const trySyncDataDbProxyAcl = async ({
+  projectId,
+  dbName,
+  dataDb,
+  forceSetup = false,
+}: PendingProxyAclTarget): Promise<boolean> => {
+  try {
+    const setupStore = getMigrationDbStore();
+    const proxyAclHash = await hashProxyAclState({
+      projectId,
+      proxyEnabled: config.couchAuthProxyEnabled,
+    });
+    const proxyAclUpToDate =
+      !forceSetup &&
+      (await isProxyAclUpToDate({
+        setupStore,
+        dbName,
+        hash: proxyAclHash,
+      }));
+    if (proxyAclUpToDate) {
+      return true;
+    }
+
+    const result = await ensureProjectDataDbAcl({
+      projectId,
+      dbName,
+      db: dataDb,
+      requireProxyDdoc: false,
+      ensureShapeDoc: false,
+    });
+    if (
+      result.status !== 'missing_proxy_ddoc' ||
+      !config.couchAuthProxyEnabled
+    ) {
+      await recordProxyAclState({
+        setupStore,
+        dbName,
+        hash: proxyAclHash,
+      });
+      return true;
+    }
+    return false;
+  } catch (e) {
+    console.warn(
+      `Warning: could not warm/patch proxy ACL for ${dbName}:`,
+      e instanceof Error ? e.message : e
+    );
+    return false;
+  }
+};
+
+const proxyAclReconciler = createProxyAclReconciler<PendingProxyAclTarget>({
+  reconcile: (_dbName, target) => trySyncDataDbProxyAcl(target),
+  onResolvedAll: rounds => {
+    console.log(
+      `${DB_INIT_LOG} Reconciled proxy ACL for all pending data DB(s) after ${rounds} retry round(s)`
+    );
+  },
+  onExhausted: (remaining, rounds) => {
+    console.error(
+      `${DB_INIT_LOG} Proxy ACL reconciliation exhausted after ${rounds} round(s); ` +
+        `still pending (${remaining.length}): ${remaining.join(', ')}. ` +
+        `Run 'pnpm --filter=@faims3/api run repair-data-db-acl --write' once couch-auth-proxy is healthy.`
+    );
+  },
+});
+
 /**
  * Initialises the database level configuration for a project's data DB. Can
  * create the DB if it doesn't already exist.
@@ -559,6 +649,30 @@ export const initialiseDataDb = async ({
     );
   }
 
+  // When COUCH_AUTH_PROXY_ENABLED: patch FAIMS `dbacl` (warming via
+  // COUCH_AUTH_PROXY_INTERNAL_URL / COUCHDB_PUBLIC_URL if `_design/acl` is
+  // absent). If the proxy is still starting/unreachable, enqueue for bounded
+  // background reconciliation so Conductor self-heals once the proxy is up.
+  // In unit tests there is usually no proxy — skip rather than fail init.
+  if (!isTesting) {
+    const synced = await trySyncDataDbProxyAcl({
+      projectId,
+      dbName,
+      dataDb,
+      forceSetup,
+    });
+    if (synced) {
+      proxyAclReconciler.markResolved(dbName);
+    } else if (config.couchAuthProxyEnabled) {
+      proxyAclReconciler.enqueue(dbName, {
+        projectId,
+        dbName,
+        dataDb,
+        forceSetup,
+      });
+    }
+  }
+
   return dataDb;
 };
 
@@ -596,6 +710,7 @@ export const unregisterDataDbMigration = async ({
   project: ProjectDataDbRef;
 }) => {
   const dbName = dataDbNameForProjectRef(project);
+  proxyAclReconciler.markResolved(dbName);
   const removed = await unregisterDbMigrationDoc({
     dbType: DatabaseType.DATA,
     dbName,

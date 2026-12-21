@@ -100,9 +100,9 @@ export async function safeWriteDocument<T extends {}>({
   // Try to put directly - if no clash or _rev already provided, succeeds immediately
   try {
     return await db.put(data);
-  } catch (err: any) {
+  } catch (err: unknown) {
     // If 409 - that's a conflict - handle based on writeOnClash setting
-    if (err.status === 409) {
+    if (isPouchConflict(err)) {
       if (writeOnClash) {
         // Retry logic: fetch latest _rev and attempt write again
         let attempts = 0;
@@ -111,10 +111,10 @@ export async function safeWriteDocument<T extends {}>({
             const existingRecord = await db.get<T>(data._id);
             // Update _rev with latest version and retry the write
             return await db.put({...data, _rev: existingRecord._rev});
-          } catch (retryErr: any) {
+          } catch (retryErr: unknown) {
             attempts++;
             // If it's another 409 and we haven't hit max retries, continue loop
-            if (retryErr.status === 409 && attempts < maxRetries) {
+            if (isPouchConflict(retryErr) && attempts < maxRetries) {
               continue;
             }
             // Either hit max retries or encountered a different error
@@ -171,7 +171,7 @@ export async function batchWriteDocuments<T extends {}>({
         if (
           'error' in result &&
           result.error &&
-          result.status === 409 &&
+          isPouchConflict(result) &&
           writeOnClash
         ) {
           // Handle conflict individually
@@ -233,9 +233,9 @@ export async function writeNewDocument<T extends {}>({
     let existingDoc: PouchDB.Core.ExistingDocument<T> | undefined;
     try {
       existingDoc = await db.get(data._id);
-    } catch (err: any) {
-      // If the document doesn't exist, PouchDB will throw a 404 error
-      if (err.status !== 404) {
+    } catch (err: unknown) {
+      // If the document doesn't exist, PouchDB will throw a 404 / not_found
+      if (!isPouchNotFound(err)) {
         throw err;
       }
       existingDoc = undefined;

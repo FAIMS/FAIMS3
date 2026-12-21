@@ -11,6 +11,7 @@ monorepo (Node 24, `pnpm@10.7.0`). The relevant runnable services are:
 | Data-collection app       | `app` (`@faims3/app`) | http://localhost:3000         | Vite PWA                                           |
 | Control Centre / Designer | `web` (`@faims3/web`) | http://localhost:3001         | Vite web app (admin UI)                            |
 | CouchDB                   | docker                | http://localhost:5984/\_utils | Runs in Docker, not Node                           |
+| couch-auth-proxy          | docker                | http://localhost:5985         | Per-document sync ACL proxy (`COUCHDB_PUBLIC_URL`) |
 | RustFS                    | docker                | http://localhost:9000         | S3-compatible store for map layers (console :9001) |
 
 Shared libraries: `library/data-model` (`@faims3/data-model`),
@@ -46,10 +47,15 @@ session:
    `.env` files are gitignored so they may be missing on a fresh VM):
    `pnpm run generate-local-keys`. Then create env files if missing:
    `cp ./.env.dist ./.env; for d in api web app e2e; do [ -f ./$d/.env ] || cp ./$d/.env.dist ./$d/.env; done`
-3. Start CouchDB and RustFS first:
-   `sudo docker compose up -d couchdb rustfs`,
-   then wait for `curl http://localhost:5984/_up` and
+3. Start CouchDB, couch-auth-proxy, and RustFS first:
+   `sudo docker compose up -d --build couchdb couch-auth-proxy rustfs`, then
+   wait for `curl http://localhost:5984/_up`,
+   `curl http://localhost:5985/_couch-auth-proxy/health`, and
    `curl http://localhost:9000/health` to return 200.
+   App sync uses `COUCHDB_PUBLIC_URL` (proxy, default `:5985`); Conductor uses
+   `COUCHDB_INTERNAL_URL` (Couch, `:5984`). Set `COUCH_AUTH_PROXY_ENABLED=true`
+   in `api/.env` when the proxy is running (default in `.env.dist`); set
+   `false` and point `COUCHDB_PUBLIC_URL` at `:5984` if you skip the proxy.
 4. Initialise the database (creates the `admin` user): `pnpm run migrate-with-keys`.
 5. Start the spatial worker pool:
    `sudo docker compose up -d capacity-manager spatial-worker`.
@@ -66,8 +72,8 @@ session:
 `./localdev.sh` / `./dev.sh` automate steps 1-6 but assume `nvm`; running the
 steps directly (as above) is more reliable in this VM. Both skip RustFS and
 the spatial worker pool (steps 3's rustfs and step 5) by default and only start
-CouchDB (plus native api/app/web for `./dev.sh`); pass `--spatial` to include
-them. `./localdev.sh --all`
+CouchDB + couch-auth-proxy (plus native api/app/web for `./dev.sh`); pass
+`--spatial` to include them. `./localdev.sh --all`
 runs every service inside Docker instead of natively — slower and not needed
 for code work.
 
