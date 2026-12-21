@@ -45,12 +45,11 @@ import {useDeviceHeading} from '../../../hooks/useDeviceHeading';
 import {
   DataViewFieldRender,
   EmptyResponsePlaceholder,
-  TextWrapper,
 } from '../../../rendering/fields';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
 import {
-  bearingToCardinal,
+  bearingToCardinalLabel,
   formatBearing,
   formatBearingViewValue,
   formatBearingWithCardinal,
@@ -60,7 +59,7 @@ import {
   resolveBearingPrecision,
   roundBearing,
 } from './bearingUtils';
-import {CompassDial} from './CompassDial';
+import {BearingDirectionArrow, CompassDial} from './CompassDial';
 
 // ============================================================================
 // Types & Schema
@@ -271,22 +270,29 @@ const BearingStatusDisplay = ({
           >
             Captured bearing
           </Typography>
-          <Typography
-            variant="h6"
-            component="div"
-            sx={{fontWeight: 700, fontVariantNumeric: 'tabular-nums'}}
-            data-testid="captured-bearing-value"
+          <Stack
+            direction="row"
+            spacing={0.75}
+            sx={{alignItems: 'center', flexWrap: 'wrap'}}
           >
-            {formatBearing(bearing, precision)}{' '}
+            <BearingDirectionArrow bearingDeg={bearing} size={20} />
             <Typography
-              component="span"
-              variant="body1"
-              color="text.secondary"
-              sx={{fontWeight: 600}}
+              variant="h6"
+              component="div"
+              sx={{fontWeight: 700, fontVariantNumeric: 'tabular-nums'}}
+              data-testid="captured-bearing-value"
             >
-              {bearingToCardinal(bearing)}
+              {formatBearing(bearing, precision)}{' '}
+              <Typography
+                component="span"
+                variant="body1"
+                color="text.secondary"
+                sx={{fontWeight: 600}}
+              >
+                {bearingToCardinalLabel(bearing)}
+              </Typography>
             </Typography>
-          </Typography>
+          </Stack>
         </Box>
       </Stack>
 
@@ -651,7 +657,13 @@ const TakeBearingRenderer: DataViewFieldRender = props => {
   if (formatted === null) {
     return <EmptyResponsePlaceholder />;
   }
-  return <TextWrapper content={formatted} />;
+  const numeric = Number(props.value);
+  return (
+    <Stack direction="row" spacing={0.75} sx={{alignItems: 'center'}}>
+      <BearingDirectionArrow bearingDeg={numeric} size={18} />
+      <Typography variant="body1">{formatted}</Typography>
+    </Stack>
+  );
 };
 
 // ============================================================================

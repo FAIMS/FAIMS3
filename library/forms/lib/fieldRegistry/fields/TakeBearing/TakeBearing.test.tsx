@@ -36,6 +36,7 @@ vi.mock('../../../hooks/useDeviceHeading', () => ({
 import {takeBearingFieldSpec} from '.';
 import {
   bearingToCardinal,
+  bearingToCardinalLabel,
   formatBearing,
   formatBearingViewValue,
   parseManualBearing,
@@ -133,11 +134,23 @@ describe('bearingUtils', () => {
     expect(parseManualBearing('360', 0)).toEqual({valid: true, value: 0});
   });
 
-  it('formats view values and returns null for empty values', () => {
+  it('maps bearings to 8-point word-based direction labels', () => {
+    expect(bearingToCardinalLabel(0)).toBe('North');
+    expect(bearingToCardinalLabel(45)).toBe('North-East');
+    expect(bearingToCardinalLabel(90)).toBe('East');
+    expect(bearingToCardinalLabel(135)).toBe('South-East');
+    expect(bearingToCardinalLabel(180)).toBe('South');
+    expect(bearingToCardinalLabel(225)).toBe('South-West');
+    expect(bearingToCardinalLabel(270)).toBe('West');
+    expect(bearingToCardinalLabel(315)).toBe('North-West');
+    expect(bearingToCardinalLabel(359)).toBe('North');
+  });
+
+  it('formats view values with word-based direction and returns null for empty values', () => {
     expect(formatBearingViewValue(null)).toBeNull();
     expect(formatBearingViewValue(undefined)).toBeNull();
-    expect(formatBearingViewValue(135)).toBe('135° SE');
-    expect(formatBearingViewValue(135.5, 1)).toBe('135.5° SE');
+    expect(formatBearingViewValue(135)).toBe('135° (South-East)');
+    expect(formatBearingViewValue(135.5, 1)).toBe('135.5° (South-East)');
   });
 });
 
@@ -213,7 +226,11 @@ describe('TakeBearing component', () => {
 
       expect(screen.getByTestId('bearing-status-display')).toBeInTheDocument();
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
-        '142.5° SE'
+        '142.5° South-East'
+      );
+      expect(screen.getByTestId('bearing-direction-arrow')).toHaveAttribute(
+        'data-bearing',
+        '142.5'
       );
       expect(
         screen.getByRole('button', {name: /update bearing/i})
@@ -227,7 +244,7 @@ describe('TakeBearing component', () => {
       });
 
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
-        '90° E'
+        '90° East'
       );
 
       // Start update then cancel -> keeps 90°
@@ -237,7 +254,7 @@ describe('TakeBearing component', () => {
       );
       await user.click(screen.getByRole('button', {name: /cancel/i}));
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
-        '90° E'
+        '90° East'
       );
       expect(setFieldDataCalls).toEqual([]);
 
@@ -246,7 +263,7 @@ describe('TakeBearing component', () => {
       await user.click(screen.getByRole('button', {name: /confirm/i}));
       expect(setFieldDataCalls).toEqual([142]);
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
-        '142° SE'
+        '142° South-East'
       );
     });
   });
@@ -287,7 +304,11 @@ describe('TakeBearing component', () => {
       expect(typeof setFieldDataCalls[0]).toBe('number');
       expect(screen.getByTestId('bearing-status-display')).toBeInTheDocument();
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
-        '270.4° W'
+        '270.4° West'
+      );
+      expect(screen.getByTestId('bearing-direction-arrow')).toHaveAttribute(
+        'data-bearing',
+        '270.4'
       );
     });
 
@@ -298,7 +319,7 @@ describe('TakeBearing component', () => {
       });
 
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
-        '180° S'
+        '180° South'
       );
 
       await user.click(screen.getByRole('button', {name: /update bearing/i}));
@@ -306,9 +327,29 @@ describe('TakeBearing component', () => {
 
       await user.click(screen.getByRole('button', {name: /cancel/i}));
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
-        '180° S'
+        '180° South'
       );
       expect(setFieldDataCalls).toEqual([]);
+    });
+  });
+
+  describe('View-only renderer', () => {
+    it('renders bearing, word-based direction, and directional arrow', () => {
+      const ViewComponent = takeBearingFieldSpec.view.component;
+      render(<ViewComponent value={45} config={{}} />);
+
+      expect(screen.getByText('45° (North-East)')).toBeInTheDocument();
+      expect(screen.getByTestId('bearing-direction-arrow')).toHaveAttribute(
+        'data-bearing',
+        '45'
+      );
+    });
+
+    it('renders empty placeholder when value is null', () => {
+      const ViewComponent = takeBearingFieldSpec.view.component;
+      render(<ViewComponent value={null} config={{}} />);
+
+      expect(screen.getByText(/no response provided/i)).toBeInTheDocument();
     });
   });
 });

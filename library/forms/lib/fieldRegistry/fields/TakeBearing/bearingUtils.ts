@@ -8,6 +8,17 @@ export const MAX_BEARING_PRECISION = 3;
 
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
+const CARDINAL_LABELS = [
+  'North',
+  'North-East',
+  'East',
+  'South-East',
+  'South',
+  'South-West',
+  'West',
+  'North-West',
+] as const;
+
 /** Clamp precision to an integer in [0, 3], defaulting to 0 decimal places. */
 export function resolveBearingPrecision(precision?: number): number {
   if (typeof precision !== 'number' || !Number.isFinite(precision)) {
@@ -34,11 +45,18 @@ export function roundBearing(degrees: number, precision: number): number {
   return rounded;
 }
 
-/** Return the 8-point cardinal direction for a bearing in degrees. */
+/** Return the 8-point cardinal abbreviation for a bearing in degrees (e.g. "SE"). */
 export function bearingToCardinal(degrees: number): string {
   const normalized = normalizeHeading(degrees);
   const index = Math.round(normalized / 45) % CARDINALS.length;
   return CARDINALS[index];
+}
+
+/** Return the 8-point word-based direction for a bearing in degrees (e.g. "South-East"). */
+export function bearingToCardinalLabel(degrees: number): string {
+  const normalized = normalizeHeading(degrees);
+  const index = Math.round(normalized / 45) % CARDINAL_LABELS.length;
+  return CARDINAL_LABELS[index];
 }
 
 /** Format a numeric bearing with fixed decimal places and degree symbol. */
@@ -94,9 +112,10 @@ export function formatBearingViewValue(
   if (!Number.isFinite(numeric)) {
     return null;
   }
-  if (precision !== undefined) {
-    return formatBearingWithCardinal(numeric, precision);
-  }
   const normalized = normalizeHeading(numeric);
-  return `${normalized}° ${bearingToCardinal(normalized)}`;
+  const degreeText =
+    precision !== undefined
+      ? formatBearing(normalized, precision)
+      : `${normalized}°`;
+  return `${degreeText} (${bearingToCardinalLabel(normalized)})`;
 }

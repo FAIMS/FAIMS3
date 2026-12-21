@@ -3,7 +3,10 @@
 import {Box} from '@mui/material';
 import {useTheme} from '@mui/material/styles';
 import {useEffect, useRef, useState} from 'react';
-import {signedHeadingDelta} from '../../../components/maps/heading';
+import {
+  normalizeHeading,
+  signedHeadingDelta,
+} from '../../../components/maps/heading';
 
 interface CompassDialProps {
   /** Current bearing in degrees (0 = North, clockwise), or null while waiting. */
@@ -179,6 +182,56 @@ export const CompassDial = ({
             strokeWidth="2"
           />
         </g>
+      </svg>
+    </Box>
+  );
+};
+
+interface BearingDirectionArrowProps {
+  /** Bearing in degrees clockwise from screen-up (0° = North / up). */
+  bearingDeg: number;
+  /** Icon diameter in pixels. Defaults to 20. */
+  size?: number;
+}
+
+/**
+ * Simple inline directional arrow where screen-up represents North (0°).
+ */
+export const BearingDirectionArrow = ({
+  bearingDeg,
+  size = 20,
+}: BearingDirectionArrowProps) => {
+  const theme = useTheme();
+  const angle = normalizeHeading(bearingDeg);
+
+  return (
+    <Box
+      component="span"
+      aria-hidden="true"
+      data-testid="bearing-direction-arrow"
+      data-bearing={angle}
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: size,
+        height: size,
+        flexShrink: 0,
+      }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        style={{
+          display: 'block',
+          transform: `rotate(${angle}deg)`,
+        }}
+      >
+        <path
+          d="M12 2L19 20L12 16L5 20L12 2Z"
+          fill={theme.palette.primary.main}
+        />
       </svg>
     </Box>
   );
