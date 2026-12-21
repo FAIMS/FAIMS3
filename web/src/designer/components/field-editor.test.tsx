@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Field delete warns when the field existed at designer open and records exist.
+ * Collapsed field headers also show an Error chip for semantic validation failures.
  */
 
 import {DndContext} from '@dnd-kit/core';

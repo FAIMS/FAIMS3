@@ -264,8 +264,8 @@ export const getChoiceOptionValueSet = (field: FieldType): Set<string> => {
 };
 
 /**
- * Operators whose condition value is a list of options (`string[]`) rather
- * than a single scalar option value.
+ * True for single-choice operators (`is-one-of` / `is-not-one-of`) whose
+ * condition value is a list of options (`string[]`) rather than a scalar value.
  */
 export const isMultiValueOperator = (
   operator: ConditionRuleOperator

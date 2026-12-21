@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * @file Unit tests for condition traversal and option/field reference rewrites.
+ * @file Unit tests for condition traversal, option/field reference rewrites,
+ * and condition rule value validation.
  */
 
 import {describe, expect, it} from 'vitest';

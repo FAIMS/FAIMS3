@@ -72,7 +72,7 @@ const CHOICE_FIELD_COMPONENTS = new Set([
 ]);
 
 /**
- * Prefix of a stored custom "Other" answer, e.g. `Other: loam`. Must match
+ * Prefix of a stored custom "Other" answer, e.g. `Other: loam`. Re-exported as
  * `OTHER_PREFIX` in `@faims3/forms` (`lib/hooks/useOtherOption.ts`).
  */
 export const OTHER_VALUE_PREFIX = 'Other: ';

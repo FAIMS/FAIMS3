@@ -689,7 +689,12 @@ const FieldEditorComponent = ({
                 </Typography>
               )}
               {/* Chips below question + helper text */}
-              <Stack direction="row" spacing={1} sx={{flexWrap: 'wrap'}}>
+              <Stack
+                direction="row"
+                spacing={1}
+                useFlexGap
+                sx={{flexWrap: 'wrap'}}
+              >
                 <Chip
                   label={fieldComponentDisplayName}
                   size="small"

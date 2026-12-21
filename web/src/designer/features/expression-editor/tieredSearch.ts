@@ -6,9 +6,13 @@
 
 import {weightedFuzzySearch} from '../search';
 
-/** Match tiers, best first. A tier always outranks the fuzzy score. */
+// Match tiers, best first. A tier always outranks the fuzzy score, so a
+// short name such as avg cannot be pushed down by a long field heading.
+/** Highest match tier: exact match on the query. */
 export const MATCH_EXACT = 0;
+/** Middle match tier: prefix match on the query. */
 export const MATCH_PREFIX = 1;
+/** Lowest match tier: fuzzy match on the query. */
 export const MATCH_FUZZY = 2;
 
 /** One ranked hit, with the original list index for a stable tie-break. */
@@ -26,7 +30,7 @@ export type TieredSearchHit<T> = {
  * Exact matches, then prefix matches, then weighted fuzzy matches. An exact
  * or prefix match is kept even if fuzzysort dropped it below threshold.
  *
- * @param compare - Tie-break after tier. Callers add score and their own
+ * @param args.compare - Tie-break after tier. Callers add score and their own
  *   secondary keys (kind, name, or original order).
  */
 export const rankExactPrefixFuzzy = <T extends object>(args: {
