@@ -133,13 +133,16 @@ keys are generated for you.
   ./localdev.sh --all --clear-db
   ```
 
-- **Skip spatial stack**: Use `--no-spatial` to start only CouchDB (no
-  RustFS, no spatial worker pool). Map-layer ingest is unavailable. Cannot
-  be combined with `--all`.
+- **Spatial stack**: `./dev.sh` starts only CouchDB by default (skipping
+  RustFS and the spatial worker pool for faster startup). Pass `--spatial` to
+  enable GDAL checks, RustFS, and the spatial worker pool:
 
   ```bash
-  ./dev.sh --no-spatial
+  ./dev.sh --spatial
   ```
+
+  When running `./localdev.sh` directly, pass `--no-spatial` to start only
+  CouchDB (cannot be combined with `--all`).
 
 ### Loading sample notebooks and templates
 
@@ -183,17 +186,18 @@ This runs:
 
 Use the admin user/password from `api/.env` to login.
 
-These two commands are bundled into `dev.sh` i.e.
+These two commands are bundled into `dev.sh` (skips RustFS and the spatial
+worker pool by default for faster startup):
 
 ```bash
 ./dev.sh
 ```
 
-For the data-collection app without map layers, skip RustFS and the spatial
-worker pool:
+To also start RustFS and the spatial worker pool for map-layer ingest, pass
+`--spatial`:
 
 ```bash
-./dev.sh --no-spatial
+./dev.sh --spatial
 ```
 
 Another way to run the applications on MacOS or Linux is to use the `Procfile` and
