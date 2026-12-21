@@ -1,10 +1,11 @@
 #!/bin/bash -e
 
 # Local development entrypoint. Warns if GDAL, tippecanoe, or pmtiles is
-# missing. GeoPackage export runs on the API host. Map-layer ingest runs in
-# the spatial-worker container (docker compose), which has its own GDAL.
-# Usage: ./dev.sh [--no-spatial] [--all] [--build] [--clear-db]
-# --no-spatial skips GDAL checks, RustFS, and the spatial worker pool.
+# missing when --spatial is enabled. GeoPackage export runs on the API host.
+# Map-layer ingest runs in the spatial-worker container (docker compose), which
+# has its own GDAL.
+# Usage: ./dev.sh [--spatial] [--all] [--build] [--clear-db]
+# --spatial enables GDAL checks, RustFS, and the spatial worker pool (default: false).
 
 check_gdal() {
   echo "=========================================="
@@ -63,23 +64,23 @@ check_gdal() {
   echo ""
 }
 
-NO_SPATIAL=false
+SPATIAL=false
 for arg in "$@"; do
   case $arg in
-  --no-spatial)
-    NO_SPATIAL=true
+  --spatial)
+    SPATIAL=true
     ;;
   esac
 done
 
-if [ "$NO_SPATIAL" = true ]; then
-  echo "Skipping GDAL/spatial tooling checks (--no-spatial)."
-  echo ""
-else
+if [ "$SPATIAL" = true ]; then
   check_gdal
+else
+  echo "Skipping GDAL/spatial tooling checks (pass --spatial to enable)."
+  echo ""
 fi
 
-# localdev.sh starts CouchDB (and RustFS + the spatial worker pool unless
-# --no-spatial). Native api/app/web follow.
+# localdev.sh starts CouchDB (and RustFS + the spatial worker pool when
+# --spatial is passed). Native api/app/web follow.
 ./localdev.sh "$@"
 pnpm run dev

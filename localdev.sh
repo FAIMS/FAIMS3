@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -e
 # Takes down any running docker compose in this project, optionally prunes volumes,
-# then brings CouchDB (and RustFS) up, migrates Couch, and starts the rest of
-# the stack (worker pool, or every service with --all).
-# Usage: ./localdev.sh [--all] [--build] [--clear-db] [--no-spatial]
-# --no-spatial starts CouchDB only (no RustFS, no spatial worker pool).
-# Incompatible with --all.
+# then brings CouchDB (and optionally RustFS) up, migrates Couch, and starts the
+# rest of the stack (worker pool with --spatial, or every service with --all).
+# Usage: ./localdev.sh [--all] [--build] [--clear-db] [--spatial]
+# --spatial starts RustFS and the spatial worker pool alongside CouchDB + couch-auth-proxy
+# (default: CouchDB + couch-auth-proxy only; --all always includes the full stack).
 
 # `wait -n` on the library watchers below needs bash 4.3+; macOS ships 3.2.
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3))); then
@@ -17,7 +17,7 @@ fi
 ALL_SERVICES=false
 BUILD_FLAG=""
 CLEAR_DB=false
-NO_SPATIAL=false
+SPATIAL=false
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -34,21 +34,20 @@ while [[ $# -gt 0 ]]; do
     CLEAR_DB=true
     shift
     ;;
-  --no-spatial)
-    NO_SPATIAL=true
+  --spatial)
+    SPATIAL=true
     shift
     ;;
   *)
     echo "Unknown option: $1"
-    echo "Usage: $0 [--all] [--build] [--clear-db] [--no-spatial]"
+    echo "Usage: $0 [--all] [--build] [--clear-db] [--spatial]"
     exit 1
     ;;
   esac
 done
 
-if [ "$ALL_SERVICES" = true ] && [ "$NO_SPATIAL" = true ]; then
-  echo "--no-spatial cannot be used with --all (Docker API depends on RustFS)." >&2
-  exit 1
+if [ "$ALL_SERVICES" = true ]; then
+  SPATIAL=true
 fi
 
 # Function to check and set Node.js version
@@ -249,12 +248,12 @@ pnpm run generate-local-keys
 echo "Starting docker service..."
 stop_docker_services
 
-if [ "$NO_SPATIAL" = true ]; then
-  echo "Starting CouchDB + couch-auth-proxy (skipping RustFS and spatial workers)..."
-  ${docker_prefix} up ${BUILD_FLAG} -d couchdb couch-auth-proxy
-else
+if [ "$SPATIAL" = true ]; then
   echo "Starting CouchDB, couch-auth-proxy, and RustFS..."
   ${docker_prefix} up ${BUILD_FLAG} -d couchdb couch-auth-proxy rustfs
+else
+  echo "Starting CouchDB + couch-auth-proxy (skipping RustFS and spatial workers)..."
+  ${docker_prefix} up ${BUILD_FLAG} -d couchdb couch-auth-proxy
 fi
 
 echo "Waiting for CouchDB to become available..."
@@ -275,7 +274,7 @@ fi
 
 migrate_couchdb
 
-if [ "$NO_SPATIAL" = false ]; then
+if [ "$SPATIAL" = true ]; then
   echo "Waiting for RustFS to become available..."
   if wait_for_http "RustFS" "http://localhost:9000/health" 30; then
     echo "RustFS is ready!"
@@ -288,7 +287,7 @@ fi
 if [ "$ALL_SERVICES" = false ]; then
   COUCHDB_PORT="${COUCHDB_EXTERNAL_PORT:-5984}"
   PROXY_PORT="${COUCH_AUTH_PROXY_EXTERNAL_PORT:-5985}"
-  if [ "$NO_SPATIAL" = false ]; then
+  if [ "$SPATIAL" = true ]; then
     echo "Starting spatial worker pool..."
     ${docker_prefix} up ${BUILD_FLAG} -d capacity-manager spatial-worker
     RUSTFS_PORT=9000
@@ -313,8 +312,8 @@ if [ "$ALL_SERVICES" = false ]; then
     echo "Point COUCHDB_PUBLIC_URL at the proxy; COUCHDB_INTERNAL_URL at Couch."
     echo "=========================================="
     echo ""
-    echo "Note: CouchDB + proxy only (--no-spatial). RustFS and the spatial worker"
-    echo "pool are not running; map-layer ingest and object storage are unavailable."
+    echo "Note: CouchDB + proxy only (pass --spatial to enable RustFS and the spatial"
+    echo "worker pool; map-layer ingest and object storage are unavailable)."
   fi
 else
   # Docker needs 8000 internal + couchdb DNS (rather than localhost). Apply
