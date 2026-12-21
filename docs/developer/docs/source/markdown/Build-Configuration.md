@@ -498,11 +498,12 @@ flows use `appleKeyId` + `appleKeyContent` only.
 
 ### `couchdb`
 
-| Field          | Type   | Default | Notes                                                   |
-| -------------- | ------ | ------- | ------------------------------------------------------- |
-| `user`         | string | `admin` |                                                         |
-| `password`     | string | —       | **Secret slot.** Optional in JSON; required in API ENV. |
-| `externalPort` | number | `5984`  |                                                         |
+| Field              | Type    | Default | Notes                                                                                                |
+| ------------------ | ------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `user`             | string  | `admin` |                                                                                                      |
+| `password`         | string  | —       | **Secret slot.** Optional in JSON; required in API ENV.                                              |
+| `externalPort`     | number  | `5984`  |                                                                                                      |
+| `authProxyEnabled` | boolean | `false` | Warm `couch-auth-proxy` before patching `dbacl` (overlaid on AWS from `aws.couchAuthProxy.enabled`). |
 
 ### `conductor`
 

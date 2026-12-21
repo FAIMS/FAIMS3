@@ -2,13 +2,15 @@
 
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
-import {CircularProgress, Stack, Typography} from '@mui/material';
+import {Button, CircularProgress, Stack, Typography} from '@mui/material';
 import type {DesignerDraftStatus} from '../integration/useDesignerDraftSession';
 import {designerDraftStatusCopy} from '../integration/useDesignerDraftSession';
 
 type DesignerDraftStatusLabelProps = {
   status: DesignerDraftStatus;
   errorMessage?: string;
+  /** Shown beside a persistent save error so the open notebook can be kept as a file. */
+  onDownloadJson?: () => void;
 };
 
 function DraftStatusIcon({status}: {status: DesignerDraftStatus}) {
@@ -51,6 +53,7 @@ function DraftStatusIcon({status}: {status: DesignerDraftStatus}) {
 export function DesignerDraftStatusLabel({
   status,
   errorMessage,
+  onDownloadJson,
 }: DesignerDraftStatusLabelProps) {
   if (status === 'idle') {
     return null;
@@ -75,6 +78,18 @@ export function DesignerDraftStatusLabel({
       >
         {designerDraftStatusCopy(status, errorMessage)}
       </Typography>
+      {status === 'error' && onDownloadJson ? (
+        <Button
+          size="small"
+          variant="outlined"
+          color="error"
+          onClick={onDownloadJson}
+          data-testid="web-designer-draft-download-json"
+          sx={{textTransform: 'none', fontWeight: 700, py: 0.25}}
+        >
+          Download JSON
+        </Button>
+      ) : null}
     </Stack>
   );
 }

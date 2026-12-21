@@ -664,6 +664,68 @@ test('parseApiEnv maps a generated api env into ApiRuntimeConfig', () => {
     'org.fedarch.faims3://',
   ]);
   assert.equal(parsed.localCouchdbAuth.password, 'pw');
+  assert.equal(parsed.couchAuthProxyEnabled, false);
+});
+
+test('parseApiEnv defaults couchAuthProxyEnabled true when omitted and honours overrides', () => {
+  assert.equal(parseApiEnv(MINIMAL_API).couchAuthProxyEnabled, true);
+  assert.equal(
+    parseApiEnv({...MINIMAL_API, COUCH_AUTH_PROXY_ENABLED: 'false'})
+      .couchAuthProxyEnabled,
+    false
+  );
+  assert.equal(
+    parseApiEnv({...MINIMAL_API, COUCH_AUTH_PROXY_ENABLED: 'true'})
+      .couchAuthProxyEnabled,
+    true
+  );
+});
+
+test('parseApiEnv parses optional COUCH_AUTH_PROXY_INTERNAL_URL and round-trips through build-config', () => {
+  assert.equal(parseApiEnv(MINIMAL_API).couchAuthProxyInternalUrl, undefined);
+  assert.equal(
+    parseApiEnv({...MINIMAL_API, COUCH_AUTH_PROXY_INTERNAL_URL: '   '})
+      .couchAuthProxyInternalUrl,
+    undefined
+  );
+  assert.equal(
+    parseApiEnv({
+      ...MINIMAL_API,
+      COUCH_AUTH_PROXY_INTERNAL_URL: 'http://couch-auth-proxy:8000/',
+    }).couchAuthProxyInternalUrl,
+    'http://couch-auth-proxy:8000'
+  );
+  assert.throws(
+    () =>
+      parseApiEnv({
+        ...MINIMAL_API,
+        COUCH_AUTH_PROXY_INTERNAL_URL: 'not-a-url',
+      }),
+    /Invalid URL for COUCH_AUTH_PROXY_INTERNAL_URL/
+  );
+
+  const withoutInternal = envMap(generateEnv({config: {}, platform: 'api'}));
+  assert.equal(withoutInternal.COUCH_AUTH_PROXY_INTERNAL_URL, undefined);
+
+  const withInternal = envMap(
+    generateEnv({
+      config: {
+        couchdb: {password: 'pw'},
+        endpoints: {
+          couchAuthProxyInternalUrl: 'http://couch-auth-proxy:8000',
+        },
+      },
+      platform: 'api',
+    })
+  );
+  assert.equal(
+    withInternal.COUCH_AUTH_PROXY_INTERNAL_URL,
+    'http://couch-auth-proxy:8000'
+  );
+  assert.equal(
+    parseApiEnv(withInternal).couchAuthProxyInternalUrl,
+    'http://couch-auth-proxy:8000'
+  );
 });
 
 test('web contents debugging defaults off and round-trips', () => {
@@ -958,4 +1020,31 @@ test('parseWebEnv parses VITE_EXCLUDED_TEAM_ROLES CSV and defaults to empty arra
     'TEAM_MEMBER_CREATOR',
     'TEAM_ADMIN',
   ]);
+});
+
+test('parseAppEnv VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE defaults true and round-trips false', () => {
+  assert.equal(
+    parseAppEnv(MINIMAL_APP).restartSyncCheckpointOnAuthUpgrade,
+    true
+  );
+  assert.equal(
+    parseAppEnv({
+      ...MINIMAL_APP,
+      VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE: 'false',
+    }).restartSyncCheckpointOnAuthUpgrade,
+    false
+  );
+
+  const env = generateEnv({
+    config: {
+      sync: {
+        restartSyncCheckpointOnAuthUpgrade: false,
+      },
+    },
+    platform: 'apps',
+  });
+  assert.equal(
+    parseAppEnv(envMap(env)).restartSyncCheckpointOnAuthUpgrade,
+    false
+  );
 });

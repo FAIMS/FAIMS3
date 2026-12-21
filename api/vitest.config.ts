@@ -61,6 +61,10 @@ export default defineConfig({
     globals: false,
     setupFiles: ['test/setup.ts'],
     include: ['test/**/*.test.ts'],
+    exclude:
+      process.env.RUN_COUCH_AUTH_PROXY_TESTS === 'true'
+        ? []
+        : ['test/couchAuthProxy.integration.test.ts'],
     testTimeout: 15_000,
     hookTimeout: 30_000,
     pool: 'forks',

@@ -110,6 +110,9 @@ jobs:
           for d in api web app e2e; do
             cp "./$d/.env.dist" "./$d/.env"
           done
+          # Expose window.__FAIMS_E2E__ in the built app bundle so sync
+          # isolation specs can probe local Pouch + proxy Couch.
+          echo 'VITE_E2E_HARNESS=true' >> app/.env
           pnpm run generate-local-keys
 
       - name: Lint, typecheck, build, and unit tests
@@ -211,12 +214,18 @@ jobs:
 
           pnpm run generate-local-keys
 
-      # Start CouchDB before installing Chrome so CouchDB initializes while
-      # Chrome + ChromeDriver download.
-      - name: Start CouchDB container
+      # Start CouchDB + couch-auth-proxy before installing Chrome so containers
+      # initialize while Chrome + ChromeDriver download.
+      - name: Start CouchDB + couch-auth-proxy containers
+        env:
+          # Parallel WDIO workers share localhost ("direct") IP and otherwise
+          # trip couch-auth-proxy's 100 req / 10s per-IP limiter with 429s.
+          COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED: 'false'
         run: |
           set -euo pipefail
-          sudo docker compose up -d --build couchdb
+          # App sync uses COUCHDB_PUBLIC_URL (:5985 proxy); Conductor uses :5984.
+          sudo env COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED="$COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED" \
+            docker compose up -d --build couchdb couch-auth-proxy
 
       - name: Setup Chrome + ChromeDriver
         id: setup-chrome
@@ -226,25 +235,32 @@ jobs:
           install-dependencies: true
           install-chromedriver: true
 
-      - name: Wait for CouchDB, migrate, and seed test dataset
+      - name: Wait for CouchDB + couch-auth-proxy, migrate, and seed test dataset
         run: |
           set -euo pipefail
           ready=0
           for i in $(seq 1 60); do
-            if curl -sf http://localhost:5984/_up >/dev/null; then
-              echo "CouchDB ready"
+            if curl -sf http://localhost:5984/_up >/dev/null \
+              && curl -sf http://localhost:5985/_couch-auth-proxy/health >/dev/null; then
+              echo "CouchDB + couch-auth-proxy ready"
               ready=1
               break
             fi
             sleep 2
           done
           if [ "$ready" != 1 ]; then
-            echo "CouchDB did not become ready"
-            sudo docker compose logs couchdb || true
+            echo "CouchDB / couch-auth-proxy did not become ready"
+            sudo docker compose logs couchdb couch-auth-proxy || true
             exit 1
           fi
           pnpm run migrate-with-keys
           pnpm --filter=@faims3/api run seed-test-dataset
+
+      - name: Run couch-auth-proxy ACL integration tests
+        env:
+          # Preserve rate-limit override if preload test recreates the proxy.
+          COUCH_AUTH_PROXY_RATE_LIMIT_ENABLED: 'false'
+        run: pnpm --filter=@faims3/api run test:couch-auth-proxy
 
       - name: Start API, app, and Control Centre
         run: |
@@ -432,6 +448,8 @@ jobs:
         run: |
           echo "==== docker couchdb ===="
           sudo docker compose logs --tail=200 couchdb || true
+          echo "==== docker couch-auth-proxy ===="
+          sudo docker compose logs --tail=200 couch-auth-proxy || true
           echo "==== service logs ===="
           tail -n 400 /tmp/faims-*.log || true
 

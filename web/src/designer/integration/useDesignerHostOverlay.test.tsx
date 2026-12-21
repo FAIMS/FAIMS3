@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {act, renderHook} from '@testing-library/react';
+import 'fake-indexeddb/auto';
+import {act, renderHook, waitFor} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {sampleNotebook} from '../test-notebook';
-import {setDraft, type DesignerDraftKey} from './draftStorage';
+import {discardDraft, setDraft, type DesignerDraftKey} from './draftStorage';
 import {useDesignerHostOverlay} from './useDesignerHostOverlay';
 
 const {mockPublish} = vi.hoisted(() => ({
@@ -33,8 +34,9 @@ const record = {
   uiSpecProperties: {hash: HASH_A},
 };
 
-afterEach(() => {
+afterEach(async () => {
   localStorage.clear();
+  await discardDraft(key);
   mockPublish.mockClear();
 });
 
@@ -55,7 +57,9 @@ describe('useDesignerHostOverlay', () => {
 
     expect(result.current.initialNotebook).toBeDefined();
     expect(result.current.liveUiSpecHash).toBe(HASH_A);
-    expect(result.current.draftHost.unpublished).toBe(false);
+    await waitFor(() =>
+      expect(result.current.draftHost.unpublished).toBe(false)
+    );
 
     act(() => {
       result.current.setEditorOpen(true);
@@ -74,11 +78,11 @@ describe('useDesignerHostOverlay', () => {
     expect(result.current.editorOpen).toBe(false);
   });
 
-  it('marks the unpublished chip stale when the live hash has moved', () => {
+  it('marks the unpublished chip stale when the live hash has moved', async () => {
     const edited = structuredClone(sampleNotebook);
     edited.uiSpec.fields['New-Text-Field']['component-parameters'].label =
       'Draft';
-    setDraft(key, {
+    await setDraft(key, {
       draft: edited,
       published: structuredClone(sampleNotebook),
       publishedHash: HASH_A,
@@ -95,8 +99,10 @@ describe('useDesignerHostOverlay', () => {
       })
     );
 
-    expect(result.current.draftHost.unpublished).toBe(true);
-    expect(result.current.draftHost.stale).toBe(true);
+    await waitFor(() =>
+      expect(result.current.draftHost.unpublished).toBe(true)
+    );
+    await waitFor(() => expect(result.current.draftHost.stale).toBe(true));
     expect(result.current.liveUiSpecHash).toBe(HASH_B);
   });
 });

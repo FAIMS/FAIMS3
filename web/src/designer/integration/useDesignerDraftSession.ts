@@ -18,7 +18,7 @@ import {flushPendingDesignerEdits} from '../state/pendingEditFlush';
 import {
   type DesignerDraftKey,
   discardDraft,
-  getDraft,
+  type DesignerDraftRecord,
   isStoredDraftStaleVsLive,
   isUnpublishedDraft,
   setDraft,
@@ -63,27 +63,6 @@ function samePublishedFacing(
     left &&
     left.length === right.length &&
     left.every((item, i) => item === right[i])
-  );
-}
-
-/**
- * True when localStorage already has this session's published snapshot and
- * hash. Draft JSON matching `lastWrittenRef` is not enough after publish:
- * `published` / `publishedHash` can change without the export changing.
- */
-function isStoredDraftAlignedWithSession(
-  identity: DesignerSessionIdentity | undefined,
-  publishedHash: string | undefined
-): boolean {
-  if (!identity) {
-    return true;
-  }
-  const stored = getDraft(identity);
-  return Boolean(
-    stored &&
-    publishedHash &&
-    stored.publishedHash === publishedHash &&
-    !isUnpublishedDraft(stored.draft, stored.published)
   );
 }
 
@@ -140,12 +119,12 @@ export function designerDraftStatusCopy(
  * the load adapters, or the live server snapshot when none exists.
  */
 export function resolveDesignerSessionNotebook({
-  identity,
+  stored,
   serverNotebook,
   mode = 'project',
   liveUiSpecHash,
 }: {
-  identity?: DesignerSessionIdentity;
+  stored?: DesignerDraftRecord;
   serverNotebook?: NotebookWithHistory;
   mode?: DesignerDocumentMode;
   liveUiSpecHash?: string;
@@ -158,20 +137,18 @@ export function resolveDesignerSessionNotebook({
   const livePublished = serverNotebook
     ? toPublishedNotebook(serverNotebook)
     : undefined;
-  if (identity) {
-    const stored = getDraft(identity);
-    if (stored && isUnpublishedDraft(stored.draft, stored.published)) {
-      const restored = hydrateExportedNotebook(stored.draft, mode);
-      if (restored) {
-        return {
-          notebook: restored,
-          published: stored.published,
-          isStale: isStoredDraftStaleVsLive(stored, {
-            uiSpecHash: liveUiSpecHash,
-          }),
-          publishedHash: stored.publishedHash,
-        };
-      }
+
+  if (stored && isUnpublishedDraft(stored.draft, stored.published)) {
+    const restored = hydrateExportedNotebook(stored.draft, mode);
+    if (restored) {
+      return {
+        notebook: restored,
+        published: stored.published,
+        isStale: isStoredDraftStaleVsLive(stored, {
+          uiSpecHash: liveUiSpecHash,
+        }),
+        publishedHash: stored.publishedHash,
+      };
     }
   }
   return {
@@ -190,9 +167,12 @@ export type DesignerDraftSession = {
   isDraftWriteInFlight: boolean;
   isDebouncePending: boolean;
   publishedHash?: string;
-  persistDraftNow: () => DraftWriteResult;
-  discardDraft: () => void;
-  markPublished: (snapshot: Notebook, nextPublishedHash?: string) => void;
+  persistDraftNow: () => Promise<DraftWriteResult>;
+  discardDraft: () => Promise<DraftWriteResult>;
+  markPublished: (
+    snapshot: Notebook,
+    nextPublishedHash?: string
+  ) => Promise<DraftWriteResult>;
   exportPresentNotebook: () => Notebook;
 };
 
@@ -205,35 +185,46 @@ export function useDesignerDraftSession({
   identity,
   initialPublished,
   publishedHash,
+  initialError,
+  blockStorageWrites = false,
 }: {
   store: DesignerStore;
   identity?: DesignerSessionIdentity;
   initialPublished?: Notebook;
   publishedHash?: string;
+  /** Shown until a later local write succeeds. */
+  initialError?: string;
+  /** Refuse local writes and deletes so an unread draft cannot be replaced. */
+  blockStorageWrites?: boolean;
 }): DesignerDraftSession {
   const identityRef = useRef(identity);
   identityRef.current = identity;
   const publishedRef = useRef(initialPublished);
   const publishedHashRef = useRef(publishedHash);
+  const initialErrorRef = useRef(initialError);
+  initialErrorRef.current = initialError;
+  const blockWritesRef = useRef(blockStorageWrites);
+  blockWritesRef.current = blockStorageWrites;
   const discardedRef = useRef(false);
   const flushingRef = useRef(false);
-  const lastWrittenRef = useRef(
-    stableStringify(toPublishedNotebook(store.getState().notebook))
-  );
+  const writeVersion = useRef(0);
   const lastFingerprintRef = useRef(
     publishedFacingFingerprint(store.getState().notebook)
   );
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [published, setPublished] = useState(initialPublished);
-  const [writeStatus, setWriteStatus] =
-    useState<DesignerDraftWriteStatus>('saved');
+  const [writeStatus, setWriteStatus] = useState<DesignerDraftWriteStatus>(
+    initialError ? 'error' : 'saved'
+  );
   const [hasPublishedThisSession, setHasPublishedThisSession] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | undefined>();
+  const [errorMessage, setErrorMessage] = useState<string | undefined>(
+    initialError
+  );
   const [debouncePending, setDebouncePending] = useState(false);
   const [writeInFlight, setWriteInFlight] = useState(false);
-  const [exportSignature, setExportSignature] = useState(
-    lastWrittenRef.current
+  const [exportSignature, setExportSignature] = useState(() =>
+    stableStringify(toPublishedNotebook(store.getState().notebook))
   );
   const [sessionPublishedHash, setSessionPublishedHash] =
     useState(publishedHash);
@@ -243,9 +234,14 @@ export function useDesignerDraftSession({
     return toPublishedNotebook(store.getState().notebook);
   }, [store]);
 
-  const persistDraftNow = useCallback((): DraftWriteResult => {
+  /** Flush pending edits and save immediately, bypassing the autosave delay. */
+  const persistDraftNow = useCallback(async (): Promise<DraftWriteResult> => {
     if (discardedRef.current) {
       return {ok: true};
+    }
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
     flushingRef.current = true;
     flushPendingDesignerEdits();
@@ -260,17 +256,7 @@ export function useDesignerDraftSession({
     setDebouncePending(false);
 
     const currentIdentity = identityRef.current;
-    if (
-      signature === lastWrittenRef.current &&
-      isStoredDraftAlignedWithSession(currentIdentity, publishedHashRef.current)
-    ) {
-      setWriteStatus('saved');
-      setErrorMessage(undefined);
-      return {ok: true};
-    }
-
     if (!currentIdentity) {
-      lastWrittenRef.current = signature;
       setWriteStatus('saved');
       setErrorMessage(undefined);
       return {ok: true};
@@ -283,16 +269,31 @@ export function useDesignerDraftSession({
       return {ok: false, error: 'The local draft could not be saved.'};
     }
 
+    if (blockWritesRef.current) {
+      const error =
+        initialErrorRef.current ?? 'The local draft could not be saved.';
+      setDebouncePending(false);
+      setWriteInFlight(false);
+      setWriteStatus('error');
+      setErrorMessage(error);
+      return {ok: false, error};
+    }
+
+    const version = ++writeVersion.current;
+    setWriteStatus('saving');
     setWriteInFlight(true);
-    const result = setDraft(currentIdentity, {
+    const result = await setDraft(currentIdentity, {
       draft: exported,
       published: publishedRef.current ?? exported,
       publishedHash,
     });
+    // Transactions run in creation order. An older completion must not mark
+    // a newer edit saved, or reset the status of a new session.
+    if (version !== writeVersion.current) return result;
     setWriteInFlight(false);
+    if (timerRef.current !== null) return result;
 
     if (result.ok) {
-      lastWrittenRef.current = signature;
       setWriteStatus('saved');
       setErrorMessage(undefined);
     } else {
@@ -329,14 +330,13 @@ export function useDesignerDraftSession({
     const signature = stableStringify(
       toPublishedNotebook(store.getState().notebook)
     );
-    lastWrittenRef.current = signature;
     lastFingerprintRef.current = publishedFacingFingerprint(
       store.getState().notebook
     );
     setExportSignature(signature);
-    setWriteStatus('saved');
+    setWriteStatus(initialErrorRef.current ? 'error' : 'saved');
     setHasPublishedThisSession(false);
-    setErrorMessage(undefined);
+    setErrorMessage(initialErrorRef.current);
     setDebouncePending(false);
     setWriteInFlight(false);
 
@@ -363,6 +363,7 @@ export function useDesignerDraftSession({
           persistRef.current();
         }
       }
+      writeVersion.current++;
     };
     // Seed last-published only when the store/identity session starts. The
     // parent holds `initialPublished` stable for that session.
@@ -375,20 +376,37 @@ export function useDesignerDraftSession({
     schedulePersist,
   ]);
 
-  const handleDiscard = useCallback(() => {
+  /** Stop autosave before deleting the draft and resume it if deletion fails. */
+  const handleDiscard = useCallback(async (): Promise<DraftWriteResult> => {
+    if (blockWritesRef.current) {
+      const error =
+        initialErrorRef.current ?? 'The local draft could not be saved.';
+      setWriteStatus('error');
+      setErrorMessage(error);
+      return {ok: false, error};
+    }
     discardedRef.current = true;
+    const version = ++writeVersion.current;
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     setDebouncePending(false);
-    setWriteInFlight(false);
     const currentIdentity = identityRef.current;
-    if (currentIdentity) {
-      discardDraft(currentIdentity);
+    if (!currentIdentity) return {ok: true};
+    setWriteInFlight(true);
+    const result = await discardDraft(currentIdentity);
+    if (version !== writeVersion.current) return result;
+    setWriteInFlight(false);
+    if (!result.ok) {
+      discardedRef.current = false;
+      setWriteStatus('error');
+      setErrorMessage(result.error);
     }
+    return result;
   }, []);
 
+  /** Save the current edits against the newly published snapshot and hash. */
   const markPublished = useCallback(
     (snapshot: Notebook, nextPublishedHash?: string) => {
       if (timerRef.current !== null) {
@@ -402,24 +420,10 @@ export function useDesignerDraftSession({
         publishedHashRef.current = nextPublishedHash;
         setSessionPublishedHash(nextPublishedHash);
       }
-      const signature = stableStringify(snapshot);
-      lastWrittenRef.current = signature;
-      setExportSignature(signature);
-      setWriteStatus('saved');
       setHasPublishedThisSession(true);
-      setErrorMessage(undefined);
-
-      const currentIdentity = identityRef.current;
-      const publishedHash = publishedHashRef.current;
-      if (currentIdentity && publishedHash && !discardedRef.current) {
-        setDraft(currentIdentity, {
-          draft: snapshot,
-          published: snapshot,
-          publishedHash,
-        });
-      }
+      return persistDraftNow();
     },
-    []
+    [persistDraftNow]
   );
 
   const publishedSignature = useMemo(

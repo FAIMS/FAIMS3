@@ -120,6 +120,15 @@ class SyncStateService {
   }
 
   /**
+   * Lower the pull-catch-up marker when pull checkpoints are reset (e.g. after
+   * a guest -> contributor upgrade) so consumers know historical records are
+   * being re-fetched from `since=0`.
+   */
+  resetPullCaughtUp(serverId: string, projectId: string): void {
+    this.updateSyncState(serverId, projectId, {isPullCaughtUp: false});
+  }
+
+  /**
    * Set sync state to error
    */
   setError(serverId: string, projectId: string, error: Error): SyncState {

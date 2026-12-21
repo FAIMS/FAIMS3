@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Catalog wiring, picker insert, and Redux persist for {@link ComputedFieldEditor}.
+ * Catalog wiring, `@` insert, and Redux persist for {@link ComputedFieldEditor}.
  */
 
+import {
+  type Completion,
+  currentCompletions,
+  startCompletion,
+} from '@codemirror/autocomplete';
 import {EditorView} from '@codemirror/view';
 import {ThemeProvider} from '@mui/material/styles';
-import {act, fireEvent, render, screen, within} from '@testing-library/react';
+import {act, render, screen} from '@testing-library/react';
 import {ReactNode} from 'react';
 import {Provider} from 'react-redux';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -16,6 +21,7 @@ import {
 import {EXPR_CHIP_CLASS} from '../../features/expression-editor';
 import {getFieldSpec} from '../../fields';
 import {DesignerEditingProvider} from '../../state/editing-context';
+import {flushPendingDesignerEdits} from '../../state/pendingEditFlush';
 import {CURRENT_NOTEBOOK_UI_SCHEMA_VERSION} from '../../state/initial';
 import {loaded} from '../../store/slices/uiSpec';
 import globalTheme from '../../theme/index';
@@ -130,6 +136,51 @@ const storedExpression = (store: DesignerStore) =>
     'component-parameters'
   ].expression;
 
+/** The live CodeMirror view of the expression editor. */
+const editorView = (): EditorView => {
+  const el = document.querySelector(
+    '[data-testid="expression-editor"] .cm-editor'
+  );
+  const view = el instanceof HTMLElement ? EditorView.findFromDOM(el) : null;
+  if (!view) throw new Error('EditorView not found');
+  return view;
+};
+
+/** Type `@query` at the caret and return what the popup offers. */
+const typeAt = async (query = ''): Promise<readonly Completion[]> => {
+  const view = editorView();
+  const text = `@${query}`;
+  const from = view.state.selection.main.head;
+  act(() => {
+    view.dispatch({
+      changes: {from, insert: text},
+      selection: {anchor: from + text.length},
+      userEvent: 'input.type',
+    });
+    startCompletion(view);
+  });
+  await vi.waitFor(() => {
+    expect(currentCompletions(view.state).length).toBeGreaterThan(0);
+  });
+  return currentCompletions(view.state);
+};
+
+/** Type `@query`, choose the option with this label, and persist the edit. */
+const insertWithAt = async (query: string, label: string) => {
+  const completion = (await typeAt(query)).find(c => c.label === label);
+  if (!completion) throw new Error(`No "${label}" after @${query}`);
+  const {apply} = completion;
+  if (typeof apply !== 'function') {
+    throw new Error('Expected an apply function');
+  }
+  const view = editorView();
+  const to = view.state.selection.main.head;
+  act(() => {
+    apply(view, completion, to - query.length - 1, to);
+    flushPendingDesignerEdits();
+  });
+};
+
 describe('ComputedFieldEditor', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -142,13 +193,11 @@ describe('ComputedFieldEditor', () => {
     );
   });
 
-  it('inserts a picker field at the caret and persists the expression', () => {
+  it('inserts a field chosen after @ and persists the expression', async () => {
     const store = storeWithComputed();
     renderEditor(store);
 
-    const picker = screen.getByTestId('computed-field-insert');
-    fireEvent.mouseDown(within(picker).getByRole('combobox'));
-    fireEvent.click(screen.getByRole('option', {name: /Width/}));
+    await insertWithAt('wid', 'Width');
 
     expect(storedExpression(store)).toBe(`{${WIDTH_ID}}`);
     expect(document.querySelector(`.${EXPR_CHIP_CLASS}`)?.textContent).toBe(
@@ -156,16 +205,62 @@ describe('ComputedFieldEditor', () => {
     );
   });
 
-  it('offers computed fields in the insert picker, but not templated strings or itself', () => {
+  it('offers computed fields after @, but not templated strings or itself', async () => {
     renderEditor(storeWithComputed());
 
-    const picker = screen.getByTestId('computed-field-insert');
-    fireEvent.mouseDown(within(picker).getByRole('combobox'));
-    expect(screen.getByRole('option', {name: /Width/})).toBeTruthy();
-    expect(screen.getByRole('option', {name: /Derived Label/})).toBeTruthy();
-    expect(screen.getByRole('option', {name: /Total/})).toBeTruthy();
-    expect(screen.queryByRole('option', {name: /Summary/})).toBeNull();
-    expect(screen.queryByRole('option', {name: /Area/})).toBeNull();
+    const labels = (await typeAt()).map(c => c.label);
+    expect(labels).toContain('Width');
+    expect(labels).toContain('Derived Label');
+    expect(labels).toContain('Total');
+    expect(labels).not.toContain('Summary');
+    expect(labels).not.toContain('Area');
+  });
+
+  it('builds a function call with @', async () => {
+    const store = storeWithComputed();
+    renderEditor(store);
+
+    await insertWithAt('avg', 'avg(value, ...)');
+    expect(storedExpression(store)).toBe('avg()');
+
+    await insertWithAt('width', 'Width');
+    await insertWithAt('total', 'Total');
+    expect(storedExpression(store)).toBe(`avg({${WIDTH_ID}}, {${TOTAL_ID}})`);
+  });
+
+  it('finds a function by keyword ahead of a field with the same word', async () => {
+    renderEditor(storeWithComputed());
+
+    const labels = (await typeAt('total')).map(c => c.label);
+    expect(labels.slice(0, 2)).toEqual(['sum(value, ...)', 'Total']);
+  });
+
+  it('inserts a constant with @', async () => {
+    const store = storeWithComputed();
+    renderEditor(store);
+
+    await insertWithAt('pi', 'PI');
+    expect(storedExpression(store)).toBe('{_CONSTANT.PI}');
+  });
+
+  it('shows no kind filter for a form with only fields, functions and constants', () => {
+    renderEditor(storeWithComputed());
+    expect(screen.queryByTestId('insert-kind-filter')).toBeNull();
+  });
+
+  it('explains @ and links to the full syntax guide', () => {
+    renderEditor(storeWithComputed());
+
+    expect(screen.getByTestId('expression-at-hint').textContent).toContain(
+      'Type @ to insert'
+    );
+    expect(document.querySelector('.cm-placeholder')?.textContent).toContain(
+      'Type @'
+    );
+    expect(
+      screen.getByRole('link', {name: /Full syntax guide/}).getAttribute('href')
+    ).toContain('computed-number-field');
+    expect(screen.queryByText(/Field references appear as chips/)).toBeNull();
   });
 
   it('accepts a reference to another computed field', () => {

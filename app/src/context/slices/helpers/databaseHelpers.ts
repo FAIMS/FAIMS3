@@ -459,7 +459,13 @@ export function createPouchDbReplication<Content extends {}>({
   remoteDb: PouchDB.Database<Content>;
   eventHandlers?: SyncEventHandlers;
 }): PouchReplicationHandle {
-  // Configure attachment filtering if needed (applies to pull direction only)
+  // Configure attachment filtering if needed (applies to pull direction only).
+  // IMPORTANT: `pullCheckpointReset.ts` computes PouchDB's local pull
+  // checkpoint IDs (`_local/<md5>`) assuming `checkpoint: 'target'` and only
+  // two pull filter shapes: unfiltered (`{}`) and `ATTACHMENT_FILTER_CONFIG`
+  // (`filter: '_view', view: ...`). If you add `query_params`, `selector`,
+  // `doc_ids`, another filter, or change `checkpoint`, update
+  // `resolvePullCheckpointIdsForSource` in `pullCheckpointReset.ts` in lockstep.
   const pullFilter = attachmentDownload ? {} : ATTACHMENT_FILTER_CONFIG;
   const baseOpts: PouchDB.Replication.ReplicateOptions = {
     // Live sync mode (i.e. poll)

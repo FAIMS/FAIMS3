@@ -54,6 +54,7 @@ export default defineConfig(async () => {
       globals: true,
       setupFiles: path.resolve(rootDir, './src/setupTests.ts'),
       css: false,
+      testTimeout: 15_000,
       pool: 'forks' as const,
       maxWorkers: vitestMaxWorkers(),
       isolate: false,

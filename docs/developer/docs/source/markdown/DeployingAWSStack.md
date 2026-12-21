@@ -842,21 +842,28 @@ Then add the following values to the bottom of the .env file.
 
 In-VPC Conductor / worker tasks use
 `COUCHDB_INTERNAL_URL=http://couchdb.internal.<baseDomain>:5984`.
-`env-from-cdk-stack` copies that VPC hostname, which laptops cannot resolve.
-**Today** Couch is still on the public ALB, so a laptop migrate can use the
-public endpoint the same way this guide did before: set
-`COUCHDB_INTERNAL_URL` to the same value as `COUCHDB_PUBLIC_URL`. When
-[couch-auth-proxy](https://github.com/FAIMS/FAIMS3/pull/2211) lands, the
-public URL is a proxy — migrate must then reach the internal Couch (SSM
-tunnel; see [CouchDB backup recovery on AWS](./CouchBackupRecoveryGuideAWS.md)).
+`api-env-from-cdk-stack.sh` copies that VPC hostname, which laptops cannot resolve.
+When `aws.json` leaves `couchAuthProxy.enabled` at `false`, Couch is on the
+public ALB so a laptop migrate can temporarily set `COUCHDB_INTERNAL_URL` to
+`COUCHDB_PUBLIC_URL`. When `couchAuthProxy.enabled` is `true`, the public URL
+is the proxy — migrate must reach internal Couch directly (SSM tunnel; see
+[CouchDB backup recovery on AWS](./CouchBackupRecoveryGuideAWS.md) and
+[Authorisation/CouchAuthProxyDeployment.md](./Authorisation/CouchAuthProxyDeployment.md)).
 
 ```sh
 # OVERRIDES
 COUCHDB_USER=admin
 COUCHDB_PASSWORD="<YOUR DB PASSWORD>"
 COUCHDB_EXTERNAL_PORT=443
-COUCHDB_INTERNAL_URL=https://db.<your domain>:443/
-COUCHDB_PUBLIC_URL=https://db.<your domain>:443/
+# The CDK stack always sets these on Conductor:
+#   PUBLIC   → https://<couch subdomain>.<domain>:443  (ALB → proxy when enabled, else Couch)
+#   INTERNAL → http://couchdb.internal.<domain>:5984   (VPC private DNS, admin Basic)
+# For local migrate against a deployed stack with couch-auth-proxy enabled,
+# INTERNAL must reach Couch directly (SSM port-forward / VPN / ssh -L) — never
+# the public proxy URL.
+COUCHDB_INTERNAL_URL=http://couchdb.internal.<your domain>:5984
+# Public sync URL advertised to the app as dataDb.base_url (proxy hostname when enabled).
+COUCHDB_PUBLIC_URL=https://couch.<your domain>:443
 AWS_DEFAULT_REGION=<your deployment region e.g. ap-southeast-2>
 KEY_SOURCE=AWS_SM
 AWS_SECRET_KEY_ARN=<secret ARN of the private key in AWS SM>
@@ -908,6 +915,47 @@ I don't recommend using the CouchDB admin user/password to manage the system. In
 5. logout of the CouchDB admin account, and sign in with your personal account
 
 You can now manage the deployment with your personal login.
+
+## couch-auth-proxy (per-document sync ACL)
+
+Public Pouch↔Couch sync goes through couch-auth-proxy when
+`couchAuthProxy.enabled` is **`true`** in `aws.json` (default **`false`** keeps
+legacy ALB → Couch). Tune via `couchAuthProxy` in your `aws.json` (see
+[infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md)):
+
+```json
+"couchAuthProxy": {
+  "enabled": true,
+  "image": "ghcr.io/peterbaker0/couch-auth-proxy",
+  "imageTag": "2.1.0",
+  "cpu": 512,
+  "memory": 1024,
+  "desiredCount": 2
+}
+```
+
+When enabled:
+
+- public `couch.*` / `db.*` hostname on the shared ALB → **couch-auth-proxy** ECS
+- Conductor `COUCH_AUTH_PROXY_ENABLED=true`, `COUCHDB_PUBLIC_URL` → that hostname;
+  `COUCHDB_INTERNAL_URL` → `http://couchdb.internal.<baseDomain>:5984` (VPC private DNS)
+- Couch `:5984` is **not** registered on the internet-facing ALB (SG: proxy + Conductor + spatial workers only)
+
+When disabled: ALB → Couch; Conductor `COUCH_AUTH_PROXY_ENABLED=false` (no proxy
+HTTP); `_design/faims_acl_shape` is still installed so the proxy can be enabled
+later without migrating data documents.
+
+**After enabling:** run `migrate-with-keys` (or let Conductor startup init roll
+out `_design/faims_acl_shape` and warm/patch `dbacl`), then **check** ACL
+overlays with `pnpm --filter=@faims3/api run repair-data-db-acl --check`. Use
+`--write` only if check reports missing/mismatched overlays. No data-document
+migration is needed because `couch-auth-proxy` v2.1+ reads `created_by` and
+`record_id` directly.
+
+Architecture / ownership:
+[SyncAccessControl](Authorisation/SyncAccessControl.md).  
+Design / CDK details: [infrastructure/aws-cdk/README.md](../../../../../infrastructure/aws-cdk/README.md).  
+Deployment & operations guide: [CouchAuthProxyDeployment](Authorisation/CouchAuthProxyDeployment.md).
 
 ## GitHub Actions (validate + one-click CDK deploy)
 

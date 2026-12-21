@@ -10,6 +10,7 @@ import {FaimsConductor} from './components/conductor';
 import {FaimsFrontEnd} from './components/front-end';
 import {FaimsNetworking} from './components/networking';
 import {EC2CouchDB} from './components/couch-db';
+import {CouchAuthProxy} from './components/couch-auth-proxy';
 import {FaimsSpatialCapacity} from './components/spatial-capacity';
 import {FaimsTtlCleanup} from './components/ttl-cleanup';
 import {Config} from './config';
@@ -100,7 +101,12 @@ export class FaimsInfraStack extends cdk.Stack {
     // COUCHDB
     // =======
 
-    // Create a single EC2 cluster which runs CouchDB
+    // When couch-auth-proxy is enabled, Couch is VPC-only (:5984) and public
+    // couch.* terminates on the proxy. When disabled, ALB → Couch (legacy).
+    // DNS alias to the shared ALB always stays here.
+    // See CouchAuthProxyDeployment.md.
+    const couchAuthProxyEnabled = config.aws.couchAuthProxy.enabled;
+
     const couchDb = new EC2CouchDB(this, 'couch-db', {
       vpc: networking.vpc,
       instanceType: config.aws.couch.instanceType,
@@ -114,7 +120,51 @@ export class FaimsInfraStack extends cdk.Stack {
       monitoring: config.aws.couch.monitoring,
       couchVersionTag: config.aws.couch.couchVersionTag,
       cookieSecret: cookieSecret,
+      attachToPublicAlb: !couchAuthProxyEnabled,
     });
+
+    // COUCH-AUTH-PROXY (optional)
+    // ===========================
+    // Public Pouch sync ACL. See CouchAuthProxyDeployment.md.
+    // Disabling (`enabled: false`) reverts to direct ALB → Couch (reopens
+    // the guest sync read gap).
+
+    let couchPublicEndpoint = couchDb.couchEndpoint;
+    let couchAuthProxy: CouchAuthProxy | undefined;
+
+    if (couchAuthProxyEnabled) {
+      couchAuthProxy = new CouchAuthProxy(this, 'couch-auth-proxy', {
+        vpc: networking.vpc,
+        sharedBalancer: networking.sharedBalancer,
+        domainName: domains.couch,
+        baseDomain: config.aws.domains.baseDomain,
+        certificate: primaryCert,
+        couchInternalUrl: couchDb.internalEndpoint,
+        couchAdminSecret: couchDb.passwordSecret,
+        couchSecurityGroup: couchDb.securityGroup,
+        // Browser PWA + Control Centre + Capacitor WebView origins (native sync
+        // uses Pouch fetch subject to CORS when CapacitorHttp is disabled).
+        // Android default scheme → https://localhost; Capacitor iOS default →
+        // capacitor://localhost; FAIMS sets iosScheme: appId → {appId}://localhost.
+        corsOrigins: [
+          `https://${domains.faims}`,
+          `https://${domains.web}`,
+          'https://localhost',
+          'capacitor://localhost',
+          `${config.core.android.appId}://localhost`,
+          ...(config.aws.conductor.localhostWhitelist
+            ? ['http://localhost:3000', 'http://localhost:3001']
+            : []),
+        ],
+        image: config.aws.couchAuthProxy.image,
+        imageTag: config.aws.couchAuthProxy.imageTag,
+        cpu: config.aws.couchAuthProxy.cpu,
+        memory: config.aws.couchAuthProxy.memory,
+        desiredCount: config.aws.couchAuthProxy.desiredCount,
+        couchInternalPort: couchDb.internalPort,
+      });
+      couchPublicEndpoint = couchAuthProxy.publicEndpoint;
+    }
 
     // MAP-LAYER OBJECT STORAGE
     // ========================
@@ -153,8 +203,12 @@ export class FaimsInfraStack extends cdk.Stack {
       privateKeySecretArn: config.aws.secrets.privateKey,
       hz: hz,
       couchDbAdminSecret: couchDb.passwordSecret,
-      couchDBEndpoint: couchDb.couchEndpoint,
+      couchDBEndpoint: couchPublicEndpoint,
+      // Always VPC-internal for admin; proxy warm uses VPC-private Cloud Map
+      // URL when enabled (falling back to COUCHDB_PUBLIC_URL if unset).
       couchDBInternalUrl: couchDb.internalEndpoint,
+      couchAuthProxyEnabled,
+      couchAuthProxyInternalUrl: couchAuthProxy?.internalEndpoint,
       couchDBPort: couchDb.exposedPort,
       webAppPublicUrl: `https://${domains.faims}`,
       appId: config.core.android.appId,
@@ -172,12 +226,16 @@ export class FaimsInfraStack extends cdk.Stack {
     });
 
     // Backend tasks share Conductor's security group; allow Couch :5984
-    // directly inside the VPC (ALB :5984 remains for the public hostname).
+    // directly inside the VPC (ALB :5984 remains only when proxy is disabled).
     couchDb.securityGroup.connections.allowFrom(
       conductor.serviceSecurityGroup,
       ec2.Port.tcp(couchDb.internalPort),
       'Allow traffic from Conductor tasks to CouchDB'
     );
+
+    if (couchAuthProxy) {
+      couchAuthProxy.wireConductor(conductor);
+    }
 
     // SPATIAL WORKERS
     // ===============
@@ -212,11 +270,11 @@ export class FaimsInfraStack extends cdk.Stack {
         alarmTopic: couchDb.alarmSNSTopic,
       });
     }
-
     // FRONT-END
     // =========
 
     // Deploy the FAIMS 3 web front-end (app, web, docs) as S3 + CloudFront static websites
+    // CSP keep https://couch.* — same hostname (proxy or direct Couch on ALB).
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const _frontEnd = new FaimsFrontEnd(this, 'frontend', {
       couchDbDomainOnly: domains.couch,
