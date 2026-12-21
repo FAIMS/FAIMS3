@@ -5,7 +5,21 @@ export * from './types';
 export * from './schemaVersion';
 export * from './schemaCompatibility';
 export * from './normalize';
-export * from './expressions';
+export {
+  compileComputedExpression,
+  EXPRESSION_FUNCTION_INFO,
+  EXPRESSION_FUNCTION_NAMES,
+  ExpressionError,
+  extractExpressionReferences,
+  FAIMS_TYPE_TO_EXPR_TYPE,
+  parseBracedReference,
+  scanExpressionReferences,
+  type BracedReference,
+  type CompiledExpression,
+  type ExprRefSpan,
+  type ExprType,
+  type ExprValue,
+} from './expressions';
 export * from './parentForms';
 export * from './relatedForms';
 export * from './formScan';
@@ -22,6 +36,8 @@ export {
   isConstantRef,
 } from './expressionConstants';
 export {
+  formatOptionTreeFullPath,
+  formatOptionTreeNodeValue,
   getFieldVocab,
   OTHER_VALUE_PREFIX,
   parseStringDefaultLiteral,
@@ -31,6 +47,7 @@ export {
   type FieldVocab,
   type FieldVocabOption,
   type VocabFieldLike,
+  type VocabLookupEntry,
 } from './expressionVocab';
 export * from './uiSpecProperties';
 export * from './computedOrder';

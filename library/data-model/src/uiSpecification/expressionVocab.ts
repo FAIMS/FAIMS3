@@ -88,6 +88,41 @@ type OptionTreeNode = {
 };
 
 /**
+ * Formats the full hierarchical path for an `AdvancedSelect` option-tree node
+ * (`parentPath > segment`, encoding image nodes as `${label}(${name})`).
+ * Shared between `flattenOptionTree` and `@faims3/forms` `AdvancedSelect`.
+ */
+export const formatOptionTreeFullPath = (
+  parentPath: string,
+  node: {name: string; label?: string; type?: string}
+): string => {
+  const segment =
+    node.type === 'image' && node.label !== undefined
+      ? `${node.label}(${node.name})`
+      : node.name;
+  return parentPath !== '' ? `${parentPath} > ${segment}` : segment;
+};
+
+/**
+ * Formats the stored value for a selected `AdvancedSelect` option-tree node
+ * according to `valuetype` (`'full'` stores the full path; `'child'` stores the
+ * leaf name, or `${label}(${name})` for image nodes with a non-empty label).
+ * Shared between `flattenOptionTree` and `@faims3/forms` `AdvancedSelect`.
+ */
+export const formatOptionTreeNodeValue = (
+  fullPath: string,
+  valuetype: 'full' | 'child',
+  node: {name: string; label?: string; type?: string}
+): string => {
+  if (valuetype === 'child') {
+    return node.type === 'image' && node.label
+      ? `${node.label}(${node.name})`
+      : node.name;
+  }
+  return fullPath;
+};
+
+/**
  * Flattens an `AdvancedSelect` hierarchical `optiontree` into stored values
  * matching `AdvancedSelect/index.tsx` (`full` path or `child` leaf).
  */
@@ -105,20 +140,14 @@ const flattenOptionTree = (
     if (typeof node.name !== 'string') continue;
     const nodeLabel = typeof node.label === 'string' ? node.label : undefined;
     const nodeType = typeof node.type === 'string' ? node.type : undefined;
+    const normalizedNode = {name: node.name, label: nodeLabel, type: nodeType};
 
-    const segment =
-      nodeType === 'image' && nodeLabel !== undefined
-        ? `${nodeLabel}(${node.name})`
-        : node.name;
-    const fullPath = parentPath !== '' ? `${parentPath} > ${segment}` : segment;
-
-    const value =
-      valuetype === 'child'
-        ? nodeType === 'image' && nodeLabel
-          ? `${nodeLabel}(${node.name})`
-          : node.name
-        : fullPath;
-
+    const fullPath = formatOptionTreeFullPath(parentPath, normalizedNode);
+    const value = formatOptionTreeNodeValue(
+      fullPath,
+      valuetype,
+      normalizedNode
+    );
     const label = valuetype === 'child' ? (nodeLabel ?? node.name) : fullPath;
 
     if (!seen.has(value)) {
@@ -230,19 +259,25 @@ const defaultFieldLabel = (
   return typeof label === 'string' && label.trim() !== '' ? label : fieldId;
 };
 
+/** Cached vocabulary + O(1) value membership set for a field ID. */
+export type VocabLookupEntry = {
+  vocab: FieldVocab;
+  valueSet: Set<string>;
+};
+
 /** Extracts a placeholder reference from an Identifier AST node, if present. */
 const placeholderFromNode = (
   node: jsep.Expression,
   placeholders: Map<string, BracedReference>
 ): BracedReference | undefined =>
   node.type === 'Identifier'
-    ? placeholders.get((node as unknown as {name: string}).name)
+    ? placeholders.get((node as jsep.Identifier).name)
     : undefined;
 
 /** Extracts a string literal value from a Literal AST node, if present. */
 const stringLiteralFromNode = (node: jsep.Expression): string | undefined => {
   if (node.type !== 'Literal') return undefined;
-  const value = (node as unknown as {value: unknown}).value;
+  const value = (node as jsep.Literal).value;
   return typeof value === 'string' ? value : undefined;
 };
 
@@ -261,7 +296,7 @@ export const parseStringDefaultLiteral = (
   try {
     const node = jsep(defaultSource);
     if (node.type === 'Literal') {
-      const value = (node as unknown as {value: unknown}).value;
+      const value = (node as jsep.Literal).value;
       if (typeof value === 'string') return value;
     }
   } catch {
@@ -284,15 +319,19 @@ export const parseStringDefaultLiteral = (
  *   answers are stored with the {@link OTHER_VALUE_PREFIX}.
  * - Syntax errors are ignored (return `[]`) because the expression compiler
  *   already reports them.
+ * - Pass an optional `vocabCache` to share parsed vocabularies and `Set`
+ *   lookups across multiple expressions in the same validation pass.
  */
 export const validateExpressionVocab = ({
   source,
   fields,
   getFieldLabel,
+  vocabCache,
 }: {
   source: string;
   fields: Record<string, VocabFieldLike>;
   getFieldLabel?: (fieldId: string) => string;
+  vocabCache?: Map<string, VocabLookupEntry | null>;
 }): ExpressionVocabIssue[] => {
   if (source.trim() === '') return [];
 
@@ -309,6 +348,19 @@ export const validateExpressionVocab = ({
   const labelFor = (fieldId: string) =>
     getFieldLabel ? getFieldLabel(fieldId) : defaultFieldLabel(fieldId, fields);
 
+  const cache = vocabCache ?? new Map<string, VocabLookupEntry | null>();
+  const getVocabEntry = (fieldId: string): VocabLookupEntry | null => {
+    if (cache.has(fieldId)) {
+      return cache.get(fieldId) ?? null;
+    }
+    const vocab = getFieldVocab(fields[fieldId]);
+    const entry = vocab
+      ? {vocab, valueSet: new Set(vocab.options.map(opt => opt.value))}
+      : null;
+    cache.set(fieldId, entry);
+    return entry;
+  };
+
   const issues: ExpressionVocabIssue[] = [];
   const seen = new Set<string>();
 
@@ -316,10 +368,11 @@ export const validateExpressionVocab = ({
     const {ref, defaultSource} = refNode;
     const fieldId = resolveVocabFieldId(ref, fields);
     if (!fieldId) return;
-    const vocab = getFieldVocab(fields[fieldId]);
-    if (!vocab) return;
+    const entry = getVocabEntry(fieldId);
+    if (!entry) return;
+    const {vocab, valueSet} = entry;
 
-    if (vocab.options.some(opt => opt.value === literalValue)) {
+    if (valueSet.has(literalValue)) {
       return;
     }
     const defaultValue = parseStringDefaultLiteral(defaultSource);
@@ -344,8 +397,7 @@ export const validateExpressionVocab = ({
     const fieldLabel = labelFor(fieldId);
     const subject = `'${literalValue}'`;
     const hasCustomDefault =
-      defaultValue !== null &&
-      !vocab.options.some(opt => opt.value === defaultValue);
+      defaultValue !== null && !valueSet.has(defaultValue);
 
     let message: string;
     if (vocab.allowOther) {
@@ -373,11 +425,7 @@ export const validateExpressionVocab = ({
     switch (node.type) {
       case 'BinaryExpression':
       case 'LogicalExpression': {
-        const n = node as unknown as {
-          operator: string;
-          left: jsep.Expression;
-          right: jsep.Expression;
-        };
+        const n = node as jsep.BinaryExpression;
         if (n.operator === '==' || n.operator === '!=') {
           const leftRef = placeholderFromNode(n.left, parsed.placeholders);
           const rightStr = stringLiteralFromNode(n.right);
@@ -395,23 +443,19 @@ export const validateExpressionVocab = ({
         break;
       }
       case 'UnaryExpression': {
-        const n = node as unknown as {argument: jsep.Expression};
+        const n = node as jsep.UnaryExpression;
         walk(n.argument);
         break;
       }
       case 'ConditionalExpression': {
-        const n = node as unknown as {
-          test: jsep.Expression;
-          consequent: jsep.Expression;
-          alternate: jsep.Expression;
-        };
+        const n = node as jsep.ConditionalExpression;
         walk(n.test);
         walk(n.consequent);
         walk(n.alternate);
         break;
       }
       case 'CallExpression': {
-        const n = node as unknown as {arguments: jsep.Expression[]};
+        const n = node as jsep.CallExpression;
         for (const arg of n.arguments) walk(arg);
         break;
       }

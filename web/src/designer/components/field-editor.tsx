@@ -63,7 +63,7 @@ import {
 import DebouncedTextField from './debounced-text-field';
 import {keyframes} from '@emotion/react';
 import {renderFieldEditor} from '../features/design/field-editor-registry';
-import {getFieldErrors} from '../features/fields/shared/validateField';
+import {useFormValidationContext} from '../features/fields/shared/validateField';
 import {designerFieldSelector} from '../features/navigation/designerElementIds';
 import {selectCustomMetadata} from '../store/selectors';
 import {scrollToDesignerElement} from '../features/navigation/scrollToElements';
@@ -109,6 +109,16 @@ type ConflictError = {
   conflicts: FieldDependencyReference[];
 };
 
+/** Shared compact status-chip sizing for Required, Conditional, and Error chips. */
+const compactStatusChipSx = {
+  fontWeight: 650,
+  fontSize: '0.68rem',
+  height: 23,
+  '& .MuiChip-label': {
+    px: 1,
+  },
+} as const;
+
 const shakeAnim = keyframes`
   0%, 100% { transform: translateX(0); }
   20%       { transform: translateX(-5px); }
@@ -146,27 +156,14 @@ const FieldEditorComponent = ({
   );
   const customMetadata = useAppSelector(selectCustomMetadata);
 
-  const fieldErrors = useMemo(
-    () =>
-      getFieldErrors({
-        fieldName,
-        field,
-        allFields,
-        views: allFviews,
-        viewsets,
-        viewsetId: viewSetId,
-        customMetadata,
-      }),
-    [
-      fieldName,
-      field,
-      allFields,
-      allFviews,
-      viewsets,
-      viewSetId,
-      customMetadata,
-    ]
-  );
+  const formValidation = useFormValidationContext({
+    allFields,
+    views: allFviews,
+    viewsets,
+    viewsetId: viewSetId,
+    customMetadata,
+  });
+  const fieldErrors = formValidation.getFieldErrors(fieldName);
 
   const invalidRefs = useMemo(() => {
     if (!expanded) return [];
@@ -722,12 +719,7 @@ const FieldEditorComponent = ({
                     size="small"
                     variant="outlined"
                     sx={{
-                      fontWeight: 650,
-                      fontSize: '0.68rem',
-                      height: 23,
-                      '& .MuiChip-label': {
-                        px: 1,
-                      },
+                      ...compactStatusChipSx,
                       borderColor: theme =>
                         alpha(theme.palette.error.main, 0.82),
                       color: 'error.main',
@@ -742,12 +734,7 @@ const FieldEditorComponent = ({
                     size="small"
                     variant="outlined"
                     sx={{
-                      fontWeight: 650,
-                      fontSize: '0.68rem',
-                      height: 23,
-                      '& .MuiChip-label': {
-                        px: 1,
-                      },
+                      ...compactStatusChipSx,
                       borderColor: theme =>
                         alpha(theme.palette.warning.main, 0.82),
                       color: 'warning.main',
@@ -759,9 +746,9 @@ const FieldEditorComponent = ({
                 {fieldErrors.length > 0 && (
                   <Tooltip
                     title={
-                      <span style={{whiteSpace: 'pre-line'}}>
+                      <Box component="span" sx={{whiteSpace: 'pre-line'}}>
                         {fieldErrors.join('\n')}
-                      </span>
+                      </Box>
                     }
                   >
                     <Chip
@@ -771,9 +758,8 @@ const FieldEditorComponent = ({
                       size="small"
                       color="error"
                       sx={{
+                        ...compactStatusChipSx,
                         fontWeight: 700,
-                        fontSize: '0.68rem',
-                        height: 23,
                         '& .MuiChip-label': {
                           px: 0.75,
                         },

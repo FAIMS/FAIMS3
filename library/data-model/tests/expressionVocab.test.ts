@@ -421,4 +421,45 @@ describe('validateExpressionVocab', () => {
     expect(invalid[0].severity).toBe('error');
     expect(invalid[0].message).toContain("'not answered' (default)");
   });
+
+  it('handles edge cases: Other prefix-only, empty choice field with default, nested Unary/Call AST nodes, and malformed default', () => {
+    expect(parseStringDefaultLiteral("'unclosed")).toBeNull();
+
+    // Bare "Other: " prefix without custom text still warns on allowOther fields
+    const prefixOnly = validateExpressionVocab({
+      source: "{f_soil} == 'Other: ' ? 1 : 0",
+      fields,
+    });
+    expect(prefixOnly).toHaveLength(1);
+    expect(prefixOnly[0].severity).toBe('warning');
+
+    // Empty strict choice field with a custom default accepts the default and names it on invalid comparison
+    expect(
+      validateExpressionVocab({
+        source: "{f_empty, 'none'} == 'none' ? 1 : 0",
+        fields,
+      })
+    ).toEqual([]);
+    const emptyWithDefault = validateExpressionVocab({
+      source: "{f_empty, 'none'} == 'bad' ? 1 : 0",
+      fields,
+    });
+    expect(emptyWithDefault).toHaveLength(1);
+    expect(emptyWithDefault[0].message).toContain("'none' (default)");
+
+    // UnaryExpression and CallExpression traversal
+    const unaryIssues = validateExpressionVocab({
+      source: "!({f_veg} == 'bad') ? 1 : 0",
+      fields,
+    });
+    expect(unaryIssues).toHaveLength(1);
+    expect(unaryIssues[0].value).toBe('bad');
+
+    const callIssues = validateExpressionVocab({
+      source: "coalesce({f_veg} == 'nope' ? 'a' : 'b', 'c')",
+      fields,
+    });
+    expect(callIssues).toHaveLength(1);
+    expect(callIssues[0].value).toBe('nope');
+  });
 });

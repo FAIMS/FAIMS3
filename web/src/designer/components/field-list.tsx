@@ -34,6 +34,11 @@ import {
 } from './designer-style';
 import {HeadingWithInfo} from './heading-with-info';
 import {mintFieldStorageId} from '../domain/notebook/ids';
+import {
+  createFormValidationContext,
+  FormValidationReactContext,
+} from '../features/fields/shared/validateField';
+import {selectCustomMetadata} from '../store/selectors';
 
 type Props = {
   viewSetId: string;
@@ -51,6 +56,23 @@ export const FieldList = ({viewSetId, viewId, moveFieldCallback}: Props) => {
   );
 
   const fields = useAppSelector(state => state.notebook.uiSpec.present.fields);
+  const views = useAppSelector(state => state.notebook.uiSpec.present.views);
+  const viewsets = useAppSelector(
+    state => state.notebook.uiSpec.present.viewsets
+  );
+  const customMetadata = useAppSelector(selectCustomMetadata);
+
+  const formValidationContext = useMemo(
+    () =>
+      createFormValidationContext({
+        allFields: fields,
+        views,
+        viewsets,
+        viewsetId: viewSetId,
+        customMetadata,
+      }),
+    [fields, views, viewsets, viewSetId, customMetadata]
+  );
 
   const dispatch = useAppDispatch();
   const location = useLocation();
@@ -208,7 +230,7 @@ export const FieldList = ({viewSetId, viewId, moveFieldCallback}: Props) => {
   );
 
   return (
-    <>
+    <FormValidationReactContext.Provider value={formValidationContext}>
       <Stack
         direction="row"
         spacing={1}
@@ -476,6 +498,6 @@ export const FieldList = ({viewSetId, viewId, moveFieldCallback}: Props) => {
         onClose={closeDialog}
         onConfirm={handleDialogConfirm}
       />
-    </>
+    </FormValidationReactContext.Provider>
   );
 };

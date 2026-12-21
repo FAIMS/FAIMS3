@@ -23,11 +23,14 @@
  *   references, related-record target forms, and attachment item-count bounds).
  *   Errors reported here are non-blocking for draft persistence, and are shared
  *   by both inline field editors (e.g. {@link ComputedFieldEditor}) and the
- *   collapsed/expanded {@link FieldEditor} header `Error` chip.
+ *   collapsed/expanded {@link FieldEditor} header `Error` chip via a per-form
+ *   {@link FormValidationContext} so notebook-wide scans run at most once per
+ *   edit.
  */
 
 import {
-  compileComputedExpressionForForm,
+  buildFormExpressionContext,
+  compileComputedExpressionWithContext,
   computedFieldOrder,
   decodeMetadataRef,
   encodeMetadataRef,
@@ -35,12 +38,14 @@ import {
   type ExprType,
   extractExpressionReferences,
   fieldIdsForViewset,
+  type FormExpressionContext,
   getParentFormFieldIds,
   isComputedFieldName,
   isReferenceableMetadataKey,
-  type UiSpecModel,
   validateExpressionVocab,
+  type VocabLookupEntry,
 } from '@faims3/data-model';
+import {createContext, useContext, useMemo} from 'react';
 import {getFieldLabel, isBooleanCondition} from '@/lib/conditionUtils';
 import {
   getConditionRuleValueError,
@@ -49,12 +54,8 @@ import {
 import type {FieldType, NotebookUISpec} from '../../../state/initial';
 import type {ConditionType} from '../../../types/condition';
 
-/** Input context shared by designer field-level validation helpers. */
-export type FieldValidationInput = {
-  /** Immutable storage ID of the field being validated. */
-  fieldName: string;
-  /** Field definition from `uiSpec.fields[fieldName]`. */
-  field: FieldType;
+/** Form-scoped inputs shared across all fields in a section/viewset. */
+export type FormValidationScope = {
   /** Full field map for resolving cross-field references. */
   allFields: Record<string, FieldType>;
   /** All section (`views`) definitions in the notebook. */
@@ -65,6 +66,14 @@ export type FieldValidationInput = {
   viewsetId: string;
   /** Notebook custom metadata (`metadata.custom`) for `{_METADATA.*}` checks. */
   customMetadata: Record<string, unknown>;
+};
+
+/** Input context shared by single-field designer validation helpers. */
+export type FieldValidationInput = FormValidationScope & {
+  /** Immutable storage ID of the field being validated. */
+  fieldName: string;
+  /** Field definition from `uiSpec.fields[fieldName]`. */
+  field: FieldType;
 };
 
 /**
@@ -80,108 +89,18 @@ export type ComputedExpressionValidation = {
 };
 
 /**
- * Validates a `ComputedNumber` or `ComputedText` field's expression.
+ * Lazily computed, per-form validation cache shared by all `FieldEditor` rows
+ * and expanded `ComputedFieldEditor` panels inside a `FieldList`.
  *
- * Layers four checks in order (stopping at the first blocking error):
- * 1. Expression syntax, references, and static typing via
- *    `compileComputedExpressionForForm` (`@faims3/data-model`).
- * 2. Existence and identifier safety of `{_METADATA.*}` keys against the
- *    notebook's custom metadata (which the runtime compiler does not see).
- * 3. Circular dependency detection across computed fields in the same form.
- * 4. Fixed-vocabulary option comparisons via `validateExpressionVocab`,
- *    splitting blocking `'error'` issues from advisory `'warning'` issues.
- *
- * Empty expressions return no errors and no warnings.
+ * Ensures notebook-wide parent/related scans, `computedFieldOrder` cycle
+ * detection, vocabulary extraction, and per-field results are computed at most
+ * once per Redux edit rather than repeated per mounted field.
  */
-export const validateComputedFieldExpression = ({
-  fieldName,
-  field,
-  allFields,
-  views,
-  viewsets,
-  viewsetId,
-  customMetadata,
-}: FieldValidationInput): ComputedExpressionValidation => {
-  const expression =
-    (field['component-parameters'].expression as string | undefined) || '';
-  if (expression.trim() === '') {
-    return {error: null, warnings: []};
-  }
-
-  const requiredType: ExprType =
-    field['component-name'] === 'ComputedText' ? 'string' : 'number';
-  const uiSpecForCompile = {
-    fields: allFields,
-    views,
-    viewsets,
-  } as unknown as UiSpecModel;
-  const getFieldLabelFor = (id: string) =>
-    (allFields[id] ? getFieldLabel(allFields[id]) : undefined) ?? id;
-
-  try {
-    compileComputedExpressionForForm({
-      source: expression,
-      uiSpecification: uiSpecForCompile,
-      formId: viewsetId,
-      requiredType,
-    });
-
-    // The compile pass types any key; only the designer knows which exist.
-    const metadataKeys = extractExpressionReferences(expression)
-      .map(decodeMetadataRef)
-      .filter((key): key is string => key !== null);
-    const missing = metadataKeys.find(key => !(key in customMetadata));
-    if (missing) {
-      return {
-        error: `{${encodeMetadataRef(missing)}}: "${missing}" is not a custom metadata key on this notebook (see the Info panel)`,
-        warnings: [],
-      };
-    }
-    const unsafe = metadataKeys.find(key => !isReferenceableMetadataKey(key));
-    if (unsafe) {
-      return {
-        error: `{${encodeMetadataRef(unsafe)}}: "${unsafe}" cannot be referenced - rename it to use only letters, numbers, hyphens and underscores`,
-        warnings: [],
-      };
-    }
-
-    // A cycle through this field has no evaluation order.
-    const cycle = computedFieldOrder({
-      fields: uiSpecForCompile.fields,
-      fieldIds: fieldIdsForViewset({views, viewsets}, viewsetId),
-    }).cycles.find(path => path.includes(fieldName));
-    if (cycle) {
-      const loop = cycle.slice(0, -1);
-      const start = loop.indexOf(fieldName);
-      const chain = [...loop.slice(start), ...loop.slice(0, start), fieldName];
-      return {
-        error: `Circular reference: ${chain.map(getFieldLabelFor).join(' -> ')}. These fields depend on each other, so none of them can be calculated.`,
-        warnings: [],
-      };
-    }
-
-    // Check fixed-vocabulary comparisons against field options (and defaults).
-    const vocabIssues = validateExpressionVocab({
-      source: expression,
-      fields: allFields,
-      getFieldLabel: getFieldLabelFor,
-    });
-    const vocabError = vocabIssues.find(issue => issue.severity === 'error');
-    if (vocabError) {
-      return {error: vocabError.message, warnings: []};
-    }
-    return {
-      error: null,
-      warnings: vocabIssues
-        .filter(issue => issue.severity === 'warning')
-        .map(issue => issue.message),
-    };
-  } catch (e) {
-    return {
-      error: e instanceof ExpressionError ? e.message : 'Invalid expression',
-      warnings: [],
-    };
-  }
+export type FormValidationContext = {
+  /** Returns cached expression error and warnings for a computed field. */
+  getComputedValidation: (fieldName: string) => ComputedExpressionValidation;
+  /** Returns cached blocking field-level error messages for any field. */
+  getFieldErrors: (fieldName: string) => string[];
 };
 
 /**
@@ -222,70 +141,286 @@ export const validateCondition = (
 };
 
 /**
- * Collects all known blocking field-level error messages for a designer field.
+ * Creates a memoized {@link FormValidationContext} for one form snapshot.
  *
- * Used by {@link FieldEditor} to display the header `Error` chip (and its
- * tooltip) even while the field accordion is collapsed. Advisory warnings
- * (such as custom `"Other"` option hints) are intentionally excluded.
+ * Expensive form-wide analyses (`buildFormExpressionContext`,
+ * `computedFieldOrder`, `getParentFormFieldIds`) are computed lazily on first
+ * need and reused across every field in the form.
  */
-export const getFieldErrors = (input: FieldValidationInput): string[] => {
-  const {field, allFields, views, viewsets, viewsetId} = input;
-  const errors: string[] = [];
-  const componentName = field['component-name'];
-  const params = field['component-parameters'];
+export const createFormValidationContext = (
+  scope: FormValidationScope
+): FormValidationContext => {
+  const {allFields, views, viewsets, viewsetId, customMetadata} = scope;
+  const uiSpec = {fields: allFields, views, viewsets};
 
-  if (isComputedFieldName(componentName)) {
-    const {error} = validateComputedFieldExpression(input);
-    if (error) errors.push(error);
-  }
+  let expressionContext: FormExpressionContext | undefined;
+  let computedCycles: string[][] | undefined;
+  let parentFormFieldIds: Set<string> | undefined;
+  const vocabCache = new Map<string, VocabLookupEntry | null>();
+  const computedResults = new Map<string, ComputedExpressionValidation>();
+  const fieldErrorResults = new Map<string, string[]>();
 
-  if (field.condition) {
-    errors.push(...validateCondition(field.condition, allFields));
-  }
-
-  for (const option of getFieldChoiceOptions(field)) {
-    if (option.condition) {
-      errors.push(...validateCondition(option.condition, allFields));
-    }
-  }
-
-  if (componentName === 'ParentFieldDisplay') {
-    const parentFieldId = (params.parentFieldId as string | undefined) || '';
-    if (parentFieldId !== '') {
-      const candidateFieldIds = getParentFormFieldIds({
-        uiSpecification: {fields: allFields, views, viewsets},
+  const getExpressionContext = (): FormExpressionContext => {
+    if (!expressionContext) {
+      expressionContext = buildFormExpressionContext({
+        uiSpecification: uiSpec,
         formId: viewsetId,
       });
-      if (!candidateFieldIds.has(parentFieldId)) {
+    }
+    return expressionContext;
+  };
+
+  const getComputedCycles = (): string[][] => {
+    if (!computedCycles) {
+      computedCycles = computedFieldOrder({
+        fields: allFields,
+        fieldIds: fieldIdsForViewset({views, viewsets}, viewsetId),
+      }).cycles;
+    }
+    return computedCycles;
+  };
+
+  const getParentFieldIds = (): Set<string> => {
+    if (!parentFormFieldIds) {
+      parentFormFieldIds = getParentFormFieldIds({
+        uiSpecification: uiSpec,
+        formId: viewsetId,
+      });
+    }
+    return parentFormFieldIds;
+  };
+
+  const getFieldLabelFor = (id: string) =>
+    (allFields[id] ? getFieldLabel(allFields[id]) : undefined) ?? id;
+
+  const computeExpressionValidation = (
+    fieldName: string,
+    field: FieldType
+  ): ComputedExpressionValidation => {
+    const rawExpression = field['component-parameters'].expression;
+    const expression = typeof rawExpression === 'string' ? rawExpression : '';
+    if (expression.trim() === '') {
+      return {error: null, warnings: []};
+    }
+
+    const requiredType: ExprType =
+      field['component-name'] === 'ComputedText' ? 'string' : 'number';
+
+    try {
+      compileComputedExpressionWithContext({
+        source: expression,
+        context: getExpressionContext(),
+        requiredType,
+      });
+
+      // The compile pass types any key; only the designer knows which exist.
+      const metadataKeys = extractExpressionReferences(expression)
+        .map(decodeMetadataRef)
+        .filter((key): key is string => key !== null);
+      const missing = metadataKeys.find(key => !(key in customMetadata));
+      if (missing) {
+        return {
+          error: `{${encodeMetadataRef(missing)}}: "${missing}" is not a custom metadata key on this notebook (see the Info panel)`,
+          warnings: [],
+        };
+      }
+      const unsafe = metadataKeys.find(key => !isReferenceableMetadataKey(key));
+      if (unsafe) {
+        return {
+          error: `{${encodeMetadataRef(unsafe)}}: "${unsafe}" cannot be referenced - rename it to use only letters, numbers, hyphens and underscores`,
+          warnings: [],
+        };
+      }
+
+      // A cycle through this field has no evaluation order.
+      const cycle = getComputedCycles().find(path => path.includes(fieldName));
+      if (cycle) {
+        const loop = cycle.slice(0, -1);
+        const start = loop.indexOf(fieldName);
+        const chain = [
+          ...loop.slice(start),
+          ...loop.slice(0, start),
+          fieldName,
+        ];
+        return {
+          error: `Circular reference: ${chain.map(getFieldLabelFor).join(' -> ')}. These fields depend on each other, so none of them can be calculated.`,
+          warnings: [],
+        };
+      }
+
+      // Check fixed-vocabulary comparisons against field options (and defaults).
+      const vocabIssues = validateExpressionVocab({
+        source: expression,
+        fields: allFields,
+        getFieldLabel: getFieldLabelFor,
+        vocabCache,
+      });
+      const vocabError = vocabIssues.find(issue => issue.severity === 'error');
+      if (vocabError) {
+        return {error: vocabError.message, warnings: []};
+      }
+      return {
+        error: null,
+        warnings: vocabIssues
+          .filter(issue => issue.severity === 'warning')
+          .map(issue => issue.message),
+      };
+    } catch (e) {
+      return {
+        error: e instanceof ExpressionError ? e.message : 'Invalid expression',
+        warnings: [],
+      };
+    }
+  };
+
+  const getComputedValidation = (
+    fieldName: string
+  ): ComputedExpressionValidation => {
+    const cached = computedResults.get(fieldName);
+    if (cached) return cached;
+    const field = allFields[fieldName];
+    const result = field
+      ? computeExpressionValidation(fieldName, field)
+      : {error: null, warnings: []};
+    computedResults.set(fieldName, result);
+    return result;
+  };
+
+  const getFieldErrorsFor = (fieldName: string): string[] => {
+    const cached = fieldErrorResults.get(fieldName);
+    if (cached) return cached;
+    const field = allFields[fieldName];
+    if (!field) {
+      fieldErrorResults.set(fieldName, []);
+      return [];
+    }
+
+    const errors: string[] = [];
+    const componentName = field['component-name'];
+    const params = field['component-parameters'];
+
+    if (isComputedFieldName(componentName)) {
+      const {error} = getComputedValidation(fieldName);
+      if (error) errors.push(error);
+    }
+
+    if (field.condition) {
+      errors.push(...validateCondition(field.condition, allFields));
+    }
+
+    for (const option of getFieldChoiceOptions(field)) {
+      if (option.condition) {
+        errors.push(...validateCondition(option.condition, allFields));
+      }
+    }
+
+    if (componentName === 'ParentFieldDisplay') {
+      const rawParentFieldId = params.parentFieldId;
+      const parentFieldId =
+        typeof rawParentFieldId === 'string' ? rawParentFieldId : '';
+      if (parentFieldId !== '' && !getParentFieldIds().has(parentFieldId)) {
         errors.push(
           'The selected parent field no longer exists on a parent form.'
         );
       }
     }
-  }
 
-  if (componentName === 'RelatedRecordSelector') {
-    const relatedType = params.related_type;
-    if (
-      typeof relatedType === 'string' &&
-      relatedType !== '' &&
-      !(relatedType in viewsets)
-    ) {
-      errors.push(
-        'The target form for this related record field no longer exists.'
-      );
+    if (componentName === 'RelatedRecordSelector') {
+      const relatedType = params.related_type;
+      if (
+        typeof relatedType === 'string' &&
+        relatedType !== '' &&
+        !(relatedType in viewsets)
+      ) {
+        errors.push(
+          'The target form for this related record field no longer exists.'
+        );
+      }
     }
-  }
 
-  const minItems = params.minItems;
-  const maxItems = params.maxItems;
-  if (
-    typeof minItems === 'number' &&
-    typeof maxItems === 'number' &&
-    minItems > maxItems
-  ) {
-    errors.push('Minimum items cannot exceed maximum items.');
-  }
+    const minItems = params.minItems;
+    const maxItems = params.maxItems;
+    if (
+      typeof minItems === 'number' &&
+      typeof maxItems === 'number' &&
+      minItems > maxItems
+    ) {
+      errors.push('Minimum items cannot exceed maximum items.');
+    }
 
-  return [...new Set(errors)];
+    const unique = [...new Set(errors)];
+    fieldErrorResults.set(fieldName, unique);
+    return unique;
+  };
+
+  return {
+    getComputedValidation,
+    getFieldErrors: getFieldErrorsFor,
+  };
+};
+
+/**
+ * React context provided by `FieldList` so all `FieldEditor` rows and expanded
+ * `ComputedFieldEditor` panels share one {@link FormValidationContext} per edit.
+ */
+export const FormValidationReactContext =
+  createContext<FormValidationContext | null>(null);
+
+/**
+ * Consumes the shared {@link FormValidationContext} from `FieldList`, falling
+ * back to a local memoized context when a field editor is rendered standalone
+ * (for example in isolated unit tests).
+ */
+export const useFormValidationContext = (
+  scope: FormValidationScope
+): FormValidationContext => {
+  const shared = useContext(FormValidationReactContext);
+  const {allFields, views, viewsets, viewsetId, customMetadata} = scope;
+  const fallback = useMemo(
+    () =>
+      shared
+        ? null
+        : createFormValidationContext({
+            allFields,
+            views,
+            viewsets,
+            viewsetId,
+            customMetadata,
+          }),
+    [shared, allFields, views, viewsets, viewsetId, customMetadata]
+  );
+  return shared ?? fallback!;
+};
+
+/**
+ * Standalone helper to validate a `ComputedNumber` or `ComputedText` field's
+ * expression. Prefer {@link createFormValidationContext} when validating
+ * multiple fields on the same form.
+ */
+export const validateComputedFieldExpression = (
+  input: FieldValidationInput
+): ComputedExpressionValidation => {
+  const allFields =
+    input.allFields[input.fieldName] === input.field
+      ? input.allFields
+      : {...input.allFields, [input.fieldName]: input.field};
+  return createFormValidationContext({
+    ...input,
+    allFields,
+  }).getComputedValidation(input.fieldName);
+};
+
+/**
+ * Standalone helper to collect all known blocking field-level error messages
+ * for a designer field. Prefer {@link createFormValidationContext} when
+ * validating multiple fields on the same form.
+ */
+export const getFieldErrors = (input: FieldValidationInput): string[] => {
+  const allFields =
+    input.allFields[input.fieldName] === input.field
+      ? input.allFields
+      : {...input.allFields, [input.fieldName]: input.field};
+  return createFormValidationContext({...input, allFields}).getFieldErrors(
+    input.fieldName
+  );
 };

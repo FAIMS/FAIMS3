@@ -6,7 +6,9 @@
  */
 
 import {
+  getChoiceOptionValueSet,
   getFieldChoiceOptions,
+  isConditionRuleValueValid,
   isFieldUsedInCondition,
 } from '@/designer/domain/conditions/conditionReferences';
 import {FieldType} from '@/designer/state/initial';
@@ -18,9 +20,8 @@ import {
   ConditionType,
   GroupCondition,
   RuleCondition,
-  SelectableConditionOption,
 } from '@/designer/types/condition';
-import {ChoiceElementProps, TemplatedStringProps} from '@faims3/forms';
+import {TemplatedStringProps} from '@faims3/forms';
 import {extractExpressionReferences} from '@faims3/data-model';
 
 /**
@@ -1315,14 +1316,11 @@ export function findInvalidConditionReferences(
     return invalidConditions;
   }
 
-  const elementProps = (
-    targetField['component-parameters'] as {ElementProps?: ChoiceElementProps}
-  ).ElementProps;
-  const validOptions: string[] = (
-    (elementProps?.options ?? []) as SelectableConditionOption[]
-  ).map(opt => opt.value);
+  const validOptions = getChoiceOptionValueSet(targetField);
 
-  // Check if a condition is using a value that no longer exists
+  // Check if a condition is using a value that no longer exists, delegating
+  // rule validity (including enableOtherOption and freeform operators) to the
+  // shared conditionReferences helper.
   const getInvalidExpectedValue = (condition: ConditionType): string[] => {
     if (isBooleanCondition(condition)) {
       return condition.conditions
@@ -1334,18 +1332,26 @@ export function findInvalidConditionReferences(
       return [];
     }
 
+    if (
+      isConditionRuleValueValid(
+        targetField,
+        condition.value,
+        condition.operator
+      )
+    ) {
+      return [];
+    }
+
     if (Array.isArray(condition.value)) {
       const missingValues = condition.value.filter(
-        val => !validOptions.includes(val)
+        val => typeof val !== 'string' || !validOptions.has(val)
       );
       return missingValues.length > 0
         ? [`expects '${missingValues.join(', ')}'`]
         : [];
     }
 
-    return validOptions.includes(String(condition.value))
-      ? []
-      : [`expects '${String(condition.value)}'`];
+    return [`expects '${String(condition.value)}'`];
   };
 
   // Check field conditions

@@ -311,7 +311,23 @@ describe('FieldEditor header error chip', () => {
       f_choice: choice,
       [STORAGE_ID]: dependent,
     });
-    renderEditor(store, {});
+    const {unmount} = renderEditor(store, {});
+    expect(screen.getByTestId('field-error-chip').textContent).toContain(
+      'Error'
+    );
+    unmount();
+
+    const missingTarget = getFieldSpec('TextField');
+    missingTarget['component-parameters'].name = STORAGE_ID;
+    missingTarget['component-parameters'].label = 'Details';
+    missingTarget.designerIdentifier = DESIGNER_ID;
+    missingTarget.condition = {
+      operator: 'equal',
+      field: 'f_deleted',
+      value: 'Yes',
+    };
+    const missingStore = buildStoreWithFields({[STORAGE_ID]: missingTarget});
+    renderEditor(missingStore, {});
     expect(screen.getByTestId('field-error-chip').textContent).toContain(
       'Error'
     );

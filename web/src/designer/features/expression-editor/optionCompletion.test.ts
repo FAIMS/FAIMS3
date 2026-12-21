@@ -31,63 +31,60 @@ const choiceField = (
   componentName: 'RadioGroup' | 'Select' | 'MultiSelect',
   options: Array<{value: string; label?: string}>,
   enableOtherOption = false
-): FieldType =>
-  ({
-    'component-namespace': 'faims-custom',
-    'component-name': componentName,
-    'type-returned':
-      componentName === 'MultiSelect'
-        ? 'faims-core::Array'
-        : 'faims-core::String',
-    exportName: label,
-    'component-parameters': {
-      name: id,
-      label,
-      helperText: '',
-      advancedHelperText: '',
-      required: false,
-      ElementProps: {
-        options: options.map(o => ({
-          value: o.value,
-          label: o.label ?? o.value,
-        })),
-        enableOtherOption,
-      },
+): FieldType => ({
+  'component-namespace': 'faims-custom',
+  'component-name': componentName,
+  'type-returned':
+    componentName === 'MultiSelect'
+      ? 'faims-core::Array'
+      : 'faims-core::String',
+  exportName: label,
+  'component-parameters': {
+    name: id,
+    label,
+    helperText: '',
+    advancedHelperText: '',
+    required: false,
+    ElementProps: {
+      options: options.map(o => ({
+        value: o.value,
+        label: o.label ?? o.value,
+      })),
+      enableOtherOption,
     },
-    initialValue: componentName === 'MultiSelect' ? [] : '',
-  }) as unknown as FieldType;
+  },
+  initialValue: componentName === 'MultiSelect' ? [] : '',
+});
 
-const relatedRecordField = (id: string, label: string): FieldType =>
-  ({
-    'component-namespace': 'faims-custom',
-    'component-name': 'RelatedRecordSelector',
-    'type-returned': 'faims-core::Relationship',
-    exportName: label,
-    'component-parameters': {
-      name: id,
-      label,
-      helperText: '',
-      advancedHelperText: '',
-      required: false,
-    },
-    initialValue: null,
-  }) as unknown as FieldType;
+const relatedRecordField = (id: string, label: string): FieldType => ({
+  'component-namespace': 'faims-custom',
+  'component-name': 'RelatedRecordSelector',
+  'type-returned': 'faims-core::Relationship',
+  exportName: label,
+  'component-parameters': {
+    name: id,
+    label,
+    helperText: '',
+    advancedHelperText: '',
+    required: false,
+  },
+  initialValue: null,
+});
 
-const textField = (id: string, label: string): FieldType =>
-  ({
-    'component-namespace': 'faims-custom',
-    'component-name': 'TextField',
-    'type-returned': 'faims-core::String',
-    exportName: label,
-    'component-parameters': {
-      name: id,
-      label,
-      helperText: '',
-      advancedHelperText: '',
-      required: false,
-    },
-    initialValue: '',
-  }) as unknown as FieldType;
+const textField = (id: string, label: string): FieldType => ({
+  'component-namespace': 'faims-custom',
+  'component-name': 'TextField',
+  'type-returned': 'faims-core::String',
+  exportName: label,
+  'component-parameters': {
+    name: id,
+    label,
+    helperText: '',
+    advancedHelperText: '',
+    required: false,
+  },
+  initialValue: '',
+});
 
 const catalog = createChipCatalog({
   fields: {
@@ -542,5 +539,92 @@ describe('applyOptionValue & live popup', () => {
     expect(completions.map(c => c.displayLabel)).toEqual([
       'Default value: not answered',
     ]);
+  });
+
+  it('handles empty-string default, predefined-matching default, empty strict field with default, and "Other: " prefix-only input', async () => {
+    // Empty string default renders "Default value: ''"
+    const emptyDefaultPrefix = "{f_veg, ''} == ";
+    const emptyDefaultView = editorWith(emptyDefaultPrefix);
+    emptyDefaultView.focus();
+    emptyDefaultView.dispatch({
+      changes: {from: emptyDefaultPrefix.length, insert: "'"},
+      selection: {anchor: emptyDefaultPrefix.length + 1},
+      userEvent: 'input.type',
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(emptyDefaultView.state).length).toBeGreaterThan(
+        0
+      );
+    });
+    expect(
+      currentCompletions(emptyDefaultView.state).find(c => c.label === '')
+        ?.displayLabel
+    ).toBe("Default value: ''");
+
+    // Predefined-matching default marks the existing option without duplicating it
+    const matchPredefPrefix = "{f_veg, 'hedge'} == ";
+    const matchPredefView = editorWith(matchPredefPrefix);
+    matchPredefView.focus();
+    matchPredefView.dispatch({
+      changes: {from: matchPredefPrefix.length, insert: "'"},
+      selection: {anchor: matchPredefPrefix.length + 1},
+      userEvent: 'input.type',
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(matchPredefView.state).length).toBeGreaterThan(
+        0
+      );
+    });
+    const hedgeEntries = currentCompletions(matchPredefView.state).filter(
+      c => c.label === 'hedge'
+    );
+    expect(hedgeEntries).toHaveLength(1);
+    expect(hedgeEntries[0].displayLabel).toBe('Default value: hedge');
+
+    // Empty strict choice field with a custom default still offers the default
+    const emptyFieldCatalog = createChipCatalog({
+      fields: {
+        f_empty: choiceField('f_empty', 'Empty', 'Select', [], false),
+      },
+      views: {s1: {label: 'S1', fields: ['f_empty']}},
+      viewsets: {f1: {label: 'F1', views: ['s1']}},
+      customMetadataKeys: [],
+      referenceableFieldIds: ['f_empty'],
+    });
+    const emptyFieldPrefix = "{f_empty, 'none'} == ";
+    const emptyFieldView = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: emptyFieldPrefix,
+        selection: {anchor: emptyFieldPrefix.length},
+        extensions: [catalogOf(emptyFieldCatalog), atCompletionExtension],
+      }),
+    });
+    views.push(emptyFieldView);
+    emptyFieldView.focus();
+    emptyFieldView.dispatch({
+      changes: {from: emptyFieldPrefix.length, insert: "'"},
+      selection: {anchor: emptyFieldPrefix.length + 1},
+      userEvent: 'input.type',
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(emptyFieldView.state).length).toBe(1);
+    });
+    expect(currentCompletions(emptyFieldView.state)[0].displayLabel).toBe(
+      'Default value: none'
+    );
+
+    // Typing bare "Other: " without custom text does not offer an empty custom entry
+    const soilPrefix = '{f_soil} == ';
+    const soilView = editorWith(soilPrefix);
+    soilView.focus();
+    soilView.dispatch({
+      changes: {from: soilPrefix.length, insert: "'Other: "},
+      selection: {anchor: soilPrefix.length + 8},
+      userEvent: 'input.type',
+    });
+    expect(
+      currentCompletions(soilView.state).some(c => c.label === 'Other: ')
+    ).toBe(false);
   });
 });

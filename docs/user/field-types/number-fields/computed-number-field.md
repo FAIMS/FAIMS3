@@ -72,10 +72,13 @@ Escape closes the popup. This works for choice fields on the same form
 and for parent or linked-record choice fields.
 
 If the choice field does not allow **Other**, a value that is not one of
-its options is reported as an error in the Editor. If **Other** is
-enabled, a custom value is allowed and shown as a warning: collectors'
-Other answers are stored as `Other: text`, so a bare custom string will
-not match those answers.
+its options (or the reference's [blank default](#handling-blank-fields),
+such as `{Field, 'not answered'}`) is reported as an error in the Editor;
+a reference's blank default is also offered in the popup. If **Other** is
+enabled, custom values written as `Other: text` are accepted without
+warning (and offered by the popup), while a bare custom string is allowed
+with a warning because collectors' Other answers are stored with the
+`Other: ` prefix.
 
 | Setting            | What It Does                                                                                                                           |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |

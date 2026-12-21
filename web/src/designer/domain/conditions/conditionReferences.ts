@@ -247,6 +247,22 @@ const FREEFORM_CONDITION_OPERATORS = new Set<ConditionRuleOperator>([
   'string-does-not-contain',
 ]);
 
+const choiceOptionValueSetCache = new WeakMap<FieldType, Set<string>>();
+
+/**
+ * Returns a cached `Set` of option values for a choice field, keyed by the
+ * immutable Redux `FieldType` reference so repeated condition validations do
+ * not rebuild the set per rule leaf.
+ */
+export const getChoiceOptionValueSet = (field: FieldType): Set<string> => {
+  let cached = choiceOptionValueSetCache.get(field);
+  if (!cached) {
+    cached = new Set(getFieldChoiceOptions(field).map(option => option.value));
+    choiceOptionValueSetCache.set(field, cached);
+  }
+  return cached;
+};
+
 /**
  * Operators whose condition value is a list of options (`string[]`) rather
  * than a single scalar option value.
@@ -260,8 +276,9 @@ export const isMultiValueOperator = (
  * field's current definition (choice option list or Checkbox boolean).
  *
  * Shared by the condition rule editor (`ConditionRuleInputs`) for inline
- * invalid-value highlighting and by designer field validation (`validateField`)
- * for the field header Error chip.
+ * invalid-value highlighting, `findInvalidConditionReferences` in
+ * `conditionUtils.ts`, and designer field validation (`validateField`) for the
+ * field header Error chip.
  *
  * @returns A human-readable error message, or `null` when the value is valid.
  */
@@ -300,9 +317,7 @@ export const getConditionRuleValueError = (
     return null;
   }
 
-  const validValues = new Set(
-    getFieldChoiceOptions(targetField).map(option => option.value)
-  );
+  const validValues = getChoiceOptionValueSet(targetField);
 
   if (
     componentName === 'MultiSelect' ||

@@ -12,11 +12,10 @@ import {
   isDerivedFieldName,
   isReferenceableMetadataKey,
   splitRelatedReference,
-  UiSpecModel,
 } from '@faims3/data-model';
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
-import {validateComputedFieldExpression} from '../../features/fields/shared/validateField';
+import {useFormValidationContext} from '../../features/fields/shared/validateField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
 import {config} from '@/constants';
 import {computedFieldDocsUrl} from '@/lib/computed-field-docs';
@@ -101,9 +100,9 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   const viewsets = useAppSelector(selectUiViewSets);
   const dispatch = useAppDispatch();
 
-  /** Designer slices cast to the data-model uiSpec shape for compile helpers. */
+  /** Designer slices passed to parent/related field-type helpers. */
   const uiSpecForCompile = useMemo(
-    () => ({fields: allFields, views, viewsets}) as unknown as UiSpecModel,
+    () => ({fields: allFields, views, viewsets}),
     [allFields, views, viewsets]
   );
 
@@ -180,23 +179,19 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   );
 
   /**
-   * Compile error, metadata/cycle checks, and fixed-vocab option validation.
-   * Empty source is not an error. Uses the per-form wrapper so `{_PARENT…}`
-   * is checked against this form.
+   * Compile error, metadata/cycle checks, and fixed-vocab option validation,
+   * read from the shared per-form validation context so FieldEditor and an
+   * expanded ComputedFieldEditor compute each field at most once per edit.
    */
-  const {error: validationError, warnings: validationWarnings} = useMemo(
-    () =>
-      validateComputedFieldExpression({
-        fieldName,
-        field,
-        allFields,
-        views,
-        viewsets,
-        viewsetId,
-        customMetadata: custom,
-      }),
-    [fieldName, field, allFields, views, viewsets, viewsetId, custom]
-  );
+  const formValidation = useFormValidationContext({
+    allFields,
+    views,
+    viewsets,
+    viewsetId,
+    customMetadata: custom,
+  });
+  const {error: validationError, warnings: validationWarnings} =
+    formValidation.getComputedValidation(fieldName);
 
   /** Label/kind lookup for chips; rebuilt when fields or metadata change. */
   const catalog = useMemo(
