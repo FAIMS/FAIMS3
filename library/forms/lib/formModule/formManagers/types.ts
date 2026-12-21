@@ -121,6 +121,12 @@ export interface FormManagerAdditions {
     /** Force a commit/save of the current record */
     commit: () => Promise<void>;
   };
+  /** Identity context for fields registering background tasks */
+  taskContext?: {
+    recordId: string;
+    formId: string;
+    recordLabel?: string;
+  };
 }
 
 /**

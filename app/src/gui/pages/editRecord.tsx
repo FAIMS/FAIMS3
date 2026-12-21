@@ -8,6 +8,7 @@ import {
 } from '@faims3/data-model';
 import {
   AutoIncrementFieldRef,
+  BackgroundTaskSnapshot,
   EditableFormManager,
   EditableFormManagerHandle,
   FormNavigationChildEntry,
@@ -15,6 +16,8 @@ import {
   FormNavigationContextSchema,
   FullFormConfig,
   RedirectInfo,
+  ScopeBoundaryDialog,
+  useBackgroundTaskStore,
 } from '@faims3/forms';
 import {
   Alert,
@@ -104,6 +107,7 @@ export const EditRecordPage = () => {
   const navigate = useNavigate();
   const activeUser = useAppSelector(selectActiveUser);
   const navigationContext = useFormNavigationContext();
+  const taskStore = useBackgroundTaskStore();
   const project = useAppSelector(state =>
     projectId ? selectProjectById(state, projectId) : undefined
   );
@@ -150,28 +154,121 @@ export const EditRecordPage = () => {
   // Snackbar to explain when navigation is blocked due to pending saves
   const [navBlockedOpen, setNavBlockedOpen] = useState(false);
 
+  // Scope-boundary confirmation state when browser/breadcrumb navigation crosses
+  // an active continuous task's scope (e.g. AudioRecorder or GPSTrack).
+  const [blockerConfirmTasks, setBlockerConfirmTasks] = useState<
+    BackgroundTaskSnapshot[]
+  >([]);
+  const [blockerBusy, setBlockerBusy] = useState(false);
+
   // Are we resolving auto incrementer issues?
   const [resolvingAutoIncrementer, setResolvingAutoIncrementer] = useState<{
     ref: AutoIncrementFieldRef;
     onResolved: () => void;
   } | null>(null);
 
-  // Establish the blocker function (this is how we check if we need to block
-  // nav events while anything is still pending)
+  /** Extract destination recordId and lineage from a React Router Location. */
+  const evaluateDestinationScope = useCallback(
+    (nextLocation: {pathname: string; state?: unknown}) => {
+      const normalizedNotebook = notebookRoute.replace(/\/$/, '');
+      const leavingNotebook =
+        !nextLocation.pathname.startsWith(normalizedNotebook);
+      const recordMatch = nextLocation.pathname.match(/\/records\/([^/]+)$/);
+      const nextRecordId = recordMatch
+        ? decodeURIComponent(recordMatch[1])
+        : null;
+      const parsedState = FormNavigationContextSchema.safeParse(
+        nextLocation.state
+      );
+      const nextLineageRecordIds =
+        parsedState.success && parsedState.data.mode === 'child'
+          ? parsedState.data.lineage.map(entry => entry.recordId)
+          : [];
+      return taskStore.evaluateScopeBoundary({
+        nextRecordId,
+        nextLineageRecordIds,
+        leavingNotebook,
+      });
+    },
+    [notebookRoute, taskStore]
+  );
+
+  // Establish the blocker function (blocks on pending form saves, attachment
+  // locks, or background tasks whose scope boundary would be crossed).
   const blocker = useBlocker(({currentLocation, nextLocation}) => {
-    return (
-      (formHandle?.hasPendingChanges() === true ||
-        formHandle?.isAttachmentSaving() === true) &&
-      currentLocation.pathname !== nextLocation.pathname
-    );
+    if (currentLocation.pathname === nextLocation.pathname) {
+      return false;
+    }
+    if (
+      formHandle?.hasPendingChanges() === true ||
+      formHandle?.isAttachmentSaving() === true
+    ) {
+      return true;
+    }
+    const boundary = evaluateDestinationScope(nextLocation);
+    return boundary.crossingTasks.length > 0;
   });
 
-  // When navigation is blocked, briefly show a snackbar so the user knows why
+  // React to blocked navigations: show save snackbar, auto-flush finite tasks,
+  // or prompt the user when continuous tasks cross scope.
   useEffect(() => {
-    if (blocker.state === 'blocked') {
-      setNavBlockedOpen(true);
+    if (blocker.state !== 'blocked') {
+      setBlockerConfirmTasks([]);
+      return;
     }
-  }, [blocker.state]);
+
+    const hasFormLock =
+      formHandle?.hasPendingChanges() === true ||
+      formHandle?.isAttachmentSaving() === true;
+    if (hasFormLock) {
+      setNavBlockedOpen(true);
+      return;
+    }
+
+    const boundary = evaluateDestinationScope(blocker.location);
+    if (boundary.blockTasks.length > 0) {
+      setNavBlockedOpen(true);
+      return;
+    }
+    if (boundary.confirmTasks.length > 0) {
+      setBlockerConfirmTasks(boundary.confirmTasks);
+      return;
+    }
+    if (
+      boundary.flushTasks.length > 0 ||
+      boundary.stopAndCommitTasks.length > 0 ||
+      boundary.cancelTasks.length > 0
+    ) {
+      let cancelled = false;
+      void (async () => {
+        try {
+          if (boundary.flushTasks.length > 0) {
+            await taskStore.flushTaskIds(boundary.flushTasks.map(t => t.id));
+          }
+          if (boundary.stopAndCommitTasks.length > 0) {
+            await taskStore.stopAndCommitTaskIds(
+              boundary.stopAndCommitTasks.map(t => t.id)
+            );
+          }
+          if (boundary.cancelTasks.length > 0) {
+            await taskStore.cancelTaskIds(boundary.cancelTasks.map(t => t.id));
+          }
+          if (!cancelled) {
+            blocker.proceed();
+          }
+        } catch {
+          if (!cancelled) {
+            setNavBlockedOpen(true);
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    blocker.proceed();
+  }, [blocker, formHandle, evaluateDestinationScope, taskStore]);
 
   // Also show the snackbar on every browser back/forward attempt that would be blocked
   useEffect(() => {
@@ -207,10 +304,23 @@ export const EditRecordPage = () => {
   } = useQuery({
     queryKey: ['formData', recordId],
     queryFn: async () => {
-      // Get the hydrated record data in the form format
-      return await dataEngine().form.getExistingFormData({
-        recordId: recordId!,
-      });
+      // Drain any in-flight detached background task write and adopt its
+      // working revision lease before hydrating form state.
+      const lease = await taskStore.prepareForAttach(recordId!);
+      try {
+        const existing = await dataEngine().form.getExistingFormData({
+          recordId: recordId!,
+          revisionId: lease?.revisionId,
+        });
+        return {
+          ...existing,
+          leasedRevisionId: lease?.revisionId,
+          leasedHasCreatedWorkingRevision: lease?.hasCreatedWorkingRevision,
+        };
+      } catch (err) {
+        taskStore.cancelPrepareForAttach(recordId!);
+        throw err;
+      }
     },
     enabled: canLoadRecord,
     // Try offline
@@ -221,6 +331,14 @@ export const EditRecordPage = () => {
     staleTime: 0,
     gcTime: 0,
   });
+
+  // Release any pending attach barrier if the page unmounts before EditableFormManager mounts
+  useEffect(() => {
+    if (!recordId) return;
+    return () => {
+      taskStore.cancelPrepareForAttach(recordId);
+    };
+  }, [recordId, taskStore]);
 
   // Query to fetch the relevant viewset
   const relevantUiSpec = useUiSpecLayout({
@@ -499,6 +617,9 @@ export const EditRecordPage = () => {
               // Force remount if record ID or FormID changes
               key={`${recordId}-${formData!.formId}`}
               headingSlot={headingSlot}
+              recordLabel={formData!.context.hrid}
+              initialWorkingRevisionId={formData!.leasedRevisionId}
+              initialEdited={formData!.leasedHasCreatedWorkingRevision}
               mode={mode}
               initialData={formData!.data}
               revisionId={formData!.revisionId}
@@ -516,6 +637,43 @@ export const EditRecordPage = () => {
           </>
         )}
       </div>
+
+      <ScopeBoundaryDialog
+        open={blocker.state === 'blocked' && blockerConfirmTasks.length > 0}
+        tasks={blockerConfirmTasks}
+        busy={blockerBusy}
+        onStay={() => {
+          setBlockerConfirmTasks([]);
+          if (blocker.state === 'blocked') {
+            blocker.reset();
+          }
+        }}
+        onStopAndContinue={async () => {
+          setBlockerBusy(true);
+          try {
+            await taskStore.stopAndCommitTaskIds(
+              blockerConfirmTasks.map(t => t.id)
+            );
+            setBlockerConfirmTasks([]);
+            if (blocker.state === 'blocked') {
+              blocker.proceed();
+            }
+          } catch {
+            setNavBlockedOpen(true);
+          } finally {
+            setBlockerBusy(false);
+          }
+        }}
+        onKeepRunning={() => {
+          for (const task of blockerConfirmTasks) {
+            taskStore.promoteTaskScope(task.id, 'notebook');
+          }
+          setBlockerConfirmTasks([]);
+          if (blocker.state === 'blocked') {
+            blocker.proceed();
+          }
+        }}
+      />
 
       <Snackbar
         open={navBlockedOpen}

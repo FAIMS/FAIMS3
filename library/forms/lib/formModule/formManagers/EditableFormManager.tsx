@@ -20,6 +20,11 @@ import {
   Typography,
 } from '@mui/material';
 import {ConfirmDialog} from '../../components/ConfirmDialog';
+import {
+  BackgroundTaskSnapshot,
+  ScopeBoundaryDialog,
+  useBackgroundTaskStore,
+} from '../../backgroundTasks';
 import {useForm} from '@tanstack/react-form';
 import {debounce, DebouncedFunc} from 'lodash';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -107,6 +112,12 @@ export interface EditableFormManagerProps {
   onReady?: (handle: EditableFormManagerHandle) => void;
   /** Insertable heading slot */
   headingSlot?: React.ReactNode;
+  /** Human-readable record label (HRID) for background task chrome */
+  recordLabel?: string;
+  /** Adopted working revision ID when returning to a record with detached tasks */
+  initialWorkingRevisionId?: string;
+  /** Whether the adopted working revision was already created this session */
+  initialEdited?: boolean;
   /** Enable debug logging for save operations */
   debugMode?: boolean;
 }
@@ -141,8 +152,10 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   // Revision & Edit State
   // ---------------------------------------------------------------------------
-  const [edited, setEdited] = useState(false);
-  const [workingRevisionId, setWorkingRevisionId] = useState(props.revisionId);
+  const [edited, setEdited] = useState(props.initialEdited ?? false);
+  const [workingRevisionId, setWorkingRevisionId] = useState(
+    props.initialWorkingRevisionId ?? props.revisionId
+  );
   const editedRef = useRef(edited);
   const workingRevisionIdRef = useRef(workingRevisionId);
   editedRef.current = edited;
@@ -904,6 +917,65 @@ export const EditableFormManager: React.FC<
   );
 
   // ---------------------------------------------------------------------------
+  // Background Task Session Registration
+  // ---------------------------------------------------------------------------
+  const taskStore = useBackgroundTaskStore();
+  const [navigateToFieldRequest, setNavigateToFieldRequest] = useState<{
+    fieldId: string;
+    nonce: number;
+  } | null>(null);
+  const [scopeConfirmTasks, setScopeConfirmTasks] = useState<
+    BackgroundTaskSnapshot[]
+  >([]);
+  const [scopeConfirmBusy, setScopeConfirmBusy] = useState(false);
+  const pendingScopeFinishRef = useRef<null | (() => Promise<void>)>(null);
+
+  useEffect(() => {
+    const unregister = taskStore.registerFormSession({
+      projectId: props.config.projectId,
+      recordId: props.recordId,
+      formId: props.formId,
+      mode: props.mode,
+      activeUser: props.activeUser,
+      getWorkingRevisionId: () => workingRevisionIdRef.current,
+      hasCreatedWorkingRevision: () => editedRef.current,
+      ensureWorkingRevision,
+      getFieldEntry: fieldId =>
+        (
+          form.state.values as
+            | Record<string, FormDataEntry | undefined>
+            | undefined
+        )?.[fieldId],
+      updateFieldData: (fieldId, updater) => {
+        form.setFieldValue(fieldId, (prev: FormDataEntry | undefined) => {
+          const current = prev ?? {};
+          return {
+            ...current,
+            data: updater(current.data),
+          };
+        });
+      },
+      addAttachment: handleAddAttachment,
+      flushSave,
+      navigateToField: fieldId => {
+        setNavigateToFieldRequest({fieldId, nonce: Date.now()});
+      },
+    });
+    return unregister;
+  }, [
+    taskStore,
+    props.config.projectId,
+    props.recordId,
+    props.formId,
+    props.mode,
+    props.activeUser,
+    ensureWorkingRevision,
+    form,
+    handleAddAttachment,
+    flushSave,
+  ]);
+
+  // ---------------------------------------------------------------------------
   // Navigation Data Preparation (using refactored hook)
   // ---------------------------------------------------------------------------
   const navigationData = useNavigationDataPreparation({
@@ -971,49 +1043,106 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   const isAttachmentSaving = attachmentSavingCounts.size > 0;
 
-  // On Finish: flush pending saves, then check for unresolved issues.
-  // If nothing's outstanding, finish straight away; otherwise open the dialog.
+  // Proceed with flush + issue check after scope-boundary tasks are resolved.
+  const runFinishValidationAndNavigate = useCallback(
+    async (onClick: () => void | Promise<void>) => {
+      try {
+        await flushSave();
+      } catch (err) {
+        logWarn('[guardFinish] flushSave failed before issue check', {err});
+        return;
+      }
+
+      const progress = completion({
+        uiSpec: dataEngine.uiSpec,
+        formId: props.formId,
+        data: form.state.values ?? {},
+        visibilityMap: visibleMap,
+      });
+
+      const problematic = new Set<string>(progress.incompleteRequired);
+      for (const [name, meta] of Object.entries(form.state.fieldMeta ?? {})) {
+        if ((meta?.errors as unknown[] | undefined)?.length) {
+          problematic.add(name);
+        }
+      }
+
+      if (problematic.size === 0) {
+        await onClick();
+        return;
+      }
+
+      const [firstField] = problematic;
+      setIssueCount(problematic.size);
+      firstIssueFieldRef.current = firstField ?? null;
+      pendingFinishRef.current = onClick;
+      setConfirmFinishOpen(true);
+    },
+    [flushSave, dataEngine.uiSpec, form, visibleMap, props.formId]
+  );
+
+  // On Finish: resolve scope-crossing background tasks first, then flush pending
+  // saves and check for unresolved issues.
   const guardFinish = useCallback(
     (onClick: () => void | Promise<void>) => async () => {
       if (guardInFlightRef.current) return;
       guardInFlightRef.current = true;
       try {
-        try {
-          await flushSave();
-        } catch (err) {
-          logWarn('[guardFinish] flushSave failed before issue check', {err});
+        const nextDestination =
+          navigationData.navigationType === 'child' &&
+          navigationData.explicitParentInfo
+            ? {
+                nextRecordId: navigationData.explicitParentInfo.recordId,
+                nextLineageRecordIds:
+                  props.navigationContext.mode === 'child'
+                    ? props.navigationContext.lineage
+                        .slice(0, -1)
+                        .map(entry => entry.recordId)
+                    : [],
+              }
+            : {
+                nextRecordId: null,
+                nextLineageRecordIds: [],
+              };
+
+        const boundary = taskStore.evaluateScopeBoundary(nextDestination);
+        if (boundary.blockTasks.length > 0) {
+          handleError(
+            `Wait for "${boundary.blockTasks[0].label}" to finish before leaving this form.`
+          );
+          return;
+        }
+        if (boundary.flushTasks.length > 0) {
+          await taskStore.flushTaskIds(boundary.flushTasks.map(t => t.id));
+        }
+        if (boundary.stopAndCommitTasks.length > 0) {
+          await taskStore.stopAndCommitTaskIds(
+            boundary.stopAndCommitTasks.map(t => t.id)
+          );
+        }
+        if (boundary.cancelTasks.length > 0) {
+          await taskStore.cancelTaskIds(boundary.cancelTasks.map(t => t.id));
+        }
+        if (boundary.confirmTasks.length > 0) {
+          pendingScopeFinishRef.current = () =>
+            runFinishValidationAndNavigate(onClick);
+          setScopeConfirmTasks(boundary.confirmTasks);
           return;
         }
 
-        const progress = completion({
-          uiSpec: dataEngine.uiSpec,
-          formId: props.formId,
-          data: form.state.values ?? {},
-          visibilityMap: visibleMap,
-        });
-
-        const problematic = new Set<string>(progress.incompleteRequired);
-        for (const [name, meta] of Object.entries(form.state.fieldMeta ?? {})) {
-          if ((meta?.errors as unknown[] | undefined)?.length) {
-            problematic.add(name);
-          }
-        }
-
-        if (problematic.size === 0) {
-          await onClick();
-          return;
-        }
-
-        const [firstField] = problematic;
-        setIssueCount(problematic.size);
-        firstIssueFieldRef.current = firstField ?? null;
-        pendingFinishRef.current = onClick;
-        setConfirmFinishOpen(true);
+        await runFinishValidationAndNavigate(onClick);
       } finally {
         guardInFlightRef.current = false;
       }
     },
-    [flushSave, dataEngine.uiSpec, form, visibleMap, props.formId]
+    [
+      navigationData.navigationType,
+      navigationData.explicitParentInfo,
+      props.navigationContext,
+      taskStore,
+      handleError,
+      runFinishValidationAndNavigate,
+    ]
   );
 
   // Lock nav buttons while an attachment saves; finish buttons go via guardFinish.
@@ -1067,11 +1196,19 @@ export const EditableFormManager: React.FC<
       trigger: {
         commit: flushSave,
       },
+      taskContext: {
+        recordId: props.recordId,
+        formId: props.formId,
+        recordLabel: props.recordLabel ?? props.recordId,
+      },
     }),
     [
       onCompleteHandlerWithAttachmentLock,
       props.config,
       props.navigationContext,
+      props.recordId,
+      props.formId,
+      props.recordLabel,
       handleAddAttachment,
       handleRemoveAttachment,
       setAttachmentSaving,
@@ -1207,6 +1344,7 @@ export const EditableFormManager: React.FC<
           config={formManagerConfig}
           navigationContext={props.navigationContext}
           fieldVisibilityMap={visibleMap}
+          navigateToFieldRequest={navigateToFieldRequest}
           debugMode={debugMode}
         />
       </ConditionValuesContext.Provider>
@@ -1215,6 +1353,48 @@ export const EditableFormManager: React.FC<
       <NavigationButtonsDisplay
         buttons={navigationButtonsWithAttachmentLock}
         marginBottom={0.5}
+      />
+
+      {/* Scope-boundary confirmation when active continuous tasks cross scope on Finish */}
+      <ScopeBoundaryDialog
+        open={scopeConfirmTasks.length > 0}
+        tasks={scopeConfirmTasks}
+        busy={scopeConfirmBusy}
+        onStay={() => {
+          pendingScopeFinishRef.current = null;
+          setScopeConfirmTasks([]);
+        }}
+        onStopAndContinue={async () => {
+          const toStop = scopeConfirmTasks.map(t => t.id);
+          const next = pendingScopeFinishRef.current;
+          setScopeConfirmBusy(true);
+          try {
+            await taskStore.stopAndCommitTaskIds(toStop);
+            setScopeConfirmTasks([]);
+            pendingScopeFinishRef.current = null;
+            if (next) await next();
+          } catch (err) {
+            logWarn(
+              '[ScopeBoundaryDialog] Failed to stop tasks before finish',
+              {
+                err,
+              }
+            );
+            handleError('Failed to save background tasks. Please try again.');
+          } finally {
+            setScopeConfirmBusy(false);
+          }
+        }}
+        onKeepRunning={async () => {
+          const toPromote = scopeConfirmTasks.map(t => t.id);
+          const next = pendingScopeFinishRef.current;
+          for (const id of toPromote) {
+            taskStore.promoteTaskScope(id, 'notebook');
+          }
+          setScopeConfirmTasks([]);
+          pendingScopeFinishRef.current = null;
+          if (next) await next();
+        }}
       />
 
       {/* Warning dialog when Finish is pressed with issues still open. */}

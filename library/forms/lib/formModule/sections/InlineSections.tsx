@@ -19,7 +19,15 @@ export const InlineSectionDisplay: React.FC<{
   /** Visibility information - undefined means full visibility (disabling this
    * feature) */
   fieldVisibilityMap: FieldVisibilityMap | undefined;
+  navigateToFieldRequest?: {fieldId: string; nonce: number} | null;
 }> = props => {
+  useEffect(() => {
+    const targetFieldId = props.navigateToFieldRequest?.fieldId;
+    if (!targetFieldId) return;
+    const scrollId = getFieldId({fieldId: targetFieldId});
+    const el = document.getElementById(scrollId);
+    el?.scrollIntoView({behavior: 'smooth', block: 'center'});
+  }, [props.navigateToFieldRequest]);
   useEffect(() => {
     // When we first mount the component, if we have a valid nav context then we
     // should scroll to this field

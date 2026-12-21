@@ -22,6 +22,8 @@ export interface FormManagerProps extends ComponentProps<any> {
   /** Visibility information - undefined means full visibility (disabling this
    * feature) */
   fieldVisibilityMap: FieldVisibilityMap | undefined;
+  /** Programmatic request to switch section and scroll to a field */
+  navigateToFieldRequest?: {fieldId: string; nonce: number} | null;
   debugMode?: boolean;
 }
 
@@ -48,6 +50,7 @@ export const FormManager = (props: FormManagerProps) => {
           formId={props.formName}
           spec={props.uiSpec}
           fieldVisibilityMap={props.fieldVisibilityMap}
+          navigateToFieldRequest={props.navigateToFieldRequest}
         />
       )}
 
@@ -60,6 +63,7 @@ export const FormManager = (props: FormManagerProps) => {
           spec={props.uiSpec}
           fieldVisibilityMap={props.fieldVisibilityMap}
           onCompleteHandler={onCompleteHandler}
+          navigateToFieldRequest={props.navigateToFieldRequest}
         />
       )}
 

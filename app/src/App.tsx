@@ -29,6 +29,7 @@ import {TolerantPrivateRoute} from './constants/privateRouter';
 import * as ROUTES from './constants/routes';
 import {NotebookRouteProvider} from './context/notebookRoute';
 import {NotebookViewTabProvider} from './context/notebookViewTab';
+import {NotebookBackgroundTaskShell} from './gui/components/notebook/NotebookBackgroundTaskShell';
 import {NotificationProvider} from './context/popup';
 import {InitialiseGate, StateProvider} from './context/store';
 import {AuthReturn} from './gui/components/authentication/auth_return';
@@ -159,7 +160,9 @@ const routes: RouteObject[] = [
           <TolerantPrivateRoute>
             <NotebookRouteProvider>
               <NotebookViewTabProvider>
-                <Outlet />
+                <NotebookBackgroundTaskShell>
+                  <Outlet />
+                </NotebookBackgroundTaskShell>
               </NotebookViewTabProvider>
             </NotebookRouteProvider>
           </TolerantPrivateRoute>

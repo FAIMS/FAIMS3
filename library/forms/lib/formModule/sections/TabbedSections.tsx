@@ -669,6 +669,8 @@ interface TabbedSectionDisplayProps {
     label: string;
     onClick: () => void;
   };
+  /** Programmatic request (e.g. from BackgroundTaskDrawer) to jump to a field */
+  navigateToFieldRequest?: {fieldId: string; nonce: number} | null;
 }
 
 /**
@@ -711,6 +713,7 @@ export const TabbedSectionDisplay: React.FC<TabbedSectionDisplayProps> = ({
   config,
   fieldVisibilityMap,
   onCompleteHandler,
+  navigateToFieldRequest,
 }) => {
   const theme = useTheme();
 
@@ -807,6 +810,26 @@ export const TabbedSectionDisplay: React.FC<TabbedSectionDisplayProps> = ({
       }
     }
   }, []);
+
+  // Handle programmatic field navigation (e.g. "Go to field" in BackgroundTaskDrawer)
+  useEffect(() => {
+    const targetFieldId = navigateToFieldRequest?.fieldId;
+    if (!targetFieldId) return;
+    const targetSection = sections.find(sectionId =>
+      getFieldsForView(spec, sectionId).includes(targetFieldId)
+    );
+    if (!targetSection) return;
+    if (targetSection !== activeSection) {
+      setActiveSection(targetSection);
+      const timeout = setTimeout(() => {
+        scrollToField(targetFieldId);
+      }, 150);
+      return () => clearTimeout(timeout);
+    }
+    scrollToField(targetFieldId);
+    // Only respond to new requests (nonce changes on each click)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigateToFieldRequest]);
 
   // Reset activeSection if it's no longer in visibleSections - this could
   // happen if the visible sections update was debounced post user-navigation -
