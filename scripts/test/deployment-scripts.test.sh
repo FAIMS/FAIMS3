@@ -43,6 +43,8 @@ assert_contains "$GEN_OUT" "Config file not found" "generateDevEnv.sh reports mi
 # --- generateDevEnv.sh: --help / unknown flag / --secrets ----------------
 GEN_HELP_OUT="$(bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --help)"
 assert_contains "$GEN_HELP_OUT" "--secrets" "generateDevEnv.sh --help documents --secrets"
+assert_contains "$GEN_HELP_OUT" "--config" "generateDevEnv.sh --help documents --config"
+assert_contains "$GEN_HELP_OUT" "-f" "generateDevEnv.sh --help documents -f"
 
 set +e
 GEN_BAD_OUT="$(bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --bogus 2>&1)"
@@ -106,6 +108,81 @@ printf '%s\n' '{"couchdb":{"password":"custom-secret"}}' > "${GEN_DIR}/custom-se
   bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --secrets "${GEN_DIR}/custom-secrets.json"
 )
 assert_eq "custom-secret" "$(jq -r '.couchdb.password' "${GEN_DIR}/api/.env")" "generateDevEnv.sh --secrets <path> merges explicit secrets file"
+
+# --- generateDevEnv.sh: --config / non-dev confirmation ------------------
+mkdir -p "${GEN_DIR}/config/prod"
+printf '%s\n' '{"couchdb":{"user":"prod-admin"},"branding":{"shortTitle":"Prod"}}' > "${GEN_DIR}/config/prod/core.json"
+
+set +e
+GEN_NO_CONFIG_OUT="$(bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --config 2>&1)"
+GEN_NO_CONFIG_CODE=$?
+set -e
+assert_eq "1" "$GEN_NO_CONFIG_CODE" "generateDevEnv.sh --config without a value exits 1"
+assert_contains "$GEN_NO_CONFIG_OUT" "Missing value for --config" "generateDevEnv.sh reports missing --config value"
+
+set +e
+GEN_PROD_PROMPT_OUT="$(cd "$GEN_DIR" && bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --config prod 2>&1)"
+GEN_PROD_PROMPT_CODE=$?
+set -e
+assert_eq "1" "$GEN_PROD_PROMPT_CODE" "generateDevEnv.sh --config prod exits 1 without -f on a non-TTY"
+assert_contains "$GEN_PROD_PROMPT_OUT" "Are you sure you want to generate a non dev environment" "generateDevEnv.sh warns before generating a non-dev environment"
+assert_contains "$GEN_PROD_PROMPT_OUT" "re-run with -f" "generateDevEnv.sh tells headless callers to pass -f"
+
+(
+  cd "$GEN_DIR"
+  pnpm() {
+    local config=""
+    local out=""
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--config" ]]; then
+        config="$2"
+        shift 2
+      elif [[ "$1" == "--out" ]]; then
+        out="$2"
+        shift 2
+      else
+        shift
+      fi
+    done
+    mkdir -p "$(dirname "$out")"
+    if [[ "$config" == "-" ]]; then
+      cat > "$out"
+    else
+      cp "$config" "$out"
+    fi
+  }
+  export -f pnpm
+  bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --config prod -f
+)
+assert_eq "prod-admin" "$(jq -r '.couchdb.user' "${GEN_DIR}/api/.env")" "generateDevEnv.sh --config prod -f generates from config/prod/core.json"
+
+(
+  cd "$GEN_DIR"
+  pnpm() {
+    local config=""
+    local out=""
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--config" ]]; then
+        config="$2"
+        shift 2
+      elif [[ "$1" == "--out" ]]; then
+        out="$2"
+        shift 2
+      else
+        shift
+      fi
+    done
+    mkdir -p "$(dirname "$out")"
+    if [[ "$config" == "-" ]]; then
+      cat > "$out"
+    else
+      cp "$config" "$out"
+    fi
+  }
+  export -f pnpm
+  bash "${ROOT_DIR}/scripts/generateDevEnv.sh" --config config/dev
+)
+assert_eq "admin" "$(jq -r '.couchdb.user' "${GEN_DIR}/api/.env")" "generateDevEnv.sh --config config/dev generates without a non-dev prompt"
 
 # --- sync-deployment-config.sh: help / missing env -----------------------
 HELP_OUT="$("${ROOT_DIR}/scripts/sync-deployment-config.sh" --help)"

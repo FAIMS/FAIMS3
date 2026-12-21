@@ -20,6 +20,7 @@
  *
  * Progress / diagnostics go to stderr so stdout stays paste-ready.
  */
+import {inspect} from 'node:util';
 import {isPeopleUserAccountDisabled} from '@faims3/data-model';
 import {config} from '../buildconfig';
 import {verifyCouchDBConnection} from '../couchdb';
@@ -38,27 +39,174 @@ function log(...args: unknown[]): void {
   console.error('[dump-user-emails]', ...args);
 }
 
-function formatError(error: unknown): string {
+/** Keys that must never be printed (Pouch/HTTP errors can include request opts). */
+const SECRET_KEY =
+  /^(pass(word|wd)?|secret|token|authorization|auth|cookie|set-cookie|credential|api[_-]?key)$/i;
+
+function isSecretKey(key: string): boolean {
+  return SECRET_KEY.test(key);
+}
+
+function httpStatusOf(error: object): number | undefined {
+  const record = error as {status?: unknown; statusCode?: unknown};
+  if (typeof record.status === 'number') return record.status;
+  if (typeof record.statusCode === 'number') return record.statusCode;
+  return undefined;
+}
+
+/** One-line summary of Couch/Pouch/Node error fields so the dump is scannable. */
+function summarizeError(error: unknown): string | undefined {
   if (error instanceof Error) {
-    const parts = [`${error.name}: ${error.message}`];
-    const anyErr = error as Error & {
-      code?: string;
-      cause?: unknown;
-      status?: number;
-      statusCode?: number;
+    const bits = [`${error.name}: ${error.message}`];
+    const extra = error as Error & {
+      code?: unknown;
+      reason?: unknown;
+      error?: unknown;
     };
-    if (anyErr.code) parts.push(`code=${anyErr.code}`);
-    if (anyErr.status !== undefined) parts.push(`status=${anyErr.status}`);
-    if (anyErr.statusCode !== undefined) {
-      parts.push(`statusCode=${anyErr.statusCode}`);
+    const status = httpStatusOf(error);
+    if (status !== undefined) bits.push(`HTTP ${status}`);
+    if (typeof extra.code === 'string' || typeof extra.code === 'number') {
+      bits.push(`code=${extra.code}`);
     }
-    if (anyErr.cause !== undefined) {
-      parts.push(`cause=${formatError(anyErr.cause)}`);
+    if (typeof extra.reason === 'string' && extra.reason) {
+      bits.push(`reason=${extra.reason}`);
+    }
+    if (typeof extra.error === 'string' && extra.error) {
+      bits.push(`error=${extra.error}`);
+    }
+    return bits.join(' | ');
+  }
+  if (!error || typeof error !== 'object') return undefined;
+  const record = error as Record<string, unknown>;
+  const bits: string[] = [];
+  if (typeof record.name === 'string' && record.name) bits.push(record.name);
+  if (typeof record.error === 'string' && record.error) bits.push(record.error);
+  if (typeof record.reason === 'string' && record.reason) {
+    bits.push(record.reason);
+  } else if (typeof record.message === 'string' && record.message) {
+    bits.push(record.message);
+  }
+  const status = httpStatusOf(record);
+  if (status !== undefined) bits.push(`HTTP ${status}`);
+  if (typeof record.code === 'string' || typeof record.code === 'number') {
+    bits.push(`code=${record.code}`);
+  }
+  return bits.length ? bits.join(' | ') : undefined;
+}
+
+function redactSecrets(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return '[Circular]';
+  seen.add(value);
+
+  if (value instanceof Error) {
+    const extra: Record<string, unknown> = {
+      name: value.name,
+      message: value.message,
+      stack: value.stack,
+    };
+    for (const [key, nested] of Object.entries(value)) {
+      extra[key] = isSecretKey(key)
+        ? '[redacted]'
+        : redactSecrets(nested, seen);
+    }
+    if ('cause' in value) {
+      extra.cause = redactSecrets(
+        (value as Error & {cause?: unknown}).cause,
+        seen
+      );
+    }
+    return extra;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(item => redactSecrets(item, seen));
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(
+    value as Record<string, unknown>
+  )) {
+    out[key] = isSecretKey(key) ? '[redacted]' : redactSecrets(nested, seen);
+  }
+  return out;
+}
+
+function inspectError(error: unknown): string {
+  const redacted = redactSecrets(error);
+  try {
+    return JSON.stringify(redacted, null, 2);
+  } catch {
+    return inspect(redacted, {
+      depth: 8,
+      colors: false,
+      maxArrayLength: 50,
+      maxStringLength: 2000,
+      breakLength: 80,
+    });
+  }
+}
+
+function formatError(error: unknown): string {
+  if (error === undefined) return 'undefined';
+  if (error === null) return 'null';
+  if (typeof error === 'string') return error;
+  if (typeof error !== 'object') return String(error);
+
+  const parts: string[] = [];
+  const summary = summarizeError(error);
+  if (summary) parts.push(summary);
+
+  if (error instanceof Error) {
+    const cause = (error as Error & {cause?: unknown}).cause;
+    if (cause !== undefined) {
+      parts.push(`cause:\n${indent(formatError(cause))}`);
     }
     if (error.stack) parts.push(error.stack);
+    const extras = extraErrorProperties(error);
+    if (extras) parts.push(extras);
     return parts.join('\n');
   }
-  return String(error);
+
+  // Pouch/nano/Couch often reject with a plain object (not `instanceof Error`),
+  // so String(error) would print "[object Object]".
+  parts.push(inspectError(error));
+  return parts.join('\n');
+}
+
+function extraErrorProperties(error: Error): string | undefined {
+  const skip = new Set(['name', 'message', 'stack', 'cause']);
+  const extras: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(error)) {
+    if (skip.has(key)) continue;
+    extras[key] = isSecretKey(key) ? '[redacted]' : redactSecrets(value);
+  }
+  if (Object.keys(extras).length === 0) return undefined;
+  try {
+    return JSON.stringify(extras, null, 2);
+  } catch {
+    return inspect(extras, {depth: 6, colors: false, maxStringLength: 2000});
+  }
+}
+
+function indent(text: string): string {
+  return text
+    .split('\n')
+    .map(line => `  ${line}`)
+    .join('\n');
+}
+
+/** ES2018 lib has no `ErrorOptions`; Node still honours an assigned `cause`. */
+function errorWithCause(message: string, cause: unknown): Error {
+  const error = new Error(message) as Error & {cause: unknown};
+  error.cause = cause;
+  return error;
+}
+
+function logErrorDump(error: unknown): void {
+  for (const line of formatError(error).split('\n')) {
+    log(line);
+  }
 }
 
 async function withTimeout<T>(
@@ -218,8 +366,9 @@ async function probeCouchHttp(timeoutMs: number): Promise<void> {
           'Check COUCHDB_INTERNAL_URL, DNS, VPN/firewall, and that the ALB/Couch target is healthy.'
       );
     }
-    throw new Error(
-      `Failed to reach CouchDB at ${url} after ${elapsed}ms: ${formatError(error)}`
+    throw errorWithCause(
+      `Failed to reach CouchDB at ${url} after ${elapsed}ms`,
+      error
     );
   } finally {
     clearTimeout(timer);
@@ -270,7 +419,13 @@ const main = async () => {
     const allUsers = await withTimeout(
       'getUsers()',
       FETCH_USERS_TIMEOUT_MS,
-      getUsers()
+      getUsers().catch(error => {
+        throw errorWithCause(
+          `getUsers() failed after ${Date.now() - fetchStarted}ms ` +
+            '(people DB allDocs include_docs=true)',
+          error
+        );
+      })
     );
     log(
       `Fetched ${allUsers.length} people docs in ${Date.now() - fetchStarted}ms`
@@ -344,7 +499,7 @@ const main = async () => {
     process.exit(0);
   } catch (error) {
     log('Failed:');
-    console.error(formatError(error));
+    logErrorDump(error);
     process.exit(1);
   }
 };

@@ -261,11 +261,14 @@ platform (mobile CI, AWS CDK) uses:
 ```bash
 cp library/build-config/config/core.sample.json config/dev/core.json
 scripts/generateDevEnv.sh   # -> api/.env, app/.env, web/.env, docs/.env
+scripts/generateDevEnv.sh --config prod -f   # same files from config/prod/core.json
 ```
 
 `config/dev/` is git-ignored. Set its `domains.localOverride` (or concrete
 `endpoints`) to the `localhost` hosts so the generated env points at the local
-services. The JSON is the source of truth — the generated env var names are derived
+services. `--config` accepts an environment name, an env folder, or a path to
+`core.json`. Generating from a non-dev config asks for confirmation unless `-f`
+is passed. The JSON is the source of truth — the generated env var names are derived
 by the shared contract. See the
 [Build Configuration](docs/developer/docs/source/markdown/Build-Configuration.md)
 page for the JSON structure.

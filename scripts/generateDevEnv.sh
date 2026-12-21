@@ -7,24 +7,54 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/generateDevEnv.sh [--secrets [path/to/secrets.json]]
+Usage: ./scripts/generateDevEnv.sh [--config <path|env>] [--secrets [path/to/secrets.json]] [-f]
 
-Generates local .env files (api, app, web, docs) from ./config/dev/core.json.
+Generates local .env files (api, app, web, docs) from ./config/dev/core.json
+by default. Pass --config to target another environment's config.
 
 Options:
-  --secrets [path]  Deep-merge a secrets JSON overlay into core.json.
-                    When no path is given, uses ./config/dev/secrets.json if
-                    present, otherwise decrypts ./config/dev/secrets.enc.json
-                    with sops. Paths ending in .enc.json are decrypted via sops.
-  -h, --help        Show this help message.
+  --config <path|env>  Config to generate from. Accepts an environment name
+                       (prod -> ./config/prod/core.json), an env folder, or a
+                       path to core.json. Default: ./config/dev/core.json
+  --secrets [path]     Deep-merge a secrets JSON overlay into core.json.
+                       When no path is given, uses secrets.json next to the
+                       chosen core.json if present, otherwise decrypts
+                       secrets.enc.json in that folder with sops. Paths
+                       ending in .enc.json are decrypted via sops.
+  -f                   Skip the non-dev confirmation prompt (headless).
+  -h, --help           Show this help message.
+
+When the resolved config is not the dev environment, the script prints:
+  Are you sure you want to generate a non dev environment
+and waits for confirmation unless -f is set.
 EOF
 }
 
 USE_SECRETS=false
 SECRETS_PATH=""
+CONFIG_TARGET=""
+FORCE=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --config)
+      if [[ $# -lt 2 || "$2" == -* ]]; then
+        echo "Missing value for --config" >&2
+        usage >&2
+        exit 1
+      fi
+      CONFIG_TARGET="$2"
+      shift 2
+      ;;
+    --config=*)
+      CONFIG_TARGET="${1#--config=}"
+      if [[ -z "$CONFIG_TARGET" ]]; then
+        echo "Missing value for --config" >&2
+        usage >&2
+        exit 1
+      fi
+      shift
+      ;;
     --secrets)
       USE_SECRETS=true
       if [[ $# -ge 2 && "$2" != -* ]]; then
@@ -37,6 +67,10 @@ while [[ $# -gt 0 ]]; do
     --secrets=*)
       USE_SECRETS=true
       SECRETS_PATH="${1#--secrets=}"
+      shift
+      ;;
+    -f)
+      FORCE=true
       shift
       ;;
     -h|--help)
@@ -52,11 +86,57 @@ while [[ $# -gt 0 ]]; do
 done
 
 WORK_DIR="$(pwd)"
-BASE_CONFIG="${WORK_DIR}/config/dev/core.json"
+
+# Resolve --config to an absolute core.json path.
+# Accepts: env name, env folder, or a core.json file path.
+resolve_core_json() {
+  local target="$1"
+  local candidate=""
+
+  if [[ -z "$target" ]]; then
+    candidate="${WORK_DIR}/config/dev/core.json"
+  elif [[ -f "$target" ]]; then
+    candidate="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
+  elif [[ -d "$target" ]]; then
+    candidate="$(cd "$target" && pwd)/core.json"
+  elif [[ -f "${WORK_DIR}/${target}" ]]; then
+    candidate="$(cd "$(dirname "${WORK_DIR}/${target}")" && pwd)/$(basename "$target")"
+  elif [[ -d "${WORK_DIR}/${target}" ]]; then
+    candidate="$(cd "${WORK_DIR}/${target}" && pwd)/core.json"
+  elif [[ "$target" != /* && "$target" != .* && "$target" != */* ]]; then
+    candidate="${WORK_DIR}/config/${target}/core.json"
+  else
+    candidate="$target"
+  fi
+
+  printf '%s\n' "$candidate"
+}
+
+BASE_CONFIG="$(resolve_core_json "$CONFIG_TARGET")"
+CONFIG_DIR="$(dirname "$BASE_CONFIG")"
+CONFIG_ENV="$(basename "$CONFIG_DIR")"
 
 if [[ ! -f "$BASE_CONFIG" ]]; then
   echo "Config file not found: $BASE_CONFIG" >&2
   exit 1
+fi
+
+if [[ "$CONFIG_ENV" != "dev" ]]; then
+  echo "Are you sure you want to generate a non dev environment" >&2
+  if [[ "$FORCE" != true ]]; then
+    if [[ ! -t 0 ]]; then
+      echo "No TTY available; re-run with -f to continue." >&2
+      exit 1
+    fi
+    read -r -p "Type yes to continue: " reply
+    case "$reply" in
+      y|Y|yes|YES) ;;
+      *)
+        echo "Aborted." >&2
+        exit 1
+        ;;
+    esac
+  fi
 fi
 
 run_generate() {
@@ -76,12 +156,12 @@ if [[ "$USE_SECRETS" == true ]]; then
   fi
 
   if [[ -z "$SECRETS_PATH" ]]; then
-    if [[ -f "${WORK_DIR}/config/dev/secrets.json" ]]; then
-      SECRETS_PATH="${WORK_DIR}/config/dev/secrets.json"
-    elif [[ -f "${WORK_DIR}/config/dev/secrets.enc.json" ]]; then
-      SECRETS_PATH="${WORK_DIR}/config/dev/secrets.enc.json"
+    if [[ -f "${CONFIG_DIR}/secrets.json" ]]; then
+      SECRETS_PATH="${CONFIG_DIR}/secrets.json"
+    elif [[ -f "${CONFIG_DIR}/secrets.enc.json" ]]; then
+      SECRETS_PATH="${CONFIG_DIR}/secrets.enc.json"
     else
-      echo "Secrets file not found: expected ${WORK_DIR}/config/dev/secrets.json or ${WORK_DIR}/config/dev/secrets.enc.json" >&2
+      echo "Secrets file not found: expected ${CONFIG_DIR}/secrets.json or ${CONFIG_DIR}/secrets.enc.json" >&2
       exit 1
     fi
   elif [[ ! -f "$SECRETS_PATH" ]]; then
