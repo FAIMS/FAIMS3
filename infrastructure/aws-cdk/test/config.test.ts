@@ -417,3 +417,56 @@ describe('SpatialCapacityConfigSchema GDAL / tippecanoe knobs', () => {
     ).toThrow(ZodError);
   });
 });
+
+describe('AwsConfigSchema couchAuthProxy', () => {
+  it('applies defaults when couchAuthProxy is omitted (proxy off)', () => {
+    const parsed = AwsConfigSchema.parse(minimalAws());
+    expect(parsed.couchAuthProxy.enabled).toBe(false);
+    expect(parsed.couchAuthProxy.imageTag).toBe('2.1.0');
+    expect(parsed.couchAuthProxy.image).toBe(
+      'ghcr.io/peterbaker0/couch-auth-proxy'
+    );
+    expect(parsed.couchAuthProxy.cpu).toBe(512);
+    expect(parsed.couchAuthProxy.memory).toBe(1024);
+    expect(parsed.couchAuthProxy.desiredCount).toBe(2);
+  });
+
+  it('accepts an empty object and fills image/cpu defaults', () => {
+    const parsed = AwsConfigSchema.parse(
+      minimalAws({
+        couchAuthProxy: {},
+      })
+    );
+    expect(parsed.couchAuthProxy.enabled).toBe(false);
+    expect(parsed.couchAuthProxy.cpu).toBe(512);
+    expect(parsed.couchAuthProxy.imageTag).toBe('2.1.0');
+  });
+
+  it('accepts enabled true with a custom image pin', () => {
+    const parsed = AwsConfigSchema.parse(
+      minimalAws({
+        couchAuthProxy: {
+          enabled: true,
+          image: 'ghcr.io/peterbaker0/couch-auth-proxy',
+          imageTag: 'sha-deadbeef',
+          cpu: 256,
+          memory: 512,
+          desiredCount: 1,
+        },
+      })
+    );
+    expect(parsed.couchAuthProxy.enabled).toBe(true);
+    expect(parsed.couchAuthProxy.imageTag).toBe('sha-deadbeef');
+    expect(parsed.couchAuthProxy.cpu).toBe(256);
+  });
+
+  it('rejects non-positive cpu', () => {
+    expect(() =>
+      AwsConfigSchema.parse(
+        minimalAws({
+          couchAuthProxy: {cpu: 0},
+        })
+      )
+    ).toThrow(ZodError);
+  });
+});

@@ -17,6 +17,7 @@ import {
   markInitialised,
   reassessSchemaCompatibility,
   rebuildDbs,
+  reconcileRemoteCouchUrlAfterListing,
 } from '../context/slices/projectSlice';
 import {store} from '../context/store';
 import {logError} from '../logging';
@@ -115,8 +116,10 @@ export async function initialise() {
 
   // Get current state/dispatch const state = store.getState();
 
-  // Rebuild all of the databases (synchronously)
-  await rebuildDbs(store.getState().projects);
+  // Rebuild all of the databases (synchronously). Remotes may open against a
+  // stale persisted public URL here (listing refresh has not run yet); we
+  // re-point them after initialiseAllProjects updates couchDbUrl.
+  await rebuildDbs(store.getState().projects, store.dispatch);
 
   // Persisted compatibility tiers were written by whichever app version last
   // fetched each notebook; re-evaluate them against this build (offline-safe,
@@ -132,6 +135,10 @@ export async function initialise() {
 
   // Then we want to initialise all the projects too
   await store.dispatch(initialiseAllProjects());
+
+  // Re-point remotes at Conductor's advertised public URL when it changed
+  // (Couch → proxy flip). Local IndexedDB is not wiped.
+  await store.dispatch(reconcileRemoteCouchUrlAfterListing());
 
   // Once this is done - mark initialisation complete
   store.dispatch(markInitialised());

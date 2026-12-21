@@ -118,6 +118,8 @@ const baseContract: Record<string, EnvResolver> = {
     runtime.sync.forceRemoteDeletion ?? 'never',
   VITE_DELETE_ON_DEACTIVATION: runtime =>
     runtime.sync.deleteOnDeactivation ?? false,
+  VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE: runtime =>
+    runtime.sync.restartSyncCheckpointOnAuthUpgrade ?? true,
   VITE_BUGSNAG_KEY: runtime => runtime.observability.bugsnagApiKey ?? '',
   VITE_SHOW_WIPE: runtime => runtime.app.showWipe ?? true,
   VITE_SHOW_POUCHDB_BROWSER: runtime =>
@@ -221,6 +223,10 @@ const apiContract: Record<string, EnvResolver> = {
     runtime.endpoints.couchdbInternalUrl ?? 'http://localhost:5984',
   COUCHDB_PUBLIC_URL: runtime =>
     runtime.endpoints.couchdbPublicUrl ?? 'http://localhost:5984',
+  COUCH_AUTH_PROXY_INTERNAL_URL: runtime =>
+    runtime.endpoints.couchAuthProxyInternalUrl,
+  COUCH_AUTH_PROXY_ENABLED: runtime =>
+    runtime.couchdb.authProxyEnabled ?? false,
   CONDUCTOR_EXTERNAL_PORT: runtime =>
     runtime.conductor.externalPort ?? SHARED_DEFAULTS.conductorExternalPort,
   CONDUCTOR_INTERNAL_PORT: runtime =>
