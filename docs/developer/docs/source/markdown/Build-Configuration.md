@@ -595,7 +595,12 @@ For local development the config lives at `config/dev/core.json` (git-ignored) a
 
 ```bash
 scripts/generateDevEnv.sh   # -> api/.env, app/.env, web/.env, docs/.env
+scripts/generateDevEnv.sh --config prod -f
 ```
+
+`--config` accepts an environment name (`prod`), an env folder, or a path to
+`core.json`. A non-dev target prints `Are you sure you want to generate a non
+dev environment` and waits for confirmation unless `-f` is set.
 
 Set `domains.localOverride` (or concrete `endpoints`) to the `localhost` hosts so the
 generated env points at the local services. The `config/` directory is git-ignored so
