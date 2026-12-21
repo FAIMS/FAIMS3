@@ -244,7 +244,7 @@ stolen by another worker.
 
 ## Local development (RustFS)
 
-`./dev.sh --spatial` / `./localdev.sh` start CouchDB and RustFS first, migrate Couch,
+`./dev.sh --spatial` / `./localdev.sh --spatial` start CouchDB and RustFS first, migrate Couch,
 then start `capacity-manager` and `spatial-worker`.
 
 | Service | URL                                |

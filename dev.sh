@@ -65,17 +65,10 @@ check_gdal() {
 }
 
 SPATIAL=false
-LOCALDEV_ARGS=()
 for arg in "$@"; do
   case $arg in
   --spatial)
     SPATIAL=true
-    ;;
-  --no-spatial)
-    SPATIAL=false
-    ;;
-  *)
-    LOCALDEV_ARGS+=("$arg")
     ;;
   esac
 done
@@ -85,10 +78,9 @@ if [ "$SPATIAL" = true ]; then
 else
   echo "Skipping GDAL/spatial tooling checks (pass --spatial to enable)."
   echo ""
-  LOCALDEV_ARGS+=(--no-spatial)
 fi
 
 # localdev.sh starts CouchDB (and RustFS + the spatial worker pool when
 # --spatial is passed). Native api/app/web follow.
-./localdev.sh "${LOCALDEV_ARGS[@]}"
+./localdev.sh "$@"
 pnpm run dev

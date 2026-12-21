@@ -133,16 +133,14 @@ keys are generated for you.
   ./localdev.sh --all --clear-db
   ```
 
-- **Spatial stack**: `./dev.sh` starts only CouchDB by default (skipping
-  RustFS and the spatial worker pool for faster startup). Pass `--spatial` to
-  enable GDAL checks, RustFS, and the spatial worker pool:
+- **Spatial stack**: `./dev.sh` and `./localdev.sh` start only CouchDB by
+  default (skipping RustFS and the spatial worker pool for faster startup).
+  Pass `--spatial` to enable GDAL checks, RustFS, and the spatial worker pool
+  (`--all` always includes the full stack):
 
   ```bash
   ./dev.sh --spatial
   ```
-
-  When running `./localdev.sh` directly, pass `--no-spatial` to start only
-  CouchDB (cannot be combined with `--all`).
 
 ### Loading sample notebooks and templates
 
@@ -164,13 +162,14 @@ notebooks and templates:
 
 If you prefer to run the application services natively and only use Docker for CouchDB, RustFS, and the spatial worker pool:
 
-1. Start CouchDB and RustFS, migrate Couch, then start the spatial worker pool (default behaviour without `--all` flag):
+1. Start CouchDB and migrate Couch (default behaviour without `--all` or `--spatial`), or pass `--spatial` to also start RustFS and the spatial worker pool:
 
 ```bash
-./localdev.sh
+./localdev.sh          # CouchDB only
+./localdev.sh --spatial # CouchDB + RustFS + spatial worker pool
 ```
 
-This starts CouchDB on http://localhost:5984/\_utils, RustFS on http://localhost:9000 (console http://localhost:9001), runs `pnpm run migrate-with-keys`, then starts `capacity-manager` / `spatial-worker`. Map-layer files are stored in RustFS; CouchDB holds only the metadata (including an S3 resource URI). If your existing `api/.env` predates these settings, copy the `ATTACHMENT_*` block from `api/.env.dist`.
+With `--spatial`, this starts CouchDB on http://localhost:5984/\_utils, RustFS on http://localhost:9000 (console http://localhost:9001), runs `pnpm run migrate-with-keys`, then starts `capacity-manager` / `spatial-worker`. Map-layer files are stored in RustFS; CouchDB holds only the metadata (including an S3 resource URI). If your existing `api/.env` predates these settings, copy the `ATTACHMENT_*` block from `api/.env.dist`.
 
 2. Run development services natively (in a separate terminal):
 

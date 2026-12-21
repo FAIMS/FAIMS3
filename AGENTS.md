@@ -64,9 +64,9 @@ session:
    together). Run it in a long-lived tmux session; it stays in the foreground.
 
 `./localdev.sh` / `./dev.sh` automate steps 1-6 but assume `nvm`; running the
-steps directly (as above) is more reliable in this VM. `./dev.sh` skips RustFS
-and the spatial worker pool (steps 3's rustfs and step 5) by default and only
-starts CouchDB plus native api/app/web; pass `./dev.sh --spatial` to include
+steps directly (as above) is more reliable in this VM. Both skip RustFS and
+the spatial worker pool (steps 3's rustfs and step 5) by default and only start
+CouchDB (plus native api/app/web for `./dev.sh`); pass `--spatial` to include
 them. `./localdev.sh --all`
 runs every service inside Docker instead of natively — slower and not needed
 for code work.
