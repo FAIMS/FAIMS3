@@ -19,6 +19,7 @@ import {qrCodeFieldSpec} from './fields/QRCodeFormField';
 import {radioGroupFieldSpec, selectFieldSpec} from './fields/RadioGroup';
 import {relatedRecordFieldSpec} from './fields/RelatedRecord';
 import {richTextFieldSpec} from './fields/RichText';
+import {takeBearingFieldSpec} from './fields/TakeBearing';
 import {takePhotoFieldSpec} from './fields/TakePhoto';
 import {takePointFieldSpec} from './fields/TakePoint';
 import {templatedStringFieldSpec} from './fields/TemplatedStringField';
@@ -50,6 +51,7 @@ const FieldSpecList: FieldInfo<FullFieldProps & any>[] = [
   checkboxFieldSpec,
   radioGroupFieldSpec,
   takePointFieldSpec,
+  takeBearingFieldSpec,
   mapFieldSpec,
   qrCodeFieldSpec,
   datePickerFieldSpec,

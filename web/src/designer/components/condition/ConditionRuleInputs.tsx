@@ -49,6 +49,7 @@ const isNumberOrDateField = (fieldDef: FieldType | null): boolean => {
   return [
     'NumberField',
     'PercentageSlider',
+    'TakeBearing',
     'DateTimePicker',
     'DatePicker',
     'MonthPicker',
