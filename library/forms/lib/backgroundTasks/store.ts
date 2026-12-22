@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import type {AvpUpdateMode, FormDataEntry} from '@faims3/data-model';
+import type {FormDataEntry} from '@faims3/data-model';
 import {logError, logWarn} from '../logging';
-import {
-  isBlockedAttachmentContentType,
-  isBlockedAttachmentSource,
-} from '../utils';
+import {storeFieldAttachment} from '../storeFieldAttachment';
 import {createTaskMutex, createTaskSemaphore} from './mutex';
 import {
   BackgroundAppEvent,
@@ -48,12 +45,16 @@ interface InternalTask<TMeta = unknown, TData = unknown> {
   disposed: boolean;
 }
 
+/** Options for a `BackgroundTaskStore`; `services` are needed to save with no form open. */
 export interface BackgroundTaskStoreOptions {
   projectId: string;
   mode: 'full' | 'preview';
   services?: BackgroundTaskServices;
   onNavigateToField?: (target: NavigateToFieldTarget) => void;
 }
+
+/** Longest a background save waits for a form that is loading. */
+const ATTACH_BARRIER_TIMEOUT_MS = 10_000;
 
 let taskIdCounter = 0;
 function nextTaskId(): string {
@@ -106,7 +107,10 @@ export class BackgroundTaskStore {
     this.onNavigateToField = options.onNavigateToField;
   }
 
-  updateOptions(options: Partial<BackgroundTaskStoreOptions>): void {
+  /** Updates the given options. Leaving one undefined keeps its current value. */
+  updateOptions(
+    options: Pick<BackgroundTaskStoreOptions, 'services' | 'onNavigateToField'>
+  ): void {
     if (options.services !== undefined) {
       this.services = options.services;
     }
@@ -171,7 +175,6 @@ export class BackgroundTaskStore {
       dedupeKey: task.config.dedupeKey,
       exclusiveKey: task.config.exclusiveKey,
       trayVisibility: task.config.trayVisibility ?? 'always',
-      showAfterMs: task.config.showAfterMs ?? 0,
       status: task.status,
       progress: task.progress,
       meta: task.meta,
@@ -257,12 +260,9 @@ export class BackgroundTaskStore {
   async prepareForAttach(
     recordId: string
   ): Promise<DetachedRecordLease | undefined> {
-    // Wait for any in-flight detached write on this record
-    const lease = await this.getRecordMutex(recordId)(() =>
-      this.getCurrentLease(recordId)
-    );
-
-    // Hold a short barrier so detached ticks wait for registerFormSession
+    // Raise the barrier before waiting for writes already under way. A write
+    // that started in between would land while the form loads, so the form
+    // would open on old data and could later save over it.
     if (!this.attachingBarriers.has(recordId)) {
       let resolve!: () => void;
       const promise = new Promise<void>(r => {
@@ -271,7 +271,14 @@ export class BackgroundTaskStore {
       this.attachingBarriers.set(recordId, {promise, resolve});
     }
 
-    return lease;
+    try {
+      return await this.getRecordMutex(recordId)(() =>
+        this.getCurrentLease(recordId)
+      );
+    } catch (err) {
+      this.cancelPrepareForAttach(recordId);
+      throw err;
+    }
   }
 
   /**
@@ -288,7 +295,7 @@ export class BackgroundTaskStore {
 
   registerFormSession(handle: FormSessionHandle): () => void {
     this.sessions.set(handle.recordId, handle);
-    // Keep lease in sync while attached (cleared once no active tasks remain)
+    // Let writes that waited for this form carry on, now through its session
     const barrier = this.attachingBarriers.get(handle.recordId);
     if (barrier) {
       this.attachingBarriers.delete(handle.recordId);
@@ -432,10 +439,10 @@ export class BackgroundTaskStore {
     const waitForAttachBarrierIfNeeded = async () => {
       const barrier = this.attachingBarriers.get(recordId);
       if (barrier) {
-        // Guard with a short timeout so a cancelled navigation can never deadlock
+        // Limited, because a form that fails to appear must not hold up saves
         await Promise.race([
           barrier.promise,
-          new Promise<void>(r => setTimeout(r, 2000)),
+          new Promise<void>(r => setTimeout(r, ATTACH_BARRIER_TIMEOUT_MS)),
         ]);
       }
     };
@@ -506,7 +513,7 @@ export class BackgroundTaskStore {
             revisionId,
             recordId,
             update: nextUpdate,
-            mode: lease.mode as AvpUpdateMode,
+            mode: lease.mode,
             updatedBy: lease.activeUser,
             bumpRevisionUpdatedAt: true,
             bumpRecordUpdatedAt: true,
@@ -515,32 +522,7 @@ export class BackgroundTaskStore {
         });
       },
 
-      storeAttachment: async ({
-        blob,
-        base64,
-        contentType,
-        type,
-        fileFormat,
-        updateData,
-      }): Promise<string> => {
-        if (!blob && !base64) {
-          throw new Error('Either blob or base64 data must be provided');
-        }
-
-        const blocked =
-          isBlockedAttachmentContentType(contentType) ||
-          (blob !== undefined &&
-            (await isBlockedAttachmentSource({
-              blob,
-              filename: `${type}.${fileFormat}`,
-              format: fileFormat,
-            })));
-        if (blocked) {
-          throw new Error(
-            `Attachments of type ${contentType} are not allowed (SVG and HTML files cannot be uploaded).`
-          );
-        }
-
+      storeAttachment: async ({updateData, ...file}): Promise<string> => {
         await waitForAttachBarrierIfNeeded();
 
         return this.getRecordMutex(recordId)(async () => {
@@ -548,11 +530,7 @@ export class BackgroundTaskStore {
           if (session) {
             const attachmentId = await session.addAttachment({
               fieldId,
-              blob,
-              base64,
-              contentType,
-              type,
-              fileFormat,
+              ...file,
             });
             if (updateData) {
               session.updateFieldData(fieldId, prev =>
@@ -568,33 +546,16 @@ export class BackgroundTaskStore {
           }
 
           const engine = this.services.dataEngine();
-          const attachmentService = this.services.attachmentEngine();
           const lease = await ensureDetachedLease();
-          const revisionId = await ensureLeasedWorkingRevision(lease);
-
-          const timestamp = new Date().toISOString();
-          const filename = `${type === 'photo' ? 'photo' : 'file'}_${timestamp}.${fileFormat}`;
-          const metadata = {
-            attachmentDetails: {filename, contentType},
-            recordContext: {
-              recordId,
-              revisionId,
-              created: timestamp,
-              createdBy: lease.activeUser,
-            },
-          };
-
-          const attachmentResult = base64
-            ? await attachmentService.storeAttachmentFromBase64({
-                base64,
-                metadata,
-              })
-            : await attachmentService.storeAttachmentFromBlob({
-                blob: blob!,
-                metadata,
-              });
-
-          const attachmentId = attachmentResult.identifier.id;
+          const attachment = await storeFieldAttachment({
+            file,
+            service: this.services.attachmentEngine(),
+            recordId,
+            createdBy: lease.activeUser,
+            getRevisionId: () => ensureLeasedWorkingRevision(lease),
+          });
+          const {attachmentId} = attachment;
+          const {revisionId} = lease;
 
           const current = await engine.form.getExistingFormData({
             recordId,
@@ -602,11 +563,7 @@ export class BackgroundTaskStore {
           });
           const existingEntry: FormDataEntry = current.data[fieldId] ?? {};
           const nextAttachments = [
-            {
-              attachmentId,
-              filename: attachmentResult.metadata.filename,
-              fileType: attachmentResult.metadata.contentType,
-            },
+            attachment,
             ...(existingEntry.attachments ?? []),
           ];
           const nextData = updateData
@@ -626,7 +583,7 @@ export class BackgroundTaskStore {
             revisionId,
             recordId,
             update: nextUpdate,
-            mode: lease.mode as AvpUpdateMode,
+            mode: lease.mode,
             updatedBy: lease.activeUser,
             bumpRevisionUpdatedAt: true,
             bumpRecordUpdatedAt: true,
@@ -747,6 +704,10 @@ export class BackgroundTaskStore {
       },
       getMeta: () => task.meta,
       setStatus: status => {
+        // A pause can finish after a stop, and must not revive the task
+        if (!isActiveTaskStatus(task.status) || task.status === 'completing') {
+          return;
+        }
         task.status = status;
         task.updatedAt = Date.now();
         this.emitChange();
@@ -884,7 +845,13 @@ export class BackgroundTaskStore {
     if (!task) return;
 
     if (actionId === 'retry' && task.status === 'failed') {
-      await this.retryTask(taskId);
+      try {
+        await this.retryTask(taskId);
+      } catch (err) {
+        // Shown with the task, which is still failed and can be retried later
+        task.error = err instanceof Error ? err.message : 'Could not retry.';
+        this.emitChange();
+      }
       return;
     }
 
@@ -992,9 +959,7 @@ export class BackgroundTaskStore {
       if (ownerId && ownerId !== task.id) {
         const owner = this.tasks.get(ownerId);
         if (owner && isActiveTaskStatus(owner.status)) {
-          throw new Error(
-            `Cannot retry: "${owner.config.label}" currently holds "${task.config.exclusiveKey}".`
-          );
+          throw new Error(`Stop "${owner.config.label}" first, then retry.`);
         }
       }
       this.exclusiveOwners.set(task.config.exclusiveKey, task.id);
@@ -1145,6 +1110,22 @@ export class BackgroundTaskStore {
       blockTasks,
       cancelTasks,
     };
+  }
+
+  /**
+   * Carries out the exit policies that need no input from the user, before a
+   * navigation that crosses these tasks' scopes.
+   *
+   * @throws if a task fails to save, in which case do not navigate.
+   */
+  async applyAutomaticExitPolicies({
+    flushTasks,
+    stopAndCommitTasks,
+    cancelTasks,
+  }: ScopeBoundaryEvaluation): Promise<void> {
+    await this.flushTaskIds(flushTasks.map(t => t.id));
+    await this.stopAndCommitTaskIds(stopAndCommitTasks.map(t => t.id));
+    await this.cancelTaskIds(cancelTasks.map(t => t.id));
   }
 
   async flushTaskIds(taskIds: string[]): Promise<void> {

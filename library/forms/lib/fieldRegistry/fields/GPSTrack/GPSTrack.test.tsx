@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import '@testing-library/jest-dom/vitest';
+import {haversineMeters} from '../../../geo';
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -10,12 +11,12 @@ import {
   type FormSessionHandle,
 } from '../../../backgroundTasks';
 import {GeoJSONFeatureOrCollectionSchema} from '../../../components/maps/types';
-import {GPSTrack, type GPSTrackFeature} from './index';
+import {GPSTrack, gpsTrackFieldSpec, type GPSTrackFeature} from './index';
 import {locationSource} from './locationSource';
 import {
   buildGPSTrackGeoJSON,
+  computeTrackDistanceMeters,
   formatDistance,
-  haversineDistanceMeters,
   shouldAcceptSample,
 } from './trackUtils';
 
@@ -121,9 +122,7 @@ describe('GPSTrack trackUtils', () => {
     const nearby = {...base, timestamp: 2000, longitude: 151.20001};
     const far = {...base, timestamp: 3000, longitude: 151.201};
 
-    expect(
-      haversineDistanceMeters([151.2, -33.86], [151.20001, -33.86])
-    ).toBeLessThan(2);
+    expect(haversineMeters(151.2, -33.86, 151.20001, -33.86)).toBeLessThan(2);
     expect(shouldAcceptSample(base, nearby, 10)).toBe(false);
     expect(shouldAcceptSample(base, far, 10)).toBe(true);
     expect(shouldAcceptSample(base, {...base}, 0)).toBe(false);
@@ -222,7 +221,6 @@ describe('GPSTrack background task integration', () => {
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
       hasCreatedWorkingRevision: () => false,
-      ensureWorkingRevision: async () => 'rev-1',
       getFieldEntry: () => ({data: attachedData}),
       updateFieldData: (_fieldId, updater) => {
         attachedData = updater(attachedData) as GPSTrackFeature | null;
@@ -338,7 +336,6 @@ describe('GPSTrack background task integration', () => {
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
       hasCreatedWorkingRevision: () => true,
-      ensureWorkingRevision: async () => 'rev-1',
       getFieldEntry: () => ({data: saved}),
       updateFieldData: (_fieldId, updater) => {
         pending = updater(pending) as GPSTrackFeature | null;
@@ -487,7 +484,6 @@ describe('GPSTrack background task integration', () => {
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
       hasCreatedWorkingRevision: () => true,
-      ensureWorkingRevision: async () => 'rev-1',
       getFieldEntry: fieldId => ({data: saved[fieldId] ?? null}),
       updateFieldData: (fieldId, updater) => {
         saved[fieldId] = updater(
@@ -576,5 +572,117 @@ describe('GPSTrack background task integration', () => {
       1000, 2000, 3000, 5000, 6000, 7000,
     ]);
     expect(saved.fence!.properties.pointCount).toBe(2);
+  });
+
+  it('continues a saved track, and saves on pause and when the app goes to the background', async () => {
+    let fixes = 0;
+    getCurrentPosition.mockImplementation(async () => {
+      fixes += 1;
+      return makePosition(151.2 + fixes / 1000, -33.86, 10_000 + fixes * 1000);
+    });
+    const earlier = [
+      {timestamp: 1000, longitude: 151.199, latitude: -33.86},
+      {timestamp: 2000, longitude: 151.2, latitude: -33.86},
+    ] as GPSTrackFeature['properties']['points'];
+    let saved = buildGPSTrackGeoJSON({
+      samples: earlier,
+      startedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:02.000Z',
+      refreshRateSeconds: 2,
+      saveIntervalSeconds: 600,
+    });
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    store.registerFormSession({
+      projectId: 'proj-1',
+      recordId: 'rec-1',
+      formId: 'Form',
+      mode: 'parent',
+      activeUser: 'surveyor',
+      getWorkingRevisionId: () => 'rev-1',
+      hasCreatedWorkingRevision: () => true,
+      getFieldEntry: () => ({data: saved}),
+      updateFieldData: (_fieldId, updater) => {
+        saved = updater(saved) as GPSTrackFeature | null;
+      },
+      addAttachment: vi.fn(async () => 'unused'),
+      flushSave: async () => undefined,
+    });
+    render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <GPSTrack
+          name="track"
+          fieldId="track"
+          label="Track"
+          required={false}
+          disabled={false}
+          refreshRateSeconds={2}
+          saveIntervalSeconds={600}
+          enableHighAccuracy={true}
+          minDistanceMeters={0}
+          timeout={10000}
+          state={{value: {data: saved}, meta: {errors: []}} as never}
+          setFieldData={vi.fn()}
+          setFieldAnnotation={vi.fn()}
+          addAttachment={vi.fn(async () => '')}
+          removeAttachment={vi.fn()}
+          handleBlur={vi.fn()}
+          trigger={{commit: vi.fn(async () => undefined)}}
+          config={
+            {
+              mode: 'full',
+              recordId: 'rec-1',
+              mapConfig: () => ({}),
+              taskContext: {recordId: 'rec-1', formId: 'Form'},
+            } as never
+          }
+        />
+      </BackgroundTaskProvider>
+    );
+    const savedTimes = () => saved!.properties.points.map(p => p.timestamp);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Continue Track'}));
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    await act(async () => {
+      await store.emitAppEvent('app:background');
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(savedTimes()).toEqual([1000, 2000, 11_000, 12_000]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+      fireEvent.click(screen.getByRole('button', {name: 'Pause'}));
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    // Saved on pause, with nothing recorded after it
+    expect(savedTimes()).toEqual([1000, 2000, 11_000, 12_000, 13_000]);
+
+    const [task] = getActiveTasks(store);
+    await act(async () => {
+      await store.stopTask(task.id);
+    });
+    // The running distance total matches adding up the whole track
+    expect(saved!.properties.startedAt).toBe('2026-01-01T00:00:00.000Z');
+    expect(saved!.properties.totalDistanceMeters).toBeCloseTo(
+      computeTrackDistanceMeters(saved!.properties.points),
+      1
+    );
+  });
+
+  it('accepts a saved track, and rejects other values', () => {
+    const schema = gpsTrackFieldSpec.fieldDataSchemaFunction!({
+      required: true,
+    } as never);
+    const track = buildGPSTrackGeoJSON({
+      samples: [{timestamp: 1000, longitude: 151.2, latitude: -33.86} as never],
+      startedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      refreshRateSeconds: 5,
+      saveIntervalSeconds: 30,
+    });
+    expect(schema.safeParse(track).success).toBe(true);
+    expect(schema.safeParse(null).success).toBe(false);
+    expect(schema.safeParse({type: 'Feature'}).success).toBe(false);
   });
 });

@@ -34,6 +34,7 @@ export type ScopeExitPolicy =
   | 'block'
   | 'cancel';
 
+/** Where a task is in its life. The last three are final, except that `failed` can be retried. */
 export type BackgroundTaskStatus =
   | 'queued'
   | 'running'
@@ -46,6 +47,7 @@ export type BackgroundTaskStatus =
 
 export type TaskControlIcon = 'pause' | 'resume' | 'stop' | 'cancel' | 'retry';
 
+/** A button shown for a task. `id` is what `dispatchAction` passes to its handlers. */
 export interface TaskControlAction {
   id: string;
   label: string;
@@ -54,6 +56,7 @@ export interface TaskControlAction {
   disabled?: boolean;
 }
 
+/** What the bar and drawer show about how a task is going. */
 export interface TaskProgress {
   mode: 'determinate' | 'indeterminate';
   /** 0..100 when mode === 'determinate' */
@@ -62,14 +65,15 @@ export interface TaskProgress {
   label?: string;
 }
 
+/** App and form events a task can listen for. */
 export type BackgroundAppEvent =
   | 'app:background'
   | 'app:foreground'
   | 'form:attached'
   | 'form:detached'
-  | 'notebook:removed'
-  | 'auth:logout';
+  | 'notebook:removed';
 
+/** Host app services that let a task save while its form is closed. */
 export interface BackgroundTaskServices {
   dataEngine: () => DataEngine;
   attachmentEngine: () => IAttachmentService;
@@ -77,6 +81,7 @@ export interface BackgroundTaskServices {
   user: string;
 }
 
+/** A file to attach to a field, given as either `blob` or `base64`. */
 export interface AddAttachmentInput {
   blob?: Blob;
   base64?: string;
@@ -98,7 +103,6 @@ export interface FormSessionHandle {
   activeUser: string;
   getWorkingRevisionId: () => string;
   hasCreatedWorkingRevision: () => boolean;
-  ensureWorkingRevision: () => Promise<string>;
   getFieldEntry: (fieldId: string) => FormDataEntry | undefined;
   updateFieldData: (
     fieldId: string,
@@ -147,6 +151,7 @@ export interface TaskFieldAdapter<TData = unknown> {
   ) => Promise<string>;
 }
 
+/** Everything a task's `run` function uses to save, report progress and take actions. */
 export interface TaskRunContext<TMeta = unknown, TData = unknown> {
   taskId: string;
   recordId: string;
@@ -175,12 +180,14 @@ export interface TaskRunContext<TMeta = unknown, TData = unknown> {
   isRecordAttached: () => boolean;
 }
 
+/** When the global bar shows a task. Failed tasks always show unless `hidden`. */
 export type TaskTrayVisibility =
   | 'always'
   | 'when-detached'
   | 'on-error'
   | 'hidden';
 
+/** Describes a task to `registerTask`: whose it is, how far it may run, and its work. */
 export interface BackgroundTaskConfig<TMeta = unknown, TData = unknown> {
   recordId: string;
   formId: string;
@@ -204,11 +211,9 @@ export interface BackgroundTaskConfig<TMeta = unknown, TData = unknown> {
   /** Shared bounded concurrency pool (e.g. parallel attachment saves) */
   concurrencyGroup?: {key: string; max: number};
   trayVisibility?: TaskTrayVisibility;
-  /** Delay before showing a finite task in the global bar */
-  showAfterMs?: number;
   controls?: TaskControlAction[];
   initialMeta: TMeta;
-  /** Cleanup called when the task is dismissed or replaced */
+  /** Cleanup called once, when the task is cancelled, dismissed or cleared */
   onDispose?: (meta: TMeta) => void;
   /** Graceful stop-and-commit hook called when stopping a continuous task */
   onStop?: (ctx: TaskRunContext<TMeta, TData>) => Promise<void> | void;
@@ -217,6 +222,7 @@ export interface BackgroundTaskConfig<TMeta = unknown, TData = unknown> {
   run: (ctx: TaskRunContext<TMeta, TData>) => Promise<void>;
 }
 
+/** Read-only view of a task for the UI, rebuilt whenever the store changes. */
 export interface BackgroundTaskSnapshot<TMeta = unknown> {
   id: string;
   recordId: string;
@@ -236,7 +242,6 @@ export interface BackgroundTaskSnapshot<TMeta = unknown> {
   dedupeKey?: string;
   exclusiveKey?: string;
   trayVisibility: TaskTrayVisibility;
-  showAfterMs: number;
   status: BackgroundTaskStatus;
   progress?: TaskProgress;
   meta: TMeta;
@@ -252,6 +257,7 @@ export interface BackgroundTaskSnapshot<TMeta = unknown> {
   isFieldMounted: boolean;
 }
 
+/** Where the user is heading, for `evaluateScopeBoundary`. */
 export interface ScopeBoundaryCheckInput {
   /** Target record ID if navigating to a record edit route, otherwise null/undefined */
   nextRecordId?: string | null;
@@ -261,6 +267,7 @@ export interface ScopeBoundaryCheckInput {
   leavingNotebook?: boolean;
 }
 
+/** Tasks a navigation would affect: all of them, then grouped by exit policy. */
 export interface ScopeBoundaryEvaluation {
   crossingTasks: BackgroundTaskSnapshot[];
   flushTasks: BackgroundTaskSnapshot[];
@@ -270,6 +277,7 @@ export interface ScopeBoundaryEvaluation {
   cancelTasks: BackgroundTaskSnapshot[];
 }
 
+/** The field to open when the user picks "Go to field" and its form is closed. */
 export interface NavigateToFieldTarget {
   recordId: string;
   formId: string;
@@ -299,6 +307,7 @@ export function describeTaskRecord(task: TaskRecordFields): string {
   return [task.formLabel, getTaskRecordName(task)].filter(Boolean).join(' · ');
 }
 
+/** Whether a task has yet to finish, including while queued or paused. */
 export function isActiveTaskStatus(status: BackgroundTaskStatus): boolean {
   return (
     status === 'queued' ||

@@ -172,7 +172,7 @@ export const EditRecordPage = () => {
     onResolved: () => void;
   } | null>(null);
 
-  /** Extract destination recordId and lineage from a React Router Location. */
+  /** Find the background tasks whose scope a navigation to this location crosses. */
   const evaluateDestinationScope = useCallback(
     (nextLocation: {pathname: string; state?: unknown}) => {
       const leavingNotebook = !isWithinNotebook(
@@ -255,17 +255,7 @@ export const EditRecordPage = () => {
       let cancelled = false;
       void (async () => {
         try {
-          if (boundary.flushTasks.length > 0) {
-            await taskStore.flushTaskIds(boundary.flushTasks.map(t => t.id));
-          }
-          if (boundary.stopAndCommitTasks.length > 0) {
-            await taskStore.stopAndCommitTaskIds(
-              boundary.stopAndCommitTasks.map(t => t.id)
-            );
-          }
-          if (boundary.cancelTasks.length > 0) {
-            await taskStore.cancelTaskIds(boundary.cancelTasks.map(t => t.id));
-          }
+          await taskStore.applyAutomaticExitPolicies(boundary);
           if (!cancelled) {
             blocker.proceed();
           }

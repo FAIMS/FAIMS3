@@ -12,6 +12,7 @@ export const DEFAULT_GPS_SAVE_INTERVAL_SECONDS = 30;
 export const DEFAULT_GPS_MIN_DISTANCE_METERS = 0;
 export const DEFAULT_GPS_TIMEOUT_MS = 10000;
 
+/** Settings an author can give a GPSTrack field. */
 export const GPSTrackPropsSchema = BaseFieldParametersSchema.extend({
   buttonLabelText: z.string().optional(),
   /** GPS sampling interval in seconds. */
@@ -47,6 +48,7 @@ export type GPSTrackComponentProps = GPSTrackFieldProps & FullFieldProps;
 // GeoJSON Value Schema
 // ============================================================================
 
+/** One recorded GPS fix. `timestamp` is in epoch milliseconds, distances in meters. */
 export const GPSTrackSampleSchema = z.object({
   timestamp: z.number(),
   longitude: z.number(),
@@ -62,6 +64,7 @@ export type GPSTrackSample = z.infer<typeof GPSTrackSampleSchema>;
 
 const CoordinatePairSchema = z.tuple([z.number(), z.number()]);
 
+/** A `Point` while the track has one sample, then a `LineString`. */
 export const GPSTrackGeometrySchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('Point'),
@@ -73,6 +76,7 @@ export const GPSTrackGeometrySchema = z.discriminatedUnion('type', [
   }),
 ]);
 
+/** Track summary, plus every sample in full as `points`. */
 export const GPSTrackPropertiesSchema = z.object({
   startedAt: z.string(),
   updatedAt: z.string(),
@@ -83,6 +87,7 @@ export const GPSTrackPropertiesSchema = z.object({
   points: z.array(GPSTrackSampleSchema).min(1),
 });
 
+/** The field's stored value: the whole track as one GeoJSON Feature. */
 export const GPSTrackFeatureSchema = z.object({
   type: z.literal('Feature'),
   geometry: GPSTrackGeometrySchema,
@@ -95,6 +100,7 @@ export type GPSTrackFeature = z.infer<typeof GPSTrackFeatureSchema>;
 // Background Task Metadata
 // ============================================================================
 
+/** Live state that a tracking task publishes for the field to display. */
 export interface GPSTrackTaskMeta {
   isPaused: boolean;
   isSaving: boolean;

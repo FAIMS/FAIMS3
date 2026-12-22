@@ -240,7 +240,6 @@ describe('ScopeBoundaryDialog', () => {
             progress: {mode: 'indeterminate', label: '12 pts · 120 m'},
             meta: {},
             controls: [],
-            showAfterMs: 0,
             createdAt: Date.now(),
             hasUnsavedData: false,
             isRecordAttached: true,

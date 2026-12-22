@@ -21,19 +21,17 @@ import {
 } from '@mui/material';
 import {ConfirmDialog} from '../../components/ConfirmDialog';
 import {
+  AddAttachmentInput,
   BackgroundTaskSnapshot,
   ScopeBoundaryDialog,
   useBackgroundTaskStore,
 } from '../../backgroundTasks';
+import {storeFieldAttachment} from '../../storeFieldAttachment';
 import {useForm} from '@tanstack/react-form';
 import {debounce, DebouncedFunc} from 'lodash';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {logError, logInfo, logWarn} from '../../logging';
-import {
-  formDataExtractor,
-  isBlockedAttachmentContentType,
-  isBlockedAttachmentSource,
-} from '../../utils';
+import {formDataExtractor} from '../../utils';
 import {completion, getFieldId} from '../utils';
 import {
   collectFieldErrorMessages,
@@ -753,105 +751,26 @@ export const EditableFormManager: React.FC<
   // Attachment Handlers
   // ---------------------------------------------------------------------------
   const handleAddAttachment = useCallback(
-    async ({
-      fieldId,
-      blob,
-      base64,
-      contentType,
-      type,
-      fileFormat,
-    }: {
-      fieldId: string;
-      blob?: Blob;
-      base64?: string;
-      contentType: string;
-      type: 'photo' | 'file';
-      fileFormat: string;
-    }) => {
-      if (!blob && !base64) {
-        throw new Error('Either blob or base64 data must be provided');
-      }
-
-      // Single choke point for every field (FileUploader, TakePhoto,
-      // AudioRecorder, ...): active content types are never stored, whatever
-      // UI produced them. Same type / extension / leading-byte checks as
-      // the field UIs; mirrors the CouchDB validate_doc_update list.
-      const blocked =
-        isBlockedAttachmentContentType(contentType) ||
-        (blob !== undefined &&
-          (await isBlockedAttachmentSource({
-            blob,
-            filename: `${type}.${fileFormat}`,
-            format: fileFormat,
-          })));
-      if (blocked) {
-        throw new Error(
-          `Attachments of type ${contentType} are not allowed (SVG and HTML files cannot be uploaded).`
-        );
-      }
-
+    async ({fieldId, ...file}: AddAttachmentInput & {fieldId: string}) => {
       attachmentSaveTrace('handleAddAttachment:start', {
         fieldId,
-        type,
-        fileFormat,
-        contentType,
-        hasBlob: Boolean(blob),
-        blobSize: blob?.size,
-        hasBase64: Boolean(base64),
-        base64Length: base64?.length,
+        type: file.type,
+        fileFormat: file.fileFormat,
+        contentType: file.contentType,
+        hasBlob: Boolean(file.blob),
+        blobSize: file.blob?.size,
+        hasBase64: Boolean(file.base64),
+        base64Length: file.base64?.length,
       });
 
-      const revisionToUse = await ensureWorkingRevision();
-      if (!revisionToUse) {
-        throw new Error('No working revision available for attachment');
-      }
-
-      attachmentSaveTrace('handleAddAttachment:revision-ready', {
-        fieldId,
-        revisionId: revisionToUse,
+      const attachment = await storeFieldAttachment({
+        file,
+        service: props.config.attachmentEngine(),
+        recordId: props.recordId,
+        createdBy: props.activeUser,
+        getRevisionId: ensureWorkingRevision,
       });
-
-      const timestamp = new Date().toISOString();
-      const filename = `${type === 'photo' ? 'photo' : 'file'}_${timestamp}.${fileFormat}`;
-
-      let attachmentResult;
-      const metadata = {
-        attachmentDetails: {filename, contentType},
-        recordContext: {
-          recordId: props.recordId,
-          revisionId: revisionToUse,
-          created: timestamp,
-          createdBy: props.activeUser,
-        },
-      };
-
-      if (base64) {
-        attachmentSaveTrace('handleAddAttachment:before-storeBase64', {
-          fieldId,
-        });
-        attachmentResult = await props.config
-          .attachmentEngine()
-          .storeAttachmentFromBase64({base64, metadata});
-        attachmentSaveTrace('handleAddAttachment:after-storeBase64', {
-          fieldId,
-          attachmentId: attachmentResult.identifier.id,
-        });
-      } else if (blob) {
-        attachmentSaveTrace('handleAddAttachment:before-storeBlob', {
-          fieldId,
-        });
-        attachmentResult = await props.config
-          .attachmentEngine()
-          .storeAttachmentFromBlob({blob, metadata});
-        attachmentSaveTrace('handleAddAttachment:after-storeBlob', {
-          fieldId,
-          attachmentId: attachmentResult.identifier.id,
-        });
-      } else {
-        throw new Error('Either blob or base64 data must be provided');
-      }
-
-      const attachmentId = attachmentResult.identifier.id;
+      const {attachmentId} = attachment;
 
       attachmentSaveTrace('handleAddAttachment:before-setFieldValue', {
         fieldId,
@@ -862,14 +781,7 @@ export const EditableFormManager: React.FC<
         const state = prev ?? {};
         return {
           ...state,
-          attachments: [
-            {
-              attachmentId,
-              filename: attachmentResult.metadata.filename,
-              fileType: attachmentResult.metadata.contentType,
-            },
-            ...(state.attachments ?? []),
-          ],
+          attachments: [attachment, ...(state.attachments ?? [])],
         };
       });
       // The form listener does not fire for a field that is not on screen
@@ -942,7 +854,6 @@ export const EditableFormManager: React.FC<
       activeUser: props.activeUser,
       getWorkingRevisionId: () => workingRevisionIdRef.current,
       hasCreatedWorkingRevision: () => editedRef.current,
-      ensureWorkingRevision,
       getFieldEntry: fieldId =>
         (
           form.state.values as
@@ -975,7 +886,6 @@ export const EditableFormManager: React.FC<
     props.formId,
     props.mode,
     props.activeUser,
-    ensureWorkingRevision,
     form,
     handleAddAttachment,
     flushSave,
@@ -1119,17 +1029,7 @@ export const EditableFormManager: React.FC<
           );
           return;
         }
-        if (boundary.flushTasks.length > 0) {
-          await taskStore.flushTaskIds(boundary.flushTasks.map(t => t.id));
-        }
-        if (boundary.stopAndCommitTasks.length > 0) {
-          await taskStore.stopAndCommitTaskIds(
-            boundary.stopAndCommitTasks.map(t => t.id)
-          );
-        }
-        if (boundary.cancelTasks.length > 0) {
-          await taskStore.cancelTaskIds(boundary.cancelTasks.map(t => t.id));
-        }
+        await taskStore.applyAutomaticExitPolicies(boundary);
         if (boundary.confirmTasks.length > 0) {
           pendingScopeFinishRef.current = () =>
             runFinishValidationAndNavigate(onClick);

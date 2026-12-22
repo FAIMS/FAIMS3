@@ -40,7 +40,8 @@ export interface ScopeBoundaryDialogProps {
 /**
  * Prompts the user when navigation would leave the scope of one or more
  * active continuous background tasks (e.g. finishing a parent form while
- * `AudioRecorder` or `GPSTrack` is still recording).
+ * `AudioRecorder` or `GPSTrack` is still recording), or would lose data that a
+ * failed task has not saved.
  */
 export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
   open,
@@ -125,7 +126,10 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
           ))}
         </List>
       </DialogContent>
-      <DialogActions sx={{px: 3, pb: 2, flexWrap: 'wrap', gap: 1}}>
+      <DialogActions
+        disableSpacing
+        sx={{px: 3, pb: 2, flexWrap: 'wrap', gap: 1}}
+      >
         <Button onClick={onStay} disabled={busy} variant="text">
           Stay on form
         </Button>

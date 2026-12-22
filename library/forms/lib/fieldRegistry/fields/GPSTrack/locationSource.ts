@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {Geolocation, Position} from '@capacitor/geolocation';
 
+/** What one track needs from a location fix. */
 export interface LocationRequest {
   enableHighAccuracy: boolean;
   /** How long to wait for a new fix (milliseconds). */

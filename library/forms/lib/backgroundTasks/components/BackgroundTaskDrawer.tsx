@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
-import CancelIcon from '@mui/icons-material/Cancel';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CloseIcon from '@mui/icons-material/Close';
 import ErrorIcon from '@mui/icons-material/Error';
-import PauseIcon from '@mui/icons-material/Pause';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import RefreshIcon from '@mui/icons-material/Refresh';
-import StopIcon from '@mui/icons-material/Stop';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import {
   Box,
@@ -27,25 +22,8 @@ import {
   BackgroundTaskSnapshot,
   getTaskRecordName,
   isActiveTaskStatus,
-  TaskControlAction,
 } from '../types';
-
-function renderControlIcon(icon?: TaskControlAction['icon']) {
-  switch (icon) {
-    case 'pause':
-      return <PauseIcon fontSize="small" />;
-    case 'resume':
-      return <PlayArrowIcon fontSize="small" />;
-    case 'stop':
-      return <StopIcon fontSize="small" />;
-    case 'cancel':
-      return <CancelIcon fontSize="small" />;
-    case 'retry':
-      return <RefreshIcon fontSize="small" />;
-    default:
-      return null;
-  }
-}
+import {renderTaskControlIcon} from './taskControlIcon';
 
 export interface BackgroundTaskDrawerProps {
   open: boolean;
@@ -81,9 +59,17 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
             ? {
                 borderTopLeftRadius: 12,
                 borderTopRightRadius: 12,
-                maxHeight: '75vh',
+                maxHeight: '75dvh',
+                // Portaled, so it misses the page's safe-area padding
+                pb: 'env(safe-area-inset-bottom, 0px)',
               }
-            : {width: 400, maxWidth: '100vw'},
+            : {
+                width: 400,
+                maxWidth: '100vw',
+                pt: 'env(safe-area-inset-top, 0px)',
+                pr: 'env(safe-area-inset-right, 0px)',
+                pb: 'env(safe-area-inset-bottom, 0px)',
+              },
         },
       }}
       data-testid="background-task-drawer"
@@ -110,6 +96,7 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
           )}
           <IconButton
             size="small"
+            sx={{p: 1}}
             onClick={onClose}
             aria-label="Close background tasks"
           >
@@ -162,7 +149,7 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
                     <Button
                       size="small"
                       variant="text"
-                      sx={{flexShrink: 0, whiteSpace: 'nowrap'}}
+                      sx={{flexShrink: 0, whiteSpace: 'nowrap', minHeight: 36}}
                       onClick={() => {
                         store.navigateToTaskField(task.id);
                         onClose();
@@ -173,6 +160,7 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
                     {!active && (
                       <IconButton
                         size="small"
+                        sx={{p: 1}}
                         onClick={() => store.dismissTask(task.id)}
                         aria-label={`Dismiss ${task.label}`}
                       >
@@ -277,8 +265,8 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
                           }
                           color={control.color ?? 'inherit'}
                           disabled={control.disabled}
-                          startIcon={renderControlIcon(control.icon)}
-                          sx={{whiteSpace: 'nowrap'}}
+                          startIcon={renderTaskControlIcon(control.icon)}
+                          sx={{whiteSpace: 'nowrap', minHeight: 36}}
                           onClick={() =>
                             void store.dispatchAction(task.id, control.id)
                           }

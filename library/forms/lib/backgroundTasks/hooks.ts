@@ -8,6 +8,7 @@ import {
   isActiveTaskStatus,
 } from './types';
 
+/** Narrows `useBackgroundTasks` to tasks matching every given property. */
 export interface BackgroundTaskFilter {
   recordId?: string;
   fieldId?: string;
@@ -67,26 +68,6 @@ export function useFieldTasks<TMeta = unknown>(
 }
 
 /**
- * Subscribe to a single task by ID.
- */
-export function useBackgroundTask<TMeta = unknown>(
-  taskId: string | null | undefined
-): BackgroundTaskSnapshot<TMeta> | undefined {
-  const store = useBackgroundTaskStore();
-  const allTasks = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshots,
-    store.getSnapshots
-  );
-  return useMemo(() => {
-    if (!taskId) return undefined;
-    return allTasks.find(t => t.id === taskId) as
-      | BackgroundTaskSnapshot<TMeta>
-      | undefined;
-  }, [allTasks, taskId]);
-}
-
-/**
  * Returns the active task currently holding `exclusiveKey` (if any), enabling
  * fields like `AudioRecorder` to disable their Start button when another field
  * or record holds the microphone.
@@ -94,12 +75,7 @@ export function useBackgroundTask<TMeta = unknown>(
 export function useExclusiveLockOwner(
   exclusiveKey: string
 ): BackgroundTaskSnapshot | undefined {
-  const store = useBackgroundTaskStore();
-  const allTasks = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshots,
-    store.getSnapshots
-  );
+  const allTasks = useBackgroundTasks();
   return useMemo(
     () =>
       allTasks.find(

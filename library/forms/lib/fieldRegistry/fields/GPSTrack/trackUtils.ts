@@ -1,32 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import {Position} from '@capacitor/geolocation';
+import {haversineMeters} from '../../../geo';
 import {GPSTrackFeature, GPSTrackSample, GPSTrackTaskMeta} from './types';
 
-const EARTH_RADIUS_METERS = 6371000;
-
-/**
- * Computes the great-circle distance in meters between two `[longitude, latitude]` points.
- */
-export function haversineDistanceMeters(
-  a: [number, number],
-  b: [number, number]
+/** Distance in meters between two samples. */
+export function sampleDistanceMeters(
+  a: GPSTrackSample,
+  b: GPSTrackSample
 ): number {
-  const [lon1, lat1] = a;
-  const [lon2, lat2] = b;
-
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const lat1Rad = toRad(lat1);
-  const lat2Rad = toRad(lat2);
-
-  const sinHalfLat = Math.sin(dLat / 2);
-  const sinHalfLon = Math.sin(dLon / 2);
-  const h =
-    sinHalfLat * sinHalfLat +
-    Math.cos(lat1Rad) * Math.cos(lat2Rad) * sinHalfLon * sinHalfLon;
-  const c = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
-  return EARTH_RADIUS_METERS * c;
+  return haversineMeters(a.longitude, a.latitude, b.longitude, b.latitude);
 }
 
 /**
@@ -53,12 +35,7 @@ export function computeTrackDistanceMeters(samples: GPSTrackSample[]): number {
   if (samples.length < 2) return 0;
   let total = 0;
   for (let i = 1; i < samples.length; i++) {
-    const prev = samples[i - 1];
-    const curr = samples[i];
-    total += haversineDistanceMeters(
-      [prev.longitude, prev.latitude],
-      [curr.longitude, curr.latitude]
-    );
+    total += sampleDistanceMeters(samples[i - 1], samples[i]);
   }
   return Math.round(total * 100) / 100;
 }
@@ -76,11 +53,7 @@ export function shouldAcceptSample(
   // Fixes are shared between tracks, so the same one can come back
   if (nextSample.timestamp === prevSample.timestamp) return false;
   if (minDistanceMeters <= 0) return true;
-  const dist = haversineDistanceMeters(
-    [prevSample.longitude, prevSample.latitude],
-    [nextSample.longitude, nextSample.latitude]
-  );
-  return dist >= minDistanceMeters;
+  return sampleDistanceMeters(prevSample, nextSample) >= minDistanceMeters;
 }
 
 /**
@@ -109,6 +82,8 @@ export function buildGPSTrackGeoJSON(params: {
   updatedAt: string;
   refreshRateSeconds: number;
   saveIntervalSeconds: number;
+  /** Worked out from the samples if not given */
+  totalDistanceMeters?: number;
 }): GPSTrackFeature | null {
   const {
     samples,
@@ -116,6 +91,7 @@ export function buildGPSTrackGeoJSON(params: {
     updatedAt,
     refreshRateSeconds,
     saveIntervalSeconds,
+    totalDistanceMeters = computeTrackDistanceMeters(samples),
   } = params;
 
   if (samples.length === 0) {
@@ -126,7 +102,6 @@ export function buildGPSTrackGeoJSON(params: {
     s.longitude,
     s.latitude,
   ]);
-  const totalDistanceMeters = computeTrackDistanceMeters(samples);
 
   const geometry =
     coords.length === 1

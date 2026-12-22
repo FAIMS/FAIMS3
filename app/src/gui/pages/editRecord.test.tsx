@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+import {BackgroundTaskProvider, BackgroundTaskStore} from '@faims3/forms';
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {createMemoryRouter, RouterProvider} from 'react-router-dom';
+import {describe, expect, it, vi} from 'vitest';
+import {
+  EDIT_RECORD_ROUTE_PATH,
+  getEditRecordRoute,
+  getNotebookRoute,
+  NOTEBOOK_ROUTE_PATH,
+} from '../../constants/routes';
+import {EditRecordPage} from './editRecord';
+
+const {notebook, project, user, uiSpec} = vi.hoisted(() => ({
+  notebook: {serverId: 'server', projectId: 'project'},
+  project: {projectId: 'project', uiSpecificationId: 'spec'},
+  user: {username: 'tester', parsedToken: {}},
+  uiSpec: {viewsets: {Form: {label: 'Form'}}},
+}));
+
+vi.mock('@faims3/forms', async importOriginal => ({
+  ...(await importOriginal<typeof import('@faims3/forms')>()),
+  EditableFormManager: () => <div>the form</div>,
+}));
+vi.mock('@faims3/data-model', async importOriginal => ({
+  ...(await importOriginal<typeof import('@faims3/data-model')>()),
+  DataEngine: class {
+    form = {
+      getExistingFormData: async () => ({
+        formId: 'Form',
+        data: {},
+        revisionId: 'rev-1',
+        context: {hrid: 'Site 1', record: {}, revision: {deleted: false}},
+      }),
+    };
+  },
+}));
+vi.mock('../../context/notebookRoute', () => ({
+  useNotebookRoute: () => ({notebook, notebookRoute: '/notebook'}),
+}));
+vi.mock('../../context/store', () => ({
+  useAppSelector: (selector: (state: unknown) => unknown) => selector({}),
+}));
+vi.mock('../../context/slices/authSlice', () => ({
+  selectActiveUser: () => user,
+}));
+vi.mock('../../context/slices/projectSlice', () => ({
+  isActivatedProject: () => true,
+  projectUiDefinition: () => undefined,
+  selectProjectById: () => project,
+}));
+vi.mock('../../context/slices/helpers/compiledSpecService', () => ({
+  compiledSpecService: {getSpec: () => uiSpec},
+}));
+vi.mock('../../context/slices/helpers/notebookDefinition', () => ({
+  isNotebookDesignLocked: () => false,
+}));
+vi.mock('../../utils/attachmentService', () => ({
+  createProjectAttachmentService: () => ({}),
+}));
+vi.mock('../../utils/customHooks', () => ({
+  useIsOnline: () => ({isOnline: true}),
+  useUiSpecLayout: () => ({data: undefined}),
+}));
+vi.mock('../../utils/database', () => ({tryLocalGetDataDb: () => ({})}));
+vi.mock('../../utils/remoteProjectRemoval', () => ({NOTEBOOK_LIST_ROUTE: '/'}));
+vi.mock('../../utils/useIncrementerService', () => ({
+  useAutoIncrementService: () => ({}),
+}));
+vi.mock('../components/autoincrement/edit-form', () => ({
+  AutoIncrementEditForm: () => null,
+}));
+vi.mock('../components/notebook/NotebookSchemaCompatibility', () => ({
+  NotebookDesignLockedAlert: () => null,
+}));
+
+const recordList = getNotebookRoute(notebook);
+const recordPath = (recordId: string) =>
+  getEditRecordRoute({...notebook, recordId});
+
+/** Opens rec-1 for editing, with a recording in progress. */
+async function setup(save: () => Promise<void> = async () => undefined) {
+  const store = new BackgroundTaskStore({
+    projectId: 'project',
+    mode: 'preview',
+  });
+  const taskId = store.registerTask({
+    recordId: 'rec-1',
+    formId: 'Form',
+    fieldId: 'audio',
+    label: 'Interview',
+    kind: 'continuous',
+    scope: 'lineage',
+    onLeaveScope: 'confirm',
+    allowPromoteToNotebook: true,
+    initialMeta: {},
+    run: ctx =>
+      new Promise<void>((resolve, reject) => {
+        ctx.onAction(action => {
+          if (action === 'stop') save().then(resolve, reject);
+        });
+      }),
+  });
+  const router = createMemoryRouter(
+    [
+      {path: '/', element: <div>home</div>},
+      {
+        path: NOTEBOOK_ROUTE_PATH,
+        children: [
+          {index: true, element: <div>list</div>},
+          {path: EDIT_RECORD_ROUTE_PATH, element: <EditRecordPage />},
+        ],
+      },
+    ],
+    {initialEntries: [recordPath('rec-1')]}
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <BackgroundTaskProvider projectId="project" mode="preview" store={store}>
+        <RouterProvider router={router} />
+      </BackgroundTaskProvider>
+    </QueryClientProvider>
+  );
+  await screen.findByText('the form');
+  const path = () => router.state.location.pathname;
+  return {store, taskId, router, path};
+}
+
+describe('leaving a record with a recording in progress', () => {
+  it('stays on the record, still recording, if the user chooses to', async () => {
+    const {store, taskId, router, path} = await setup();
+    await act(() => router.navigate(recordList));
+    expect(path()).toBe(recordPath('rec-1'));
+
+    fireEvent.click(screen.getByRole('button', {name: /Stay/}));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(path()).toBe(recordPath('rec-1'));
+    expect(store.getTaskSnapshot(taskId)?.status).toBe('running');
+  });
+
+  it('saves the recording before leaving', async () => {
+    const save = vi.fn(async () => undefined);
+    const {store, taskId, router, path} = await setup(save);
+    await act(() => router.navigate(recordList));
+    fireEvent.click(screen.getByRole('button', {name: /Stop & save/}));
+
+    await waitFor(() => expect(path()).toBe(recordList));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(store.getTaskSnapshot(taskId)?.status).toBe('completed');
+  });
+
+  it('stays and explains when the recording cannot be saved', async () => {
+    const {router, path} = await setup(async () => {
+      throw new Error('disk full');
+    });
+    await act(() => router.navigate(recordList));
+    fireEvent.click(screen.getByRole('button', {name: /Stop & save/}));
+
+    await screen.findByText(/could not be saved/);
+    expect(path()).toBe(recordPath('rec-1'));
+  });
+
+  it('can keep recording elsewhere in the notebook, but not outside it', async () => {
+    const {store, taskId, router, path} = await setup();
+    await act(() => router.navigate('/'));
+    expect(screen.queryByRole('button', {name: 'Keep running'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: /Stay/}));
+
+    await act(() => router.navigate(recordList));
+    fireEvent.click(await screen.findByRole('button', {name: 'Keep running'}));
+    await waitFor(() => expect(path()).toBe(recordList));
+    expect(store.getTaskSnapshot(taskId)).toMatchObject({
+      status: 'running',
+      scope: 'notebook',
+    });
+  });
+
+  it('does not ask when opening a child of the record', async () => {
+    const {router, path} = await setup();
+    await act(() =>
+      router.navigate(recordPath('child-1'), {
+        state: {
+          mode: 'child',
+          lineage: [
+            {
+              recordId: 'rec-1',
+              fieldId: 'children',
+              parentMode: 'parent',
+              relationType: 'parent',
+              explorationType: 'visited',
+            },
+          ],
+        },
+      })
+    );
+    expect(path()).toBe(recordPath('child-1'));
+  });
+});

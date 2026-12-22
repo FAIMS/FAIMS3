@@ -134,7 +134,6 @@ function createMockSession(
     activeUser: 'tester',
     getWorkingRevisionId: () => 'rev-1',
     hasCreatedWorkingRevision: () => false,
-    ensureWorkingRevision: async () => 'rev-1',
     getFieldEntry: fieldId => entries[fieldId],
     updateFieldData: (fieldId, updater) => {
       const prev = entries[fieldId] ?? {};
@@ -416,7 +415,7 @@ describe('BackgroundTaskStore', () => {
     expect(store.getExclusiveLockOwner('microphone')).toBeUndefined();
   });
 
-  it('evaluates scope boundaries accurately for field, record, lineage, and notebook scopes', () => {
+  it('evaluates scope boundaries accurately for record, lineage, and notebook scopes', () => {
     const store = new BackgroundTaskStore({
       projectId: 'proj-1',
       mode: 'preview',
@@ -597,5 +596,128 @@ describe('BackgroundTaskStore', () => {
 
     await store.stopTask(id);
     expect(getTask(store, id)?.status).toBe('completed');
+  });
+
+  it('makes new saves wait for a loading form, even while an earlier save is still running', async () => {
+    const {services, revisions, mocks} = createMockServices({
+      'rec-1': {track: {data: []}},
+    });
+    const store = new BackgroundTaskStore({
+      projectId: 'proj-1',
+      mode: 'full',
+      services,
+    });
+    const earlierSave = createDeferred();
+    const writeRevision = mocks.updateRevision.getMockImplementation()!;
+    mocks.updateRevision.mockImplementationOnce(async (...args) => {
+      await earlierSave.promise;
+      return writeRevision(...args);
+    });
+
+    let addPoint!: (point: string) => Promise<void>;
+    store.registerTask<object, string[]>({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'track',
+      label: 'GPS Track',
+      kind: 'continuous',
+      scope: 'lineage',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: ctx => {
+        addPoint = point =>
+          ctx.field.updateData(prev => [...(prev ?? []), point], {
+            commit: 'immediate',
+          });
+        return new Promise(() => undefined);
+      },
+    });
+    await vi.waitFor(() => expect(addPoint).toBeDefined());
+
+    const first = addPoint('before');
+    await vi.waitFor(() =>
+      expect(mocks.updateRevision).toHaveBeenCalledTimes(1)
+    );
+    const attaching = store.prepareForAttach('rec-1');
+    const second = addPoint('during');
+    earlierSave.resolve();
+    await first;
+
+    // The form loads the revision that the background save created
+    const lease = await attaching;
+    expect(lease?.hasCreatedWorkingRevision).toBe(true);
+    const loaded = structuredClone(revisions[lease!.revisionId]);
+    expect(loaded.track.data).toEqual(['before']);
+
+    // The later save goes through the form, not underneath it
+    const {session, entries} = createMockSession('rec-1', loaded);
+    store.registerFormSession(session);
+    await second;
+    expect(entries.track.data).toEqual(['before', 'during']);
+    expect(mocks.updateRevision).toHaveBeenCalledTimes(1);
+    expect(mocks.createRevision).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a pause that finishes after the task has stopped', async () => {
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const nativePause = createDeferred();
+    const id = store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'audio',
+      label: 'Interview',
+      kind: 'continuous',
+      scope: 'lineage',
+      onLeaveScope: 'confirm',
+      exclusiveKey: 'microphone',
+      initialMeta: {},
+      run: ctx =>
+        new Promise<void>(resolve => {
+          ctx.onAction(async action => {
+            if (action === 'stop') resolve();
+            if (action !== 'pause') return;
+            await nativePause.promise;
+            ctx.setStatus('paused');
+          });
+        }),
+    });
+
+    const pausing = store.dispatchAction(id, 'pause');
+    await store.stopTask(id);
+    nativePause.resolve();
+    await pausing;
+
+    expect(getTask(store, id)?.status).toBe('completed');
+    expect(store.getExclusiveLockOwner('microphone')).toBeUndefined();
+  });
+
+  it('says what to stop when a retry needs a lock that is in use', async () => {
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const register = (label: string, run: () => Promise<void>) =>
+      store.registerTask({
+        recordId: 'rec-1',
+        formId: 'Survey',
+        fieldId: label,
+        label,
+        kind: 'continuous',
+        scope: 'lineage',
+        onLeaveScope: 'confirm',
+        exclusiveKey: 'microphone',
+        initialMeta: {},
+        run,
+      });
+    const failed = register('Intro', async () => {
+      throw new Error('disk full');
+    });
+    await vi.waitFor(() =>
+      expect(getTask(store, failed)?.status).toBe('failed')
+    );
+    register('Interview', () => new Promise(() => undefined));
+
+    await store.dispatchAction(failed, 'retry');
+    expect(getTask(store, failed)?.status).toBe('failed');
+    expect(getTask(store, failed)?.error).toBe(
+      'Stop "Interview" first, then retry.'
+    );
   });
 });

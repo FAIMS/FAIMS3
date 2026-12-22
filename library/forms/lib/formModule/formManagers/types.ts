@@ -122,7 +122,7 @@ export interface FormManagerAdditions {
     commit: () => Promise<void>;
   };
   /** Identity context for fields registering background tasks */
-  taskContext?: {
+  taskContext: {
     recordId: string;
     formId: string;
     formLabel?: string;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import {haversineMeters} from '../../geo';
 /** EPSG:4326 [minLon, minLat, maxLon, maxLat]. */
 export type Extent4326 = readonly [number, number, number, number];
 
-const EARTH_RADIUS_M = 6_371_000;
 /** Smallest distance we bother naming when the point is outside the extent. */
 const MIN_DISTANCE_M = 5;
 
@@ -170,23 +170,6 @@ function toRadians(degrees: number): number {
 /** Radians to degrees. */
 function toDegrees(radians: number): number {
   return (radians * 180) / Math.PI;
-}
-
-/** Great-circle distance in meters between two WGS84 points. */
-function haversineMeters(
-  lon1: number,
-  lat1: number,
-  lon2: number,
-  lat2: number
-): number {
-  const phi1 = toRadians(lat1);
-  const phi2 = toRadians(lat2);
-  const dPhi = toRadians(lat2 - lat1);
-  const dLambda = toRadians(lon2 - lon1);
-  const a =
-    Math.sin(dPhi / 2) ** 2 +
-    Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2) ** 2;
-  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
 /** Round a distance to a 1–2–5 × 10^n meter step, never below {@link MIN_DISTANCE_M}. */

@@ -67,6 +67,7 @@ const LeaveGuard: React.FC = () => {
         open={saveFailed}
         autoHideDuration={6000}
         onClose={() => setSaveFailed(false)}
+        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
       >
         <Alert severity="error" onClose={() => setSaveFailed(false)}>
           A background task could not be saved, so you have not left the page.

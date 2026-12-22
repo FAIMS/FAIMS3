@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, {useMemo, useState} from 'react';
-import CancelIcon from '@mui/icons-material/Cancel';
 import ErrorIcon from '@mui/icons-material/Error';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import PauseIcon from '@mui/icons-material/Pause';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import RefreshIcon from '@mui/icons-material/Refresh';
-import StopIcon from '@mui/icons-material/Stop';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import {
   Box,
@@ -27,9 +23,9 @@ import {
   BackgroundTaskSnapshot,
   describeTaskRecord,
   isActiveTaskStatus,
-  TaskControlAction,
 } from '../types';
 import {BackgroundTaskDrawer} from './BackgroundTaskDrawer';
+import {renderTaskControlIcon} from './taskControlIcon';
 
 /** Shared by the bar's text so that its different sizes line up */
 const LINE_HEIGHT = '20px';
@@ -64,23 +60,6 @@ function pickPrimaryTask(
     tasks.find(t => t.kind === 'continuous' && isActiveTaskStatus(t.status)) ??
     tasks.find(t => isActiveTaskStatus(t.status))
   );
-}
-
-function renderSmallIcon(icon?: TaskControlAction['icon']) {
-  switch (icon) {
-    case 'pause':
-      return <PauseIcon fontSize="small" />;
-    case 'resume':
-      return <PlayArrowIcon fontSize="small" />;
-    case 'stop':
-      return <StopIcon fontSize="small" />;
-    case 'cancel':
-      return <CancelIcon fontSize="small" />;
-    case 'retry':
-      return <RefreshIcon fontSize="small" />;
-    default:
-      return null;
-  }
 }
 
 /**
@@ -175,6 +154,8 @@ export const BackgroundTaskBar: React.FC = () => {
               sx={{
                 display: 'flex',
                 alignItems: 'center',
+                // Fills the row, so a one-line summary is still easy to tap
+                alignSelf: 'stretch',
                 gap: 1,
                 minWidth: 0,
                 flex: 1,
@@ -298,6 +279,7 @@ export const BackgroundTaskBar: React.FC = () => {
                   <span>
                     <IconButton
                       size="small"
+                      sx={{p: 1}}
                       color={
                         control.color === 'error'
                           ? 'error'
@@ -312,7 +294,7 @@ export const BackgroundTaskBar: React.FC = () => {
                         void store.dispatchAction(primary.id, control.id);
                       }}
                     >
-                      {renderSmallIcon(control.icon)}
+                      {renderTaskControlIcon(control.icon)}
                     </IconButton>
                   </span>
                 </Tooltip>
@@ -320,6 +302,7 @@ export const BackgroundTaskBar: React.FC = () => {
               <Tooltip title="View all background tasks">
                 <IconButton
                   size="small"
+                  sx={{p: 1}}
                   aria-label="Open background tasks drawer"
                   onClick={() => setDrawerOpen(true)}
                 >

@@ -174,7 +174,6 @@ describe('AudioRecorder background task integration', () => {
       activeUser: 'interviewer',
       getWorkingRevisionId: () => 'rev-1',
       hasCreatedWorkingRevision: () => false,
-      ensureWorkingRevision: async () => 'rev-1',
       getFieldEntry: () => ({data: [], attachments: []}),
       updateFieldData: vi.fn(),
       addAttachment: vi.fn(async () => 'att-inline'),
@@ -297,7 +296,6 @@ describe('AudioRecorder background task integration', () => {
         activeUser: 'interviewer',
         getWorkingRevisionId: () => 'rev-1',
         hasCreatedWorkingRevision: () => true,
-        ensureWorkingRevision: async () => 'rev-1',
         getFieldEntry: () => ({data}),
         updateFieldData: (_fieldId, updater) => {
           data = updater(data);

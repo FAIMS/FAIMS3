@@ -23,6 +23,7 @@ import {
   TaskControlAction,
   useBackgroundProcess,
 } from '../../../backgroundTasks';
+import {FailedTaskAlert} from '../../../backgroundTasks/components/FailedTaskAlert';
 import {MapPreview} from '../../../components/maps/MapPreview';
 import {LocationPermissionIssue} from '../../../components/PermissionAlerts';
 import {
@@ -37,6 +38,7 @@ import {locationSource} from './locationSource';
 import {
   buildGPSTrackGeoJSON,
   computeTrackDistanceMeters,
+  sampleDistanceMeters,
   extractTrackSamples,
   formatDistance,
   formatTrackProgressLabel,
@@ -50,7 +52,6 @@ import {
   DEFAULT_GPS_TIMEOUT_MS,
   GPSTrackComponentProps,
   GPSTrackFeature,
-  GPSTrackFeatureSchema,
   GPSTrackFieldProps,
   GPSTrackPropsSchema,
   GPSTrackSample,
@@ -58,17 +59,9 @@ import {
 } from './types';
 
 export {
-  DEFAULT_GPS_MIN_DISTANCE_METERS,
-  DEFAULT_GPS_REFRESH_RATE_SECONDS,
-  DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
-  DEFAULT_GPS_TIMEOUT_MS,
-  GPSTrackFeatureSchema,
   GPSTrackPropsSchema,
-  type GPSTrackComponentProps,
   type GPSTrackFeature,
   type GPSTrackFieldProps,
-  type GPSTrackSample,
-  type GPSTrackTaskMeta,
 } from './types';
 
 interface FullGPSTrackProps extends GPSTrackComponentProps {
@@ -174,10 +167,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
 
   const theme = useTheme();
   const managerConfig = props.config as FullFormManagerConfig;
-  const recordId = managerConfig.taskContext?.recordId ?? props.config.recordId;
-  const formId = managerConfig.taskContext?.formId ?? '';
-  const formLabel = managerConfig.taskContext?.formLabel;
-  const recordLabel = managerConfig.taskContext?.recordLabel;
+  const {recordId, formId, formLabel, recordLabel} = managerConfig.taskContext;
   const appName = props.config.appName ?? 'FAIMS3';
 
   const [localError, setLocalError] = useState<string | null>(null);
@@ -248,6 +238,8 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     // Held outside `run` so a retry after a failed final save still has the
     // points that were not stored.
     const samples: GPSTrackSample[] = [...existingSamples];
+    // Kept as a running total: adding up a long track on every sample is slow
+    let totalDistance = initialDistance;
     let dirtyCount = 0;
     let finalSavePending = false;
 
@@ -304,14 +296,13 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             extra: Partial<GPSTrackTaskMeta> = {}
           ): GPSTrackTaskMeta => {
             const last = samples[samples.length - 1];
-            const distance = computeTrackDistanceMeters(samples);
             let nextMeta!: GPSTrackTaskMeta;
             ctx.updateMeta(prev => {
               nextMeta = {
                 ...prev,
                 isPaused: paused,
                 pointCount: samples.length,
-                totalDistanceMeters: distance,
+                totalDistanceMeters: totalDistance,
                 lastAccuracyMeters: last?.accuracy ?? prev.lastAccuracyMeters,
                 lastSampleAt: last?.timestamp ?? prev.lastSampleAt,
                 unsavedPoints: dirtyCount,
@@ -349,6 +340,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                   updatedAt: new Date().toISOString(),
                   refreshRateSeconds,
                   saveIntervalSeconds,
+                  totalDistanceMeters: Math.round(totalDistance * 100) / 100,
                 });
                 if (feature) {
                   await ctx.field.updateData(() => feature, {
@@ -408,6 +400,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
               const sample = positionToTrackSample(position);
               const prev = samples[samples.length - 1];
               if (shouldAcceptSample(prev, sample, minDistanceMeters)) {
+                if (prev) totalDistance += sampleDistanceMeters(prev, sample);
                 samples.push(sample);
                 dirtyCount += 1;
               }
@@ -613,7 +606,9 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     activeTask?.meta.permissionError === true ||
     failedTask?.meta.permissionError === true;
 
-  const displayedError = localError ?? failedTask?.error ?? null;
+  // FailedTaskAlert already says what went wrong, when it is showing
+  const displayedError =
+    localError ?? (showPermissionAlert ? failedTask?.error : null);
   let relevantErrors = state.meta.errors as unknown as string[];
   if (displayedError) {
     relevantErrors = [...relevantErrors, displayedError];
@@ -632,22 +627,12 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     >
       <Box sx={{width: '100%', mt: 1}}>
         {failedTask && !showPermissionAlert && (
-          <Alert
-            severity="error"
-            sx={{mb: 1.5}}
-            action={
-              <>
-                <Button color="inherit" size="small" onClick={handleRetry}>
-                  Retry
-                </Button>
-                <Button color="inherit" size="small" onClick={dismissFailed}>
-                  {hasUnsavedFailure ? 'Discard' : 'Dismiss'}
-                </Button>
-              </>
-            }
-          >
-            {failedTask.error ?? 'GPS track recording failed.'}
-          </Alert>
+          <FailedTaskAlert
+            task={failedTask}
+            fallbackMessage="GPS track recording failed."
+            onRetry={handleRetry}
+            onDismiss={dismissFailed}
+          />
         )}
 
         {activeTask?.degradedReason && (
@@ -832,6 +817,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
 // Main Export & Field Spec
 // ============================================================================
 
+/** GPSTrack field component — routes to preview or full mode. */
 export const GPSTrack: React.FC<GPSTrackComponentProps> = props => {
   if (props.config.mode === 'preview') {
     return <GPSTrackPreview {...props} />;
@@ -841,10 +827,26 @@ export const GPSTrack: React.FC<GPSTrackComponentProps> = props => {
   return null;
 };
 
+/**
+ * Checks a stored track without visiting its points. The form validates every
+ * field on each keystroke, and a track can hold tens of thousands of points.
+ */
+const StoredTrackSchema = z.custom<GPSTrackFeature>(value => {
+  const track = value as Partial<GPSTrackFeature> | null | undefined;
+  return (
+    track?.type === 'Feature' &&
+    (track.geometry?.type === 'Point' ||
+      track.geometry?.type === 'LineString') &&
+    Array.isArray(track.geometry.coordinates) &&
+    Array.isArray(track.properties?.points) &&
+    track.properties.points.length > 0
+  );
+});
+
 const valueSchema = (props: GPSTrackFieldProps) => {
   const schema = schemaWithAbsent(
     null,
-    z.union([GPSTrackFeatureSchema, z.null()], {
+    z.union([StoredTrackSchema, z.null()], {
       error: 'A GPS track is required',
     })
   );
@@ -856,6 +858,7 @@ const valueSchema = (props: GPSTrackFieldProps) => {
   return schema;
 };
 
+/** Field specification for registering the GPSTrack component. */
 export const gpsTrackFieldSpec: FieldInfo<GPSTrackComponentProps> = {
   namespace: 'faims-custom',
   name: 'GPSTrack',

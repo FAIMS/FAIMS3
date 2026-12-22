@@ -10,7 +10,6 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
-  Alert,
   Box,
   Button,
   CircularProgress,
@@ -27,6 +26,7 @@ import {
   TaskRunContext,
   useBackgroundProcess,
 } from '../../../backgroundTasks';
+import {FailedTaskAlert} from '../../../backgroundTasks/components/FailedTaskAlert';
 import {
   FullFormConfig,
   FullFormManagerConfig,
@@ -55,7 +55,8 @@ interface FullAudioRecorderFieldProps extends AudioRecorderFieldProps {
   config: FullFormConfig;
 }
 
-export interface AudioRecordingTaskMeta {
+/** Live state that a recording task publishes for the field to display. */
+interface AudioRecordingTaskMeta {
   elapsedMs: number;
   isPaused: boolean;
   isSaving: boolean;
@@ -64,14 +65,15 @@ export interface AudioRecordingTaskMeta {
 /** Fallback MIME type and extension used when recording blob has no type */
 const FALLBACK_MIME = 'audio/mp4';
 const FALLBACK_EXT = 'm4a';
-export const AUDIO_EXCLUSIVE_KEY = 'microphone';
+/** Lock shared by every audio field, as only one can use the microphone. */
+const AUDIO_EXCLUSIVE_KEY = 'microphone';
 
 // ============================================================================
 // Helpers
 // ============================================================================
 
 /** Formats milliseconds as m:ss for display. */
-export function formatDuration(ms: number): string {
+function formatDuration(ms: number): string {
   const totalSeconds = Math.floor(Math.max(0, ms) / 1000);
   const m = Math.floor(totalSeconds / 60);
   const s = totalSeconds % 60;
@@ -306,10 +308,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
   } = props;
 
   const managerConfig = props.config as FullFormManagerConfig;
-  const recordId = managerConfig.taskContext?.recordId ?? props.config.recordId;
-  const formId = managerConfig.taskContext?.formId ?? '';
-  const formLabel = managerConfig.taskContext?.formLabel;
-  const recordLabel = managerConfig.taskContext?.recordLabel;
+  const {recordId, formId, formLabel, recordLabel} = managerConfig.taskContext;
 
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -522,7 +521,15 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
           const startTick = () => {
             clearTick();
             publishElapsed();
-            tickTimer = setInterval(publishElapsed, 250);
+            // Checked often to stay on time, but only published when the time
+            // shown changes, as every recording field re-renders with it
+            let shownSecond = Math.floor(currentElapsed() / 1000);
+            tickTimer = setInterval(() => {
+              const second = Math.floor(currentElapsed() / 1000);
+              if (second === shownSecond) return;
+              shownSecond = second;
+              publishElapsed();
+            }, 250);
           };
 
           startTick();
@@ -587,6 +594,8 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
               if (actionId === 'pause' && !paused) {
                 try {
                   await CapacitorAudioRecorder.pauseRecording();
+                  // Stopped or discarded in the meantime
+                  if (finished) return;
                   accumulatedMs += Date.now() - segmentStart;
                   paused = true;
                   clearTick();
@@ -600,6 +609,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
               } else if (actionId === 'resume' && paused) {
                 try {
                   await CapacitorAudioRecorder.resumeRecording();
+                  if (finished) return;
                   segmentStart = Date.now();
                   paused = false;
                   ctx.setDegraded(null);
@@ -686,10 +696,10 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     [removeAttachment, setFieldData]
   );
 
-  const displayedError = localError ?? failedTask?.error ?? null;
+  // FailedTaskAlert says what went wrong with a failed task
   let relevantErrors = state.meta.errors as unknown as string[];
-  if (displayedError) {
-    relevantErrors = [...relevantErrors, displayedError];
+  if (localError) {
+    relevantErrors = [...relevantErrors, localError];
   }
 
   return (
@@ -702,22 +712,12 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     >
       <Box sx={{width: '100%'}}>
         {failedTask && (
-          <Alert
-            severity="error"
-            sx={{mb: 1.5}}
-            action={
-              <>
-                <Button color="inherit" size="small" onClick={handleRetry}>
-                  Retry
-                </Button>
-                <Button color="inherit" size="small" onClick={dismissFailed}>
-                  {hasUnsavedFailure ? 'Discard' : 'Dismiss'}
-                </Button>
-              </>
-            }
-          >
-            {failedTask.error ?? 'Audio recording failed.'}
-          </Alert>
+          <FailedTaskAlert
+            task={failedTask}
+            fallbackMessage="Audio recording failed."
+            onRetry={handleRetry}
+            onDismiss={dismissFailed}
+          />
         )}
 
         <RecordingControls

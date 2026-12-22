@@ -125,11 +125,3 @@ export const BackgroundTaskProvider: React.FC<BackgroundTaskProviderProps> = ({
 export function useBackgroundTaskStore(): BackgroundTaskStore {
   return useContext(BackgroundTaskStoreContext) ?? FALLBACK_PREVIEW_STORE;
 }
-
-/**
- * Returns true if a real `BackgroundTaskProvider` is mounted above this
- * component.
- */
-export function useHasBackgroundTaskProvider(): boolean {
-  return useContext(BackgroundTaskStoreContext) !== null;
-}

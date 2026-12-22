@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {UiSpecModel} from '@faims3/data-model';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {act, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {
   BackgroundTaskProvider,
@@ -45,78 +45,78 @@ const uiSpec = {
   visible_types: ['FORM'],
 } as unknown as UiSpecModel;
 
+/** Renders a real form for rec-1, sharing its task store with the test. */
+function renderForm() {
+  const hydrated = {
+    hrid: 'REC-1',
+    record: {_id: 'rec-1', formId: 'FORM', type: 'FORM'},
+    revision: {_id: 'rev-1', deleted: false, relationship: {parent: []}},
+  };
+  const updateRevision = vi.fn(async (_args: {update: any}) => undefined);
+  const leaveForm = vi.fn();
+  const dataEngine = {
+    uiSpec,
+    form: {
+      createRevision: vi.fn(async () => ({_id: 'rev-2'})),
+      updateRevision,
+      stampUpdatedAtIfNewer: vi.fn(async () => undefined),
+    },
+    hydrated: {getHydratedRecord: vi.fn(async () => hydrated)},
+  };
+  const store = new BackgroundTaskStore({projectId: 'project-1', mode: 'full'});
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <BackgroundTaskProvider projectId="project-1" mode="full" store={store}>
+        <EditableFormManager
+          recordId="rec-1"
+          activeUser="user-1"
+          revisionId="rev-1"
+          formId="FORM"
+          mode="parent"
+          existingRecord={hydrated as never}
+          initialData={{first: {data: ''}, second: {data: ''}}}
+          navigationContext={{mode: 'root'}}
+          config={
+            {
+              mode: 'full',
+              layout: 'tabs',
+              platform: 'web',
+              mapConfig: () => ({}),
+              recordId: 'rec-1',
+              projectId: 'project-1',
+              decodedToken: {globalRoles: [], resourceRoles: []},
+              dataEngine: () => dataEngine,
+              attachmentEngine: () => ({
+                storeAttachmentFromBlob: async () => ({
+                  identifier: {id: 'att-1'},
+                  metadata: {filename: 'a.m4a', contentType: 'audio/mp4'},
+                }),
+              }),
+              recordMode: 'parent',
+              navigation: {
+                toRecord: leaveForm,
+                getToRecordLink: () => '/record',
+                navigateToLink: leaveForm,
+                navigateToRecordList: {label: 'Back', navigate: leaveForm},
+                navigateToViewRecord: leaveForm,
+              },
+              appName: 'test-app',
+              user: 'user-1',
+            } as never
+          }
+        />
+      </BackgroundTaskProvider>
+    </QueryClientProvider>
+  );
+  return {store, updateRevision, leaveForm};
+}
+
 describe('background task writes to a field in another section', () => {
   it.each(['data', 'attachment'])(
     'saves the %s even when nothing else in the form was edited',
     async kind => {
-      const hydrated = {
-        hrid: 'REC-1',
-        record: {_id: 'rec-1', formId: 'FORM', type: 'FORM'},
-        revision: {_id: 'rev-1', deleted: false, relationship: {parent: []}},
-      };
-      const updateRevision = vi.fn(async (_args: {update: any}) => undefined);
-      const dataEngine = {
-        uiSpec,
-        form: {
-          createRevision: vi.fn(async () => ({_id: 'rev-2'})),
-          updateRevision,
-          stampUpdatedAtIfNewer: vi.fn(async () => undefined),
-        },
-        hydrated: {getHydratedRecord: vi.fn(async () => hydrated)},
-      };
-      const store = new BackgroundTaskStore({
-        projectId: 'project-1',
-        mode: 'full',
-      });
-
-      render(
-        <QueryClientProvider client={new QueryClient()}>
-          <BackgroundTaskProvider
-            projectId="project-1"
-            mode="full"
-            store={store}
-          >
-            <EditableFormManager
-              recordId="rec-1"
-              activeUser="user-1"
-              revisionId="rev-1"
-              formId="FORM"
-              mode="parent"
-              existingRecord={hydrated as never}
-              initialData={{first: {data: ''}, second: {data: ''}}}
-              navigationContext={{mode: 'root'}}
-              config={
-                {
-                  mode: 'full',
-                  layout: 'tabs',
-                  platform: 'web',
-                  mapConfig: () => ({}),
-                  recordId: 'rec-1',
-                  projectId: 'project-1',
-                  decodedToken: {globalRoles: [], resourceRoles: []},
-                  dataEngine: () => dataEngine,
-                  attachmentEngine: () => ({
-                    storeAttachmentFromBlob: async () => ({
-                      identifier: {id: 'att-1'},
-                      metadata: {filename: 'a.m4a', contentType: 'audio/mp4'},
-                    }),
-                  }),
-                  recordMode: 'parent',
-                  navigation: {
-                    toRecord: vi.fn(),
-                    getToRecordLink: () => '/record',
-                    navigateToLink: vi.fn(),
-                    navigateToRecordList: {label: 'Back', navigate: vi.fn()},
-                    navigateToViewRecord: vi.fn(),
-                  },
-                  appName: 'test-app',
-                  user: 'user-1',
-                } as never
-              }
-            />
-          </BackgroundTaskProvider>
-        </QueryClientProvider>
-      );
+      const {store, updateRevision} = renderForm();
       expect(screen.queryByRole('textbox', {name: /second/})).toBeNull();
       expect(updateRevision).not.toHaveBeenCalled();
 
@@ -159,4 +159,65 @@ describe('background task writes to a field in another section', () => {
       }
     }
   );
+});
+
+describe('finishing a form with a recording in progress', () => {
+  const startRecording = (
+    store: BackgroundTaskStore,
+    save: () => Promise<void>
+  ) => {
+    let id = '';
+    act(() => {
+      id = store.registerTask({
+        recordId: 'rec-1',
+        formId: 'FORM',
+        fieldId: 'second',
+        label: 'Interview',
+        kind: 'continuous',
+        scope: 'lineage',
+        onLeaveScope: 'confirm',
+        initialMeta: {},
+        run: ctx =>
+          new Promise<void>((resolve, reject) => {
+            ctx.onAction(action => {
+              if (action === 'stop') save().then(resolve, reject);
+            });
+          }),
+      });
+    });
+    return id;
+  };
+  const clickFinish = () =>
+    act(async () => {
+      fireEvent.click(screen.getAllByRole('button', {name: /finish/i})[0]);
+    });
+
+  it('asks first, and leaves only once the recording is saved', async () => {
+    const {store, leaveForm} = renderForm();
+    const save = vi.fn(async () => undefined);
+    const id = startRecording(store, save);
+
+    await clickFinish();
+    expect(leaveForm).not.toHaveBeenCalled();
+    expect(store.getTaskSnapshot(id)?.status).toBe('running');
+
+    fireEvent.click(screen.getByRole('button', {name: /Stop & save/}));
+    await vi.waitFor(() => expect(leaveForm).toHaveBeenCalledTimes(1));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(store.getTaskSnapshot(id)?.status).toBe('completed');
+  });
+
+  it('stays on the form when the recording cannot be saved', async () => {
+    const {store, leaveForm} = renderForm();
+    const id = startRecording(store, async () => {
+      throw new Error('disk full');
+    });
+
+    await clickFinish();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: /Stop & save/}));
+    });
+    expect(store.getTaskSnapshot(id)?.status).toBe('failed');
+    expect(leaveForm).not.toHaveBeenCalled();
+  });
 });

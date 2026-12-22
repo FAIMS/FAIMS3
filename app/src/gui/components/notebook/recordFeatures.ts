@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Shared extraction of a notebook's record geometry: each record's GIS field
- * values (Map / TakePoint components) read via the data engine and returned as
- * GeoJSON features tagged with the owning record.
+ * values (Map / TakePoint / GPSTrack components) read via the data engine and
+ * returned as GeoJSON features tagged with the owning record.
  *
  * This is the geometry source for the notebook's {@link OverviewMap} tab. It
  * lives in its own module to keep the extraction pipeline and its unit tests
