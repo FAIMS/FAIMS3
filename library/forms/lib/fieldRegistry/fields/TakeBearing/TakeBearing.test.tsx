@@ -214,6 +214,9 @@ describe('takeBearingFieldSpec', () => {
         .success
     ).toBe(true);
     expect(
+      schema.safeParse({value: 90, source: 'manual', type: 'unknown'}).success
+    ).toBe(true);
+    expect(
       schema.safeParse({value: 90, source: 'manual', type: 'grid'}).success
     ).toBe(false);
     expect(schema.safeParse(90).success).toBe(false);
@@ -371,7 +374,7 @@ describe('TakeBearing component', () => {
       await user.click(screen.getByRole('button', {name: /submit/i}));
 
       expect(setFieldDataCalls).toEqual([
-        {value: 215, source: 'manual', type: 'magnetic'},
+        {value: 215, source: 'manual', type: 'unknown'},
       ]);
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
         '215° South-West'
@@ -461,7 +464,7 @@ describe('TakeBearing component', () => {
       await user.click(screen.getByRole('button', {name: /submit/i}));
 
       expect(setFieldDataCalls).toEqual([
-        {value: 270.4, source: 'manual', type: 'magnetic'},
+        {value: 270.4, source: 'manual', type: 'unknown'},
       ]);
       expect(screen.getByTestId('bearing-status-display')).toBeInTheDocument();
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
@@ -475,7 +478,7 @@ describe('TakeBearing component', () => {
     it('allows updating and cancelling manual bearing from the status display', async () => {
       const {user, setFieldDataCalls} = renderTakeBearingField({
         precision: 0,
-        initialValue: {value: 180, source: 'manual', type: 'magnetic'},
+        initialValue: {value: 180, source: 'manual', type: 'unknown'},
       });
 
       expect(screen.getByTestId('captured-bearing-value')).toHaveTextContent(
@@ -494,7 +497,7 @@ describe('TakeBearing component', () => {
 
     it('clears a saved bearing while editing it and returns to the action button', async () => {
       const {user, setFieldDataCalls, handleBlur} = renderTakeBearingField({
-        initialValue: {value: 180, source: 'manual', type: 'magnetic'},
+        initialValue: {value: 180, source: 'manual', type: 'unknown'},
       });
 
       await user.click(screen.getByRole('button', {name: /update bearing/i}));

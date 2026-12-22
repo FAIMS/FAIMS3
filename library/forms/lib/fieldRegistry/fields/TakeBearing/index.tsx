@@ -629,7 +629,7 @@ export const TakeBearing = (props: FieldProps) => {
   const handleConfirmBearing = (
     bearing: number,
     source: BearingSource,
-    type: BearingType = 'magnetic'
+    type: BearingType
   ) => {
     const payload: BearingValue = {
       value: bearing,
@@ -725,7 +725,9 @@ export const TakeBearing = (props: FieldProps) => {
           onUseDeviceCompass={
             hasHardwareCompass ? startCompassCapture : undefined
           }
-          onSubmit={bearing => handleConfirmBearing(bearing, 'manual')}
+          onSubmit={bearing =>
+            handleConfirmBearing(bearing, 'manual', 'unknown')
+          }
           onClear={handleClearBearing}
           onCancel={() => {
             setIsEditingManual(false);

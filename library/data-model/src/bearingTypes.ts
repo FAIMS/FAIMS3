@@ -5,8 +5,11 @@ import {z} from 'zod';
 export const BearingSourceSchema = z.enum(['manual', 'device-compass']);
 export type BearingSource = z.infer<typeof BearingSourceSchema>;
 
-/** North reference type stored with a compass bearing. */
-export const BearingTypeSchema = z.enum(['magnetic', 'true']);
+/**
+ * North reference type stored with a compass bearing. Manually entered bearings
+ * are `unknown`, because the user is not asked which north they measured from.
+ */
+export const BearingTypeSchema = z.enum(['magnetic', 'true', 'unknown']);
 export type BearingType = z.infer<typeof BearingTypeSchema>;
 
 /** Structured JSON payload stored by the TakeBearing field. */

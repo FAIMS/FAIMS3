@@ -13,7 +13,9 @@ transect directions, sightlines, or photographic azimuths.
 
 Captured values are stored as structured JSON containing the rounded numeric
 bearing (`value`), the capture method (`source`: `device-compass` or `manual`),
-and the north reference (`type`: `true` or `magnetic`). In conditions, computed
+and the north reference (`type`: `true`, `magnetic`, or `unknown`). Manually
+entered bearings are always `unknown`, because collectors are not asked which
+north they measured from. In conditions, computed
 expressions, and templates, the field automatically resolves to its numeric
 bearing value.
 
