@@ -339,6 +339,61 @@ describe('useDeviceHeading', () => {
     expect(mocks.startListening).toHaveBeenCalled();
   });
 
+  it('reports starting until a native permission prompt is answered', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    mockGrantedNativeListener();
+    mocks.checkPermissions.mockResolvedValue({compass: 'prompt'});
+    let answer!: (result: {compass: string}) => void;
+    mocks.requestPermissions.mockReturnValue(
+      new Promise(resolve => {
+        answer = resolve;
+      })
+    );
+
+    const {result} = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(mocks.requestPermissions).toHaveBeenCalled();
+    expect(result.current.status).toBe('starting');
+
+    answer({compass: 'granted'});
+    await flushNativeStart();
+    expect(result.current.status).toBe('listening');
+  });
+
+  it('rechecks permission on a new session after a denial', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    mockGrantedNativeListener();
+    mocks.checkPermissions.mockResolvedValueOnce({compass: 'denied'});
+
+    const first = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(first.result.current.status).toBe('permission-denied');
+    first.unmount();
+    await flushNativeStart();
+
+    const second = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(second.result.current.status).toBe('listening');
+  });
+
+  it('distinguishes missing hardware and startup errors from denial', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    mocks.getIOSCompassAvailability.mockResolvedValueOnce({
+      headingAvailable: false,
+    });
+    const missing = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(missing.result.current.status).toBe('unavailable');
+    missing.unmount();
+    await flushNativeStart();
+
+    mocks.getPlatform.mockReturnValue('android');
+    mocks.checkPermissions.mockRejectedValue(new Error('bridge'));
+    const failed = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(failed.result.current.status).toBe('error');
+  });
+
   it('does not start listening when native permission is denied', async () => {
     mocks.getPlatform.mockReturnValue('ios');
     mocks.checkPermissions.mockResolvedValue({compass: 'denied'});
@@ -594,6 +649,53 @@ describe('useDeviceHeading', () => {
     await waitFor(() => {
       expect(mocks.stopListening).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('gives a consumer joining a running iOS session the latest heading', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    const {listener} = mockGrantedNativeListener();
+
+    const first = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    act(() => listener.current?.({value: 88}));
+
+    // The device is still, so iOS sends nothing more.
+    const second = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(mocks.startListening).toHaveBeenCalledTimes(1);
+    expect(second.result.current.headingDeg).toBe(88);
+    expect(first.result.current.headingDeg).toBe(88);
+  });
+
+  it('does not reuse a heading from a previous iOS session', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    const {listener} = mockGrantedNativeListener();
+
+    const first = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    act(() => listener.current?.({value: 88}));
+    first.unmount();
+    await flushNativeStart();
+
+    const second = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(mocks.startListening).toHaveBeenCalledTimes(2);
+    expect(second.result.current.headingDeg).toBeNull();
+  });
+
+  it('does not replay headings to consumers joining on Android', async () => {
+    mocks.getPlatform.mockReturnValue('android');
+    const {listener} = mockGrantedNativeListener();
+
+    renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    act(() => listener.current?.({value: 88}));
+
+    const second = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    // Its first live sample is still the discarded warm-up sample.
+    act(() => listener.current?.({value: 90}));
+    expect(second.result.current.headingDeg).toBeNull();
   });
 
   it('waits for the previous native session to stop before starting another', async () => {

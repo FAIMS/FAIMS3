@@ -18,8 +18,8 @@ import {
   ExpressionError,
   ExprType,
   extractExpressionReferences,
-  FAIMS_TYPE_TO_EXPR_TYPE,
 } from './expressions';
+import {getFieldExprType} from '../derivedFields/fieldValueMappers';
 import {fieldIdsForViewset, ParentScanUiSpec} from './formScan';
 import {
   buildRelatedFieldTypes,
@@ -146,8 +146,7 @@ export const buildParentFieldTypes = ({
   >();
   for (const parentFormId of parentForms) {
     for (const fieldId of fieldIdsForViewset(uiSpecification, parentFormId)) {
-      const declared = uiSpecification.fields[fieldId]?.['type-returned'];
-      const exprType = FAIMS_TYPE_TO_EXPR_TYPE[declared ?? ''];
+      const exprType = getFieldExprType(uiSpecification.fields[fieldId]);
       const entry = seen.get(fieldId) ?? {forms: [], types: new Set()};
       entry.forms.push(parentFormId);
       entry.types.add(exprType);
@@ -219,7 +218,7 @@ export const buildFormExpressionContext = ({
       }
     }
     if (reservedPrefixError) break;
-    const t = FAIMS_TYPE_TO_EXPR_TYPE[f['type-returned'] ?? ''];
+    const t = getFieldExprType(f);
     if (t) baseFieldTypes.set(id, t);
   }
 

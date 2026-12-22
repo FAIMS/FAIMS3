@@ -6,7 +6,7 @@ import {
   buildRelatedFieldTypes,
   decodeParentRef,
   encodeMetadataRef,
-  FAIMS_TYPE_TO_EXPR_TYPE,
+  getFieldExprType,
   fieldIdsForViewset,
   isComputedFieldName,
   isDerivedFieldName,
@@ -67,17 +67,18 @@ type PropType = {
 };
 
 /**
- * Whether a field can appear in `{ref}`: its `type-returned` maps to an
- * expression type and it is not a templated string. Computed fields are
- * allowed; the form evaluates them in dependency order.
+ * Whether a field can appear in `{ref}`: it resolves to an expression type
+ * (via `type-returned` or a field value mapper) and is not a templated string.
+ * Computed fields are allowed; the form evaluates them in dependency order.
  */
 const isReferenceableField = (field: {
   'type-returned'?: string;
+  'component-namespace'?: string;
   'component-name'?: string;
 }) => {
   const componentName = field['component-name'] ?? '';
   return (
-    FAIMS_TYPE_TO_EXPR_TYPE[field['type-returned'] ?? ''] !== undefined &&
+    getFieldExprType(field) !== undefined &&
     (!isDerivedFieldName(componentName) || isComputedFieldName(componentName))
   );
 };

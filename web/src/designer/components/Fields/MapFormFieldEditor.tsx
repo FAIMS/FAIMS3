@@ -15,13 +15,10 @@ import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {FieldType} from '../../state/initial';
 import DebouncedTextField from '../debounced-text-field';
 import {BaseFieldEditor} from './BaseFieldEditor';
+import {ButtonLabelField} from './ButtonLabelField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
 import {designerInfoIconSx} from '../designer-style';
 import {SimpleFieldWrapper} from './SimpleFieldWrapper';
-import {useTextFieldLengthLimit} from '@/hooks/use-input-char-limit';
-
-// Max allowable num of characters for the map action button
-const MAX_NUM_CHARACTERS_BUTTON_LENGTH = 40;
 
 type FieldState = {
   featureType: string;
@@ -81,15 +78,6 @@ export const MapFormFieldEditor = ({fieldName}: {fieldName: string}) => {
     updateFieldFromState(newState);
   };
 
-  const {
-    errorText: buttonLabelErrorTxt,
-    inputValue: buttonLabelValue,
-    validateAndUpdate: validateAndUpdateButtonLabelText,
-  } = useTextFieldLengthLimit({
-    maxLength: MAX_NUM_CHARACTERS_BUTTON_LENGTH,
-    initialValue: initButtonLabelText,
-  });
-
   return (
     <BaseFieldEditor fieldName={fieldName}>
       <Box sx={{width: '100%', mt: 1.5}}>
@@ -121,25 +109,15 @@ export const MapFormFieldEditor = ({fieldName}: {fieldName: string}) => {
             />
           </SimpleFieldWrapper>
 
-          <SimpleFieldWrapper
-            heading="Button Label Text"
+          <ButtonLabelField
+            fullWidth
+            value={initButtonLabelText}
             helperText="Custom text for the location button. If empty, the field heading will be used."
-          >
-            <DebouncedTextField
-              fullWidth
-              variant="outlined"
-              label=""
-              value={buttonLabelValue}
-              error={!!buttonLabelErrorTxt}
-              helperText={buttonLabelErrorTxt}
-              placeholder="Leave empty to use the field heading"
-              onChange={e =>
-                validateAndUpdateButtonLabelText(e.target.value, validValue =>
-                  updateProperty('buttonLabelText', validValue)
-                )
-              }
-            />
-          </SimpleFieldWrapper>
+            placeholder="Leave empty to use the field heading"
+            onChange={validValue =>
+              updateProperty('buttonLabelText', validValue)
+            }
+          />
 
           {initFeatureType === 'Point' && (
             <FormControlLabel

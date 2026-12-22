@@ -27,5 +27,6 @@ export * from './permission';
 export * from './uiSpecification';
 export * from './derivedFields';
 export * from './addressTypes';
+export * from './bearingTypes';
 export * from './databaseEngine';
 export * from './plans';

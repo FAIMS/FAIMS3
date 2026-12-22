@@ -7,6 +7,12 @@
 
 import {ConditionalExpression, RecordValues} from './types';
 
+/** Optional hook to map a raw stored field value before condition evaluation. */
+export type ConditionValueMapper = (
+  fieldRef: string,
+  rawValue: unknown
+) => unknown;
+
 /**
  * Behavioral metadata registered alongside each condition operator compiler.
  *
@@ -34,7 +40,8 @@ export type ConditionOperatorMeta = {
 
 // Create a register of compiler functions and their operator metadata
 type FieldCompilerFn = (
-  e: ConditionalExpression
+  e: ConditionalExpression,
+  mapFieldValue?: ConditionValueMapper
 ) => (values: RecordValues) => boolean;
 const compileFns: {[fn: string]: FieldCompilerFn} = {};
 const operatorMeta = new Map<string, ConditionOperatorMeta>();
@@ -45,6 +52,37 @@ const registerCompiler = (
 ) => {
   compileFns[operator] = compiler;
   operatorMeta.set(operator, Object.freeze({...meta}));
+};
+
+const readFieldValue = (
+  values: RecordValues,
+  field: string,
+  mapFieldValue?: ConditionValueMapper
+): unknown =>
+  mapFieldValue ? mapFieldValue(field, values[field]) : values[field];
+
+const isComparableOperand = (val: unknown): val is number | string | Date =>
+  typeof val === 'number' || typeof val === 'string' || val instanceof Date;
+
+/** True when `text` is a non-blank string that parses to exactly `num`. */
+const numericStringEquals = (text: string, num: number): boolean =>
+  text.trim() !== '' && Number(text) === num;
+
+/**
+ * Strict equality, except that a number also equals its numeric string form.
+ *
+ * Older Designer versions saved condition values for number fields as strings
+ * (e.g. "90"), while the field itself holds a number. Loose `==` is avoided
+ * because it would also match 0 against '' and false.
+ */
+const conditionValuesEqual = (a: unknown, b: unknown): boolean => {
+  if (typeof a === 'string' && typeof b === 'number') {
+    return numericStringEquals(a, b);
+  }
+  if (typeof a === 'number' && typeof b === 'string') {
+    return numericStringEquals(b, a);
+  }
+  return a === b;
 };
 
 /** Returns the registered metadata for a condition operator, if any. */
@@ -101,13 +139,14 @@ export const getDependantFields = (
 // compile an expression into a function that will evaluate
 // that expression given a set of field values
 export const compileExpression = (
-  expression: ConditionalExpression | null | undefined
+  expression: ConditionalExpression | null | undefined,
+  mapFieldValue?: ConditionValueMapper
 ) => {
   // if we don't get an expression, then this field/view has no condition
   // so return a fn that will always return true
   if (expression === undefined || expression === null) return () => true;
   if (expression.operator in compileFns) {
-    return compileFns[expression.operator](expression);
+    return compileFns[expression.operator](expression, mapFieldValue);
   } else {
     throw new Error(
       `Unknown operator ${expression.operator} in conditional expression`
@@ -115,64 +154,96 @@ export const compileExpression = (
   }
 };
 
-registerCompiler('equal', (expression: ConditionalExpression) => {
-  return (values: RecordValues) => {
-    if (expression.field && expression.field in values)
-      return expression.value === values[expression.field];
-    else return false;
-  };
-});
+registerCompiler(
+  'equal',
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
+    return (values: RecordValues) => {
+      if (expression.field && expression.field in values)
+        return conditionValuesEqual(
+          expression.value,
+          readFieldValue(values, expression.field, mapFieldValue)
+        );
+      else return false;
+    };
+  }
+);
 
-registerCompiler('not-equal', (expression: ConditionalExpression) => {
-  return (values: RecordValues) => {
-    if (expression.field && expression.field in values)
-      return expression.value !== values[expression.field];
-    else return true; // because if it isn't there, it isn't equal to X
-  };
-});
+registerCompiler(
+  'not-equal',
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
+    return (values: RecordValues) => {
+      if (expression.field && expression.field in values)
+        return !conditionValuesEqual(
+          expression.value,
+          readFieldValue(values, expression.field, mapFieldValue)
+        );
+      else return true; // because if it isn't there, it isn't equal to X
+    };
+  }
+);
 
-registerCompiler('greater', (expression: ConditionalExpression) => {
-  return (values: RecordValues) => {
-    if (expression.field && expression.field in values)
-      return values[expression.field] > expression.value;
-    else return false;
-  };
-});
+registerCompiler(
+  'greater',
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
+    return (values: RecordValues) => {
+      if (expression.field && expression.field in values) {
+        const val = readFieldValue(values, expression.field, mapFieldValue);
+        if (!isComparableOperand(val)) return false;
+        return val > expression.value;
+      } else return false;
+    };
+  }
+);
 
-registerCompiler('greater-equal', (expression: ConditionalExpression) => {
-  return (values: RecordValues) => {
-    if (expression.field && expression.field in values)
-      return values[expression.field] >= expression.value;
-    else return false;
-  };
-});
+registerCompiler(
+  'greater-equal',
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
+    return (values: RecordValues) => {
+      if (expression.field && expression.field in values) {
+        const val = readFieldValue(values, expression.field, mapFieldValue);
+        if (!isComparableOperand(val)) return false;
+        return val >= expression.value;
+      } else return false;
+    };
+  }
+);
 
-registerCompiler('less', (expression: ConditionalExpression) => {
-  return (values: RecordValues) => {
-    if (expression.field && expression.field in values)
-      return values[expression.field] < expression.value;
-    else return false;
-  };
-});
+registerCompiler(
+  'less',
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
+    return (values: RecordValues) => {
+      if (expression.field && expression.field in values) {
+        const val = readFieldValue(values, expression.field, mapFieldValue);
+        if (!isComparableOperand(val)) return false;
+        return val < expression.value;
+      } else return false;
+    };
+  }
+);
 
-registerCompiler('less-equal', (expression: ConditionalExpression) => {
-  return (values: RecordValues) => {
-    if (expression.field && expression.field in values)
-      return values[expression.field] <= expression.value;
-    else return false;
-  };
-});
+registerCompiler(
+  'less-equal',
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
+    return (values: RecordValues) => {
+      if (expression.field && expression.field in values) {
+        const val = readFieldValue(values, expression.field, mapFieldValue);
+        if (!isComparableOperand(val)) return false;
+        return val <= expression.value;
+      } else return false;
+    };
+  }
+);
 
 registerCompiler(
   'string-contains',
-  (expression: ConditionalExpression) => {
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
     return (values: RecordValues) => {
-      // false for any non string value
-      if (typeof values[expression.field!] !== 'string') {
-        return false;
-      }
       if (expression.field && expression.field in values) {
-        return values[expression.field].includes(expression.value);
+        const val = readFieldValue(values, expression.field, mapFieldValue);
+        if (typeof val !== 'string') {
+          return false;
+        }
+        return val.includes(expression.value);
       } else return false;
     };
   },
@@ -181,14 +252,14 @@ registerCompiler(
 
 registerCompiler(
   'string-does-not-contain',
-  (expression: ConditionalExpression) => {
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
     return (values: RecordValues) => {
-      // false for any non string value
-      if (typeof values[expression.field!] !== 'string') {
-        return false;
-      }
       if (expression.field && expression.field in values) {
-        return !values[expression.field].includes(expression.value);
+        const val = readFieldValue(values, expression.field, mapFieldValue);
+        if (typeof val !== 'string') {
+          return false;
+        }
+        return !val.includes(expression.value);
       } else return false;
     };
   },
@@ -197,15 +268,15 @@ registerCompiler(
 
 registerCompiler(
   'regex',
-  (expression: ConditionalExpression) => {
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
     return (values: RecordValues) => {
-      // false for any non string value
-      if (typeof values[expression.field!] !== 'string') {
-        return false;
-      }
       if (expression.field && expression.field in values) {
+        const val = readFieldValue(values, expression.field, mapFieldValue);
+        if (typeof val !== 'string') {
+          return false;
+        }
         const re = new RegExp(expression.value);
-        return re.test(values[expression.field]);
+        return re.test(val);
       } else return false;
     };
   },
@@ -214,12 +285,12 @@ registerCompiler(
 
 registerCompiler(
   'or',
-  (expression: ConditionalExpression) => {
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
     // true if any of the conditions are true
     if (expression.conditions) {
       const compiledConditions = expression.conditions.map(
         (condition: ConditionalExpression) => {
-          return compileExpression(condition);
+          return compileExpression(condition, mapFieldValue);
         }
       );
       return (values: RecordValues) => {
@@ -235,12 +306,12 @@ registerCompiler(
 
 registerCompiler(
   'and',
-  (expression: ConditionalExpression) => {
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
     // true if all of the conditions are true
     if (expression.conditions) {
       const compiledConditions = expression.conditions.map(
         (condition: ConditionalExpression) => {
-          return compileExpression(condition);
+          return compileExpression(condition, mapFieldValue);
         }
       );
       return (values: RecordValues) => {
@@ -277,7 +348,7 @@ export const isStringArray = (value: unknown): value is string[] =>
  */
 registerCompiler(
   'is-one-of',
-  (expression: ConditionalExpression) => {
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
     return (values: RecordValues) => {
       if (!(expression.field && expression.field in values)) return false;
 
@@ -286,7 +357,7 @@ registerCompiler(
         return false;
       }
 
-      const present = values[expression.field];
+      const present = readFieldValue(values, expression.field, mapFieldValue);
       if (typeof present !== 'string') return false;
 
       // Strict match, same as equal — no trimming.
@@ -303,7 +374,7 @@ registerCompiler(
  */
 registerCompiler(
   'is-not-one-of',
-  (expression: ConditionalExpression) => {
+  (expression: ConditionalExpression, mapFieldValue?: ConditionValueMapper) => {
     return (values: RecordValues) => {
       if (!(expression.field && expression.field in values)) return true;
 
@@ -312,7 +383,7 @@ registerCompiler(
         return true;
       }
 
-      const present = values[expression.field];
+      const present = readFieldValue(values, expression.field, mapFieldValue);
       if (typeof present !== 'string') return true;
 
       // Strict match, same as not-equal — no trimming.

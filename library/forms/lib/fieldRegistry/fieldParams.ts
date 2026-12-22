@@ -30,6 +30,10 @@ export {
   type TakePointFieldProps,
 } from './fields/TakePoint';
 export {
+  TakeBearingFieldPropsSchema,
+  type TakeBearingFieldProps,
+} from './fields/TakeBearing';
+export {
   AddressFieldPropsSchema,
   type AddressFieldProps,
 } from './fields/AddressField';

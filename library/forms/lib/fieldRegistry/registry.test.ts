@@ -39,6 +39,8 @@ describe('fieldRegistry metadata helpers', () => {
         'DateTimePicker',
         'DatePicker',
         'MonthPicker',
+        'TakeBearing',
+        'ComputedNumber',
         // Legacy aliases inherit conditionValueKind from their canonical specs
         'ControlledNumber',
         'DateTimeNow',

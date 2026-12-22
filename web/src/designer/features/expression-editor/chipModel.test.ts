@@ -181,6 +181,62 @@ describe('buildChipModel', () => {
       label: 'Creator Name',
     });
   });
+
+  test('resolves mapped JSON fields (TakeBearing and AddressField) to their expression types', () => {
+    const bearingField: FieldType = {
+      'component-namespace': 'faims-custom',
+      'component-name': 'TakeBearing',
+      'type-returned': 'faims-core::JSON',
+      exportName: 'Compass-Bearing',
+      'component-parameters': {
+        name: 'f_bearing',
+        label: 'Compass Bearing',
+        helperText: '',
+        advancedHelperText: '',
+        required: false,
+      },
+      initialValue: null,
+    } as FieldType;
+    const addressField: FieldType = {
+      'component-namespace': 'faims-custom',
+      'component-name': 'AddressField',
+      'type-returned': 'faims-core::JSON',
+      exportName: 'Site-Address',
+      'component-parameters': {
+        name: 'f_address',
+        label: 'Site Address',
+        helperText: '',
+        advancedHelperText: '',
+        required: false,
+      },
+      initialValue: null,
+    } as FieldType;
+    const mappedCtx: ChipModelContext = {
+      ...ctx,
+      fields: {
+        ...fields,
+        f_bearing: bearingField,
+        f_address: addressField,
+      },
+      views: {
+        'section-a': {
+          label: 'Measures',
+          fields: ['f_width', 'f_height', 'f_link', 'f_bearing', 'f_address'],
+        },
+      },
+    };
+
+    expect(buildChipModel('f_bearing', mappedCtx)).toMatchObject({
+      kind: 'FIELD',
+      label: 'Compass Bearing',
+      exprType: 'number',
+    });
+    expect(buildChipModel('f_address', mappedCtx)).toMatchObject({
+      kind: 'FIELD',
+      label: 'Site Address',
+      exprType: 'string',
+    });
+  });
 });
 
 describe('resolveRefByTitle', () => {

@@ -22,7 +22,7 @@ import {
   decodeParentRef,
   EXPRESSION_CONSTANTS,
   ExprType,
-  FAIMS_TYPE_TO_EXPR_TYPE,
+  getFieldExprType,
   isReferenceableMetadataKey,
   type FieldVocab,
   type RefType,
@@ -170,9 +170,9 @@ const fieldLocation = (
   return undefined;
 };
 
-/** Compiler type from `type-returned`, or undefined if the field is not referenceable. */
+/** Compiler type from `type-returned` or field value mapper, or undefined if not referenceable. */
 const exprTypeOf = (field: FieldType | undefined): ExprType | undefined =>
-  field ? FAIMS_TYPE_TO_EXPR_TYPE[field['type-returned'] ?? ''] : undefined;
+  getFieldExprType(field);
 
 /** Case- and whitespace-insensitive key for title matching. */
 const titleKey = (value: string | undefined): string =>
