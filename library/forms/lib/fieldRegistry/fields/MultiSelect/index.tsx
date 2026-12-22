@@ -17,7 +17,11 @@
  * - disabled: Whether the field is disabled.
  */
 
-import {BaseFieldParametersSchema, INPUT_LIMITS} from '@faims3/data-model';
+import {
+  BaseFieldParametersSchema,
+  extractChoiceOptionsVocab,
+  INPUT_LIMITS,
+} from '@faims3/data-model';
 import {
   Box,
   Checkbox,
@@ -743,4 +747,6 @@ export const multiSelectFieldSpec: FieldInfo<FieldProps> = {
     config: {},
   },
   consumesConditionValues: true,
+  conditionValueKind: 'multi-choice',
+  extractVocab: extractChoiceOptionsVocab,
 };

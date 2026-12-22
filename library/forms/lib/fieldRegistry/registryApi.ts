@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import {FieldVocab, VocabFieldLike} from '@faims3/data-model';
 import {textFieldSpec} from './fields/TextFields';
-import {FieldInfo} from './types';
+import {FieldConditionValueKind, FieldInfo} from './types';
 
 /**
  * Lookup surface for the field registry.
@@ -88,6 +89,35 @@ export const getFieldInfo = ({
   const fieldInfo = FIELD_REGISTRY.get(key);
   if (fieldInfo) return {fieldInfo, fallback: false};
   return {fieldInfo: textFieldSpec, fallback: true};
+};
+
+/**
+ * Resolves the registered {@link FieldConditionValueKind} for a UI-spec
+ * component, defaulting to `'text'` when unset or unrecognised.
+ */
+export const getFieldConditionValueKind = ({
+  namespace,
+  name,
+}: {
+  namespace: string;
+  name: string;
+}): FieldConditionValueKind =>
+  getFieldInfo({namespace, name}).fieldInfo.conditionValueKind ?? 'text';
+
+/**
+ * Extracts a field's fixed vocabulary using the `extractVocab` function
+ * registered on its {@link FieldInfo} in {@link FIELD_REGISTRY}.
+ */
+export const getFieldVocabFromRegistry = (
+  field: VocabFieldLike | undefined
+): FieldVocab | null => {
+  if (!field) return null;
+  const name = field['component-name'];
+  if (!name) return null;
+  const namespace = field['component-namespace'] ?? 'faims-custom';
+  const {fieldInfo, fallback} = getFieldInfo({namespace, name});
+  if (fallback || !fieldInfo.extractVocab) return null;
+  return fieldInfo.extractVocab(field);
 };
 
 /**

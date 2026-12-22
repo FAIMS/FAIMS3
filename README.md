@@ -133,12 +133,13 @@ keys are generated for you.
   ./localdev.sh --all --clear-db
   ```
 
-- **Skip spatial stack**: Use `--no-spatial` to start only CouchDB (no
-  RustFS, no spatial worker pool). Map-layer ingest is unavailable. Cannot
-  be combined with `--all`.
+- **Spatial stack**: `./dev.sh` and `./localdev.sh` start only CouchDB by
+  default (skipping RustFS and the spatial worker pool for faster startup).
+  Pass `--spatial` to enable GDAL checks, RustFS, and the spatial worker pool
+  (`--all` always includes the full stack):
 
   ```bash
-  ./dev.sh --no-spatial
+  ./dev.sh --spatial
   ```
 
 ### Loading sample notebooks and templates
@@ -161,13 +162,14 @@ notebooks and templates:
 
 If you prefer to run the application services natively and only use Docker for CouchDB, RustFS, and the spatial worker pool:
 
-1. Start CouchDB and RustFS, migrate Couch, then start the spatial worker pool (default behaviour without `--all` flag):
+1. Start CouchDB and migrate Couch (default behaviour without `--all` or `--spatial`), or pass `--spatial` to also start RustFS and the spatial worker pool:
 
 ```bash
-./localdev.sh
+./localdev.sh          # CouchDB only
+./localdev.sh --spatial # CouchDB + RustFS + spatial worker pool
 ```
 
-This starts CouchDB on http://localhost:5984/\_utils, RustFS on http://localhost:9000 (console http://localhost:9001), runs `pnpm run migrate-with-keys`, then starts `capacity-manager` / `spatial-worker`. Map-layer files are stored in RustFS; CouchDB holds only the metadata (including an S3 resource URI). If your existing `api/.env` predates these settings, copy the `ATTACHMENT_*` block from `api/.env.dist`.
+With `--spatial`, this starts CouchDB on http://localhost:5984/\_utils, RustFS on http://localhost:9000 (console http://localhost:9001), runs `pnpm run migrate-with-keys`, then starts `capacity-manager` / `spatial-worker`. Map-layer files are stored in RustFS; CouchDB holds only the metadata (including an S3 resource URI). If your existing `api/.env` predates these settings, copy the `ATTACHMENT_*` block from `api/.env.dist`.
 
 2. Run development services natively (in a separate terminal):
 
@@ -183,17 +185,18 @@ This runs:
 
 Use the admin user/password from `api/.env` to login.
 
-These two commands are bundled into `dev.sh` i.e.
+These two commands are bundled into `dev.sh` (skips RustFS and the spatial
+worker pool by default for faster startup):
 
 ```bash
 ./dev.sh
 ```
 
-For the data-collection app without map layers, skip RustFS and the spatial
-worker pool:
+To also start RustFS and the spatial worker pool for map-layer ingest, pass
+`--spatial`:
 
 ```bash
-./dev.sh --no-spatial
+./dev.sh --spatial
 ```
 
 Another way to run the applications on MacOS or Linux is to use the `Procfile` and

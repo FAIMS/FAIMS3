@@ -9,6 +9,7 @@ import ArrowDropUpRoundedIcon from '@mui/icons-material/ArrowDropUpRounded';
 import ArrowForwardIosRoundedIcon from '@mui/icons-material/ArrowForwardIosRounded';
 import DeleteRoundedIcon from '@mui/icons-material/DeleteRounded';
 import MoveRoundedIcon from '@mui/icons-material/DriveFileMoveRounded';
+import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import LockRounded from '@mui/icons-material/LockRounded';
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -62,7 +63,9 @@ import {
 import DebouncedTextField from './debounced-text-field';
 import {keyframes} from '@emotion/react';
 import {renderFieldEditor} from '../features/design/field-editor-registry';
+import {useFormValidationContext} from '../features/fields/shared/validateField';
 import {designerFieldSelector} from '../features/navigation/designerElementIds';
+import {selectCustomMetadata} from '../store/selectors';
 import {scrollToDesignerElement} from '../features/navigation/scrollToElements';
 import {
   designerCancelButtonSx,
@@ -106,6 +109,16 @@ type ConflictError = {
   conflicts: FieldDependencyReference[];
 };
 
+/** Shared compact status-chip sizing for Required, Conditional, and Error chips. */
+const compactStatusChipSx = {
+  fontWeight: 650,
+  fontSize: '0.68rem',
+  height: 23,
+  '& .MuiChip-label': {
+    px: 1,
+  },
+} as const;
+
 const shakeAnim = keyframes`
   0%, 100% { transform: translateX(0); }
   20%       { transform: translateX(-5px); }
@@ -141,6 +154,16 @@ const FieldEditorComponent = ({
   const allFviews = useAppSelector(
     state => state.notebook.uiSpec.present.views
   );
+  const customMetadata = useAppSelector(selectCustomMetadata);
+
+  const formValidation = useFormValidationContext({
+    allFields,
+    views: allFviews,
+    viewsets,
+    viewsetId: viewSetId,
+    customMetadata,
+  });
+  const fieldErrors = formValidation.getFieldErrors(fieldName);
 
   const invalidRefs = useMemo(() => {
     if (!expanded) return [];
@@ -666,7 +689,12 @@ const FieldEditorComponent = ({
                 </Typography>
               )}
               {/* Chips below question + helper text */}
-              <Stack direction="row" spacing={1} sx={{flexWrap: 'wrap'}}>
+              <Stack
+                direction="row"
+                spacing={1}
+                useFlexGap
+                sx={{flexWrap: 'wrap'}}
+              >
                 <Chip
                   label={fieldComponentDisplayName}
                   size="small"
@@ -696,12 +724,7 @@ const FieldEditorComponent = ({
                     size="small"
                     variant="outlined"
                     sx={{
-                      fontWeight: 650,
-                      fontSize: '0.68rem',
-                      height: 23,
-                      '& .MuiChip-label': {
-                        px: 1,
-                      },
+                      ...compactStatusChipSx,
                       borderColor: theme =>
                         alpha(theme.palette.error.main, 0.82),
                       color: 'error.main',
@@ -716,12 +739,7 @@ const FieldEditorComponent = ({
                     size="small"
                     variant="outlined"
                     sx={{
-                      fontWeight: 650,
-                      fontSize: '0.68rem',
-                      height: 23,
-                      '& .MuiChip-label': {
-                        px: 1,
-                      },
+                      ...compactStatusChipSx,
                       borderColor: theme =>
                         alpha(theme.palette.warning.main, 0.82),
                       color: 'warning.main',
@@ -729,6 +747,35 @@ const FieldEditorComponent = ({
                         alpha(theme.palette.warning.main, 0.06),
                     }}
                   />
+                )}
+                {fieldErrors.length > 0 && (
+                  <Tooltip
+                    title={
+                      <Box component="span" sx={{whiteSpace: 'pre-line'}}>
+                        {fieldErrors.join('\n')}
+                      </Box>
+                    }
+                  >
+                    <Chip
+                      data-testid="field-error-chip"
+                      icon={<ErrorOutlineRoundedIcon />}
+                      label="Error"
+                      size="small"
+                      color="error"
+                      sx={{
+                        ...compactStatusChipSx,
+                        fontWeight: 700,
+                        '& .MuiChip-label': {
+                          px: 0.75,
+                        },
+                        '& .MuiChip-icon': {
+                          fontSize: '0.95rem',
+                          ml: 0.6,
+                          mr: -0.25,
+                        },
+                      }}
+                    />
+                  </Tooltip>
                 )}
               </Stack>
             </Stack>

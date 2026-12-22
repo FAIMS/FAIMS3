@@ -11,7 +11,12 @@ import {
   EXPRESSION_FUNCTION_INFO,
 } from '@faims3/data-model';
 import type {FieldSearchEntry} from '../field-search';
-import {weightedFuzzySearch} from '../search';
+import {
+  MATCH_EXACT,
+  MATCH_FUZZY,
+  MATCH_PREFIX,
+  rankExactPrefixFuzzy,
+} from './tieredSearch';
 
 /** What an option inserts. */
 export type InsertKind =
@@ -183,19 +188,15 @@ export type InsertSearchResult = {
 const SEARCH_KEYS = ['name', 'value', 'keywordText', 'detail'] as const;
 const SEARCH_WEIGHTS = [4, 3, 3, 1] as const;
 
-// Match tiers, best first. A tier always outranks the fuzzy score, so a
-// short name such as avg cannot be pushed down by a long field heading.
-const EXACT = 0;
-const PREFIX = 1;
-const FUZZY = 2;
-
 /** The best tier `query` (lower case) reaches on an option's name or keywords. */
 const matchTier = (candidate: InsertOption, query: string): number => {
   const words = [candidate.name, ...candidate.keywords].map(word =>
     word.toLowerCase()
   );
-  if (words.includes(query)) return EXACT;
-  return words.some(word => word.startsWith(query)) ? PREFIX : FUZZY;
+  if (words.includes(query)) return MATCH_EXACT;
+  return words.some(word => word.startsWith(query))
+    ? MATCH_PREFIX
+    : MATCH_FUZZY;
 };
 
 // Within the exact and prefix tiers: functions first, constants last. There
@@ -231,39 +232,20 @@ export const searchInsertOptions = (
       .map(candidate => ({option: candidate}));
   }
 
-  const ranked = new Map<
-    string,
-    InsertSearchResult & {tier: number; score: number}
-  >();
-  for (const match of weightedFuzzySearch(options, trimmed, SEARCH_KEYS, {
-    weights: SEARCH_WEIGHTS,
-    limit: options.length,
-  })) {
-    ranked.set(match.obj.key, {
-      option: match.obj,
-      fuzzysort: match.fuzzysort,
-      tier: matchTier(match.obj, trimmed),
-      score: match.score,
-    });
-  }
-  // An exact or prefix match counts even if the fuzzy search dropped it.
-  for (const candidate of options) {
-    const tier = matchTier(candidate, trimmed);
-    if (tier !== FUZZY && !ranked.has(candidate.key)) {
-      ranked.set(candidate.key, {option: candidate, tier, score: 0});
-    }
-  }
-
-  return [...ranked.values()]
-    .sort(
-      (a, b) =>
-        a.tier - b.tier ||
-        (a.tier === FUZZY
-          ? 0
-          : tieRank(a.option.kind) - tieRank(b.option.kind)) ||
-        b.score - a.score ||
-        a.option.name.localeCompare(b.option.name)
-    )
+  return rankExactPrefixFuzzy({
+    items: options,
+    query: trimmed,
+    keyOf: candidate => candidate.key,
+    matchTier,
+    searchKeys: SEARCH_KEYS,
+    searchWeights: SEARCH_WEIGHTS,
+    compare: (a, b) =>
+      (a.tier === MATCH_FUZZY
+        ? 0
+        : tieRank(a.item.kind) - tieRank(b.item.kind)) ||
+      b.score - a.score ||
+      a.item.name.localeCompare(b.item.name),
+  })
     .slice(0, limit)
-    .map(({option: candidate, fuzzysort}) => ({option: candidate, fuzzysort}));
+    .map(({item: candidate, fuzzysort}) => ({option: candidate, fuzzysort}));
 };

@@ -4,6 +4,7 @@
  * RadioGroup, Select, and MultiSelect fields.
  */
 
+import {OTHER_VALUE_PREFIX} from '@faims3/data-model';
 import {SxProps, Theme} from '@mui/material';
 import {useEffect, useState} from 'react';
 import {SetFieldDataFn} from '../formModule/types';
@@ -12,7 +13,7 @@ import {SetFieldDataFn} from '../formModule/types';
 export const OTHER_MARKER = '__other__';
 
 // Prefix for stored "Other" values, e.g. "Other: custom text"
-export const OTHER_PREFIX = 'Other: ';
+export const OTHER_PREFIX = OTHER_VALUE_PREFIX;
 
 export const isOtherOptionValue = (value: string): boolean => {
   return value.startsWith(OTHER_PREFIX);

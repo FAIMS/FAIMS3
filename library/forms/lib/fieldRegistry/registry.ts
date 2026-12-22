@@ -33,7 +33,13 @@ import {FieldInfo} from './types';
 import {parentFieldDisplaySpec} from './fields/ParentFieldDisplay';
 
 // Re-export the lookup API so existing `from './registry'` imports keep working.
-export {FORCE_IGNORED_FIELDS, getFieldInfo} from './registryApi';
+export {
+  FORCE_IGNORED_FIELDS,
+  getFieldConditionValueKind,
+  getFieldInfo,
+  getFieldVocabFromRegistry,
+} from './registryApi';
+export type {FieldConditionValueKind} from './types';
 
 // Canonical field specifications. Each spec is registered under its own
 // `namespace::name`. To add a new field type, add it here.

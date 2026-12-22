@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file Typing `@` in the expression opens a popup at the cursor to search
- * and insert a field, function or constant.
+ * and insert a field, function or constant. Comparing a fixed-vocabulary
+ * field with `==` or `!=` also opens a popup of that field's options.
  */
 
 import {
@@ -21,13 +22,18 @@ import {
   type InsertOption,
   searchInsertOptions,
 } from './insertOptions';
+import {
+  findOpenStringLiteral,
+  optionCompletionSource,
+} from './optionCompletion';
 
 /** Character that opens the popup. It has no other meaning in an expression. */
 export const AT_TRIGGER = '@';
 
-// The trigger and the query after it, up to the cursor. A brace or bracket
-// ends the query, so the popup never reaches across a reference or a call.
-const AT_QUERY = /@[^@{}()]*/;
+// The trigger and the query after it, up to the cursor. A brace, bracket, or
+// quote ends the query, so the popup never reaches across a reference, call,
+// or string literal.
+const AT_QUERY = /@[^@{}()'"]*/;
 
 /** Facet carrying the options the popup offers. Last value wins. */
 export const insertOptionsFacet = Facet.define<InsertOption[], InsertOption[]>({
@@ -93,6 +99,10 @@ export const applyInsertOption = (
 export const atCompletionSource = (
   context: CompletionContext
 ): CompletionResult | null => {
+  // Treat `@` as a literal character inside any single- or double-quoted string.
+  if (findOpenStringLiteral(context.state.doc.toString(), context.pos)) {
+    return null;
+  }
   const match = context.matchBefore(AT_QUERY);
   if (!match) return null;
   const query = match.text.slice(AT_TRIGGER.length);
@@ -153,12 +163,13 @@ const atCompletionTheme = EditorView.baseTheme({
 });
 
 /**
- * The `@` popup: arrow keys move, Enter or Tab inserts, Escape closes.
- * Provide the options with {@link insertOptionsOf}.
+ * The `@` and fixed-vocab option comparison popups: arrow keys move, Enter or
+ * Tab inserts, Escape closes. Provide `@` options with {@link insertOptionsOf}
+ * and field vocabularies via {@link catalogOf}.
  */
 export const atCompletionExtension = [
   autocompletion({
-    override: [atCompletionSource],
+    override: [optionCompletionSource, atCompletionSource],
     icons: false,
   }),
   // Tab accepts while the popup is open and moves focus as usual otherwise.

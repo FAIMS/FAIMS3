@@ -6,7 +6,11 @@
 
 import {
   compileExpression,
+  getConditionOperatorMeta,
   getDependantFields,
+  isFreeformConditionOperator,
+  isGroupConditionOperator,
+  isMultiValueConditionOperator,
   isStringArray,
 } from '../src/uiSpecification/conditionals';
 
@@ -484,5 +488,59 @@ describe('compiling expressions', () => {
       const res = isStringArray(shouldNot);
       expect(res).toBe(false);
     }
+  });
+
+  it('exposes operator metadata flags registered with compilers', () => {
+    for (const op of [
+      'regex',
+      'contains-regex',
+      'does-not-contain-regex',
+      'string-contains',
+      'string-does-not-contain',
+    ]) {
+      expect(isFreeformConditionOperator(op)).toBe(true);
+      expect(isMultiValueConditionOperator(op)).toBe(false);
+      expect(isGroupConditionOperator(op)).toBe(false);
+    }
+
+    for (const op of [
+      'is-one-of',
+      'is-not-one-of',
+      'contains-one-of',
+      'does-not-contain-any-of',
+      'contains-all-of',
+      'does-not-contain-all-of',
+    ]) {
+      expect(isMultiValueConditionOperator(op)).toBe(true);
+      expect(isFreeformConditionOperator(op)).toBe(false);
+      expect(isGroupConditionOperator(op)).toBe(false);
+    }
+
+    for (const op of ['and', 'or']) {
+      expect(isGroupConditionOperator(op)).toBe(true);
+      expect(isFreeformConditionOperator(op)).toBe(false);
+      expect(isMultiValueConditionOperator(op)).toBe(false);
+    }
+
+    for (const op of [
+      'equal',
+      'not-equal',
+      'greater',
+      'greater-equal',
+      'less',
+      'less-equal',
+      'contains',
+      'does-not-contain',
+    ]) {
+      expect(getConditionOperatorMeta(op)).toBeDefined();
+      expect(isFreeformConditionOperator(op)).toBe(false);
+      expect(isMultiValueConditionOperator(op)).toBe(false);
+      expect(isGroupConditionOperator(op)).toBe(false);
+    }
+
+    expect(getConditionOperatorMeta('unknown-op')).toBeUndefined();
+    expect(isFreeformConditionOperator(undefined)).toBe(false);
+    expect(isMultiValueConditionOperator(undefined)).toBe(false);
+    expect(isGroupConditionOperator(undefined)).toBe(false);
   });
 });

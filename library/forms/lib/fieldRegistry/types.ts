@@ -1,8 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-import {FieldValueMapper, FormDataEntry} from '@faims3/data-model';
+import {
+  FieldValueMapper,
+  FieldVocabExtractor,
+  FormDataEntry,
+} from '@faims3/data-model';
 import z from 'zod';
 import {FullFieldProps} from '../formModule/types';
 import {DataViewFieldRegistryEntry} from '../rendering/types';
+
+/**
+ * How a field's values behave in visibility conditions:
+ * - `'choice'`: single-select from `ElementProps.options` (RadioGroup, Select)
+ * - `'multi-choice'`: multi-select array from `ElementProps.options` (MultiSelect)
+ * - `'boolean'`: true/false toggle (Checkbox)
+ * - `'ordered'`: numeric or date/time value supporting order comparisons
+ *   without string-only operators (NumberField, PercentageSlider, Date* pickers)
+ * - `'text'` (default when omitted): freeform text comparisons
+ */
+export type FieldConditionValueKind =
+  | 'choice'
+  | 'multi-choice'
+  | 'boolean'
+  | 'ordered'
+  | 'text';
 
 export type FieldReturnType =
   | 'faims-attachment::Files'
@@ -66,4 +86,16 @@ export interface FieldInfo<T extends FullFieldProps = FullFieldProps> {
    * state. Defaults to false.
    */
   consumesConditionValues?: boolean;
+  /**
+   * How this field's values behave in visibility conditions (allowed operators,
+   * value editor, and option validation). Defaults to `'text'`.
+   */
+  conditionValueKind?: FieldConditionValueKind;
+  /**
+   * When set, extracts the field's fixed vocabulary for expression validation
+   * and option autocomplete. Define the extractor in `@faims3/data-model`
+   * (`uiSpecification/expressionVocab.ts`) and reference it here so both
+   * packages share one implementation.
+   */
+  extractVocab?: FieldVocabExtractor;
 }

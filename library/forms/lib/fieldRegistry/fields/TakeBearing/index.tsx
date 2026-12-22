@@ -819,6 +819,7 @@ export const takeBearingFieldSpec: FieldInfo<FieldProps> = {
   fieldDataSchemaFunction: valueSchema,
   templateFunction: bearingValueForTemplate,
   valueMapper: bearingValueMapper,
+  conditionValueKind: 'ordered',
   view: {
     component: TakeBearingRenderer,
     config: {},

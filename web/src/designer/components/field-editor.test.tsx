@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Field delete warns when the field existed at designer open and records exist.
+ * Collapsed field headers also show an Error chip for semantic validation failures.
  */
 
 import {DndContext} from '@dnd-kit/core';
@@ -174,5 +175,190 @@ describe('FieldEditor delete existing-record warning', () => {
     expect(
       store.getState().notebook.uiSpec.present.fields[STORAGE_ID]
     ).toBeUndefined();
+  });
+});
+
+describe('FieldEditor header error chip', () => {
+  const buildStoreWithFields = (
+    fields: Record<string, ReturnType<typeof getFieldSpec>>,
+    extraViewsets?: Record<
+      string,
+      {label: string; views: string[]; summary_fields: string[]}
+    >
+  ) => {
+    const store = createDesignerStore();
+    store.dispatch(
+      loaded({
+        fields,
+        views: {
+          sectionA: {label: 'Section A', fields: Object.keys(fields)},
+        },
+        viewsets: {
+          formA: {label: 'Form A', views: ['sectionA'], summary_fields: []},
+          ...extraViewsets,
+        },
+        visible_types: ['formA'],
+        settings: {showQrCodeButton: false},
+        schemaVersion: CURRENT_NOTEBOOK_UI_SCHEMA_VERSION,
+      })
+    );
+    return store;
+  };
+
+  it('does not show an Error chip on a valid collapsed field', () => {
+    const store = storeWithTextField();
+    renderEditor(store, {});
+    expect(screen.queryByTestId('field-error-chip')).toBeNull();
+  });
+
+  it('shows a red Error chip when a computed field has an expression error (even when collapsed)', () => {
+    const computed = getFieldSpec('ComputedNumber');
+    computed['component-parameters'].name = STORAGE_ID;
+    computed['component-parameters'].label = 'Total';
+    computed['component-parameters'].expression = '{missing_field} + 1';
+    computed.designerIdentifier = DESIGNER_ID;
+
+    const store = buildStoreWithFields({[STORAGE_ID]: computed});
+    renderEditor(store, {});
+
+    const chip = screen.getByTestId('field-error-chip');
+    expect(chip.textContent).toContain('Error');
+  });
+
+  it('shows an Error chip for an invalid fixed-vocab comparison, and clears when using the ref default', () => {
+    const damage = getFieldSpec('Select');
+    damage['component-parameters'].name = 'f_damage';
+    damage['component-parameters'].label = 'Damage Level';
+    damage['component-parameters'].ElementProps = {
+      options: [
+        {value: 'Low', label: 'Low'},
+        {value: 'High', label: 'High'},
+      ],
+      enableOtherOption: false,
+    };
+
+    const computedBad = getFieldSpec('ComputedText');
+    computedBad['component-parameters'].name = STORAGE_ID;
+    computedBad['component-parameters'].label = 'Status';
+    computedBad['component-parameters'].expression =
+      "{f_damage} == 'not answered' ? 'Missing' : 'Set'";
+    computedBad.designerIdentifier = DESIGNER_ID;
+
+    const badStore = buildStoreWithFields({
+      f_damage: damage,
+      [STORAGE_ID]: computedBad,
+    });
+    const {unmount} = renderEditor(badStore, {});
+    expect(screen.getByTestId('field-error-chip').textContent).toContain(
+      'Error'
+    );
+    unmount();
+
+    const computedWithDefault = getFieldSpec('ComputedText');
+    computedWithDefault['component-parameters'].name = STORAGE_ID;
+    computedWithDefault['component-parameters'].label = 'Status';
+    computedWithDefault['component-parameters'].expression =
+      "{f_damage, 'not answered'} == 'not answered' ? 'Missing' : 'Set'";
+    computedWithDefault.designerIdentifier = DESIGNER_ID;
+
+    const okStore = buildStoreWithFields({
+      f_damage: damage,
+      [STORAGE_ID]: computedWithDefault,
+    });
+    renderEditor(okStore, {});
+    expect(screen.queryByTestId('field-error-chip')).toBeNull();
+  });
+
+  it('does not show an Error chip for warning-only "Other" vocab issues', () => {
+    const soil = getFieldSpec('Select');
+    soil['component-parameters'].name = 'f_soil';
+    soil['component-parameters'].label = 'Soil';
+    soil['component-parameters'].ElementProps = {
+      options: [{value: 'Clay', label: 'Clay'}],
+      enableOtherOption: true,
+    };
+
+    const computed = getFieldSpec('ComputedNumber');
+    computed['component-parameters'].name = STORAGE_ID;
+    computed['component-parameters'].label = 'Score';
+    computed['component-parameters'].expression = "{f_soil} == 'loam' ? 1 : 0";
+    computed.designerIdentifier = DESIGNER_ID;
+
+    const store = buildStoreWithFields({f_soil: soil, [STORAGE_ID]: computed});
+    renderEditor(store, {});
+    expect(screen.queryByTestId('field-error-chip')).toBeNull();
+  });
+
+  it('shows an Error chip when a field visibility condition references a missing field or invalid option', () => {
+    const choice = getFieldSpec('Select');
+    choice['component-parameters'].name = 'f_choice';
+    choice['component-parameters'].label = 'Choice';
+    choice['component-parameters'].ElementProps = {
+      options: [{value: 'Yes', label: 'Yes'}],
+      enableOtherOption: false,
+    };
+
+    const dependent = getFieldSpec('TextField');
+    dependent['component-parameters'].name = STORAGE_ID;
+    dependent['component-parameters'].label = 'Details';
+    dependent.designerIdentifier = DESIGNER_ID;
+    dependent.condition = {
+      operator: 'equal',
+      field: 'f_choice',
+      value: 'RemovedOption',
+    };
+
+    const store = buildStoreWithFields({
+      f_choice: choice,
+      [STORAGE_ID]: dependent,
+    });
+    const {unmount} = renderEditor(store, {});
+    expect(screen.getByTestId('field-error-chip').textContent).toContain(
+      'Error'
+    );
+    unmount();
+
+    const missingTarget = getFieldSpec('TextField');
+    missingTarget['component-parameters'].name = STORAGE_ID;
+    missingTarget['component-parameters'].label = 'Details';
+    missingTarget.designerIdentifier = DESIGNER_ID;
+    missingTarget.condition = {
+      operator: 'equal',
+      field: 'f_deleted',
+      value: 'Yes',
+    };
+    const missingStore = buildStoreWithFields({[STORAGE_ID]: missingTarget});
+    renderEditor(missingStore, {});
+    expect(screen.getByTestId('field-error-chip').textContent).toContain(
+      'Error'
+    );
+  });
+
+  it('shows an Error chip when RelatedRecordSelector points to a deleted form', () => {
+    const rel = getFieldSpec('RelatedRecordSelector');
+    rel['component-parameters'].name = STORAGE_ID;
+    rel['component-parameters'].label = 'Related Sample';
+    rel['component-parameters'].related_type = 'deletedFormId';
+    rel.designerIdentifier = DESIGNER_ID;
+
+    const store = buildStoreWithFields({[STORAGE_ID]: rel});
+    renderEditor(store, {});
+    expect(screen.getByTestId('field-error-chip').textContent).toContain(
+      'Error'
+    );
+  });
+
+  it('shows an Error chip when ParentFieldDisplay references a missing parent field', () => {
+    const parentDisplay = getFieldSpec('ParentFieldDisplay');
+    parentDisplay['component-parameters'].name = STORAGE_ID;
+    parentDisplay['component-parameters'].label = 'Parent Site';
+    parentDisplay['component-parameters'].parentFieldId = 'deletedParentField';
+    parentDisplay.designerIdentifier = DESIGNER_ID;
+
+    const store = buildStoreWithFields({[STORAGE_ID]: parentDisplay});
+    renderEditor(store, {});
+    expect(screen.getByTestId('field-error-chip').textContent).toContain(
+      'Error'
+    );
   });
 });
