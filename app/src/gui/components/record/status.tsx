@@ -25,7 +25,7 @@ import {
   getViewRecordRoute,
   RecordRouteNotebook,
 } from '../../../constants/routes';
-import {buildStatusReportKey} from '../../../utils/customHooks';
+import {buildStatusReportKey} from '../../../queryKeys';
 import {getDisplayDataFromRecordMetadata} from '../../../utils/formUtilities';
 
 interface RecordStatusProps {

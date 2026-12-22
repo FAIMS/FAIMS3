@@ -189,9 +189,25 @@ describe('useRecordList', () => {
     const {result, rerender} = renderRecordList(new QueryClient());
     const first = result.current;
     expect(first.isLoading).toBe(true);
+    expect(first.isError).toBe(false);
 
     rerender();
 
     expect(result.current).toBe(first);
+  });
+
+  it('reports a failed fetch as an error', async () => {
+    const client = new QueryClient();
+    await client.prefetchQuery({
+      queryKey: recordListKey,
+      queryFn: () => Promise.reject(new Error('read failed')),
+      retry: false,
+    });
+
+    const {result} = renderRecordList(client);
+
+    expect(result.current.isError).toBe(true);
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.allRecords).toEqual([]);
   });
 });

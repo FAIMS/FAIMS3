@@ -7,6 +7,7 @@ import {
   UseMutationOptions,
   useQuery,
 } from '@tanstack/react-query';
+import {buildRecordAuditKey} from '../../queryKeys';
 import {createNotebookFromTemplate} from '../apiOperations/notebooks';
 import {tryLocalGetDataDb} from '../database';
 import {checkAllRequired} from '../helpers';
@@ -80,7 +81,7 @@ export const useRecordAudit = ({
   enabled?: boolean;
 }) => {
   const N = 2; // refetch time in minutes - maybe configure in env?
-  const queryKey = ['record-audit', projectId, listingId, username];
+  const queryKey = buildRecordAuditKey({projectId, listingId, username});
   const hasLocalDb = !!tryLocalGetDataDb(projectId);
   return useQuery({
     queryKey,
@@ -119,6 +120,6 @@ export const invalidateRecordAudit = ({
   listingId: string;
   username: string;
 }) => {
-  const queryKey = ['record-audit', projectId, listingId, username];
+  const queryKey = buildRecordAuditKey({projectId, listingId, username});
   return queryClient.invalidateQueries({queryKey});
 };

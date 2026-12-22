@@ -57,6 +57,7 @@ import {
 } from '../../../../context/slices/projectSlice';
 import {useAppDispatch, useAppSelector} from '../../../../context/store';
 import {logError} from '../../../../logging';
+import {QUERY_KEY_PREFIX} from '../../../../queryKeys';
 import {useIsOnline} from '../../../../utils/customHooks';
 import {useInterval} from '../../../../utils/useInterval';
 import {HttpError} from '../../../../utils/apiOperations/client';
@@ -68,7 +69,7 @@ import {inviteRegisterUrl} from '../../authentication/inviteRedemption';
 
 /** High enough that a full-width lightbox zoom still stays sharp. */
 const QUICK_SHARE_QR_SIZE_PX = 2048;
-const QUICK_SHARE_QR_QUERY_KEY = 'quickShareQr';
+const QUICK_SHARE_QR_QUERY_KEY = QUERY_KEY_PREFIX.quickShareQr;
 const QR_RENDER_ERROR = 'Could not create the QR code. Close and try again.';
 
 function quickShareQrQueryKey(registerUrl: string) {

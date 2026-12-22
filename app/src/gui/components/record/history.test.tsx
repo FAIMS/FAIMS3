@@ -7,17 +7,7 @@ import {
 import {ThemeProvider} from '@mui/material/styles';
 import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {describe, expect, it, vi} from 'vitest';
-
-vi.mock('../../../utils/customHooks', () => ({
-  buildRecordHistoryKey: ({
-    projectId,
-    recordId,
-  }: {
-    projectId: string;
-    recordId: string;
-  }) => ['recordhydration', projectId, recordId, 'recordHistory'],
-}));
+import {describe, expect, it} from 'vitest';
 
 import testTheme from '../../themes/fieldmark';
 import {RecordHistoryTimeline} from './history';

@@ -24,6 +24,7 @@ import {
 } from '@faims3/forms';
 import {useQueries, type UseQueryResult} from '@tanstack/react-query';
 import {useMemo, useRef} from 'react';
+import {QUERY_KEY_PREFIX} from '../../../queryKeys';
 import {localGetDataDb} from '../../../utils/database';
 
 /** Properties tagged onto every extracted feature, tracing it to its record. */
@@ -280,7 +281,7 @@ export const useRecordFeatures = ({
   const queryResults = useQueries({
     queries: mapRecords.map(record => ({
       queryKey: [
-        'record-features',
+        QUERY_KEY_PREFIX.recordFeatures,
         projectId,
         record.recordId,
         record.revisionId,

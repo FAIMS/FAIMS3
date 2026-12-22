@@ -15,24 +15,16 @@ import {config} from '../buildconfig';
 import {NOTEBOOK_LIST_ROUTE} from '../constants/routes';
 import {navigateToNotebookListIfViewingProject} from '../appRouter';
 import {queryClient} from '../queryClient';
-
-/** Must match {@link RECORD_LIST_KEY_PREFIX} in customHooks.tsx. */
-const RECORD_LIST_KEY_PREFIX = 'allrecords';
-
-/** Must match {@link HYDRATION_KEY_PREFIX} in customHooks.tsx. */
-const HYDRATION_KEY_PREFIX = 'recordhydration';
+import {PROJECT_SCOPED_PREFIXES} from '../queryKeys';
 
 /**
  * Drop React Query caches keyed to a removed project so refetches do not call
  * into torn-down Pouch handles.
  */
 export function cancelProjectQueries(projectId: string): void {
-  void queryClient.removeQueries({
-    queryKey: [RECORD_LIST_KEY_PREFIX, projectId],
-  });
-  void queryClient.removeQueries({
-    queryKey: [HYDRATION_KEY_PREFIX, projectId],
-  });
+  for (const prefix of PROJECT_SCOPED_PREFIXES) {
+    queryClient.removeQueries({queryKey: [prefix, projectId]});
+  }
 }
 
 /** Copy for the notebook unavailable page (not a global snackbar). */

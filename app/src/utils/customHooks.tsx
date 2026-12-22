@@ -29,6 +29,11 @@ import {selectActiveUser} from '../context/slices/authSlice';
 import {syncStateService} from '../context/slices/helpers/syncStateService';
 import {useAppSelector} from '../context/store';
 import {OfflineFallbackComponent} from '../gui/components/ui/OfflineFallback';
+import {
+  buildHydrateKeys,
+  buildStatusReportKey,
+  QUERY_KEY_PREFIX,
+} from '../queryKeys';
 import {syncModeIncludesPull, type SyncMode} from '../sync/syncMode';
 import {shouldDisplayRecordMinimalMetadata} from '../users';
 import {localGetDataDb, tryLocalGetDataDb} from './database';
@@ -139,56 +144,6 @@ export function filterByActiveUser<T extends MinimalRecordMetadata>(
   return rows.filter(record => record.createdBy === username);
 }
 
-const HYDRATION_KEY_PREFIX = 'recordhydration';
-const RECORD_LIST_KEY_PREFIX = 'allrecords';
-
-/**
- * Helper function to build the hydrate query keys consistently
- */
-export function buildHydrateKeys({
-  recordId,
-  projectId,
-  revisionId,
-}: {
-  projectId: string;
-  recordId: string;
-  revisionId: string;
-}) {
-  return [HYDRATION_KEY_PREFIX, projectId, recordId, revisionId];
-}
-
-/**
- * Query key for a record's status report, shared by the Status tab and
- * {@link usePlanRecordStatusReports} so either surface serves the other's
- * cache. The hydration prefix adds it to project-wide cancel/reset sweeps;
- * freshness comes from the Status tab's refetchOnMount and the plan hook's
- * revision-driven invalidation.
- */
-export function buildStatusReportKey({
-  projectId,
-  recordId,
-}: {
-  projectId: string;
-  recordId: string;
-}) {
-  return [HYDRATION_KEY_PREFIX, projectId, recordId, 'statusReport'];
-}
-
-/**
- * Query key for a record's history tree, on the hydration prefix so the
- * project-wide cancel/reset sweeps reach it; freshness comes from the History
- * tab's refetchOnMount.
- */
-export function buildRecordHistoryKey({
-  projectId,
-  recordId,
-}: {
-  projectId: string;
-  recordId: string;
-}) {
-  return [HYDRATION_KEY_PREFIX, projectId, recordId, 'recordHistory'];
-}
-
 /**
  * Recursive status reports for every record the plan on screen claims, for a
  * plan view that displays per-record completion. Called by the view that wants
@@ -240,7 +195,7 @@ export function usePlanRecordStatusReports({
   useEffect(() => {
     void queryClient.invalidateQueries({
       predicate: query =>
-        query.queryKey[0] === HYDRATION_KEY_PREFIX &&
+        query.queryKey[0] === QUERY_KEY_PREFIX.hydration &&
         query.queryKey[1] === projectId &&
         query.queryKey[3] === 'statusReport',
     });
@@ -320,11 +275,11 @@ export function invalidateProjectHydration({
 }) {
   if (reset) {
     client.resetQueries({
-      queryKey: [HYDRATION_KEY_PREFIX, projectId],
+      queryKey: [QUERY_KEY_PREFIX.hydration, projectId],
     });
   } else {
     client.invalidateQueries({
-      queryKey: [HYDRATION_KEY_PREFIX, projectId],
+      queryKey: [QUERY_KEY_PREFIX.hydration, projectId],
       refetchType: 'all',
     });
   }
@@ -346,11 +301,11 @@ export function invalidateProjectRecordList({
 }) {
   if (reset) {
     client.resetQueries({
-      queryKey: [RECORD_LIST_KEY_PREFIX, projectId],
+      queryKey: [QUERY_KEY_PREFIX.recordList, projectId],
     });
   } else {
     client.invalidateQueries({
-      queryKey: [RECORD_LIST_KEY_PREFIX, projectId],
+      queryKey: [QUERY_KEY_PREFIX.recordList, projectId],
       refetchType: 'all',
     });
   }
@@ -437,7 +392,7 @@ export const useRecordList = ({
   // First - just fetch a list of all unhydrated records
   const unhydratedRecordQuery = useQuery({
     queryKey: [
-      RECORD_LIST_KEY_PREFIX,
+      QUERY_KEY_PREFIX.recordList,
       projectId,
       query,
       filterDeleted,
@@ -528,6 +483,10 @@ export const useRecordList = ({
    * list.
    */
   const isLoading = unhydratedRecordQuery.data === undefined;
+
+  // Set once the fetch has failed after its retries. isLoading stays true if
+  // that happens before any list has loaded.
+  const isError = unhydratedRecordQuery.isError;
 
   // Get all rows - defaulting to an empty list. The fallback is shared so an
   // unloaded query keeps the same identity across renders.
@@ -620,6 +579,7 @@ export const useRecordList = ({
       myRecords: myRecords,
       otherRecords: otherRecords,
       isLoading,
+      isError,
       canReadAllRecords,
       refetch,
     }),
@@ -628,6 +588,7 @@ export const useRecordList = ({
       myRecords,
       otherRecords,
       isLoading,
+      isError,
       canReadAllRecords,
       refetch,
     ]
@@ -707,14 +668,10 @@ export const useIndividualHydratedRecord = ({
 
   return useQuery({
     queryKey: [
+      ...buildHydrateKeys({projectId, recordId, revisionId}),
       activeUser?.username,
       token?.globalRoles,
       token?.resourceRoles,
-      ...buildHydrateKeys({
-        projectId,
-        recordId,
-        revisionId,
-      }),
     ],
     queryFn: () => {
       // Grab the minimal metadata
