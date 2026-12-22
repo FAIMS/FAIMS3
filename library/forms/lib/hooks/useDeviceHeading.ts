@@ -115,6 +115,12 @@ const nativeHeadingListeners = new Set<NativeHeadingListener>();
 let nativeStartPromise: Promise<NativeCompassSession | null> | null = null;
 // Wait for the previous global sensor session to stop before starting another.
 let nativeStopPromise: Promise<void> | null = null;
+/**
+ * Latest heading from the running session. iOS sends one heading at startup and
+ * then only after the device turns past Core Location's 1° filter, so a consumer
+ * joining while the device is still needs this value to get a reading at all.
+ */
+let lastNativeHeading: number | null = null;
 
 /** Check access, start Capgo's shared sensor listener, and return its handle. */
 async function startNativeCompassSession(): Promise<NativeCompassSession | null> {
@@ -189,6 +195,7 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
     if (!active || nativeStopPromise || !isFiniteHeading(event.value)) {
       return;
     }
+    lastNativeHeading = event.value;
     for (const listener of nativeHeadingListeners) {
       listener(event.value);
     }
@@ -239,6 +246,7 @@ async function subscribeNativeHeading(
     }
     const pending = nativeStartPromise;
     nativeStartPromise = null;
+    lastNativeHeading = null;
     if (!pending) {
       return;
     }
@@ -279,6 +287,15 @@ async function subscribeNativeHeading(
 
   try {
     const session = await nativeStartPromise;
+    // Android streams continuously and discards each consumer's first sample,
+    // so silence there means a stale sensor rather than a still device.
+    if (
+      Capacitor.getPlatform() === 'ios' &&
+      lastNativeHeading !== null &&
+      nativeHeadingListeners.has(listener)
+    ) {
+      listener(lastNativeHeading);
+    }
     return {started: session !== null, release};
   } catch (error) {
     await release();

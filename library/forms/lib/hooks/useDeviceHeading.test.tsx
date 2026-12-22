@@ -651,6 +651,53 @@ describe('useDeviceHeading', () => {
     });
   });
 
+  it('gives a consumer joining a running iOS session the latest heading', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    const {listener} = mockGrantedNativeListener();
+
+    const first = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    act(() => listener.current?.({value: 88}));
+
+    // The device is still, so iOS sends nothing more.
+    const second = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(mocks.startListening).toHaveBeenCalledTimes(1);
+    expect(second.result.current.headingDeg).toBe(88);
+    expect(first.result.current.headingDeg).toBe(88);
+  });
+
+  it('does not reuse a heading from a previous iOS session', async () => {
+    mocks.getPlatform.mockReturnValue('ios');
+    const {listener} = mockGrantedNativeListener();
+
+    const first = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    act(() => listener.current?.({value: 88}));
+    first.unmount();
+    await flushNativeStart();
+
+    const second = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    expect(mocks.startListening).toHaveBeenCalledTimes(2);
+    expect(second.result.current.headingDeg).toBeNull();
+  });
+
+  it('does not replay headings to consumers joining on Android', async () => {
+    mocks.getPlatform.mockReturnValue('android');
+    const {listener} = mockGrantedNativeListener();
+
+    renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    act(() => listener.current?.({value: 88}));
+
+    const second = renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+    // Its first live sample is still the discarded warm-up sample.
+    act(() => listener.current?.({value: 90}));
+    expect(second.result.current.headingDeg).toBeNull();
+  });
+
   it('waits for the previous native session to stop before starting another', async () => {
     mocks.getPlatform.mockReturnValue('ios');
     mockGrantedNativeListener();
