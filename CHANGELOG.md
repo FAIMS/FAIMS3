@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-22
+
+### Changes
+
+- chore: make spatial stack opt-in via --spatial flag in dev.sh ([#2559](https://github.com/FAIMS/FAIMS3/pull/2559))
+- feat: add TakeBearing compass field ([#2558](https://github.com/FAIMS/FAIMS3/pull/2558))
+- feat: drop down suggestion for fixed vocabularies ([#2557](https://github.com/FAIMS/FAIMS3/pull/2557))
+- fix: moves designer draft storage from localStorage into idb due to size limits ([#2556](https://github.com/FAIMS/FAIMS3/pull/2556))
+- fix: zod validation fails on AVPs where data is missing. Map field stores undefined, stripped by pouch db causing no-save ([#2555](https://github.com/FAIMS/FAIMS3/pull/2555))
+- chore/update to vite 8.4.1 ([#2553](https://github.com/FAIMS/FAIMS3/pull/2553))
+- perf(test): optimize unit test execution across workspace packages (~8x CI speedup) ([#2552](https://github.com/FAIMS/FAIMS3/pull/2552))
+- feat: explicit branding labels, server identity/JWT issuer split, and directory DB removal ([#2551](https://github.com/FAIMS/FAIMS3/pull/2551))
+- Feature/2534 expression blank values ([#2550](https://github.com/FAIMS/FAIMS3/pull/2550))
+- feat: improved native build security configurations ([#2546](https://github.com/FAIMS/FAIMS3/pull/2546))
+- build(deps): bump moment from 2.29.4 to 2.31.0 ([#2544](https://github.com/FAIMS/FAIMS3/pull/2544))
+- fix/gps-accuracy-circle-rendering ([#2543](https://github.com/FAIMS/FAIMS3/pull/2543))
+- Feat/native compass integration ([#2542](https://github.com/FAIMS/FAIMS3/pull/2542))
+- build(deps): bump multer from 2.4.0 to 2.5.0 ([#2541](https://github.com/FAIMS/FAIMS3/pull/2541))
+- build(deps): bump nodemailer from 10.0.9 to 10.1.4 ([#2539](https://github.com/FAIMS/FAIMS3/pull/2539))
+- build(deps): bump dompurify from 3.4.16 to 3.5.0 ([#2538](https://github.com/FAIMS/FAIMS3/pull/2538))
+- build(deps): bump react-router from 6.30.4 to 7.18.5 ([#2537](https://github.com/FAIMS/FAIMS3/pull/2537))
+- feat: define the derived-field pass order once and add no-form field writes (#2506) ([#2535](https://github.com/FAIMS/FAIMS3/pull/2535))
+- build(deps): bump addressable from 2.9.1 to 2.10.0 in /app/android ([#2533](https://github.com/FAIMS/FAIMS3/pull/2533))
+- Fix/map-fullscreen-scroll-lock ([#2531](https://github.com/FAIMS/FAIMS3/pull/2531))
+- AWS CDK: route backend CouchDB traffic inside the VPC instead of via the public ALB ([#2529](https://github.com/FAIMS/FAIMS3/pull/2529))
+- fix: isolate autoincrement edit-form tests so they are not order-dependent ([#2528](https://github.com/FAIMS/FAIMS3/pull/2528))
+- feat: compute computed field values on read (#2432) ([#2523](https://github.com/FAIMS/FAIMS3/pull/2523))
+- Startup migration: fingerprinted lock, notebook UI-schema marker, and versioned design/security docs ([#2522](https://github.com/FAIMS/FAIMS3/pull/2522))
+- CDK: make conductor autoScaling.desiredCapacity optional and omit desiredCount when unset ([#2520](https://github.com/FAIMS/FAIMS3/pull/2520))
+- Release v1.11.0 ([#2519](https://github.com/FAIMS/FAIMS3/pull/2519))
+- Fix/remove hard coded 'survey' in code and tests ([#2446](https://github.com/FAIMS/FAIMS3/pull/2446))
+- build(deps): bump handlebars from 4.7.9 to 4.7.10 ([#2419](https://github.com/FAIMS/FAIMS3/pull/2419))
+- feat(major): new authentication layer between couch DB and app ([#2211](https://github.com/FAIMS/FAIMS3/pull/2211))
+- Pull request #2506 (title unavailable — fetch manually)
+- Pull request #2432 (title unavailable — fetch manually)
+- Pull request #19 (title unavailable — fetch manually)
+- Pull request #15 (title unavailable — fetch manually)
+
 ## [1.11.0] - 2026-11-18
 
 ### Changes
