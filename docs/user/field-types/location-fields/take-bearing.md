@@ -67,6 +67,8 @@ Annotation, Uncertainty, Conditions, and Copy value to new records — see
   does so when compass access is denied or no compass signal arrives, and
   collectors can then tap **Use device compass** to try again. When **Allow manual override** is enabled,
   collectors can also choose **Enter manually** during live capture.
+- **Clearing** — Tapping **Clear**, on a captured bearing or during manual
+  entry, removes any bearing and returns the field to its capture button.
 - **CSV export columns** — Each Take bearing field exports three columns based
   on its Export Title (`<ExportTitle>`):
   - `<ExportTitle>` — raw JSON object (`{value, source, type}`)

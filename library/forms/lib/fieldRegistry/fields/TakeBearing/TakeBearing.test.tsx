@@ -382,6 +382,26 @@ describe('TakeBearing component', () => {
       expect(screen.getByTestId('live-bearing-readout')).toBeInTheDocument();
     });
 
+    it('clears a manual override back to the action button', async () => {
+      const {user, setFieldDataCalls} = renderTakeBearingField();
+
+      await user.click(screen.getByRole('button', {name: /take bearing/i}));
+      await user.click(screen.getByRole('button', {name: /enter manually/i}));
+      await user.type(
+        screen.getByLabelText('Manual bearing in degrees'),
+        '215'
+      );
+      await user.click(screen.getByRole('button', {name: /clear/i}));
+
+      expect(setFieldDataCalls).toEqual([]);
+      expect(
+        screen.queryByLabelText('Manual bearing in degrees')
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', {name: /take bearing/i}));
+      expect(screen.getByTestId('live-bearing-readout')).toBeInTheDocument();
+    });
+
     it('hides Enter manually when allowManualOverride is false', async () => {
       const {user} = renderTakeBearingField({allowManualOverride: false});
 
@@ -419,14 +439,26 @@ describe('TakeBearing component', () => {
       ).toBeInTheDocument();
       expect(submitBtn).toBeDisabled();
 
-      // Clear empties the input
+      // Clear returns to the action button without touching the empty field
       await user.click(clearBtn);
-      expect(input).toHaveValue(null);
+      expect(
+        screen.queryByLabelText('Manual bearing in degrees')
+      ).not.toBeInTheDocument();
+      expect(setFieldDataCalls).toEqual([]);
+
+      // With no compass, the action button reopens an empty manual input
+      await user.click(screen.getByRole('button', {name: /take bearing/i}));
+      expect(screen.getByLabelText('Manual bearing in degrees')).toHaveValue(
+        null
+      );
 
       // Valid value submits as a structured BearingValue JSON and shows the same status display
-      await user.type(input, '270.44');
-      expect(submitBtn).toBeEnabled();
-      await user.click(submitBtn);
+      await user.type(
+        screen.getByLabelText('Manual bearing in degrees'),
+        '270.44'
+      );
+      expect(screen.getByRole('button', {name: /submit/i})).toBeEnabled();
+      await user.click(screen.getByRole('button', {name: /submit/i}));
 
       expect(setFieldDataCalls).toEqual([
         {value: 270.4, source: 'manual', type: 'magnetic'},
@@ -458,6 +490,21 @@ describe('TakeBearing component', () => {
         '180° South'
       );
       expect(setFieldDataCalls).toEqual([]);
+    });
+
+    it('clears a saved bearing while editing it and returns to the action button', async () => {
+      const {user, setFieldDataCalls, handleBlur} = renderTakeBearingField({
+        initialValue: {value: 180, source: 'manual', type: 'magnetic'},
+      });
+
+      await user.click(screen.getByRole('button', {name: /update bearing/i}));
+      await user.click(screen.getByRole('button', {name: /clear/i}));
+
+      expect(setFieldDataCalls).toEqual([null]);
+      expect(handleBlur).toHaveBeenCalled();
+      expect(
+        screen.getByRole('button', {name: /take bearing/i})
+      ).toBeInTheDocument();
     });
 
     it('treats checking availability as unavailable until proven available', () => {
@@ -546,6 +593,22 @@ describe('TakeBearing component', () => {
       expect(
         screen.getByRole('button', {name: /take bearing/i})
       ).toBeInTheDocument();
+    });
+
+    it('clears a no-signal fallback to the action button, which retries the compass', async () => {
+      setSilent('listening');
+      renderTakeBearingField();
+      await click(/take bearing/i);
+      advance(COMPASS_NO_SIGNAL_TIMEOUT_MS);
+
+      await click(/clear/i);
+      expect(
+        screen.queryByTestId('compass-no-signal-warning')
+      ).not.toBeInTheDocument();
+
+      setLive();
+      await click(/take bearing/i);
+      expect(screen.getByTestId('live-bearing-readout')).toBeInTheDocument();
     });
 
     it('explains denied native permission and recovers once it is granted', async () => {

@@ -19,6 +19,8 @@
  * Case C (hardware compass present, but permission denied or no signal):
  *   Shows the manual input with a reason-specific message and keeps the
  *   'Use device compass' button so the user can retry at any time.
+ *
+ * In every case 'Clear' empties the field and returns to the action button.
  */
 
 import {Capacitor} from '@capacitor/core';
@@ -464,12 +466,6 @@ const ManualBearingInput = ({
     onSubmit(result.value);
   };
 
-  const handleClear = () => {
-    setInputValue('');
-    setInputError(null);
-    onClear();
-  };
-
   const parsedPreview =
     inputValue.trim() !== '' ? parseManualBearing(inputValue, precision) : null;
   const canSubmit = !disabled && parsedPreview !== null && parsedPreview.valid;
@@ -527,8 +523,8 @@ const ManualBearingInput = ({
         <Button
           variant="outlined"
           color="inherit"
-          disabled={disabled || inputValue === ''}
-          onClick={handleClear}
+          disabled={disabled}
+          onClick={onClear}
           startIcon={<RestartAltIcon />}
           sx={actionButtonSx}
         >
@@ -594,6 +590,8 @@ export const TakeBearing = (props: FieldProps) => {
   const [isCapturing, setIsCapturing] = useState(false);
   const [isEditingManual, setIsEditingManual] = useState(false);
   const [isManualOverride, setIsManualOverride] = useState(false);
+  // After Clear, show the action button even if the compass is not usable.
+  const [isCleared, setIsCleared] = useState(false);
   const [permissionPending, setPermissionPending] = useState(false);
 
   // Treat 'checking' as unavailable until proven available so non-compass
@@ -646,11 +644,23 @@ export const TakeBearing = (props: FieldProps) => {
   };
 
   const handleClearBearing = () => {
-    setFieldData(null);
-    handleBlur();
+    // Abandoning an unsubmitted entry must not mark an empty field as edited.
+    if (rawValue !== null && rawValue !== undefined) {
+      setFieldData(null);
+      handleBlur();
+    }
+    setIsCleared(true);
     setIsCapturing(false);
     setIsEditingManual(false);
     setIsManualOverride(false);
+  };
+
+  const handleTakeBearingClick = () => {
+    if (hasHardwareCompass) {
+      startCompassCapture();
+    } else {
+      setIsEditingManual(true);
+    }
   };
 
   const handleUpdateClick = () => {
@@ -700,7 +710,11 @@ export const TakeBearing = (props: FieldProps) => {
 
     // Case B/C, or the user chose manual override. `isEditingManual` keeps the
     // input open if another field restores the compass while the user is typing.
-    if (warningReason !== null || isManualOverride || isEditingManual) {
+    if (
+      isManualOverride ||
+      isEditingManual ||
+      (warningReason !== null && !isCleared)
+    ) {
       return (
         <ManualBearingInput
           precision={precision}
@@ -712,12 +726,7 @@ export const TakeBearing = (props: FieldProps) => {
             hasHardwareCompass ? startCompassCapture : undefined
           }
           onSubmit={bearing => handleConfirmBearing(bearing, 'manual')}
-          onClear={() => {
-            if (capturedBearing !== null) {
-              setFieldData(null);
-              handleBlur();
-            }
-          }}
+          onClear={handleClearBearing}
           onCancel={() => {
             setIsEditingManual(false);
             setIsManualOverride(false);
@@ -726,14 +735,14 @@ export const TakeBearing = (props: FieldProps) => {
       );
     }
 
-    // Case A initial state: clear 'Take bearing' button
+    // Case A initial state, or any case after Clear: 'Take bearing' button
     return (
       <Box sx={{mt: 1.5}}>
         <Button
           variant="contained"
           color="primary"
           disabled={disabled}
-          onClick={startCompassCapture}
+          onClick={handleTakeBearingClick}
           startIcon={<ExploreIcon />}
           sx={{
             width: {xs: '100%', md: '350px'},
