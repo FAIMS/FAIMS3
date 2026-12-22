@@ -13,11 +13,14 @@ transect directions, sightlines, or photographic azimuths.
 
 Captured values are stored as structured JSON containing the rounded numeric
 bearing (`value`), the capture method (`source`: `device-compass` or `manual`),
-and the north reference (`type`: `true`, `magnetic`, or `unknown`). Manually
-entered bearings are always `unknown`, because collectors are not asked which
-north they measured from. In conditions, computed
-expressions, and templates, the field automatically resolves to its numeric
-bearing value.
+and the north reference (`type`: `true`, `magnetic`, or `unknown`). In
+conditions, computed expressions, and templates, the field automatically
+resolves to its numeric bearing value.
+
+> **Important:** iOS and Android devices measure bearings from different norths.
+> If your team uses both, see
+> [True North and Magnetic North](#true-north-and-magnetic-north) before
+> comparing bearings.
 
 ## Adding the Field
 
@@ -58,12 +61,53 @@ For settings shared across all field types — including Required,
 Annotation, Uncertainty, Conditions, and Copy value to new records — see
 [Field Options](../shared-settings/field-options.md).
 
+## True North and Magnetic North
+
+The north a bearing is measured from depends on how it was captured. The field
+stores the bearing as measured and does not convert it:
+
+| How the bearing was captured | North reference | Stored `type` |
+| ---------------------------- | --------------- | ------------- |
+| iOS app, device compass      | True north      | `true`        |
+| Android app, device compass  | Magnetic north  | `magnetic`    |
+| Web browser, device compass  | Magnetic north  | `magnetic`    |
+| Manual entry, on any device  | Not recorded    | `unknown`     |
+
+The difference between true and magnetic north is called magnetic declination.
+It varies by location and changes slowly over time, and in some places it is
+more than 10°. An iPhone and an Android phone pointed in the same direction can
+therefore record different bearings.
+
+### Comparing Bearings Across Devices
+
+If you need to compare bearings, add a [Take point](take-gps-point.md) field to
+the same form and ask collectors to capture it where they take the bearing. You
+can then convert the magnetic bearings to true north after export:
+
+1. Use the point's latitude and longitude, and the date of capture, to look up
+   the declination in a geomagnetic model such as the World Magnetic Model.
+2. Add the declination to each `magnetic` bearing, counting east as positive and
+   west as negative: `true bearing = magnetic bearing + declination`.
+3. If the result is below `0°` or is `360°` or more, add or subtract `360°`.
+
+For example, a magnetic bearing of `90°` where the declination is `12°` east is
+a true bearing of `102°`.
+
+Bearings with the type `true` need no conversion. Bearings with the type
+`unknown` cannot be converted reliably unless you know which north the collector
+used, so consider asking for this in the field's Helper Text or in a separate
+field.
+
+> **Note:** Conditions, computed expressions, and templates use the stored number
+> without checking its north reference, so they can also mix true and magnetic
+> bearings.
+
 ## Collecting Data & Exporting
 
 - **Live compass capture** — On devices with a hardware compass, tapping the
   capture button opens a live compass dial with a real-time degree and cardinal
-  direction readout. Tapping **Confirm** locks the rounded bearing into the
-  field.
+  direction readout, labelled **True North** or **Magnetic North**. Tapping
+  **Confirm** locks the rounded bearing into the field.
 - **Manual fallback and override** — On devices without a hardware compass, the
   field automatically switches to a validated `0–360°` manual input. It also
   does so when compass access is denied or no compass signal arrives, and
@@ -73,6 +117,7 @@ Annotation, Uncertainty, Conditions, and Copy value to new records — see
   entry, removes any bearing and returns the field to its capture button.
 - **CSV export columns** — Each Take bearing field exports three columns based
   on its Export Title (`<ExportTitle>`):
-  - `<ExportTitle>` — raw JSON object (`{value, source, type}`)
+  - `<ExportTitle>` — raw JSON object (`{value, source, type}`). This is the
+    only column that includes the north reference (`type`).
   - `<ExportTitle>_value` — numeric bearing in degrees
   - `<ExportTitle>_source` — capture source (`device-compass` or `manual`)
