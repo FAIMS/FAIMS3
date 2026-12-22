@@ -12,21 +12,23 @@ on the record associated with the named field. The format
 of the recording is device dependent. Use it to capture audio commentary
 from the user or interview audio between the user and a third party.
 
-**Note** that while recording is taking place, the recording controls
-are shown at the bottom of the screen to pause, stop or cancel the
-recording. During recording, the user cannot navigate away from
-the current form page. They can continue to interact with the form
-on that page however. They cannot navigate to another section
-of the form if the form is configured to use [tabs for each section].
+## Recording While You Work
 
-```{screenshot} field-types-design/audio-recording-controls.png
-:alt: Audio Recording controls during a recording capture.
-:align: right
-```
+Recording carries on in the background, so collectors can keep filling
+out the form, move to another section, or open a child record. A bar at
+the top of the screen shows the recording and its controls. Tap the bar
+to see which form and field the recording belongs to, or to go back to it.
 
-If you want to capture a recording while filling out a form, you
-should put all of your form fields into one section or configure
-the form to use _inline_ sections in the Form Settings.
+- **Leaving the record**: opening the record list or an unrelated record
+  while recording asks whether to stay, stop and save, or keep the
+  recording running.
+- **Leaving the {{notebook}}**: the recording must be saved first, as it
+  cannot carry on outside the {{notebook}}.
+- **One recording at a time**: stop the current recording before starting
+  one in another Audio Recording field.
+
+**Note:** the audio is only saved when the recording is stopped. If the app
+is closed during a recording, that recording is lost.
 
 ## Adding the Field
 

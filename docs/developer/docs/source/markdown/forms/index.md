@@ -30,6 +30,14 @@ For a quick guide on how to create a new field, see [Quickstart: add a new field
 | [06-field-spec.md](./06-field-spec.md)     | UISpec field configuration        |
 | [07-validation.md](./07-validation.md)     | Zod schemas, validation modes     |
 
+### Background Tasks
+
+Audio recording and GPS tracking keep running while the user moves around a
+notebook. The code is in `library/forms/lib/backgroundTasks`. Open
+[background-tasks.drawio](../assets/background-tasks.drawio) in
+[draw.io](https://app.diagrams.net) for diagrams of the architecture, saving
+with or without the form open, navigation, and the task lifecycle.
+
 ### Special Fields
 
 | Document                                                                     | Description            |

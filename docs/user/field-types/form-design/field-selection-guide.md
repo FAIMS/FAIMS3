@@ -105,10 +105,11 @@ tabs in the ADD A FIELD dialog.
 
 ### Location
 
-| Field Type                                             | Purpose                   | Good For                             |
-| ------------------------------------------------------ | ------------------------- | ------------------------------------ |
-| **[Take point](../location-fields/take-gps-point.md)** | Single coordinate capture | Find spots, sample locations         |
-| **[Map field](../location-fields/map-input.md)**       | Interactive map drawing   | Site boundaries, transects, polygons |
+| Field Type                                             | Purpose                   | Good For                                    |
+| ------------------------------------------------------ | ------------------------- | ------------------------------------------- |
+| **[Take point](../location-fields/take-gps-point.md)** | Single coordinate capture | Find spots, sample locations                |
+| **[GPS Track](../location-fields/gps-track.md)**       | Path recording            | Transects, survey routes, boundaries walked |
+| **[Map field](../location-fields/map-input.md)**       | Interactive map drawing   | Site boundaries, transects, polygons        |
 
 ### Choice
 
@@ -261,6 +262,9 @@ document and media types.
 - **A single GPS coordinate** →
   **[Take point](../location-fields/take-gps-point.md)** — one-tap capture with
   accuracy metadata.
+- **The path someone walks or drives** →
+  **[GPS Track](../location-fields/gps-track.md)** — records points along the
+  way in the background.
 - **Boundaries, transects, or areas** →
   **[Map field](../location-fields/map-input.md)** — draw points,
   lines, and polygons on a base map. Prepare overlays and Map

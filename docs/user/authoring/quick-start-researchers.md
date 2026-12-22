@@ -30,6 +30,7 @@ This guide helps researchers design effective digital data collection notebooks 
 | Hierarchical categories      | Hierarchical dropdown | Kingdom → Phylum → Species                 | Nested taxonomies                               |
 | **Location & Spatial**       |                       |                                            |                                                 |
 | Point coordinates            | Take GPS point        | Lat: -33.8688, Long: 151.2093              | Single coordinate capture                       |
+| Path travelled               | GPS track             | Transect walked, survey route              | Records in the background                       |
 | Boundaries and features      | Map drawing           | Polygons, lines, points                    | Visual feature creation on base maps            |
 | **Media & Files**            |                       |                                            |                                                 |
 | Field photographs            | Take photo            | Site images, specimen photos               | Camera or gallery selection                     |
