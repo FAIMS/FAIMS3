@@ -24,6 +24,7 @@ import React, {useCallback, useMemo, useState} from 'react';
 import {z} from 'zod';
 import {
   TaskControlAction,
+  TaskRunContext,
   useBackgroundProcess,
 } from '../../../backgroundTasks';
 import {
@@ -320,6 +321,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     dispatchAction,
     stop,
     cancel,
+    retry,
     dismissFailed,
   } = useBackgroundProcess<AudioRecordingTaskMeta, string[]>({
     recordId,
@@ -328,6 +330,8 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
   });
 
   const isRecording = Boolean(activeTask);
+  // A failed save leaves audio that only the failed task still holds
+  const hasUnsavedFailure = failedTask?.hasUnsavedData ?? false;
   const isPaused = activeTask?.meta.isPaused ?? false;
   const isSaving =
     activeTask?.meta.isSaving === true || activeTask?.status === 'completing';
@@ -357,6 +361,47 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
       return;
     }
 
+    // Held outside `run` so a retry after a failed save still has the audio.
+    let unsavedAudio: Blob | null = null;
+    let attemptedId: string | null = null;
+
+    const saveAudio = async (
+      ctx: TaskRunContext<AudioRecordingTaskMeta, string[]>,
+      audio: Blob
+    ) => {
+      ctx.setControls([]);
+      ctx.updateMeta(prev => ({...prev, isPaused: false, isSaving: true}));
+      ctx.reportProgress({
+        mode: 'indeterminate',
+        label: 'Saving audio recording…',
+      });
+      try {
+        // An open form keeps the attachment even when its save fails, so in
+        // that case save the form again rather than attaching a second copy.
+        const stored = attemptedId ? await ctx.field.readData() : undefined;
+        if (attemptedId && stored?.includes(attemptedId)) {
+          await ctx.field.updateData(prev => [...(prev ?? [])], {
+            commit: 'immediate',
+          });
+        } else {
+          const mime = audio.type || FALLBACK_MIME;
+          await ctx.field.storeAttachment({
+            blob: audio,
+            contentType: mime,
+            type: 'file',
+            fileFormat: extensionFromMime(mime),
+            updateData: (prev, newId) => {
+              attemptedId = newId;
+              return [...(prev ?? []), newId];
+            },
+          });
+        }
+        unsavedAudio = null;
+      } finally {
+        ctx.updateMeta(prev => ({...prev, isSaving: false}));
+      }
+    };
+
     try {
       start({
         recordId,
@@ -380,25 +425,66 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
           isSaving: false,
         },
         run: async ctx => {
-          const perm = await CapacitorAudioRecorder.checkPermissions();
-          if (perm.recordAudio !== 'granted') {
-            const req = await CapacitorAudioRecorder.requestPermissions();
-            if (req.recordAudio !== 'granted') {
-              throw new Error('Microphone permission denied.');
+          // Retrying a failed save: store that audio, don't record again
+          if (unsavedAudio) {
+            await saveAudio(ctx, unsavedAudio);
+            return;
+          }
+
+          // Stop and cancel can arrive while permission is being asked for or
+          // the recorder is starting, before there is anything to save.
+          let endedEarly = false;
+          const hasEnded = () => endedEarly || ctx.signal.aborted;
+
+          /** @returns Whether recording is under way */
+          const startRecorder = async (): Promise<boolean> => {
+            try {
+              const perm = await CapacitorAudioRecorder.checkPermissions();
+              if (hasEnded()) return false;
+              if (perm.recordAudio !== 'granted') {
+                const req = await CapacitorAudioRecorder.requestPermissions();
+                if (hasEnded()) return false;
+                if (req.recordAudio !== 'granted') {
+                  throw new Error('Microphone permission denied.');
+                }
+              }
+
+              // Clear any leftover native recorder state before starting
+              try {
+                await CapacitorAudioRecorder.cancelRecording();
+              } catch {
+                // Safe to ignore when no recording is active
+              }
+              if (hasEnded()) return false;
+
+              await CapacitorAudioRecorder.startRecording({
+                bitRate,
+                sampleRate,
+              });
+            } catch (err) {
+              if (hasEnded()) return false;
+              throw err;
             }
-          }
+            if (!hasEnded()) return true;
 
-          // Clear any leftover native recorder state before starting
-          try {
-            await CapacitorAudioRecorder.cancelRecording();
-          } catch {
-            // Safe to ignore when no recording is active
-          }
+            // Ended while the recorder was starting, so release the microphone
+            try {
+              await CapacitorAudioRecorder.cancelRecording();
+            } catch (err) {
+              logError(err);
+            }
+            return false;
+          };
 
-          await CapacitorAudioRecorder.startRecording({
-            bitRate,
-            sampleRate,
+          const starting = startRecorder();
+          const unsubStarting = ctx.onAction(async actionId => {
+            if (actionId !== 'stop' && actionId !== 'cancel') return;
+            endedEarly = true;
+            // Hold the microphone lock until the recorder has been released
+            await starting.catch(() => undefined);
           });
+          const isStarted = await starting.finally(unsubStarting);
+          if (!isStarted) return;
 
           let accumulatedMs = 0;
           let segmentStart = Date.now();
@@ -468,14 +554,9 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
                     ? blob
                     : new Blob([blob], {type: FALLBACK_MIME});
 
-                const mime = typedBlob.type || FALLBACK_MIME;
-                await ctx.field.storeAttachment({
-                  blob: typedBlob,
-                  contentType: mime,
-                  type: 'file',
-                  fileFormat: extensionFromMime(mime),
-                  updateData: (prev, newId) => [...(prev ?? []), newId],
-                });
+                unsavedAudio = typedBlob;
+                ctx.setHasUnsavedData(true);
+                await saveAudio(ctx, typedBlob);
                 resolve();
               } catch (err) {
                 logError(err);
@@ -583,6 +664,13 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     void cancel();
   }, [cancel]);
 
+  const handleRetry = useCallback(() => {
+    retry().catch(e => {
+      logError(e);
+      setLocalError(e instanceof Error ? e.message : 'Failed to retry.');
+    });
+  }, [retry]);
+
   /** Removes a saved recording by attachment ID. */
   const handleRemove = useCallback(
     (attachmentId: string) => {
@@ -611,7 +699,20 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     >
       <Box sx={{width: '100%'}}>
         {failedTask && (
-          <Alert severity="error" sx={{mb: 1.5}} onClose={dismissFailed}>
+          <Alert
+            severity="error"
+            sx={{mb: 1.5}}
+            action={
+              <>
+                <Button color="inherit" size="small" onClick={handleRetry}>
+                  Retry
+                </Button>
+                <Button color="inherit" size="small" onClick={dismissFailed}>
+                  {hasUnsavedFailure ? 'Discard' : 'Dismiss'}
+                </Button>
+              </>
+            }
+          >
             {failedTask.error ?? 'Audio recording failed.'}
           </Alert>
         )}
@@ -621,7 +722,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
           isPaused={isPaused}
           isSaving={isSaving}
           elapsed={elapsed}
-          disabled={disabled}
+          disabled={disabled || hasUnsavedFailure}
           atLimit={atLimit}
           lockedByOther={isLockedByOther}
           lockOwnerLabel={lockOwner?.label}

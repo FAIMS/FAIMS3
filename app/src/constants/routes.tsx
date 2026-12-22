@@ -93,6 +93,17 @@ export function getNotebookRoute({
   );
 }
 
+/**
+ * Whether a path is somewhere inside the notebook, whichever plan is on screen.
+ */
+export function isWithinNotebook(
+  pathname: string,
+  {serverId, projectId}: {serverId: string; projectId: string}
+) {
+  const root = getNotebookRoute({serverId, projectId});
+  return pathname === root || pathname.startsWith(`${root}/`);
+}
+
 /** The notebook a record link nests under: ids from the project, plan from the route. */
 export type RecordRouteNotebook = {
   serverId: string;

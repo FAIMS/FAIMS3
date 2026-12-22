@@ -872,6 +872,8 @@ export const EditableFormManager: React.FC<
           ],
         };
       });
+      // The form listener does not fire for a field that is not on screen
+      onChange();
       attachmentSaveTrace('handleAddAttachment:complete', {
         fieldId,
         attachmentId,
@@ -884,6 +886,7 @@ export const EditableFormManager: React.FC<
       props.recordId,
       props.activeUser,
       form,
+      onChange,
     ]
   );
 
@@ -954,6 +957,9 @@ export const EditableFormManager: React.FC<
             data: updater(current.data),
           };
         });
+        // The form listener does not fire for a field that is not on screen,
+        // which would leave `flushSave` with nothing to write.
+        onChange();
       },
       addAttachment: handleAddAttachment,
       flushSave,
@@ -973,6 +979,7 @@ export const EditableFormManager: React.FC<
     form,
     handleAddAttachment,
     flushSave,
+    onChange,
   ]);
 
   // ---------------------------------------------------------------------------
@@ -1131,6 +1138,9 @@ export const EditableFormManager: React.FC<
         }
 
         await runFinishValidationAndNavigate(onClick);
+      } catch (err) {
+        logWarn('[guardFinish] Failed to finish', {err});
+        handleError('Could not finish this form. Please try again.');
       } finally {
         guardInFlightRef.current = false;
       }
@@ -1380,7 +1390,11 @@ export const EditableFormManager: React.FC<
                 err,
               }
             );
-            handleError('Failed to save background tasks. Please try again.');
+            pendingScopeFinishRef.current = null;
+            setScopeConfirmTasks([]);
+            handleError(
+              'A background task could not be saved, so you have not left this form.'
+            );
           } finally {
             setScopeConfirmBusy(false);
           }

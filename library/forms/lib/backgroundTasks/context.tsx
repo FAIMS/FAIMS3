@@ -85,7 +85,7 @@ export const BackgroundTaskProvider: React.FC<BackgroundTaskProviderProps> = ({
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       const hasActive = store
         .getSnapshots()
-        .some(t => isActiveTaskStatus(t.status));
+        .some(t => isActiveTaskStatus(t.status) || t.hasUnsavedData);
       if (hasActive) {
         event.preventDefault();
         event.returnValue = '';

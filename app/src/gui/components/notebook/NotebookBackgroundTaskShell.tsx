@@ -23,6 +23,7 @@ import {
 import {useAppSelector} from '../../../context/store';
 import {createProjectAttachmentService} from '../../../utils/attachmentService';
 import {tryLocalGetDataDb} from '../../../utils/database';
+import {NotebookLeaveGuard} from './NotebookLeaveGuard';
 
 /**
  * Bridges Capacitor native `appStateChange` events into the notebook's
@@ -126,6 +127,7 @@ export const NotebookBackgroundTaskShell: React.FC<{
       onNavigateToField={onNavigateToField}
     >
       <NativeLifecycleBridge />
+      <NotebookLeaveGuard />
       <BackgroundTaskBar />
       {children}
     </BackgroundTaskProvider>

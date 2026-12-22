@@ -44,6 +44,7 @@ interface InternalTask<TMeta = unknown, TData = unknown> {
   completionPromise: Promise<void>;
   resolveCompletion: () => void;
   ctx?: TaskRunContext<TMeta, TData>;
+  hasUnsavedData: boolean;
   disposed: boolean;
 }
 
@@ -179,6 +180,7 @@ export class BackgroundTaskStore {
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       completedAt: task.completedAt,
+      hasUnsavedData: task.hasUnsavedData,
       isRecordAttached: this.sessions.has(task.config.recordId),
       isFieldMounted: mountCount > 0,
     };
@@ -255,7 +257,9 @@ export class BackgroundTaskStore {
     recordId: string
   ): Promise<DetachedRecordLease | undefined> {
     // Wait for any in-flight detached write on this record
-    await this.getRecordMutex(recordId)(async () => {});
+    const lease = await this.getRecordMutex(recordId)(() =>
+      this.getCurrentLease(recordId)
+    );
 
     // Hold a short barrier so detached ticks wait for registerFormSession
     if (!this.attachingBarriers.has(recordId)) {
@@ -266,7 +270,7 @@ export class BackgroundTaskStore {
       this.attachingBarriers.set(recordId, {promise, resolve});
     }
 
-    return this.leases.get(recordId);
+    return lease;
   }
 
   /**
@@ -321,8 +325,22 @@ export class BackgroundTaskStore {
     };
   }
 
-  getActiveLease(recordId: string): DetachedRecordLease | undefined {
-    return this.leases.get(recordId);
+  /**
+   * The lease on a detached record, dropped if its revision is no longer a
+   * head: something else (another screen, or a synced edit) has since revised
+   * the record, and writes to the old revision would not show up on it.
+   *
+   * Call inside `runExclusiveForRecord` when writing to the result.
+   */
+  async getCurrentLease(
+    recordId: string
+  ): Promise<DetachedRecordLease | undefined> {
+    const lease = this.leases.get(recordId);
+    if (!lease || !this.services) return lease;
+    const heads = await this.services.dataEngine().hydrated.getHeads(recordId);
+    if (heads.includes(lease.revisionId)) return lease;
+    if (this.leases.get(recordId) === lease) this.leases.delete(recordId);
+    return undefined;
   }
 
   hasActiveTasksForRecord(recordId: string): boolean {
@@ -360,7 +378,7 @@ export class BackgroundTaskStore {
     fieldId: string
   ): TaskFieldAdapter<TData> {
     const ensureDetachedLease = async (): Promise<DetachedRecordLease> => {
-      const existing = this.leases.get(recordId);
+      const existing = await this.getCurrentLease(recordId);
       if (existing) {
         return existing;
       }
@@ -676,6 +694,7 @@ export class BackgroundTaskStore {
       appEventListeners: new Map(),
       completionPromise,
       resolveCompletion,
+      hasUnsavedData: false,
       disposed: false,
     };
 
@@ -744,6 +763,10 @@ export class BackgroundTaskStore {
       setControls: controls => {
         task.controls = [...controls];
         task.updatedAt = Date.now();
+        this.emitChange();
+      },
+      setHasUnsavedData: hasUnsavedData => {
+        task.hasUnsavedData = hasUnsavedData;
         this.emitChange();
       },
       onAction: handler => {
@@ -824,6 +847,7 @@ export class BackgroundTaskStore {
     status: 'completed' | 'failed' | 'cancelled'
   ): void {
     task.status = status;
+    if (status !== 'failed') task.hasUnsavedData = false;
     task.completedAt = Date.now();
     task.updatedAt = task.completedAt;
     task.controls =
@@ -1053,7 +1077,20 @@ export class BackgroundTaskStore {
     const nextLineageSet = new Set(input.nextLineageRecordIds ?? []);
 
     for (const task of this.tasks.values()) {
-      if (!isActiveTaskStatus(task.status)) continue;
+      if (!isActiveTaskStatus(task.status)) {
+        // A failed task can still be retried anywhere in the notebook, but its
+        // unsaved data is lost with the store.
+        if (
+          input.leavingNotebook &&
+          task.status === 'failed' &&
+          task.hasUnsavedData
+        ) {
+          const snapshot = this.toSnapshot(task);
+          crossingTasks.push(snapshot);
+          confirmTasks.push(snapshot);
+        }
+        continue;
+      }
 
       let crosses = false;
       switch (task.scope) {
@@ -1120,8 +1157,33 @@ export class BackgroundTaskStore {
     await Promise.all(pending);
   }
 
+  /**
+   * Stops the given tasks and waits for their final save. Failed tasks that
+   * still hold unsaved data are retried; other finished tasks are ignored.
+   *
+   * @throws if any of them fails to save, so callers do not navigate away from
+   * unsaved data.
+   */
   async stopAndCommitTaskIds(taskIds: string[]): Promise<void> {
-    await Promise.all(taskIds.map(id => this.stopTask(id)));
+    const tasks = taskIds.flatMap(id => this.tasks.get(id) ?? []);
+    const active = tasks.filter(task => isActiveTaskStatus(task.status));
+    const unsaved = tasks.filter(
+      task => task.status === 'failed' && task.hasUnsavedData
+    );
+    await Promise.all(active.map(task => this.stopTask(task.id)));
+    // One at a time, after the active tasks: a retry needs its exclusive lock
+    for (const task of unsaved) {
+      await this.retryTask(task.id);
+      await task.completionPromise;
+    }
+    const failed = [...active, ...unsaved].find(
+      task => task.status === 'failed'
+    );
+    if (failed) {
+      throw new Error(
+        failed.error ?? `"${failed.config.label}" failed to save.`
+      );
+    }
   }
 
   async cancelTaskIds(taskIds: string[]): Promise<void> {

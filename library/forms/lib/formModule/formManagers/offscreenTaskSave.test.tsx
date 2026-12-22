@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+import type {UiSpecModel} from '@faims3/data-model';
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {act, render, screen} from '@testing-library/react';
+import {describe, expect, it, vi} from 'vitest';
+import {
+  BackgroundTaskProvider,
+  BackgroundTaskStore,
+} from '../../backgroundTasks';
+import {EditableFormManager} from './EditableFormManager';
+
+// jsdom has no ResizeObserver, which the tabbed layout measures with
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+);
+
+const textField = (name: string) => ({
+  'component-namespace': 'faims-custom',
+  'component-name': 'FAIMSTextField',
+  'type-returned': 'faims-core::String',
+  exportName: name,
+  'component-parameters': {label: name, name, required: false, helperText: ''},
+  validationSchema: [['yup.string']],
+  initialValue: '',
+  meta: {
+    annotation: {include: false, label: 'annotation'},
+    uncertainty: {include: false, label: 'uncertainty'},
+  },
+  condition: null,
+  persistent: true,
+});
+
+const uiSpec = {
+  fields: {first: textField('first'), second: textField('second')},
+  views: {
+    'FORM-1': {label: 'Section one', fields: ['first']},
+    'FORM-2': {label: 'Section two', fields: ['second']},
+  },
+  viewsets: {FORM: {label: 'Form', views: ['FORM-1', 'FORM-2']}},
+  visible_types: ['FORM'],
+} as unknown as UiSpecModel;
+
+describe('background task writes to a field in another section', () => {
+  it.each(['data', 'attachment'])(
+    'saves the %s even when nothing else in the form was edited',
+    async kind => {
+      const hydrated = {
+        hrid: 'REC-1',
+        record: {_id: 'rec-1', formId: 'FORM', type: 'FORM'},
+        revision: {_id: 'rev-1', deleted: false, relationship: {parent: []}},
+      };
+      const updateRevision = vi.fn(async (_args: {update: any}) => undefined);
+      const dataEngine = {
+        uiSpec,
+        form: {
+          createRevision: vi.fn(async () => ({_id: 'rev-2'})),
+          updateRevision,
+          stampUpdatedAtIfNewer: vi.fn(async () => undefined),
+        },
+        hydrated: {getHydratedRecord: vi.fn(async () => hydrated)},
+      };
+      const store = new BackgroundTaskStore({
+        projectId: 'project-1',
+        mode: 'full',
+      });
+
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <BackgroundTaskProvider
+            projectId="project-1"
+            mode="full"
+            store={store}
+          >
+            <EditableFormManager
+              recordId="rec-1"
+              activeUser="user-1"
+              revisionId="rev-1"
+              formId="FORM"
+              mode="parent"
+              existingRecord={hydrated as never}
+              initialData={{first: {data: ''}, second: {data: ''}}}
+              navigationContext={{mode: 'root'}}
+              config={
+                {
+                  mode: 'full',
+                  layout: 'tabs',
+                  platform: 'web',
+                  mapConfig: () => ({}),
+                  recordId: 'rec-1',
+                  projectId: 'project-1',
+                  decodedToken: {globalRoles: [], resourceRoles: []},
+                  dataEngine: () => dataEngine,
+                  attachmentEngine: () => ({
+                    storeAttachmentFromBlob: async () => ({
+                      identifier: {id: 'att-1'},
+                      metadata: {filename: 'a.m4a', contentType: 'audio/mp4'},
+                    }),
+                  }),
+                  recordMode: 'parent',
+                  navigation: {
+                    toRecord: vi.fn(),
+                    getToRecordLink: () => '/record',
+                    navigateToLink: vi.fn(),
+                    navigateToRecordList: {label: 'Back', navigate: vi.fn()},
+                    navigateToViewRecord: vi.fn(),
+                  },
+                  appName: 'test-app',
+                  user: 'user-1',
+                } as never
+              }
+            />
+          </BackgroundTaskProvider>
+        </QueryClientProvider>
+      );
+      expect(screen.queryByRole('textbox', {name: /second/})).toBeNull();
+      expect(updateRevision).not.toHaveBeenCalled();
+
+      let id = '';
+      await act(async () => {
+        id = store.registerTask<object, unknown>({
+          recordId: 'rec-1',
+          formId: 'FORM',
+          fieldId: 'second',
+          label: 'Task',
+          kind: 'finite',
+          scope: 'lineage',
+          onLeaveScope: 'confirm',
+          initialMeta: {},
+          run: async ctx => {
+            if (kind === 'data') {
+              await ctx.field.updateData(() => 'captured', {
+                commit: 'immediate',
+              });
+            } else {
+              await ctx.field.storeAttachment({
+                blob: new Blob(['audio'], {type: 'audio/mp4'}),
+                contentType: 'audio/mp4',
+                type: 'file',
+                fileFormat: 'm4a',
+              });
+            }
+          },
+        });
+        await vi.waitFor(() =>
+          expect(store.getTaskSnapshot(id)?.status).toBe('completed')
+        );
+      });
+
+      const saved = updateRevision.mock.lastCall?.[0].update.second;
+      if (kind === 'data') {
+        expect(saved?.data).toBe('captured');
+      } else {
+        expect(saved?.attachments[0].attachmentId).toBe('att-1');
+      }
+    }
+  );
+});

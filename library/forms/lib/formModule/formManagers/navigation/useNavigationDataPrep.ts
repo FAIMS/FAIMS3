@@ -273,7 +273,7 @@ export function useNavigationDataPreparation({
         const res = await taskStore.runExclusiveForRecord(
           head.recordId,
           async () => {
-            const activeLease = taskStore.getActiveLease(head.recordId);
+            const activeLease = await taskStore.getCurrentLease(head.recordId);
             // Get parent form data (honouring any active detached revision lease)
             const parentFormData = await dataEngine.form.getExistingFormData({
               recordId: head.recordId,

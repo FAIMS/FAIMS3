@@ -42,7 +42,11 @@ import {
   getAddressAutosuggestService,
   getMapConfig,
 } from '../../buildconfig';
-import {getEditRecordRoute, getViewRecordRoute} from '../../constants/routes';
+import {
+  getEditRecordRoute,
+  getViewRecordRoute,
+  isWithinNotebook,
+} from '../../constants/routes';
 import {selectActiveUser} from '../../context/slices/authSlice';
 import {compiledSpecService} from '../../context/slices/helpers/compiledSpecService';
 import {isNotebookDesignLocked} from '../../context/slices/helpers/notebookDefinition';
@@ -160,6 +164,7 @@ export const EditRecordPage = () => {
     BackgroundTaskSnapshot[]
   >([]);
   const [blockerBusy, setBlockerBusy] = useState(false);
+  const [taskSaveFailedOpen, setTaskSaveFailedOpen] = useState(false);
 
   // Are we resolving auto incrementer issues?
   const [resolvingAutoIncrementer, setResolvingAutoIncrementer] = useState<{
@@ -170,9 +175,10 @@ export const EditRecordPage = () => {
   /** Extract destination recordId and lineage from a React Router Location. */
   const evaluateDestinationScope = useCallback(
     (nextLocation: {pathname: string; state?: unknown}) => {
-      const normalizedNotebook = notebookRoute.replace(/\/$/, '');
-      const leavingNotebook =
-        !nextLocation.pathname.startsWith(normalizedNotebook);
+      const leavingNotebook = !isWithinNotebook(
+        nextLocation.pathname,
+        notebook
+      );
       const recordMatch = nextLocation.pathname.match(/\/records\/([^/]+)$/);
       const nextRecordId = recordMatch
         ? decodeURIComponent(recordMatch[1])
@@ -190,7 +196,7 @@ export const EditRecordPage = () => {
         leavingNotebook,
       });
     },
-    [notebookRoute, taskStore]
+    [notebook, taskStore]
   );
 
   // Establish the blocker function (blocks on pending form saves, attachment
@@ -214,6 +220,13 @@ export const EditRecordPage = () => {
   useEffect(() => {
     if (blocker.state !== 'blocked') {
       setBlockerConfirmTasks([]);
+      return;
+    }
+
+    // The notebook was removed and its local database closed, so there is
+    // nowhere left to save to and nothing to wait for.
+    if (!project) {
+      blocker.proceed();
       return;
     }
 
@@ -258,7 +271,8 @@ export const EditRecordPage = () => {
           }
         } catch {
           if (!cancelled) {
-            setNavBlockedOpen(true);
+            setTaskSaveFailedOpen(true);
+            blocker.reset();
           }
         }
       })();
@@ -268,7 +282,27 @@ export const EditRecordPage = () => {
     }
 
     blocker.proceed();
-  }, [blocker, formHandle, evaluateDestinationScope, taskStore]);
+  }, [blocker, project, formHandle, evaluateDestinationScope, taskStore]);
+
+  /** Save the given tasks, then carry on with the blocked navigation. */
+  const saveTasksAndProceed = async (tasks: BackgroundTaskSnapshot[]) => {
+    setBlockerBusy(true);
+    try {
+      await taskStore.stopAndCommitTaskIds(tasks.map(t => t.id));
+      setBlockerConfirmTasks([]);
+      if (blocker.state === 'blocked') {
+        blocker.proceed();
+      }
+    } catch {
+      setTaskSaveFailedOpen(true);
+      setBlockerConfirmTasks([]);
+      if (blocker.state === 'blocked') {
+        blocker.reset();
+      }
+    } finally {
+      setBlockerBusy(false);
+    }
+  };
 
   // Also show the snackbar on every browser back/forward attempt that would be blocked
   useEffect(() => {
@@ -515,10 +549,81 @@ export const EditRecordPage = () => {
     ) : undefined;
   }, [formData, formLabel, mode]);
 
+  // Every return below that shows a page includes these: the blocker still
+  // applies there, so without them a blocked navigation has no way forward.
+  const leavePrompts = (
+    <>
+      <ScopeBoundaryDialog
+        open={blocker.state === 'blocked' && blockerConfirmTasks.length > 0}
+        tasks={blockerConfirmTasks}
+        busy={blockerBusy}
+        onStay={() => {
+          setBlockerConfirmTasks([]);
+          if (blocker.state === 'blocked') {
+            blocker.reset();
+          }
+        }}
+        onStopAndContinue={() => saveTasksAndProceed(blockerConfirmTasks)}
+        onDiscardAndContinue={() =>
+          saveTasksAndProceed(
+            blockerConfirmTasks.filter(t => t.status !== 'failed')
+          )
+        }
+        // Tasks cannot outlive the notebook, so only offer this inside it
+        onKeepRunning={
+          blocker.state === 'blocked' &&
+          isWithinNotebook(blocker.location.pathname, notebook)
+            ? () => {
+                for (const task of blockerConfirmTasks) {
+                  taskStore.promoteTaskScope(task.id, 'notebook');
+                }
+                setBlockerConfirmTasks([]);
+                blocker.proceed();
+              }
+            : undefined
+        }
+      />
+
+      <Snackbar
+        open={taskSaveFailedOpen}
+        autoHideDuration={6000}
+        onClose={() => setTaskSaveFailedOpen(false)}
+        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
+      >
+        <Alert severity="error" onClose={() => setTaskSaveFailedOpen(false)}>
+          A background task could not be saved, so you have not left the page.
+        </Alert>
+      </Snackbar>
+
+      <Snackbar
+        open={navBlockedOpen}
+        autoHideDuration={2500}
+        onClose={(_, reason) => {
+          if (reason === 'clickaway') return;
+          setNavBlockedOpen(false);
+        }}
+        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
+      >
+        <Alert
+          severity="info"
+          variant="filled"
+          onClose={() => setNavBlockedOpen(false)}
+        >
+          Saving form data and photos. Please wait...
+        </Alert>
+      </Snackbar>
+    </>
+  );
+
   // TODO: these missing info checks should probably just redirect back to the home page
   //  maybe with a flash message. (Missing project redirects via useEffect above.)
   if (!activeUser) {
-    return <div>Please log in to edit records.</div>;
+    return (
+      <>
+        <div>Please log in to edit records.</div>
+        {leavePrompts}
+      </>
+    );
   }
 
   if (!serverId || !projectId) {
@@ -527,11 +632,16 @@ export const EditRecordPage = () => {
 
   // Redirect in flight or prerequisites missing — render nothing until settled.
   if (!project || !dataDb) {
-    return null;
+    return leavePrompts;
   }
 
   if (!uiSpec) {
-    return <div>UI Specification not found</div>;
+    return (
+      <>
+        <div>UI Specification not found</div>
+        {leavePrompts}
+      </>
+    );
   }
 
   if (!recordId) {
@@ -552,6 +662,7 @@ export const EditRecordPage = () => {
         >
           Open read-only view
         </Button>
+        {leavePrompts}
       </Stack>
     );
   }
@@ -638,60 +749,7 @@ export const EditRecordPage = () => {
         )}
       </div>
 
-      <ScopeBoundaryDialog
-        open={blocker.state === 'blocked' && blockerConfirmTasks.length > 0}
-        tasks={blockerConfirmTasks}
-        busy={blockerBusy}
-        onStay={() => {
-          setBlockerConfirmTasks([]);
-          if (blocker.state === 'blocked') {
-            blocker.reset();
-          }
-        }}
-        onStopAndContinue={async () => {
-          setBlockerBusy(true);
-          try {
-            await taskStore.stopAndCommitTaskIds(
-              blockerConfirmTasks.map(t => t.id)
-            );
-            setBlockerConfirmTasks([]);
-            if (blocker.state === 'blocked') {
-              blocker.proceed();
-            }
-          } catch {
-            setNavBlockedOpen(true);
-          } finally {
-            setBlockerBusy(false);
-          }
-        }}
-        onKeepRunning={() => {
-          for (const task of blockerConfirmTasks) {
-            taskStore.promoteTaskScope(task.id, 'notebook');
-          }
-          setBlockerConfirmTasks([]);
-          if (blocker.state === 'blocked') {
-            blocker.proceed();
-          }
-        }}
-      />
-
-      <Snackbar
-        open={navBlockedOpen}
-        autoHideDuration={2500}
-        onClose={(_, reason) => {
-          if (reason === 'clickaway') return;
-          setNavBlockedOpen(false);
-        }}
-        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
-      >
-        <Alert
-          severity="info"
-          variant="filled"
-          onClose={() => setNavBlockedOpen(false)}
-        >
-          Saving form data and photos. Please wait...
-        </Alert>
-      </Snackbar>
+      {leavePrompts}
     </>
   );
 };

@@ -15,6 +15,7 @@ import {
   MinimalRecordMetadata,
   ProjectStatus,
 } from '@faims3/data-model';
+import {useBackgroundTaskStore} from '@faims3/forms';
 import DefaultNotebookView from './DefaultNotebookView';
 import {addAlert} from '../../../context/slices/alertSlice';
 import {selectActiveUser} from '../../../context/slices/authSlice';
@@ -308,6 +309,7 @@ function NotebookViewWithSpec({
 
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
+  const taskStore = useBackgroundTaskStore();
 
   // Change plan is the way back to the chooser.
   const {notebook, showPlan} = useNotebookRoute();
@@ -424,43 +426,51 @@ function NotebookViewWithSpec({
       let isChildCreated = false;
       try {
         const engine = dataEngine();
-        // Read the head rather than trusting the record list, which the
-        // notebook polls and can be a revision behind.
-        const existing = await engine.form.getExistingFormData({
-          recordId: parentRecordId,
-        });
-        // The engine derives the related form, the relation and its vocab pair
-        // from the field, writes the new row's own edge, and hands back what
-        // this field must hold. No open form here, so that goes in a revision.
-        const {record, linked} = await engine.form.createRelatedRecord({
+        // One writer at a time: a background task may be saving to the parent
+        const record = await taskStore.runExclusiveForRecord(
           parentRecordId,
-          parentFieldId,
-          createdBy: activeUser.username,
-          parentFieldValue: existing.data?.[parentFieldId]?.data,
-        });
-        isChildCreated = true;
+          async () => {
+            // Read the head rather than trusting the record list, which the
+            // notebook polls and can be a revision behind.
+            const existing = await engine.form.getExistingFormData({
+              recordId: parentRecordId,
+            });
+            // The engine derives the related form, the relation and its vocab pair
+            // from the field, writes the new row's own edge, and hands back what
+            // this field must hold. No open form here, so that goes in a revision.
+            const {record: child, linked} =
+              await engine.form.createRelatedRecord({
+                parentRecordId,
+                parentFieldId,
+                createdBy: activeUser.username,
+                parentFieldValue: existing.data?.[parentFieldId]?.data,
+              });
+            isChildCreated = true;
 
-        const revision = await engine.form.createRevision({
-          recordId: parentRecordId,
-          revisionId: existing.revisionId,
-          createdBy: activeUser.username,
-        });
-        // updateRevision replaces the revision's whole field map, so the
-        // parent's other values go back with it rather than being dropped.
-        await engine.form.updateRevision({
-          revisionId: revision._id,
-          recordId: parentRecordId,
-          update: {
-            ...existing.data,
-            [parentFieldId]: {
-              ...existing.data?.[parentFieldId],
-              data: linked,
-            },
-          },
-          mode: 'parent',
-          updatedBy: activeUser.username,
-          bumpRecordUpdatedAt: true,
-        });
+            const revision = await engine.form.createRevision({
+              recordId: parentRecordId,
+              revisionId: existing.revisionId,
+              createdBy: activeUser.username,
+            });
+            // updateRevision replaces the revision's whole field map, so the
+            // parent's other values go back with it rather than being dropped.
+            await engine.form.updateRevision({
+              revisionId: revision._id,
+              recordId: parentRecordId,
+              update: {
+                ...existing.data,
+                [parentFieldId]: {
+                  ...existing.data?.[parentFieldId],
+                  data: linked,
+                },
+              },
+              mode: 'parent',
+              updatedBy: activeUser.username,
+              bumpRecordUpdatedAt: true,
+            });
+            return child;
+          }
+        );
 
         navigate(
           ROUTES.getEditRecordRoute({
@@ -492,6 +502,7 @@ function NotebookViewWithSpec({
       navigate,
       notebook,
       dispatch,
+      taskStore,
     ]
   );
 

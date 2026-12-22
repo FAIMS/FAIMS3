@@ -30,6 +30,11 @@ export interface ScopeBoundaryDialogProps {
    * stopping them. Shown only when every crossing task permits promotion.
    */
   onKeepRunning?: () => void;
+  /**
+   * Optional: drop the data of tasks that failed to save, stop and save the
+   * rest, then proceed. Shown only when a listed task has failed.
+   */
+  onDiscardAndContinue?: () => void;
 }
 
 /**
@@ -44,16 +49,29 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
   onStay,
   onStopAndContinue,
   onKeepRunning,
+  onDiscardAndContinue,
 }) => {
+  const hasFailed = tasks.some(t => t.status === 'failed');
+  const allFailed = tasks.length > 0 && tasks.every(t => t.status === 'failed');
+  const stateText = allFailed
+    ? 'not saved'
+    : hasFailed
+      ? 'still running or not saved'
+      : 'still running';
+  const saveLabel = allFailed
+    ? 'Try saving again, then continue'
+    : 'Stop & save, then continue';
+
   const canKeepRunning =
     Boolean(onKeepRunning) &&
     tasks.length > 0 &&
+    !hasFailed &&
     tasks.every(t => t.allowPromoteToNotebook);
 
   const heading =
     tasks.length === 1
-      ? `${tasks[0].label} is still running`
-      : `${tasks.length} background tasks are still running`;
+      ? `${tasks[0].label} is ${stateText}`
+      : `${tasks.length} background tasks are ${stateText}`;
 
   return (
     <Dialog
@@ -66,11 +84,9 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
       <DialogTitle>{heading}</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{mb: 1.5}}>
-          Leaving this form crosses the scope of the active task
-          {tasks.length === 1 ? '' : 's'} below. Choose whether to stop and save
-          before continuing
-          {canKeepRunning ? ', keep running across the notebook,' : ''} or stay
-          here.
+          {hasFailed
+            ? 'Anything that is not saved will be lost if you leave. Try saving again, discard it, or stay here.'
+            : `Leaving here affects the active task${tasks.length === 1 ? '' : 's'} below. Choose whether to stop and save before continuing${canKeepRunning ? ', keep running across the notebook,' : ''} or stay here.`}
         </Typography>
 
         <List dense disablePadding>
@@ -101,8 +117,10 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
                   </Stack>
                 }
                 secondary={
-                  task.progress?.label ??
-                  (task.status === 'paused' ? 'Paused' : 'Running')
+                  task.status === 'failed'
+                    ? (task.error ?? 'Not saved')
+                    : (task.progress?.label ??
+                      (task.status === 'paused' ? 'Paused' : 'Running'))
                 }
               />
             </ListItem>
@@ -123,6 +141,16 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
             Keep running
           </Button>
         )}
+        {hasFailed && onDiscardAndContinue && (
+          <Button
+            onClick={onDiscardAndContinue}
+            disabled={busy}
+            variant="outlined"
+            color="error"
+          >
+            Discard unsaved, then continue
+          </Button>
+        )}
         <Button
           onClick={onStopAndContinue}
           disabled={busy}
@@ -132,7 +160,7 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
             busy ? <CircularProgress size={16} color="inherit" /> : null
           }
         >
-          {busy ? 'Saving…' : 'Stop & save, then continue'}
+          {busy ? 'Saving…' : saveLabel}
         </Button>
       </DialogActions>
     </Dialog>

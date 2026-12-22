@@ -161,11 +161,14 @@ describe('ScopeBoundaryDialog', () => {
             progress: {mode: 'indeterminate', label: '12 pts · 120 m'},
             meta: {},
             controls: [],
-            startedAt: Date.now(),
+            showAfterMs: 0,
+            createdAt: Date.now(),
+            hasUnsavedData: false,
+            isRecordAttached: true,
+            isFieldMounted: true,
             updatedAt: Date.now(),
           },
         ]}
-        canKeepRunning
         onStay={onStay}
         onKeepRunning={onKeepRunning}
         onStopAndContinue={onStopAndContinue}

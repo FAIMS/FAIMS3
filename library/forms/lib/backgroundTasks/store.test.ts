@@ -24,6 +24,7 @@ function createMockServices(
     'rev-1': {...(initialData['rec-1'] ?? {})},
   };
   let revCounter = 1;
+  let heads = ['rev-1'];
   let attCounter = 0;
 
   const createRevision = vi.fn(
@@ -31,6 +32,7 @@ function createMockServices(
       revCounter += 1;
       const newId = `rev-${revCounter}`;
       revisions[newId] = structuredClone(revisions[revisionId] ?? {});
+      heads = [...heads.filter(id => id !== revisionId), newId];
       return {_id: newId, record_id: recordId};
     }
   );
@@ -86,10 +88,11 @@ function createMockServices(
       ({
         form: {
           createRevision,
-          getCurrentRevisionId: vi.fn(async () => 'rev-1'),
+          getCurrentRevisionId: vi.fn(async () => heads[0]),
           getExistingFormData,
           updateRevision,
         },
+        hydrated: {getHeads: async () => heads},
       }) as never,
     attachmentEngine: () =>
       ({
@@ -119,7 +122,9 @@ function createMockSession(
   const entries: Record<string, {data?: unknown; attachments?: any[]}> =
     structuredClone(initial);
   const flushSave = vi.fn(async () => undefined);
-  const handleAddAttachment = vi.fn(async () => 'att-attached-1');
+  const handleAddAttachment = vi.fn<FormSessionHandle['addAttachment']>(
+    async () => 'att-attached-1'
+  );
 
   const session: FormSessionHandle = {
     projectId: 'proj-1',
@@ -252,6 +257,63 @@ describe('BackgroundTaskStore', () => {
     store.disposeAll();
   });
 
+  it('moves detached writes onto the new head when the record is revised elsewhere', async () => {
+    const {services, revisions, mocks} = createMockServices({
+      'rec-1': {track: {data: []}},
+    });
+    const store = new BackgroundTaskStore({
+      projectId: 'proj-1',
+      mode: 'full',
+      services,
+    });
+    store.registerFormSession(createMockSession('rec-1').session)();
+
+    const firstSaved = createDeferred();
+    const revisedElsewhere = createDeferred();
+    const secondSaved = createDeferred();
+    const finish = createDeferred();
+    store.registerTask<Record<string, never>, string[]>({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'track',
+      label: 'GPS Track',
+      kind: 'continuous',
+      scope: 'notebook',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: async ctx => {
+        await ctx.field.updateData(() => ['pt-1']);
+        firstSaved.resolve();
+        await revisedElsewhere.promise;
+        await ctx.field.updateData(prev => [...(prev ?? []), 'pt-2']);
+        secondSaved.resolve();
+        await finish.promise;
+      },
+    });
+    await firstSaved.promise;
+
+    // The notebook view links a child to this record, as a new head
+    const linked = await mocks.createRevision({
+      recordId: 'rec-1',
+      revisionId: 'rev-2',
+    });
+    revisions[linked._id].children = {data: ['child-1']};
+    revisedElsewhere.resolve();
+    await secondSaved.promise;
+
+    const lease = await store.prepareForAttach('rec-1');
+    expect(lease?.revisionId).toBe('rev-4');
+    expect(revisions['rev-4'].track.data).toEqual(['pt-1', 'pt-2']);
+    expect(revisions['rev-4'].children.data).toEqual(['child-1']);
+
+    // A form opened after another such revision must not adopt the old one
+    await mocks.createRevision({recordId: 'rec-1', revisionId: 'rev-4'});
+    expect(await store.prepareForAttach('rec-1')).toBeUndefined();
+
+    finish.resolve();
+    await store.disposeAll();
+  });
+
   it('persists detached attachments onto the leased revision and merges field data', async () => {
     const {services, revisions, mocks} = createMockServices({
       'rec-1': {
@@ -311,7 +373,7 @@ describe('BackgroundTaskStore', () => {
     const makeConfig = (
       fieldId: string,
       conflictPolicy: 'reject' | 'replace',
-      gate: ReturnType<typeof createDeferred>
+      gate: ReturnType<typeof createDeferred<void>>
     ): BackgroundTaskConfig<Record<string, never>> => ({
       recordId: 'rec-1',
       formId: 'Survey',
@@ -388,7 +450,6 @@ describe('BackgroundTaskStore', () => {
 
     // Navigating to a child form keeps lineage task alive, flushes record-scoped task
     const toChild = store.evaluateScopeBoundary({
-      leavingRecordId: 'parent-1',
       nextRecordId: 'child-1',
       nextLineageRecordIds: ['parent-1', 'child-1'],
     });
@@ -397,7 +458,6 @@ describe('BackgroundTaskStore', () => {
 
     // Navigating back to parent also keeps lineage task alive
     const toParent = store.evaluateScopeBoundary({
-      leavingRecordId: 'child-1',
       nextRecordId: 'parent-1',
       nextLineageRecordIds: ['parent-1'],
     });
@@ -405,7 +465,6 @@ describe('BackgroundTaskStore', () => {
 
     // Leaving record tree completely prompts for the lineage task
     const leave = store.evaluateScopeBoundary({
-      leavingRecordId: 'parent-1',
       nextRecordId: undefined,
       nextLineageRecordIds: [],
     });
@@ -415,7 +474,6 @@ describe('BackgroundTaskStore', () => {
     // Promoting to notebook allows leaving the record without prompting
     store.promoteTaskScope(lineageId, 'notebook');
     const leaveAfterPromote = store.evaluateScopeBoundary({
-      leavingRecordId: 'parent-1',
       nextRecordId: undefined,
       nextLineageRecordIds: [],
     });
@@ -423,12 +481,76 @@ describe('BackgroundTaskStore', () => {
 
     // Leaving the notebook still prompts for notebook-scoped tasks
     const leaveNotebook = store.evaluateScopeBoundary({
-      leavingRecordId: 'parent-1',
       leavingNotebook: true,
     });
     expect(leaveNotebook.confirmTasks.map(t => t.id)).toEqual([lineageId]);
 
     store.disposeAll();
+  });
+
+  it('rejects stopAndCommitTaskIds when a final save fails', async () => {
+    const store = new BackgroundTaskStore({
+      projectId: 'proj-1',
+      mode: 'preview',
+    });
+    const id = store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'gps',
+      label: 'GPS Track',
+      kind: 'continuous',
+      scope: 'lineage',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: ctx =>
+        new Promise<void>((_resolve, reject) => {
+          ctx.onAction(() => reject(new Error('disk full')));
+        }),
+    });
+
+    await expect(store.stopAndCommitTaskIds([id])).rejects.toThrow('disk full');
+    expect(getTask(store, id)?.status).toBe('failed');
+    // Already finished, so there is nothing left to stop
+    await expect(store.stopAndCommitTaskIds([id])).resolves.toBeUndefined();
+  });
+
+  it('prompts for failed tasks with unsaved data only when leaving the notebook', async () => {
+    const store = new BackgroundTaskStore({
+      projectId: 'proj-1',
+      mode: 'preview',
+    });
+    let attempts = 0;
+    const id = store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'audio',
+      label: 'Audio',
+      kind: 'continuous',
+      scope: 'lineage',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: async ctx => {
+        attempts += 1;
+        ctx.setHasUnsavedData(true);
+        if (attempts < 3) throw new Error('disk full');
+      },
+    });
+    await vi.waitFor(() => expect(getTask(store, id)?.status).toBe('failed'));
+
+    const crossing = (leavingNotebook: boolean) =>
+      store
+        .evaluateScopeBoundary({leavingNotebook})
+        .confirmTasks.map(t => t.id);
+    expect(crossing(false)).toEqual([]);
+    expect(crossing(true)).toEqual([id]);
+
+    // Second attempt fails too, so the prompt stays
+    await expect(store.stopAndCommitTaskIds([id])).rejects.toThrow('disk full');
+    expect(crossing(true)).toEqual([id]);
+
+    await store.stopAndCommitTaskIds([id]);
+    expect(getTask(store, id)?.status).toBe('completed');
+    expect(crossing(true)).toEqual([]);
   });
 
   it('delivers app:background events and supports graceful stopTask + retryTask', async () => {

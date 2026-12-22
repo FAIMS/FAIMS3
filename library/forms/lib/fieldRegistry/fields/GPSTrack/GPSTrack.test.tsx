@@ -194,6 +194,9 @@ describe('GPSTrack background task integration', () => {
             }),
             updateRevision,
           },
+          hydrated: {
+            getHeads: async () => [revisions['rev-2'] ? 'rev-2' : 'rev-1'],
+          },
         }) as never,
       attachmentEngine: () => ({}) as never,
       platform: 'web',
@@ -275,7 +278,9 @@ describe('GPSTrack background task integration', () => {
 
     // First sample is captured & saved immediately as a Point
     expect(getCurrentPosition).toHaveBeenCalledTimes(1);
-    expect(attachedData?.geometry.type).toBe('Point');
+    expect((attachedData as GPSTrackFeature | null)?.geometry.type).toBe(
+      'Point'
+    );
     expect(flushSave).toHaveBeenCalledTimes(1);
 
     const active = getActiveTasks(store);
@@ -309,5 +314,157 @@ describe('GPSTrack background task integration', () => {
     expect(finalSaved.geometry.type).toBe('LineString');
     expect(finalSaved.properties.pointCount).toBe(4);
     expect(getTask(store, active[0].id)?.status).toBe('completed');
+  });
+
+  it('fails when the final save fails, and retry stores the buffered points', async () => {
+    let calls = 0;
+    getCurrentPosition.mockImplementation(async () => {
+      calls += 1;
+      return makePosition(151.2 + calls / 1000, -33.86, calls * 1000);
+    });
+
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    let saved: GPSTrackFeature | null = null;
+    let pending: GPSTrackFeature | null = null;
+    let failSaves = false;
+    store.registerFormSession({
+      projectId: 'proj-1',
+      recordId: 'rec-1',
+      formId: 'Form',
+      mode: 'parent',
+      activeUser: 'surveyor',
+      getWorkingRevisionId: () => 'rev-1',
+      hasCreatedWorkingRevision: () => true,
+      ensureWorkingRevision: async () => 'rev-1',
+      getFieldEntry: () => ({data: saved}),
+      updateFieldData: (_fieldId, updater) => {
+        pending = updater(pending) as GPSTrackFeature | null;
+      },
+      addAttachment: vi.fn(async () => 'unused'),
+      flushSave: async () => {
+        if (failSaves) throw new Error('disk full');
+        saved = pending;
+      },
+    });
+
+    render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <GPSTrack
+          name="track"
+          fieldId="track"
+          label="Track"
+          required={false}
+          disabled={false}
+          refreshRateSeconds={2}
+          saveIntervalSeconds={60}
+          enableHighAccuracy={true}
+          minDistanceMeters={0}
+          timeout={10000}
+          state={{value: {data: null}, meta: {errors: []}} as never}
+          setFieldData={vi.fn()}
+          setFieldAnnotation={vi.fn()}
+          addAttachment={vi.fn(async () => '')}
+          removeAttachment={vi.fn()}
+          handleBlur={vi.fn()}
+          trigger={{commit: vi.fn(async () => undefined)}}
+          config={
+            {
+              mode: 'full',
+              recordId: 'rec-1',
+              mapConfig: () => ({}),
+              taskContext: {recordId: 'rec-1', formId: 'Form'},
+            } as never
+          }
+        />
+      </BackgroundTaskProvider>
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Start GPS Track'}));
+      await vi.advanceTimersByTimeAsync(4500);
+    });
+    const [task] = getActiveTasks(store);
+
+    failSaves = true;
+    await act(async () => {
+      await store.stopTask(task.id);
+    });
+    expect(getTask(store, task.id)?.status).toBe('failed');
+    expect(saved!.properties.pointCount).toBe(1);
+    // Starting again would drop the points the failed task still holds
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', {name: 'Start GPS Track'})
+        .disabled
+    ).toBe(true);
+
+    failSaves = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Retry'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(getTask(store, task.id)?.status).toBe('completed');
+    expect(saved!.properties.pointCount).toBe(3);
+    // The retry only saves; it does not resume recording
+    expect(getCurrentPosition).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops straight away when asked before the first fix arrives', async () => {
+    let deliverFix!: (position: unknown) => void;
+    getCurrentPosition.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          deliverFix = resolve;
+        })
+    );
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+
+    render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <GPSTrack
+          name="track"
+          fieldId="track"
+          label="Track"
+          required={false}
+          disabled={false}
+          refreshRateSeconds={2}
+          saveIntervalSeconds={5}
+          enableHighAccuracy={true}
+          minDistanceMeters={0}
+          timeout={10000}
+          state={{value: {data: null}, meta: {errors: []}} as never}
+          setFieldData={vi.fn()}
+          setFieldAnnotation={vi.fn()}
+          addAttachment={vi.fn(async () => '')}
+          removeAttachment={vi.fn()}
+          handleBlur={vi.fn()}
+          trigger={{commit: vi.fn(async () => undefined)}}
+          config={
+            {
+              mode: 'full',
+              recordId: 'rec-1',
+              mapConfig: () => ({}),
+              taskContext: {recordId: 'rec-1', formId: 'Form'},
+            } as never
+          }
+        />
+      </BackgroundTaskProvider>
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'Start GPS Track'}));
+    const [task] = getActiveTasks(store);
+
+    await act(async () => {
+      await store.stopTask(task.id);
+    });
+    expect(getTask(store, task.id)?.status).toBe('completed');
+
+    // The late fix neither counts nor starts the sampling timers
+    await act(async () => {
+      deliverFix(makePosition(151.2, -33.86, 1000));
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole('button', {name: 'Start GPS Track'})
+    ).toBeInTheDocument();
   });
 });

@@ -147,6 +147,9 @@ describe('AudioRecorder background task integration', () => {
             }),
             updateRevision,
           },
+          hydrated: {
+            getHeads: async () => [revisions['rev-2'] ? 'rev-2' : 'rev-1'],
+          },
         }) as never,
       attachmentEngine: () =>
         ({
@@ -266,5 +269,128 @@ describe('AudioRecorder background task integration', () => {
       expect(cancelRecording).toHaveBeenCalled();
       expect(getActiveTasks(store)).toHaveLength(0);
     });
+  });
+
+  it.each([
+    {failing: 'attachment write', attachFails: true, attachCalls: 2},
+    {failing: 'form save', attachFails: false, attachCalls: 1},
+  ])(
+    'keeps the audio when the $failing fails, and retry saves it once',
+    async ({attachFails, attachCalls}) => {
+      const store = new BackgroundTaskStore({
+        projectId: 'proj-1',
+        mode: 'full',
+      });
+      let failing = true;
+      let data: unknown = [];
+      const addAttachment = vi.fn<FormSessionHandle['addAttachment']>(
+        async () => {
+          if (failing && attachFails) throw new Error('disk full');
+          return 'att-1';
+        }
+      );
+      store.registerFormSession({
+        projectId: 'proj-1',
+        recordId: 'rec-parent',
+        formId: 'InterviewForm',
+        mode: 'parent',
+        activeUser: 'interviewer',
+        getWorkingRevisionId: () => 'rev-1',
+        hasCreatedWorkingRevision: () => true,
+        ensureWorkingRevision: async () => 'rev-1',
+        getFieldEntry: () => ({data}),
+        updateFieldData: (_fieldId, updater) => {
+          data = updater(data);
+        },
+        addAttachment,
+        flushSave: async () => {
+          if (failing) throw new Error('disk full');
+        },
+      });
+
+      render(
+        <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+          <AudioRecorder {...makeAudioProps('audio', 'Interview')} />
+        </BackgroundTaskProvider>
+      );
+      fireEvent.click(screen.getByRole('button', {name: 'Record'}));
+      fireEvent.click(await screen.findByRole('button', {name: 'Stop'}));
+
+      const retry = await screen.findByRole('button', {name: 'Retry'});
+      expect(store.getSnapshots()[0].hasUnsavedData).toBe(true);
+      // Recording again would drop the audio the failed task still holds
+      expect(screen.getByRole('button', {name: 'Record'})).toBeDisabled();
+
+      failing = false;
+      fireEvent.click(retry);
+      await waitFor(() =>
+        expect(store.getSnapshots()[0].status).toBe('completed')
+      );
+      expect(data).toEqual(['att-1']);
+      expect(addAttachment).toHaveBeenCalledTimes(attachCalls);
+      expect(startRecording).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([
+    {action: 'Stop', status: 'completed'},
+    {action: 'Cancel', status: 'cancelled'},
+  ])(
+    'releases the microphone when $action is pressed while the recorder starts',
+    async ({action, status}) => {
+      let finishStarting!: () => void;
+      startRecording.mockImplementation(
+        () =>
+          new Promise<void>(resolve => {
+            finishStarting = resolve;
+          })
+      );
+      const store = new BackgroundTaskStore({
+        projectId: 'proj-1',
+        mode: 'full',
+      });
+      render(
+        <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+          <AudioRecorder {...makeAudioProps('audio', 'Interview')} />
+        </BackgroundTaskProvider>
+      );
+      fireEvent.click(screen.getByRole('button', {name: 'Record'}));
+      await waitFor(() => expect(startRecording).toHaveBeenCalledTimes(1));
+      cancelRecording.mockClear();
+
+      fireEvent.click(screen.getByRole('button', {name: action}));
+      await act(async () => finishStarting());
+
+      await waitFor(() => expect(store.getSnapshots()[0].status).toBe(status));
+      expect(cancelRecording).toHaveBeenCalledTimes(1);
+      expect(stopRecording).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not start recording when cancelled at the permission prompt', async () => {
+    let answerPrompt!: (result: {recordAudio: string}) => void;
+    checkPermissions.mockResolvedValue({recordAudio: 'prompt'});
+    requestPermissions.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          answerPrompt = resolve;
+        })
+    );
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <AudioRecorder {...makeAudioProps('audio', 'Interview')} />
+      </BackgroundTaskProvider>
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'Record'}));
+    await waitFor(() => expect(requestPermissions).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+    await act(async () => answerPrompt({recordAudio: 'granted'}));
+
+    await waitFor(() =>
+      expect(store.getSnapshots()[0].status).toBe('cancelled')
+    );
+    expect(startRecording).not.toHaveBeenCalled();
   });
 });

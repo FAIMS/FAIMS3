@@ -161,6 +161,12 @@ export interface TaskRunContext<TMeta = unknown, TData = unknown> {
   setStatus: (status: BackgroundTaskStatus) => void;
   setDegraded: (reason: string | null) => void;
   setControls: (controls: TaskControlAction[]) => void;
+  /**
+   * Marks that the task holds captured data which is not stored yet. If the
+   * task then fails, leaving the notebook prompts instead of dropping it, so
+   * `run` must be able to save that data when retried.
+   */
+  setHasUnsavedData: (hasUnsavedData: boolean) => void;
   onAction: (handler: (actionId: string) => void | Promise<void>) => () => void;
   onAppEvent: (
     event: BackgroundAppEvent,
@@ -234,6 +240,8 @@ export interface BackgroundTaskSnapshot<TMeta = unknown> {
   createdAt: number;
   updatedAt: number;
   completedAt?: number;
+  /** The task holds captured data that is not stored yet */
+  hasUnsavedData: boolean;
   isRecordAttached: boolean;
   isFieldMounted: boolean;
 }
