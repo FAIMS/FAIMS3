@@ -88,8 +88,8 @@ export function useBackgroundTask<TMeta = unknown>(
 
 /**
  * Returns the active task currently holding `exclusiveKey` (if any), enabling
- * fields like `AudioRecorder` or `GPSTrack` to disable their Start button when
- * another field or record holds the microphone/GPS track lock.
+ * fields like `AudioRecorder` to disable their Start button when another field
+ * or record holds the microphone.
  */
 export function useExclusiveLockOwner(
   exclusiveKey: string

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import {Geolocation} from '@capacitor/geolocation';
 import {logError} from '@faims3/data-model';
 import DeleteIcon from '@mui/icons-material/Delete';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
 import PauseIcon from '@mui/icons-material/Pause';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RouteIcon from '@mui/icons-material/Route';
-import SaveIcon from '@mui/icons-material/Save';
 import StopIcon from '@mui/icons-material/Stop';
 import {
   Alert,
@@ -35,6 +33,7 @@ import {MapRenderer} from '../../../rendering/fields/view/specialised/Mapping';
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
+import {locationSource} from './locationSource';
 import {
   buildGPSTrackGeoJSON,
   computeTrackDistanceMeters,
@@ -72,11 +71,16 @@ export {
   type GPSTrackTaskMeta,
 } from './types';
 
-export const GPS_TRACK_EXCLUSIVE_KEY = 'gps-track';
-
 interface FullGPSTrackProps extends GPSTrackComponentProps {
   config: FullFormConfig;
 }
+
+/** Shares the row equally on phones without stretching on wide screens */
+const TRACKING_BUTTON_SX = {
+  flex: '1 1 0',
+  maxWidth: 200,
+  whiteSpace: 'nowrap',
+} as const;
 
 function trackControls(isPaused: boolean): TaskControlAction[] {
   return [
@@ -172,6 +176,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   const managerConfig = props.config as FullFormManagerConfig;
   const recordId = managerConfig.taskContext?.recordId ?? props.config.recordId;
   const formId = managerConfig.taskContext?.formId ?? '';
+  const formLabel = managerConfig.taskContext?.formLabel;
   const recordLabel = managerConfig.taskContext?.recordLabel;
   const appName = props.config.appName ?? 'FAIMS3';
 
@@ -180,8 +185,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   const {
     activeTask,
     failedTask,
-    lockOwner,
-    isLockedByOther,
     start,
     dispatchAction,
     stop,
@@ -190,7 +193,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   } = useBackgroundProcess<GPSTrackTaskMeta, GPSTrackFeature | null>({
     recordId,
     fieldId,
-    exclusiveKey: GPS_TRACK_EXCLUSIVE_KEY,
   });
 
   const isTracking = Boolean(activeTask);
@@ -211,17 +213,16 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   const displayDistance = activeTask
     ? activeTask.meta.totalDistanceMeters
     : storedDistance;
-  const latestCoordinate = useMemo<[number, number] | null>(() => {
-    if (activeTask?.meta.latestCoordinate) {
-      return activeTask.meta.latestCoordinate;
-    }
-    const pts = storedTrack?.properties?.points;
-    if (pts && pts.length > 0) {
-      const last = pts[pts.length - 1];
-      return [last.longitude, last.latitude];
-    }
-    return null;
-  }, [activeTask?.meta.latestCoordinate, storedTrack]);
+  const accuracy = activeTask?.meta.lastAccuracyMeters ?? null;
+  const unsavedPoints = activeTask?.meta.unsavedPoints ?? 0;
+  const lastSavedAt = activeTask?.meta.lastSavedAt ?? null;
+  const stats = [
+    {label: 'Points', value: String(displayPointCount)},
+    {label: 'Distance', value: formatDistance(displayDistance)},
+    ...(accuracy === null
+      ? []
+      : [{label: 'Accuracy', value: `±${Math.round(accuracy)} m`}]),
+  ];
 
   const mapConfig = useMemo(() => props.config.mapConfig(), [props.config]);
 
@@ -233,10 +234,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     setLocalError(null);
     if (failedTask) {
       dismissFailed();
-    }
-    if (isLockedByOther) {
-      setLocalError('Another GPS track field is currently recording.');
-      return;
     }
 
     const existingSamples = extractTrackSamples(storedTrack);
@@ -260,6 +257,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
         formId,
         fieldId,
         label: label || 'GPS Track',
+        formLabel,
         recordLabel,
         fieldLabel: label || fieldId,
         kind: 'continuous',
@@ -267,7 +265,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
         onLeaveScope: 'confirm',
         allowPromoteToNotebook: true,
         dedupeKey: `gps-track:${recordId}:${fieldId}`,
-        exclusiveKey: GPS_TRACK_EXCLUSIVE_KEY,
         conflictPolicy: 'reject',
         trayVisibility: 'always',
         controls: trackControls(false),
@@ -280,9 +277,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
           lastSampleAt: lastExisting?.timestamp ?? null,
           lastSavedAt: storedTrack ? Date.now() : null,
           unsavedPoints: 0,
-          latestCoordinate: lastExisting
-            ? [lastExisting.longitude, lastExisting.latitude]
-            : null,
           permissionError: false,
         },
         run: async ctx => {
@@ -321,9 +315,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 lastAccuracyMeters: last?.accuracy ?? prev.lastAccuracyMeters,
                 lastSampleAt: last?.timestamp ?? prev.lastSampleAt,
                 unsavedPoints: dirtyCount,
-                latestCoordinate: last
-                  ? [last.longitude, last.latitude]
-                  : prev.latestCoordinate,
                 ...extra,
               };
               return nextMeta;
@@ -398,14 +389,19 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             }
           };
 
-          const sampleOnce = async (isInitial: boolean) => {
+          // The first fix after starting or resuming must be a new one: an older
+          // fix could be from before the user reached the start of this track.
+          const sampleOnce = async (
+            isInitial: boolean,
+            needsNewFix = false
+          ) => {
             if (finished || paused || samplingInFlight) return;
             samplingInFlight = true;
             try {
-              const position = await Geolocation.getCurrentPosition({
+              const position = await locationSource.getPosition({
                 enableHighAccuracy,
                 timeout,
-                maximumAge: 0,
+                maxAgeMs: needsNewFix ? 0 : safeRefreshMs / 2,
               });
               // Stopped or cancelled while waiting for this fix
               if (finished) return;
@@ -518,7 +514,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 ctx.setStatus('running');
                 ctx.setControls(trackControls(false));
                 publishTelemetry();
-                void sampleOnce(false);
+                void sampleOnce(false, true);
               } else if (actionId === 'save-now') {
                 await flushTrackToRecord(true);
               } else if (actionId === 'stop') {
@@ -545,7 +541,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             // Capture the first point immediately so permission issues surface
             // fast. The handlers above are already in place, because a fix can
             // take a while and the user may stop before it arrives.
-            sampleOnce(true).then(
+            sampleOnce(true, true).then(
               () => {
                 if (!finished) startTimers();
               },
@@ -569,7 +565,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   }, [
     failedTask,
     dismissFailed,
-    isLockedByOther,
     storedTrack,
     refreshRateSeconds,
     saveIntervalSeconds,
@@ -578,6 +573,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     formId,
     fieldId,
     label,
+    formLabel,
     recordLabel,
     enableHighAccuracy,
     timeout,
@@ -662,40 +658,17 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
 
         <Stack
           direction="row"
-          spacing={1}
-          sx={{alignItems: 'center', flexWrap: 'wrap', rowGap: 1}}
+          sx={{alignItems: 'center', flexWrap: 'wrap', gap: 1}}
         >
           {!isTracking && (
             <Button
               variant="contained"
               color="primary"
               startIcon={<GpsFixedIcon />}
-              disabled={disabled || isLockedByOther || hasUnsavedFailure}
+              disabled={disabled || hasUnsavedFailure}
               onClick={handleStart}
             >
               {startButtonLabel}
-            </Button>
-          )}
-
-          {isTracking && !isPaused && (
-            <Button
-              variant="outlined"
-              startIcon={<PauseIcon />}
-              disabled={isSaving}
-              onClick={handlePause}
-            >
-              Pause
-            </Button>
-          )}
-
-          {isTracking && isPaused && (
-            <Button
-              variant="outlined"
-              startIcon={<PlayArrowIcon />}
-              disabled={isSaving}
-              onClick={handleResume}
-            >
-              Resume
             </Button>
           )}
 
@@ -703,17 +676,12 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             <>
               <Button
                 variant="outlined"
-                startIcon={
-                  isSaving ? (
-                    <CircularProgress size={16} color="inherit" />
-                  ) : (
-                    <SaveIcon />
-                  )
-                }
-                disabled={isSaving || displayPointCount === 0}
-                onClick={handleSaveNow}
+                startIcon={isPaused ? <PlayArrowIcon /> : <PauseIcon />}
+                disabled={isSaving}
+                onClick={isPaused ? handleResume : handlePause}
+                sx={TRACKING_BUTTON_SX}
               >
-                Save Now
+                {isPaused ? 'Resume' : 'Pause'}
               </Button>
               <Button
                 variant="contained"
@@ -727,6 +695,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 }
                 disabled={isSaving}
                 onClick={handleStop}
+                sx={TRACKING_BUTTON_SX}
               >
                 {isSaving ? 'Saving…' : 'Stop & Save'}
               </Button>
@@ -751,20 +720,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             color="text.secondary"
             sx={{display: 'block', mt: 1}}
           >
-            Tracking continues in the background across sections and child
-            forms, auto-saving every {saveIntervalSeconds}s.
-          </Typography>
-        )}
-
-        {isLockedByOther && !isTracking && (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{display: 'block', mt: 1}}
-          >
-            {lockOwner?.label
-              ? `"${lockOwner.label}" is currently recording a GPS track.`
-              : 'Another GPS track field is currently recording.'}
+            You can keep working in other sections while this records.
           </Typography>
         )}
 
@@ -777,85 +733,88 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
         {(isTracking || displayPointCount > 0) && (
           <Paper
             variant="outlined"
-            sx={{
-              p: 2,
-              mt: 2,
-              backgroundColor: theme.palette.grey[50],
-            }}
+            sx={{p: 1.5, mt: 1.5, backgroundColor: theme.palette.grey[50]}}
           >
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                mb: 1,
-                flexWrap: 'wrap',
-                rowGap: 0.5,
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <Typography variant="subtitle2">Track Telemetry</Typography>
-              <Stack direction="row" spacing={0.75} sx={{alignItems: 'center'}}>
-                {isTracking && (
-                  <Chip
-                    size="small"
-                    color={isPaused ? 'default' : 'error'}
-                    label={isPaused ? 'Paused' : 'Recording'}
-                  />
-                )}
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={`${refreshRateSeconds}s sample / ${saveIntervalSeconds}s save`}
-                />
-              </Stack>
-            </Stack>
+            {isTracking && (
+              <Chip
+                size="small"
+                color={isPaused ? 'default' : 'error'}
+                label={isPaused ? 'Paused' : 'Recording'}
+                sx={{mb: 1}}
+              />
+            )}
 
             <Box
+              component="dl"
               sx={{
                 display: 'grid',
-                gridTemplateColumns: 'auto 1fr',
-                gap: 0.5,
-                columnGap: 2,
-                '& > dt': {fontWeight: 500, color: 'text.secondary'},
-                '& > dd': {margin: 0},
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                columnGap: 1,
+                m: 0,
               }}
-              component="dl"
             >
-              <dt>Points:</dt>
-              <dd>
-                {displayPointCount}
-                {activeTask && activeTask.meta.unsavedPoints > 0
-                  ? ` (${activeTask.meta.unsavedPoints} pending save)`
-                  : ''}
-              </dd>
-              <dt>Distance:</dt>
-              <dd>{formatDistance(displayDistance)}</dd>
-              {latestCoordinate && (
-                <>
-                  <dt>Latest Lat / Lon:</dt>
-                  <dd>
-                    {latestCoordinate[1].toFixed(6)},{' '}
-                    {latestCoordinate[0].toFixed(6)}
-                  </dd>
-                </>
-              )}
-              {activeTask?.meta.lastAccuracyMeters !== null &&
-                activeTask?.meta.lastAccuracyMeters !== undefined && (
-                  <>
-                    <dt>Accuracy:</dt>
-                    <dd>{activeTask.meta.lastAccuracyMeters.toFixed(1)} m</dd>
-                  </>
-                )}
-              {activeTask?.meta.lastSavedAt && (
-                <>
-                  <dt>Last Synced Save:</dt>
-                  <dd>
-                    {new Date(activeTask.meta.lastSavedAt).toLocaleTimeString()}
-                  </dd>
-                </>
-              )}
+              {stats.map(({label: statLabel, value}) => (
+                // Reversed so the value reads first but the label comes first
+                // in the markup, as a description list needs
+                <Box
+                  key={statLabel}
+                  sx={{display: 'flex', flexDirection: 'column-reverse'}}
+                >
+                  <Typography
+                    component="dt"
+                    variant="caption"
+                    color="text.secondary"
+                  >
+                    {statLabel}
+                  </Typography>
+                  <Typography
+                    component="dd"
+                    variant="body1"
+                    sx={{
+                      m: 0,
+                      fontWeight: 600,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {value}
+                  </Typography>
+                </Box>
+              ))}
             </Box>
+
+            {isTracking && (
+              <Stack
+                direction="row"
+                sx={{
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  columnGap: 1,
+                  mt: 1,
+                  pt: 0.5,
+                  borderTop: 1,
+                  borderColor: 'divider',
+                }}
+              >
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{minWidth: 0, fontVariantNumeric: 'tabular-nums'}}
+                >
+                  {lastSavedAt
+                    ? `Saved ${new Date(lastSavedAt).toLocaleTimeString()}`
+                    : 'Not saved yet'}
+                  {unsavedPoints > 0 ? ` · ${unsavedPoints} to save` : ''}
+                </Typography>
+                <Button
+                  size="small"
+                  disabled={isSaving || displayPointCount === 0}
+                  onClick={handleSaveNow}
+                  sx={{flexShrink: 0, whiteSpace: 'nowrap'}}
+                >
+                  Save now
+                </Button>
+              </Stack>
+            )}
           </Paper>
         )}
 

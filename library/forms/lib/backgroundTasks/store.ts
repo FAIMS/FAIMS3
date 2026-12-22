@@ -161,6 +161,7 @@ export class BackgroundTaskStore {
       fieldId: task.config.fieldId,
       sectionId: task.config.sectionId,
       label: task.config.label,
+      formLabel: task.config.formLabel,
       recordLabel: task.config.recordLabel,
       fieldLabel: task.config.fieldLabel,
       kind: task.config.kind,

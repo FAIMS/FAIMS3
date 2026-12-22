@@ -308,6 +308,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
   const managerConfig = props.config as FullFormManagerConfig;
   const recordId = managerConfig.taskContext?.recordId ?? props.config.recordId;
   const formId = managerConfig.taskContext?.formId ?? '';
+  const formLabel = managerConfig.taskContext?.formLabel;
   const recordLabel = managerConfig.taskContext?.recordLabel;
 
   const [localError, setLocalError] = useState<string | null>(null);
@@ -408,6 +409,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
         formId,
         fieldId,
         label: label || 'Audio Recording',
+        formLabel,
         recordLabel,
         fieldLabel: label || fieldId,
         kind: 'continuous',
@@ -643,6 +645,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     formId,
     fieldId,
     label,
+    formLabel,
     recordLabel,
     bitRate,
     sampleRate,

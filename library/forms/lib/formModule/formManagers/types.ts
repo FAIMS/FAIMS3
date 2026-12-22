@@ -125,6 +125,7 @@ export interface FormManagerAdditions {
   taskContext?: {
     recordId: string;
     formId: string;
+    formLabel?: string;
     recordLabel?: string;
   };
 }

@@ -4,7 +4,6 @@ import CancelIcon from '@mui/icons-material/Cancel';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CloseIcon from '@mui/icons-material/Close';
 import ErrorIcon from '@mui/icons-material/Error';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PauseIcon from '@mui/icons-material/Pause';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -25,18 +24,11 @@ import {
 } from '@mui/material';
 import {useBackgroundTaskStore} from '../context';
 import {
-  BackgroundTaskScope,
   BackgroundTaskSnapshot,
+  getTaskRecordName,
   isActiveTaskStatus,
   TaskControlAction,
 } from '../types';
-
-const SCOPE_LABELS: Record<BackgroundTaskScope, string> = {
-  field: 'This field',
-  record: 'This record',
-  lineage: 'Active across child forms',
-  notebook: 'Notebook-wide',
-};
 
 function renderControlIcon(icon?: TaskControlAction['icon']) {
   switch (icon) {
@@ -147,49 +139,37 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
                 <Box key={task.id} data-testid={`bg-task-item-${task.id}`}>
                   <Stack
                     direction="row"
-                    spacing={1}
-                    sx={{
-                      alignItems: 'flex-start',
-                      justifyContent: 'space-between',
-                    }}
+                    sx={{alignItems: 'center', columnGap: 0.75}}
                   >
-                    <Box sx={{minWidth: 0, flex: 1}}>
-                      <Stack
-                        direction="row"
-                        spacing={0.75}
-                        sx={{alignItems: 'center', flexWrap: 'wrap'}}
-                      >
-                        {failed && <ErrorIcon fontSize="small" color="error" />}
-                        {degraded && (
-                          <WarningAmberIcon fontSize="small" color="warning" />
-                        )}
-                        {completed && (
-                          <CheckCircleIcon fontSize="small" color="success" />
-                        )}
-                        <Typography variant="subtitle2" sx={{fontWeight: 600}}>
-                          {task.label}
-                        </Typography>
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          label={SCOPE_LABELS[task.scope]}
-                        />
-                      </Stack>
-
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{display: 'block', mt: 0.25}}
-                      >
-                        {[task.recordLabel ?? task.recordId, task.fieldLabel]
-                          .filter(Boolean)
-                          .join(' · ')}
-                        {!task.isRecordAttached && active
-                          ? ' (running in background)'
-                          : ''}
-                      </Typography>
-                    </Box>
-
+                    {failed && <ErrorIcon fontSize="small" color="error" />}
+                    {degraded && (
+                      <WarningAmberIcon fontSize="small" color="warning" />
+                    )}
+                    {completed && (
+                      <CheckCircleIcon fontSize="small" color="success" />
+                    )}
+                    <Typography
+                      variant="subtitle2"
+                      sx={{
+                        fontWeight: 600,
+                        flex: 1,
+                        minWidth: 0,
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {task.label}
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="text"
+                      sx={{flexShrink: 0, whiteSpace: 'nowrap'}}
+                      onClick={() => {
+                        store.navigateToTaskField(task.id);
+                        onClose();
+                      }}
+                    >
+                      Go to field
+                    </Button>
                     {!active && (
                       <IconButton
                         size="small"
@@ -201,14 +181,47 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
                     )}
                   </Stack>
 
+                  <Stack
+                    direction="row"
+                    sx={{alignItems: 'center', columnGap: 0.75}}
+                  >
+                    {task.formLabel && (
+                      <Chip
+                        size="small"
+                        label={task.formLabel}
+                        sx={{
+                          height: 20,
+                          maxWidth: '50%',
+                          flexShrink: 0,
+                          fontWeight: 600,
+                        }}
+                      />
+                    )}
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      noWrap
+                      sx={{minWidth: 0}}
+                    >
+                      {[
+                        getTaskRecordName(task),
+                        // Usually the same as the title above
+                        task.fieldLabel === task.label
+                          ? undefined
+                          : task.fieldLabel,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      {!task.isRecordAttached && active
+                        ? ' (running in background)'
+                        : ''}
+                    </Typography>
+                  </Stack>
+
                   {task.progress?.label && (
                     <Typography
                       variant="body2"
-                      sx={{
-                        mt: 0.75,
-                        fontFamily: 'monospace',
-                        color: 'text.primary',
-                      }}
+                      sx={{mt: 0.75, fontVariantNumeric: 'tabular-nums'}}
                     >
                       {task.progress.label}
                     </Typography>
@@ -248,43 +261,33 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
                     </Typography>
                   )}
 
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    sx={{mt: 1, flexWrap: 'wrap', alignItems: 'center'}}
-                  >
-                    {task.controls.map(control => (
-                      <Button
-                        key={control.id}
-                        size="small"
-                        variant={
-                          control.id === 'stop' || control.id === 'retry'
-                            ? 'contained'
-                            : 'outlined'
-                        }
-                        color={control.color ?? 'inherit'}
-                        disabled={control.disabled}
-                        startIcon={renderControlIcon(control.icon)}
-                        onClick={() =>
-                          void store.dispatchAction(task.id, control.id)
-                        }
-                      >
-                        {control.label}
-                      </Button>
-                    ))}
-
-                    <Button
-                      size="small"
-                      variant="text"
-                      startIcon={<OpenInNewIcon fontSize="small" />}
-                      onClick={() => {
-                        store.navigateToTaskField(task.id);
-                        onClose();
-                      }}
+                  {task.controls.length > 0 && (
+                    <Stack
+                      direction="row"
+                      sx={{mt: 1.25, gap: 1, flexWrap: 'wrap'}}
                     >
-                      Go to field
-                    </Button>
-                  </Stack>
+                      {task.controls.map(control => (
+                        <Button
+                          key={control.id}
+                          size="small"
+                          variant={
+                            control.id === 'stop' || control.id === 'retry'
+                              ? 'contained'
+                              : 'outlined'
+                          }
+                          color={control.color ?? 'inherit'}
+                          disabled={control.disabled}
+                          startIcon={renderControlIcon(control.icon)}
+                          sx={{whiteSpace: 'nowrap'}}
+                          onClick={() =>
+                            void store.dispatchAction(task.id, control.id)
+                          }
+                        >
+                          {control.label}
+                        </Button>
+                      ))}
+                    </Stack>
+                  )}
                 </Box>
               );
             })}

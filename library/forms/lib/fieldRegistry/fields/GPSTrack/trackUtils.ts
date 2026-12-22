@@ -64,16 +64,18 @@ export function computeTrackDistanceMeters(samples: GPSTrackSample[]): number {
 }
 
 /**
- * Returns whether a new GPS sample passes the optional minimum-distance filter.
+ * Returns whether a new GPS sample is a different fix from the previous one and
+ * passes the optional minimum-distance filter.
  */
 export function shouldAcceptSample(
   prevSample: GPSTrackSample | undefined,
   nextSample: GPSTrackSample,
   minDistanceMeters: number
 ): boolean {
-  if (!prevSample || minDistanceMeters <= 0) {
-    return true;
-  }
+  if (!prevSample) return true;
+  // Fixes are shared between tracks, so the same one can come back
+  if (nextSample.timestamp === prevSample.timestamp) return false;
+  if (minDistanceMeters <= 0) return true;
   const dist = haversineDistanceMeters(
     [prevSample.longitude, prevSample.latitude],
     [nextSample.longitude, nextSample.latitude]

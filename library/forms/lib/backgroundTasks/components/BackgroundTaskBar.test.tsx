@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import '@testing-library/jest-dom/vitest';
-import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {BackgroundTaskProvider} from '../context';
 import {BackgroundTaskBar} from './BackgroundTaskBar';
@@ -63,7 +70,8 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     // Open drawer by clicking the summary region
     fireEvent.click(screen.getByText('Interview Audio'));
     expect(await screen.findByText('Background Tasks (1)')).toBeInTheDocument();
-    expect(screen.getByText('Active across child forms')).toBeInTheDocument();
+    // The field name matches the title, so only the record is listed under it
+    expect(screen.queryByText(/Site 42 · Interview Audio/)).toBeNull();
 
     // Go to field jumps straight back to the owning record & field and closes the drawer
     fireEvent.click(screen.getByRole('button', {name: 'Go to field'}));
@@ -131,6 +139,77 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     );
 
     expect(screen.getByText('+1 more')).toBeInTheDocument();
+    store.disposeAll();
+  });
+
+  it('names the form each task belongs to, and hides raw record IDs', async () => {
+    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const register = (recordId: string, form: string, recordLabel: string) =>
+      store.registerTask({
+        recordId,
+        formId: `${form}-id`,
+        fieldId: 'gps',
+        label: `${form} track`,
+        formLabel: form,
+        recordLabel,
+        kind: 'continuous',
+        scope: 'lineage',
+        onLeaveScope: 'confirm',
+        trayVisibility: 'always',
+        initialMeta: {},
+        run: () => new Promise<void>(() => undefined),
+      });
+    const siteTask = register('rec-1', 'Site', '1234');
+    // No HRID, so the label is the record's own ID
+    const surveyTask = register('rec-2', 'Survey', 'rec-2');
+
+    render(
+      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+        <BackgroundTaskBar />
+      </BackgroundTaskProvider>
+    );
+    fireEvent.click(screen.getByLabelText('Open background tasks drawer'));
+    await screen.findByText('Background Tasks (2)');
+
+    const site = within(screen.getByTestId(`bg-task-item-${siteTask}`));
+    expect(site.getByText('Site')).toBeInTheDocument();
+    expect(site.getByText(/1234/)).toBeInTheDocument();
+    const survey = within(screen.getByTestId(`bg-task-item-${surveyTask}`));
+    expect(survey.getByText('Survey')).toBeInTheDocument();
+    expect(survey.queryByText(/rec-2/)).toBeNull();
+    store.disposeAll();
+  });
+
+  it('sticks below the app header and under full-screen overlays', () => {
+    const appBar = document.createElement('div');
+    appBar.id = 'app-bar';
+    Object.defineProperty(appBar, 'offsetHeight', {value: 76});
+    document.body.append(appBar);
+    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'gps',
+      label: 'GPS Track',
+      kind: 'continuous',
+      scope: 'lineage',
+      onLeaveScope: 'confirm',
+      trayVisibility: 'always',
+      initialMeta: {},
+      run: () => new Promise<void>(() => undefined),
+    });
+
+    render(
+      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+        <BackgroundTaskBar />
+      </BackgroundTaskProvider>
+    );
+
+    const style = getComputedStyle(screen.getByTestId('background-task-bar'));
+    expect(style.top).toBe('76px');
+    // pwa-camera-modal, the web camera, is at 1000
+    expect(Number(style.zIndex)).toBeLessThan(1000);
+    appBar.remove();
     store.disposeAll();
   });
 });

@@ -1209,6 +1209,7 @@ export const EditableFormManager: React.FC<
       taskContext: {
         recordId: props.recordId,
         formId: props.formId,
+        formLabel,
         recordLabel: props.recordLabel ?? props.recordId,
       },
     }),
@@ -1218,6 +1219,7 @@ export const EditableFormManager: React.FC<
       props.navigationContext,
       props.recordId,
       props.formId,
+      formLabel,
       props.recordLabel,
       handleAddAttachment,
       handleRemoveAttachment,

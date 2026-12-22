@@ -20,14 +20,28 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
+import {useAppBarHeight} from '../../hooks/useAppBarHeight';
 import {useBackgroundTaskStore} from '../context';
 import {useBackgroundTasks} from '../hooks';
 import {
   BackgroundTaskSnapshot,
+  describeTaskRecord,
   isActiveTaskStatus,
   TaskControlAction,
 } from '../types';
 import {BackgroundTaskDrawer} from './BackgroundTaskDrawer';
+
+/** Shared by the bar's text so that its different sizes line up */
+const LINE_HEIGHT = '20px';
+
+/**
+ * Above the page's own content, which uses up to 10, but below every overlay.
+ * The lowest of those is the web camera (`pwa-camera-modal`), at 1000.
+ */
+const BAR_Z_INDEX = 100;
+
+/** Used by TabbedSections.tsx to scroll sections clear of the bar */
+export const BACKGROUND_TASK_BAR_ID = 'background-task-bar';
 
 function shouldShowInBar(task: BackgroundTaskSnapshot): boolean {
   if (task.trayVisibility === 'hidden') return false;
@@ -82,6 +96,7 @@ export const BackgroundTaskBar: React.FC = () => {
   const store = useBackgroundTaskStore();
   const allTasks = useBackgroundTasks();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const appBarHeight = useAppBarHeight();
 
   const visibleTasks = useMemo(
     () => allTasks.filter(shouldShowInBar),
@@ -109,6 +124,9 @@ export const BackgroundTaskBar: React.FC = () => {
         ? theme.palette.error.light
         : theme.palette.primary.main;
 
+  const detail =
+    (isError ? primary?.error : undefined) ?? primary?.progress?.label;
+
   // Show at most 2 quick inline actions in the compact bar; full controls live in the drawer
   const quickControls = (primary?.controls ?? []).slice(0, 2);
 
@@ -116,14 +134,15 @@ export const BackgroundTaskBar: React.FC = () => {
     <>
       {primary && (
         <Paper
+          id={BACKGROUND_TASK_BAR_ID}
           elevation={2}
           role="region"
           aria-label="Active background tasks"
           data-testid="background-task-bar"
           sx={{
             position: 'sticky',
-            top: 0,
-            zIndex: theme.zIndex.appBar - 1,
+            top: appBarHeight,
+            zIndex: BAR_Z_INDEX,
             mb: 1.5,
             borderLeft: 4,
             borderColor,
@@ -201,44 +220,61 @@ export const BackgroundTaskBar: React.FC = () => {
                 <CircularProgress size={16} sx={{flexShrink: 0}} />
               )}
 
-              <Box sx={{minWidth: 0, flex: 1}}>
+              {/* Two lines on phones and one on wider screens. Lines are cut
+                  short rather than wrapped, so the bar stays the same height
+                  and centred as the progress text changes. */}
+              <Stack
+                direction={{xs: 'column', sm: 'row'}}
+                sx={{
+                  minWidth: 0,
+                  flex: 1,
+                  columnGap: 1,
+                  alignItems: {xs: 'stretch', sm: 'center'},
+                }}
+              >
                 <Stack
                   direction="row"
-                  spacing={0.75}
-                  sx={{alignItems: 'center', flexWrap: 'wrap'}}
+                  sx={{alignItems: 'center', columnGap: 0.75, minWidth: 0}}
                 >
                   <Typography
                     variant="body2"
                     noWrap
-                    sx={{fontWeight: 600, maxWidth: {xs: 180, sm: 280}}}
+                    sx={{fontWeight: 600, lineHeight: LINE_HEIGHT}}
                   >
                     {primary.label}
                   </Typography>
-                  {primary.recordLabel && !primary.isRecordAttached && (
+                  {!primary.isRecordAttached && (
                     <Chip
                       size="small"
                       variant="outlined"
-                      label={primary.recordLabel}
-                      sx={{height: 20, fontSize: '0.7rem'}}
+                      label={describeTaskRecord(primary)}
+                      sx={{
+                        // No room beside the name on phones; the drawer has it
+                        display: {xs: 'none', sm: 'inline-flex'},
+                        height: 20,
+                        maxWidth: 220,
+                        flexShrink: 0,
+                        fontSize: '0.7rem',
+                      }}
                     />
                   )}
-                  {primary.progress?.label && (
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      noWrap
-                      sx={{fontFamily: 'monospace'}}
-                    >
-                      {primary.progress.label}
-                    </Typography>
-                  )}
-                  {isError && primary.error && (
-                    <Typography variant="caption" color="error" noWrap>
-                      {primary.error}
-                    </Typography>
-                  )}
                 </Stack>
-              </Box>
+                {detail && (
+                  <Typography
+                    variant="caption"
+                    color={isError ? 'error' : 'text.secondary'}
+                    noWrap
+                    sx={{
+                      lineHeight: LINE_HEIGHT,
+                      // Keeps digits the same width, so counts don't jitter
+                      fontVariantNumeric: 'tabular-nums',
+                      flexShrink: {sm: isError ? 1 : 0},
+                    }}
+                  >
+                    {detail}
+                  </Typography>
+                )}
+              </Stack>
 
               {extraCount > 0 && (
                 <Chip

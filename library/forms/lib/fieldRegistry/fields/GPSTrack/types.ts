@@ -104,6 +104,5 @@ export interface GPSTrackTaskMeta {
   lastSampleAt: number | null;
   lastSavedAt: number | null;
   unsavedPoints: number;
-  latestCoordinate: [number, number] | null;
   permissionError: boolean;
 }

@@ -14,7 +14,7 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
-import {BackgroundTaskSnapshot} from '../types';
+import {BackgroundTaskSnapshot, describeTaskRecord} from '../types';
 
 export interface ScopeBoundaryDialogProps {
   open: boolean;
@@ -107,13 +107,11 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
                     <Typography variant="body2" sx={{fontWeight: 600}}>
                       {task.label}
                     </Typography>
-                    {task.recordLabel && (
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        label={task.recordLabel}
-                      />
-                    )}
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={describeTaskRecord(task)}
+                    />
                   </Stack>
                 }
                 secondary={

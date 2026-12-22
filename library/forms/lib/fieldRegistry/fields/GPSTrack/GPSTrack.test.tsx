@@ -11,6 +11,7 @@ import {
 } from '../../../backgroundTasks';
 import {GeoJSONFeatureOrCollectionSchema} from '../../../components/maps/types';
 import {GPSTrack, type GPSTrackFeature} from './index';
+import {locationSource} from './locationSource';
 import {
   buildGPSTrackGeoJSON,
   formatDistance,
@@ -125,6 +126,7 @@ describe('GPSTrack trackUtils', () => {
     ).toBeLessThan(2);
     expect(shouldAcceptSample(base, nearby, 10)).toBe(false);
     expect(shouldAcceptSample(base, far, 10)).toBe(true);
+    expect(shouldAcceptSample(base, {...base}, 0)).toBe(false);
     expect(formatDistance(45)).toBe('45 m');
     expect(formatDistance(1450)).toBe('1.45 km');
   });
@@ -134,6 +136,7 @@ describe('GPSTrack background task integration', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    locationSource.reset();
   });
 
   afterEach(() => {
@@ -466,5 +469,112 @@ describe('GPSTrack background task integration', () => {
     expect(
       screen.getByRole('button', {name: 'Start GPS Track'})
     ).toBeInTheDocument();
+  });
+
+  it('records overlapping tracks that share fixes and stop independently', async () => {
+    let fixes = 0;
+    getCurrentPosition.mockImplementation(async () => {
+      fixes += 1;
+      return makePosition(151.2 + fixes / 1000, -33.86, fixes * 1000);
+    });
+    const saved: Record<string, GPSTrackFeature | null> = {};
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    store.registerFormSession({
+      projectId: 'proj-1',
+      recordId: 'rec-1',
+      formId: 'Form',
+      mode: 'parent',
+      activeUser: 'surveyor',
+      getWorkingRevisionId: () => 'rev-1',
+      hasCreatedWorkingRevision: () => true,
+      ensureWorkingRevision: async () => 'rev-1',
+      getFieldEntry: fieldId => ({data: saved[fieldId] ?? null}),
+      updateFieldData: (fieldId, updater) => {
+        saved[fieldId] = updater(
+          saved[fieldId] ?? null
+        ) as GPSTrackFeature | null;
+      },
+      addAttachment: vi.fn(async () => 'unused'),
+      flushSave: async () => undefined,
+    });
+
+    const trackField = (fieldId: string, refreshRateSeconds: number) => (
+      <GPSTrack
+        name={fieldId}
+        fieldId={fieldId}
+        label={fieldId}
+        buttonLabelText={`Start ${fieldId}`}
+        required={false}
+        disabled={false}
+        refreshRateSeconds={refreshRateSeconds}
+        saveIntervalSeconds={60}
+        enableHighAccuracy={true}
+        minDistanceMeters={0}
+        timeout={10000}
+        state={{value: {data: null}, meta: {errors: []}} as never}
+        setFieldData={vi.fn()}
+        setFieldAnnotation={vi.fn()}
+        addAttachment={vi.fn(async () => '')}
+        removeAttachment={vi.fn()}
+        handleBlur={vi.fn()}
+        trigger={{commit: vi.fn(async () => undefined)}}
+        config={
+          {
+            mode: 'full',
+            recordId: 'rec-1',
+            mapConfig: () => ({}),
+            taskContext: {recordId: 'rec-1', formId: 'Form'},
+          } as never
+        }
+      />
+    );
+    render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        {trackField('survey', 2)}
+        {trackField('fence', 4)}
+      </BackgroundTaskProvider>
+    );
+
+    // Survey samples at 0, 2 and 4 seconds
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Start survey'}));
+      await vi.advanceTimersByTimeAsync(4500);
+    });
+    expect(getCurrentPosition).toHaveBeenCalledTimes(3);
+
+    // The fence starts from a new fix, not the survey's half-second-old one
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Start fence'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(getCurrentPosition).toHaveBeenCalledTimes(4);
+    expect(getActiveTasks(store)).toHaveLength(2);
+
+    // Then it adds no requests of its own: at 8.5s it reuses the 8s fix
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4200);
+    });
+    expect(getCurrentPosition).toHaveBeenCalledTimes(6);
+
+    const fence = getActiveTasks(store).find(t => t.fieldId === 'fence')!;
+    await act(async () => {
+      await store.stopTask(fence.id);
+    });
+    expect(getTask(store, fence.id)?.status).toBe('completed');
+    expect(saved.fence!.properties.points.map(p => p.timestamp)).toEqual([
+      4000, 6000,
+    ]);
+
+    // Stopping the fence leaves the survey recording
+    const [survey] = getActiveTasks(store);
+    expect(survey.fieldId).toBe('survey');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+      await store.stopTask(survey.id);
+    });
+    expect(saved.survey!.properties.points.map(p => p.timestamp)).toEqual([
+      1000, 2000, 3000, 5000, 6000, 7000,
+    ]);
+    expect(saved.fence!.properties.pointCount).toBe(2);
   });
 });

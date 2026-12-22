@@ -20,6 +20,7 @@ import {
 } from '@mui/material';
 import {useStore} from '@tanstack/react-form';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {BACKGROUND_TASK_BAR_ID} from '../../backgroundTasks/components/BackgroundTaskBar';
 import {useElementWidth} from '../../hooks/useElementWidth';
 import {logError} from '../../logging';
 import {
@@ -80,6 +81,7 @@ const scrollToField = (fieldId: string): boolean => {
  * We need to implement our own scrolling here because on mobile, the top
  * of the screen is blocked by the app bar. So we move the element to just
  * below the app bar. (Note: 'app-bar' ID is set in app/src/gui/layout/appBar.tsx)
+ * The background task bar sticks there too while something is recording.
  *
  * @param element - The DOM element to scroll to
  */
@@ -100,9 +102,16 @@ const scrollToElement = (element: HTMLElement | null): void => {
       );
     }
 
+    const taskBarHeight =
+      document.getElementById(BACKGROUND_TASK_BAR_ID)?.offsetHeight ?? 0;
+
     window.scrollTo(
       0,
-      rect.top - windowRect.top - toolBarHeight - safeAreaInsetTop
+      rect.top -
+        windowRect.top -
+        toolBarHeight -
+        safeAreaInsetTop -
+        taskBarHeight
     );
   }
 };

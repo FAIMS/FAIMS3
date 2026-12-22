@@ -187,6 +187,9 @@ export interface BackgroundTaskConfig<TMeta = unknown, TData = unknown> {
   fieldId: string;
   sectionId?: string;
   label: string;
+  /** Name of the form the record belongs to, e.g. 'Site' */
+  formLabel?: string;
+  /** The record's HRID, which is its raw ID if it doesn't have one */
   recordLabel?: string;
   fieldLabel?: string;
   kind: BackgroundTaskKind;
@@ -195,7 +198,7 @@ export interface BackgroundTaskConfig<TMeta = unknown, TData = unknown> {
   allowPromoteToNotebook?: boolean;
   /** Prevents duplicate active tasks for the same logical key */
   dedupeKey?: string;
-  /** Mutual exclusion across fields/records (e.g. 'microphone', 'gps-track') */
+  /** Mutual exclusion across fields/records (e.g. 'microphone') */
   exclusiveKey?: string;
   conflictPolicy?: 'reject' | 'replace';
   /** Shared bounded concurrency pool (e.g. parallel attachment saves) */
@@ -221,6 +224,9 @@ export interface BackgroundTaskSnapshot<TMeta = unknown> {
   fieldId: string;
   sectionId?: string;
   label: string;
+  /** Name of the form the record belongs to, e.g. 'Site' */
+  formLabel?: string;
+  /** The record's HRID, which is its raw ID if it doesn't have one */
   recordLabel?: string;
   fieldLabel?: string;
   kind: BackgroundTaskKind;
@@ -269,6 +275,28 @@ export interface NavigateToFieldTarget {
   formId: string;
   fieldId: string;
   sectionId?: string;
+}
+
+type TaskRecordFields = Pick<
+  BackgroundTaskSnapshot,
+  'recordId' | 'recordLabel' | 'formLabel'
+>;
+
+/**
+ * The record's name to show beside its form. Undefined if it has no HRID, as
+ * the form name alone says more than a raw ID does. The ID is still returned
+ * if there is no form name either.
+ */
+export function getTaskRecordName(task: TaskRecordFields): string | undefined {
+  if (task.recordLabel && task.recordLabel !== task.recordId) {
+    return task.recordLabel;
+  }
+  return task.formLabel ? undefined : task.recordId;
+}
+
+/** Form and record on one line, e.g. 'Site · 1234' */
+export function describeTaskRecord(task: TaskRecordFields): string {
+  return [task.formLabel, getTaskRecordName(task)].filter(Boolean).join(' · ');
 }
 
 export function isActiveTaskStatus(status: BackgroundTaskStatus): boolean {
