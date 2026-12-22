@@ -804,11 +804,13 @@ export const useIsAuthorisedTo = ({
  * @param enabled When false, skips the query (used on record pages while the
  *   notebook is being torn down so hooks can stay unconditional). */
 export const useUiSpecLayout = ({
+  projectId,
   recordId,
   uiSpec,
   dataDb,
   enabled = true,
 }: {
+  projectId: string;
   recordId: string;
   uiSpec: CompiledNotebookUiSpec;
   dataDb: DataDbType;
@@ -816,7 +818,7 @@ export const useUiSpecLayout = ({
 }) => {
   // Query to fetch the relevant viewset
   return useQuery({
-    queryKey: ['record-ui-spec', recordId, uiSpec],
+    queryKey: [QUERY_KEY_PREFIX.recordUiSpec, projectId, recordId, uiSpec],
     enabled: enabled && !!recordId && !!uiSpec && !!dataDb,
     queryFn: async () => {
       const engine = new DataEngine({

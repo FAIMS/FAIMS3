@@ -13,6 +13,10 @@ export const QUERY_KEY_PREFIX = {
   overviewMapRecord: 'overview-map-record',
   recordFeatures: 'record-features',
   recordAudit: 'record-audit',
+  formData: 'formData',
+  recordContext: 'recordContext',
+  impliedRelationships: 'impliedRelationships',
+  recordUiSpec: 'record-ui-spec',
   impersonationUsers: 'impersonation-users',
   quickShareQr: 'quickShareQr',
 } as const;
@@ -24,6 +28,10 @@ export const PROJECT_SCOPED_PREFIXES = [
   QUERY_KEY_PREFIX.overviewMapRecord,
   QUERY_KEY_PREFIX.recordFeatures,
   QUERY_KEY_PREFIX.recordAudit,
+  QUERY_KEY_PREFIX.formData,
+  QUERY_KEY_PREFIX.recordContext,
+  QUERY_KEY_PREFIX.impliedRelationships,
+  QUERY_KEY_PREFIX.recordUiSpec,
 ] as const;
 
 /**

@@ -50,6 +50,7 @@ import {
 } from '../../context/slices/projectSlice';
 import {useAppSelector} from '../../context/store';
 import {useNotebookRoute} from '../../context/notebookRoute';
+import {QUERY_KEY_PREFIX} from '../../queryKeys';
 import {createProjectAttachmentService} from '../../utils/attachmentService';
 import {useIsOnline, useUiSpecLayout} from '../../utils/customHooks';
 import {tryLocalGetDataDb} from '../../utils/database';
@@ -205,7 +206,7 @@ export const EditRecordPage = () => {
     isRefetching,
     error,
   } = useQuery({
-    queryKey: ['formData', recordId],
+    queryKey: [QUERY_KEY_PREFIX.formData, projectId, recordId],
     queryFn: async () => {
       // Get the hydrated record data in the form format
       return await dataEngine().form.getExistingFormData({
@@ -224,6 +225,7 @@ export const EditRecordPage = () => {
 
   // Query to fetch the relevant viewset
   const relevantUiSpec = useUiSpecLayout({
+    projectId: projectId ?? '',
     recordId: recordId ?? '',
     uiSpec: uiSpec!,
     dataDb: dataDb!,

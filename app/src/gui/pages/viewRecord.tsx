@@ -71,6 +71,7 @@ import {
 } from '../../context/slices/projectSlice';
 import {useAppSelector} from '../../context/store';
 import {useNotebookRoute} from '../../context/notebookRoute';
+import {QUERY_KEY_PREFIX} from '../../queryKeys';
 import {createProjectAttachmentService} from '../../utils/attachmentService';
 import {tryLocalGetDataDb} from '../../utils/database';
 import {NOTEBOOK_LIST_ROUTE} from '../../utils/remoteProjectRemoval';
@@ -268,7 +269,13 @@ const ViewTabContent: React.FC<ViewTabContentProps> = ({
   // referencing them evaluate correctly. Until resolved, conditions see
   // missing values, matching previous behaviour.
   const {data: recordContext} = useQuery({
-    queryKey: ['recordContext', recordId, formData.formId, metadataValues],
+    queryKey: [
+      QUERY_KEY_PREFIX.recordContext,
+      notebook.projectId,
+      recordId,
+      formData.formId,
+      metadataValues,
+    ],
     queryFn: async (): Promise<RecordContext> => {
       const engine = getDataEngine();
       const parentValues = await resolveParentValues({
@@ -472,7 +479,12 @@ export const ViewRecordPage: React.FC = () => {
     isRefetching,
     error,
   } = useQuery({
-    queryKey: ['formData', recordId, specifiedRevisionId],
+    queryKey: [
+      QUERY_KEY_PREFIX.formData,
+      projectId,
+      recordId,
+      specifiedRevisionId,
+    ],
     queryFn: async () =>
       getDataEngine().form.getExistingFormData({
         recordId: recordId!,
@@ -490,7 +502,8 @@ export const ViewRecordPage: React.FC = () => {
   // Fetch implied relationships
   const {data: impliedRelationships} = useQuery({
     queryKey: [
-      'impliedRelationships',
+      QUERY_KEY_PREFIX.impliedRelationships,
+      projectId,
       recordId,
       formData?.context.revision.relationship,
     ],
