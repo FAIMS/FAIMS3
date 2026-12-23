@@ -19,6 +19,7 @@ import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import {GraphWidget, Metric, TextWidget} from 'aws-cdk-lib/aws-cloudwatch';
 import * as cw_actions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elb from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as elbTargets from 'aws-cdk-lib/aws-elasticloadbalancingv2-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -115,6 +116,8 @@ export class EC2CouchDB extends Construct {
   public readonly securityGroup: ec2.SecurityGroup;
   /** The secret containing the CouchDB admin user/password */
   public readonly passwordSecret: sm.Secret;
+  /** Private A record behind {@link internalHostname}. */
+  private readonly internalDnsRecord: route53.ARecord;
   /** Shared ALB */
   private readonly sharedBalancer: SharedBalancer;
   /** EC2 Target group (only when attachToPublicAlb) */
@@ -539,7 +542,7 @@ EOL`,
       }
     );
 
-    new route53.ARecord(this, 'CouchInternalARecord', {
+    this.internalDnsRecord = new route53.ARecord(this, 'CouchInternalARecord', {
       zone: internalZone,
       recordName: 'couchdb',
       target: route53.RecordTarget.fromIpAddresses(
@@ -603,6 +606,37 @@ EOL`,
     // Public hostname (ALB → proxy or this instance, depending on attachToPublicAlb).
     this.couchEndpoint = `https://${props.domainName}:${this.exposedPort}`;
     this.dataVolume = dataVolume;
+  }
+
+  /**
+   * Allow Conductor tasks to reach Couch on :5984 inside the VPC, and hold
+   * Conductor's ECS service until that path exists.
+   */
+  public wireConductor(conductor: {
+    serviceSecurityGroup: ec2.ISecurityGroup;
+    fargateService: ecs.FargateService;
+  }): void {
+    this.securityGroup.connections.allowFrom(
+      conductor.serviceSecurityGroup,
+      ec2.Port.tcp(this.internalPort),
+      'Allow traffic from Conductor tasks to CouchDB'
+    );
+    this.holdUntilInternallyReachable(conductor.fargateService);
+  }
+
+  /**
+   * Make an ECS service that uses {@link internalEndpoint} wait for the private
+   * DNS record and the instance security group rules.
+   *
+   * The endpoint is a plain string, so CloudFormation cannot infer this order.
+   * Conductor passes its `/up` health check without Couch, so tasks that start
+   * too early replace healthy ones and skip startup migration.
+   *
+   * Pass the service, not its parent construct: the ingress rules reference the
+   * parent's security group, which would make the dependency circular.
+   */
+  public holdUntilInternallyReachable(service: ecs.FargateService): void {
+    service.node.addDependency(this.internalDnsRecord, this.securityGroup);
   }
 
   /**
