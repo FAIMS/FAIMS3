@@ -85,7 +85,9 @@ function capacitorCoordinatesToFaimsPosition(
       timestamp: timestamp,
       altitude: position.altitude ?? null,
       speed: position.speed ?? null,
-      heading: position.heading ?? null,
+      // Stored `heading` is direction of travel. `position.heading` can be the
+      // compass bearing instead.
+      heading: position.course ?? null,
       accuracy: position.accuracy,
       altitude_accuracy: position.altitudeAccuracy ?? null,
     },

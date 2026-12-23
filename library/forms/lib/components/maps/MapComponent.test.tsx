@@ -100,17 +100,23 @@ const SYDNEY: Position = {
     accuracy: 10,
     altitude: null,
     altitudeAccuracy: null,
-    heading: 45,
+    // Deliberately unlike `course`: the plugin's `heading` may be a compass
+    // bearing, which must never be drawn as the GPS fallback.
+    heading: 300,
+    magneticHeading: 299,
+    trueHeading: 300,
+    headingAccuracy: 10,
+    course: 45,
     speed: 1.5,
   },
 };
 
 /** Create a GPS sample with a chosen course and speed. */
-function gpsSample(heading: number | null, speed: number | null): Position {
+function gpsSample(course: number | null, speed: number | null): Position {
   return {
     ...SYDNEY,
     timestamp: Date.now(),
-    coords: {...SYDNEY.coords, heading, speed},
+    coords: {...SYDNEY.coords, course, speed},
   };
 }
 
@@ -156,6 +162,7 @@ async function renderMap(): Promise<Map> {
 
   await waitFor(() => {
     expect(created).toBeDefined();
+    expect(watchState.callback).toBeDefined();
   });
   return created!;
 }
@@ -373,7 +380,7 @@ describe('MapComponent heading', () => {
     );
   });
 
-  it('falls back to GPS heading when the compass is missing', async () => {
+  it('falls back to GPS course when the compass is missing', async () => {
     const map = await renderMap();
 
     await act(async () => {

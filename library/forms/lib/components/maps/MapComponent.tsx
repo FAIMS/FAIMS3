@@ -10,7 +10,7 @@
  * - Integration with parent component through callback
  */
 
-import {Geolocation, Position} from '@capacitor/geolocation';
+import type {Position} from '@capacitor/geolocation';
 import {Box} from '@mui/material';
 import {View} from 'ol';
 import {Extent} from 'ol/extent';
@@ -52,6 +52,7 @@ import {
   displayHeadingDegrees,
   isFiniteHeading,
 } from './heading';
+import {startGpsWatch} from './gpsWatch';
 import {headingIndicatorCoordinate} from './headingIndicator';
 import {loadLastLocation, saveLastLocation} from './lastKnownLocation';
 import {magneticDeclination} from './magneticDeclination';
@@ -275,7 +276,6 @@ const MapComponentImpl = (props: MapComponentProps) => {
   const {data: currentPosition} = useCurrentLocation();
 
   const positionLayerRef = useRef<VectorLayer>();
-  const watchIdRef = useRef<string | null>(null);
   const liveLocationRef = useRef<Position | null>(null);
   // Keep sensor updates out of React state so each reading does not rerender the map.
   // Refs let createLiveCursorFeatures (captured once) read the latest sample.
@@ -306,7 +306,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
 
   /**
    * Initializes the map instance with base tile layers and zoom controls.
-   * Adds the live cursor layer and sets up GPS tracking.
+   * Adds the live cursor layer, which the GPS watch and compass then update.
    *
    * @param element The HTML element to attach the map to
    * @returns The initialized OpenLayers Map instance
@@ -345,74 +345,36 @@ const MapComponentImpl = (props: MapComponentProps) => {
     const liveCursor = createLiveCursorFeatures(theMap);
     liveCursorRef.current = liveCursor;
 
-    // ~1 Hz live cursor. Capacitor reads these options differently per platform:
-    // - Android (plugin >= 7.1): `timeout` is the fused-location interval, and
-    //   `minimumUpdateInterval` is a hard floor. The plugin default floor is
-    //   5000 ms, which is what made the marker lag. On a watch, `timeout` is
-    //   not a wait deadline (that meaning applies to getCurrentPosition).
-    // - iOS: both interval fields are ignored. CLLocationManager delivers on
-    //   its own cadence, typically ~1 Hz while moving and slower when still.
-    // - Web: `minimumUpdateInterval` is ignored. `timeout` is the browser's
-    //   max wait for a fix, not an interval; the browser chooses the rate.
-    // `coords.heading` is GPS course-over-ground and only changes with a fix.
-    // The bearing triangle prefers the device compass and uses GPS as fallback.
-    Geolocation.watchPosition(
-      {
-        enableHighAccuracy: true,
-        timeout: 1000,
-        maximumAge: 0,
-        minimumUpdateInterval: 1000,
-      },
-      (position, err) => {
-        if (!mapMountedRef.current) {
-          return;
-        }
-
-        if (err) {
-          logWarn('Geolocation error:', err.message || err);
-          setLocationAvailable(false);
-          return;
-        }
-        if (position) {
-          liveLocationRef.current = position;
-          liveCursor.updateCursorLocation(position);
-          // Persist so the next map open uses this location instead of Sydney
-          saveLastLocation([
-            position.coords.longitude,
-            position.coords.latitude,
-          ]);
-          setLocationAvailable(true);
-        }
-      }
-    )
-      .then(id => {
-        if (!mapMountedRef.current) {
-          void Geolocation.clearWatch({id}).catch(error =>
-            logWarn('Failed to clear GPS watch on unmount:', error)
-          );
-          return;
-        }
-
-        watchIdRef.current = id;
-      })
-      .catch(error => {
-        logWarn('Failed to start GPS watch:', error);
-      });
-
     return theMap;
   }, []);
 
-  // Clean up the location watcher and any still-queued tile fetches.
+  // Track the device while the map is open. The bearing triangle prefers the
+  // device compass; GPS course-over-ground, which only changes with a fix, is
+  // its fallback.
+  useEffect(() => {
+    if (!map) {
+      return;
+    }
+    return startGpsWatch({
+      onPosition: position => {
+        liveLocationRef.current = position;
+        liveCursorRef.current?.updateCursorLocation(position);
+        // Persist so the next map open uses this location instead of Sydney
+        saveLastLocation([position.coords.longitude, position.coords.latitude]);
+        setLocationAvailable(true);
+      },
+      onError: error => {
+        logWarn('Geolocation error:', error.message || error);
+        setLocationAvailable(false);
+      },
+    });
+  }, [map]);
+
+  // Clean up the map and any still-queued tile fetches.
   useEffect(() => {
     mapMountedRef.current = true;
     return () => {
       mapMountedRef.current = false;
-      if (watchIdRef.current !== null) {
-        Geolocation.clearWatch({id: watchIdRef.current}).catch(error =>
-          logWarn('Failed to clear GPS watch on unmount:', error)
-        );
-        watchIdRef.current = null;
-      }
       const theMap = olMapRef.current;
       if (!theMap) {
         return;
@@ -737,14 +699,15 @@ const MapComponentImpl = (props: MapComponentProps) => {
         position.coords.longitude
       );
 
-      const {heading, speed} = position.coords;
+      // `course`, not `heading`: `heading` prefers the compass.
+      const {course, speed} = position.coords;
       if (
         speed != null &&
         Number.isFinite(speed) &&
         speed >= GPS_HEADING_MIN_SPEED_MPS &&
-        isFiniteHeading(heading)
+        isFiniteHeading(course)
       ) {
-        reliableGpsHeading = heading;
+        reliableGpsHeading = course;
       } else {
         // Do not present an old course as the current direction while stationary.
         reliableGpsHeading = null;
