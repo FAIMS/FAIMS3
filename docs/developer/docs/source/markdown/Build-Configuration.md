@@ -256,14 +256,15 @@ These strings are labels. The storage id is `identity.serverId`.
 
 ### `notebookAndRecordUX` — notebook/record presentation
 
-| Field                     | Type    | Default   | Notes                                         |
-| ------------------------- | ------- | --------- | --------------------------------------------- |
-| `notebookName`            | string  | `project` | Display name for a notebook.                  |
-| `notebookListType`        | string  | `tabs`    | `tabs` \| `headings`.                         |
-| `navigation`              | string  | `none`    | `none` \| `breadcrumbs`.                      |
-| `showStatusTab`           | boolean | `true`    | Show the record "Status" tab.                 |
-| `showNewNotebook`         | boolean | `true`    | Show the "New notebook" action in the app.    |
-| `showRecordSummaryCounts` | boolean | `true`    | Show record summary counts on notebook cards. |
+| Field                     | Type    | Default   | Notes                                                                                                                                                                                                                                                 |
+| ------------------------- | ------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notebookName`            | string  | `project` | Display name for a notebook.                                                                                                                                                                                                                          |
+| `notebookListType`        | string  | `tabs`    | `tabs` \| `headings`.                                                                                                                                                                                                                                 |
+| `navigation`              | string  | `none`    | `none` \| `breadcrumbs`.                                                                                                                                                                                                                              |
+| `showStatusTab`           | boolean | `true`    | Show the record "Status" tab.                                                                                                                                                                                                                         |
+| `showNewNotebook`         | boolean | `true`    | Show the "New notebook" action in the app.                                                                                                                                                                                                            |
+| `showRecordSummaryCounts` | boolean | `true`    | Show record summary counts on notebook cards.                                                                                                                                                                                                         |
+| `gpsTrackMaxPoints`       | number  | `17280`   | Most points any GPS track can hold, from 10 to 150000. The default is 24 hours at one point every 5 seconds. Emitted as `VITE_GPS_TRACK_MAX_POINTS` for the app, which enforces it, and the designer, which limits each field's Maximum Points to it. |
 
 ### `maps` — tiles and address autosuggest
 

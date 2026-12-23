@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {describe, expect, it} from 'vitest';
-import {createAsyncMutex, createAsyncSemaphore} from './asyncMutex';
+import {createAsyncMutex, createAsyncSemaphore} from '../src/asyncMutex';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 

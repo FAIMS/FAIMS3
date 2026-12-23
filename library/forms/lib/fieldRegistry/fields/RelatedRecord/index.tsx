@@ -12,6 +12,7 @@ import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import LinkIcon from '@mui/icons-material/Link';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import SearchIcon from '@mui/icons-material/Search';
+import {useBackgroundTaskStore} from '../../../backgroundTasks';
 import {RecordDeleteConfirmDialog} from '../../../components/RecordDeleteConfirmDialog';
 import {
   Alert,
@@ -527,6 +528,7 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
   const [deletePending, setDeletePending] = useState(false);
 
   const queryClient = useQueryClient();
+  const taskStore = useBackgroundTaskStore();
 
   // Route changes are blocked while a photo/file is still writing to PouchDB.
   // Creating a related record would persist the child but never navigate, so
@@ -639,37 +641,43 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
   const handleLinkExisting = async (record: HydratedRecord) => {
     setLinkError(undefined);
     const engine = props.config.dataEngine();
+    const targetRecordId = record.record._id;
     // The engine judges whether a dead link still holds a single-link field,
     // as it does on create, so the two paths cannot disagree.
     const deletedTargetIds = props.multiple
       ? undefined
       : await engine.form.deletedLinkTargets(normalizedLinks);
-    // Both halves come from one place, so a caller outside a form derives the
-    // same link this field does.
-    const {fieldValue, relationship} = relatedLinkWrites({
-      fieldId: props.fieldId,
-      relationType: props.relation_type,
-      parentRecordId: props.config.recordId,
-      targetRecordId: record.record._id,
-      // The stored blob, not the parsed links, matching the create path above:
-      // a value the schema refuses still occupies a single-link field.
-      currentFieldValue: rawValue,
-      targetRelationship: record.revision.relationship,
-      // Matches how detaching writes it back: an array while the field takes
-      // many, a bare entry while it takes one.
-      isMultiple: props.multiple,
-      deletedTargetIds,
-    });
+    // One writer at a time: a background task may be saving to the target, and
+    // may have moved it on from the revision that was listed.
+    await taskStore.runExclusiveForRecord(targetRecordId, async () => {
+      const target = await engine.hydrated.getHydratedRecord({
+        recordId: targetRecordId,
+        config: {conflictBehaviour: 'pickLast'},
+      });
+      // Both halves come from one place, so a caller outside a form derives the
+      // same link this field does.
+      const {fieldValue, relationship} = relatedLinkWrites({
+        fieldId: props.fieldId,
+        relationType: props.relation_type,
+        parentRecordId: props.config.recordId,
+        targetRecordId,
+        // The stored blob, not the parsed links, matching the create path above:
+        // a value the schema refuses still occupies a single-link field.
+        currentFieldValue: rawValue,
+        targetRelationship: target.revision.relationship,
+        // Matches how detaching writes it back: an array while the field takes
+        // many, a bare entry while it takes one.
+        isMultiple: props.multiple,
+        deletedTargetIds,
+      });
 
-    // The field value is form state; the target's revision is not.
-    props.setFieldData(fieldValue);
-    await engine.hydrated.updateRevision(
-      {
-        ...record.revision,
-        relationship,
-      },
-      {bumpRevisionUpdatedAt: true, bumpRecordUpdatedAt: true}
-    );
+      // The field value is form state; the target's revision is not.
+      props.setFieldData(fieldValue);
+      await engine.hydrated.updateRevision(
+        {...target.revision, relationship},
+        {bumpRevisionUpdatedAt: true, bumpRecordUpdatedAt: true}
+      );
+    });
     // Commit, as creating and detaching both do: the target already points back,
     // so leaving the parent's half in debounced form state is a half link for as
     // long as the operator stays on the form.
@@ -709,39 +717,47 @@ const FullRelatedRecordField = (props: FullRelatedRecordFieldProps) => {
   // offered for Linked; see menu below).
   const handleDetachLink = async (link: FieldValueEntry) => {
     const engine = props.config.dataEngine();
-    const peer = await engine.hydrated.getHydratedRecord({
-      recordId: link.record_id,
-      config: {conflictBehaviour: 'pickLast'},
-    });
-    if (
-      !canEditProjectRecord({
-        decodedToken: props.config.decodedToken,
-        projectId: props.config.projectId,
-        recordCreatedBy: peer.record.createdBy,
-        actingUserId: props.config.user,
-      })
-    ) {
-      return;
-    }
-    const rel = peer.revision.relationship;
-    const linked = rel?.linked ?? [];
-    const newLinked = linked.filter(
-      inst =>
-        !(
-          inst.recordId === props.config.recordId &&
-          inst.fieldId === props.fieldId
-        )
+    // One writer at a time: a background task may be saving to the peer
+    const isDetached = await taskStore.runExclusiveForRecord(
+      link.record_id,
+      async () => {
+        const peer = await engine.hydrated.getHydratedRecord({
+          recordId: link.record_id,
+          config: {conflictBehaviour: 'pickLast'},
+        });
+        if (
+          !canEditProjectRecord({
+            decodedToken: props.config.decodedToken,
+            projectId: props.config.projectId,
+            recordCreatedBy: peer.record.createdBy,
+            actingUserId: props.config.user,
+          })
+        ) {
+          return false;
+        }
+        const rel = peer.revision.relationship;
+        const linked = rel?.linked ?? [];
+        const newLinked = linked.filter(
+          inst =>
+            !(
+              inst.recordId === props.config.recordId &&
+              inst.fieldId === props.fieldId
+            )
+        );
+        await engine.hydrated.updateRevision(
+          {
+            ...peer.revision,
+            relationship: {
+              ...(rel ?? {}),
+              linked: newLinked,
+            },
+          },
+          {bumpRevisionUpdatedAt: true, bumpRecordUpdatedAt: true}
+        );
+        return true;
+      }
     );
-    await engine.hydrated.updateRevision(
-      {
-        ...peer.revision,
-        relationship: {
-          ...(rel ?? {}),
-          linked: newLinked,
-        },
-      },
-      {bumpRevisionUpdatedAt: true, bumpRecordUpdatedAt: true}
-    );
+    if (!isDetached) return;
     const remaining = normalizedLinks.filter(
       l => l.record_id !== link.record_id
     );

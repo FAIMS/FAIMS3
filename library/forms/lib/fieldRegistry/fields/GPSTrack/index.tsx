@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: Apache-2.0
+import {logError} from '@faims3/data-model';
+import DeleteIcon from '@mui/icons-material/Delete';
+import GpsFixedIcon from '@mui/icons-material/GpsFixed';
+import RouteIcon from '@mui/icons-material/Route';
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Paper,
+  Stack,
+  Typography,
+  useTheme,
+} from '@mui/material';
+import React, {useCallback, useMemo, useState} from 'react';
+import {z} from 'zod';
+import {
+  RecordingButtons,
+  recordingControls,
+  useBackgroundProcess,
+} from '../../../backgroundTasks';
+import {FailedTaskAlert} from '../../../backgroundTasks/components/FailedTaskAlert';
+import {ConfirmDialog} from '../../../components/ConfirmDialog';
+import {MapPreview} from '../../../components/maps/MapPreview';
+import {LocationPermissionIssue} from '../../../components/PermissionAlerts';
+import {
+  FullFormConfig,
+  FullFormManagerConfig,
+} from '../../../formModule/formManagers/types';
+import {MapRenderer} from '../../../rendering/fields/view/specialised/Mapping';
+import {schemaWithAbsent} from '../../../validationModule/readableErrors';
+import {FieldInfo} from '../../types';
+import FieldWrapper from '../wrappers/FieldWrapper';
+import {createGPSTrackTask} from './trackingTask';
+import {formatDistance} from './trackUtils';
+import {
+  DEFAULT_GPS_MAX_POINTS,
+  DEFAULT_GPS_MIN_DISTANCE_METERS,
+  DEFAULT_GPS_REFRESH_RATE_SECONDS,
+  DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+  DEFAULT_GPS_TIMEOUT_MS,
+  GPSTrackComponentProps,
+  GPSTrackFeature,
+  GPSTrackFieldProps,
+  GPSTrackPropsSchema,
+  GPSTrackTaskMeta,
+} from './types';
+
+export {
+  GPSTrackPropsSchema,
+  type GPSTrackFeature,
+  type GPSTrackFieldProps,
+} from './types';
+
+interface FullGPSTrackProps extends GPSTrackComponentProps {
+  config: FullFormConfig;
+}
+
+/** Shares the row equally on phones without stretching on wide screens */
+const TRACKING_BUTTON_SX = {
+  flex: '1 1 0',
+  maxWidth: 200,
+  whiteSpace: 'nowrap',
+} as const;
+
+// ============================================================================
+// Preview Mode
+// ============================================================================
+
+const GPSTrackPreview: React.FC<GPSTrackComponentProps> = props => {
+  const {
+    label,
+    helperText,
+    required,
+    advancedHelperText,
+    refreshRateSeconds = DEFAULT_GPS_REFRESH_RATE_SECONDS,
+    saveIntervalSeconds = DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+    minDistanceMeters = DEFAULT_GPS_MIN_DISTANCE_METERS,
+  } = props;
+  const theme = useTheme();
+
+  return (
+    <FieldWrapper
+      heading={label}
+      subheading={helperText}
+      required={required}
+      advancedHelperText={advancedHelperText}
+      errors={props.state.meta.errors as unknown as string[]}
+    >
+      <Paper
+        sx={{
+          padding: theme.spacing(3),
+          textAlign: 'center',
+          bgcolor: theme.palette.grey[100],
+          borderRadius: 4,
+          marginTop: theme.spacing(1.5),
+        }}
+      >
+        <RouteIcon sx={{fontSize: 40, color: 'text.secondary', mb: 1}} />
+        <Typography variant="subtitle1" gutterBottom>
+          GPS Track (Preview Mode)
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Samples every {refreshRateSeconds}s · Auto-saves every{' '}
+          {saveIntervalSeconds}s
+          {minDistanceMeters > 0 ? ` · Min move ${minDistanceMeters}m` : ''}
+        </Typography>
+      </Paper>
+    </FieldWrapper>
+  );
+};
+
+// ============================================================================
+// Full Mode
+// ============================================================================
+
+const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
+  const {
+    label,
+    buttonLabelText,
+    helperText,
+    required,
+    advancedHelperText,
+    disabled = false,
+    refreshRateSeconds = DEFAULT_GPS_REFRESH_RATE_SECONDS,
+    saveIntervalSeconds = DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+    enableHighAccuracy = true,
+    minDistanceMeters = DEFAULT_GPS_MIN_DISTANCE_METERS,
+    maxPoints: fieldMaxPoints = DEFAULT_GPS_MAX_POINTS,
+    timeout = DEFAULT_GPS_TIMEOUT_MS,
+    state,
+    fieldId,
+    setFieldData,
+  } = props;
+
+  const theme = useTheme();
+  const managerConfig = props.config as FullFormManagerConfig;
+  const {recordId, formId, formLabel, recordLabel} = managerConfig.taskContext;
+  const appName = props.config.appName ?? 'FAIMS3';
+  const maxPoints = Math.min(fieldMaxPoints, props.config.gpsTrackMaxPoints);
+  const trackLabel = label || 'GPS Track';
+
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+
+  const {activeTask, failedTask, start, dispatchAction, retry, dismissFailed} =
+    useBackgroundProcess<GPSTrackTaskMeta, GPSTrackFeature | null>({
+      recordId,
+      fieldId,
+    });
+
+  const isTracking = Boolean(activeTask);
+  const isPaused = activeTask?.meta.isPaused ?? false;
+  const isSaving =
+    activeTask?.meta.isSaving === true || activeTask?.status === 'completing';
+
+  // A failed final save leaves points that only the failed task still holds
+  const hasUnsavedFailure = failedTask?.hasUnsavedData ?? false;
+
+  const storedTrack = (state.value?.data ?? null) as GPSTrackFeature | null;
+  const storedPointCount = storedTrack?.properties?.pointCount ?? 0;
+  const storedDistance = storedTrack?.properties?.totalDistanceMeters ?? 0;
+  const isFull = !isTracking && storedPointCount >= maxPoints;
+
+  const displayPointCount = activeTask
+    ? activeTask.meta.pointCount
+    : storedPointCount;
+  const displayDistance = activeTask
+    ? activeTask.meta.totalDistanceMeters
+    : storedDistance;
+  const accuracy = activeTask?.meta.lastAccuracyMeters ?? null;
+  const unsavedPoints = activeTask?.meta.unsavedPoints ?? 0;
+  const lastSavedAt = activeTask?.meta.lastSavedAt ?? null;
+  const stats = [
+    {label: 'Points', value: String(displayPointCount)},
+    {label: 'Distance', value: formatDistance(displayDistance)},
+    ...(accuracy === null
+      ? []
+      : [{label: 'Accuracy', value: `±${Math.round(accuracy)} m`}]),
+  ];
+
+  const mapConfig = useMemo(() => props.config.mapConfig(), [props.config]);
+
+  const startButtonLabel =
+    buttonLabelText ??
+    (storedPointCount > 0 ? 'Continue Track' : 'Start GPS Track');
+
+  const handleStart = useCallback(() => {
+    setLocalError(null);
+    if (failedTask) {
+      dismissFailed();
+    }
+
+    try {
+      start({
+        recordId,
+        formId,
+        fieldId,
+        label: trackLabel,
+        formLabel,
+        recordLabel,
+        fieldLabel: label || fieldId,
+        typeBadge: {label: 'GPS track', icon: <RouteIcon />},
+        scope: 'lineage',
+        dedupeKey: `gps-track:${recordId}:${fieldId}`,
+        controls: recordingControls(false),
+        ...createGPSTrackTask({
+          label: trackLabel,
+          storedTrack,
+          refreshRateSeconds,
+          saveIntervalSeconds,
+          minDistanceMeters,
+          maxPoints,
+          enableHighAccuracy,
+          timeoutMs: timeout,
+        }),
+      });
+    } catch (e) {
+      logError(e);
+      setLocalError(
+        e instanceof Error ? e.message : 'Failed to start GPS tracking.'
+      );
+    }
+  }, [
+    failedTask,
+    dismissFailed,
+    storedTrack,
+    refreshRateSeconds,
+    saveIntervalSeconds,
+    start,
+    recordId,
+    formId,
+    fieldId,
+    label,
+    trackLabel,
+    formLabel,
+    recordLabel,
+    enableHighAccuracy,
+    timeout,
+    minDistanceMeters,
+    maxPoints,
+  ]);
+
+  const handleSaveNow = useCallback(() => {
+    void dispatchAction('save-now');
+  }, [dispatchAction]);
+
+  const handleRemove = useCallback(() => {
+    if (isTracking) return;
+    // Otherwise a retry could bring the removed track back
+    dismissFailed();
+    setFieldData(null);
+    setLocalError(null);
+  }, [isTracking, dismissFailed, setFieldData]);
+
+  const showPermissionAlert =
+    activeTask?.meta.permissionError === true ||
+    failedTask?.meta.permissionError === true;
+
+  // FailedTaskAlert already says what went wrong, when it is showing
+  const displayedError =
+    localError ?? (showPermissionAlert ? failedTask?.error : null);
+  let relevantErrors = state.meta.errors as unknown as string[];
+  if (displayedError) {
+    relevantErrors = [...relevantErrors, displayedError];
+  }
+
+  return (
+    <FieldWrapper
+      heading={label}
+      subheading={
+        helperText ??
+        `Records GPS points every ${refreshRateSeconds}s and syncs every ${saveIntervalSeconds}s`
+      }
+      required={required}
+      advancedHelperText={advancedHelperText}
+      errors={relevantErrors}
+    >
+      <Box sx={{width: '100%', mt: 1}}>
+        {failedTask && !showPermissionAlert && (
+          <FailedTaskAlert
+            task={failedTask}
+            fallbackMessage="GPS track recording failed."
+            onRetry={() => void retry()}
+            onDismiss={dismissFailed}
+          />
+        )}
+
+        {activeTask?.problem && (
+          <Alert severity="warning" sx={{mb: 1.5}}>
+            {activeTask.problem}
+          </Alert>
+        )}
+
+        <Stack
+          direction="row"
+          sx={{alignItems: 'center', flexWrap: 'wrap', gap: 1}}
+        >
+          {!isTracking && !isFull && (
+            <Button
+              variant="contained"
+              color="primary"
+              startIcon={<GpsFixedIcon />}
+              disabled={disabled || hasUnsavedFailure}
+              onClick={handleStart}
+            >
+              {startButtonLabel}
+            </Button>
+          )}
+
+          {isTracking && (
+            <RecordingButtons
+              isPaused={isPaused}
+              isSaving={isSaving}
+              stopLabel="Stop & Save"
+              onAction={dispatchAction}
+              buttonSx={TRACKING_BUTTON_SX}
+            />
+          )}
+
+          {!isTracking && storedPointCount > 0 && !disabled && (
+            <Button
+              variant="text"
+              color="error"
+              startIcon={<DeleteIcon />}
+              onClick={() => setConfirmingRemoval(true)}
+            >
+              Remove Track
+            </Button>
+          )}
+        </Stack>
+
+        {isFull && (
+          <Alert severity="info" sx={{mt: 1.5}}>
+            This track has reached its limit of {maxPoints.toLocaleString()}{' '}
+            points. To record another one here, remove it first.
+          </Alert>
+        )}
+
+        <ConfirmDialog
+          open={confirmingRemoval && !isTracking}
+          title="Remove this GPS track?"
+          confirmLabel="Remove track"
+          cancelLabel="Keep track"
+          onClose={() => setConfirmingRemoval(false)}
+          onConfirm={() => {
+            setConfirmingRemoval(false);
+            handleRemove();
+          }}
+        >
+          <Typography>
+            This deletes all {storedPointCount.toLocaleString()} points (
+            {formatDistance(storedDistance)}) from “{trackLabel}”
+            {hasUnsavedFailure && ', including points not saved yet'}.{' '}
+            <strong>You can’t undo this.</strong>
+          </Typography>
+        </ConfirmDialog>
+
+        {isTracking && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{display: 'block', mt: 1}}
+          >
+            You can keep working in other sections while this records.
+          </Typography>
+        )}
+
+        {showPermissionAlert && (
+          <Box sx={{mt: 1.5}}>
+            <LocationPermissionIssue appName={appName} />
+          </Box>
+        )}
+
+        {(isTracking || displayPointCount > 0) && (
+          <Paper
+            variant="outlined"
+            sx={{p: 1.5, mt: 1.5, backgroundColor: theme.palette.grey[50]}}
+          >
+            {isTracking && (
+              <Chip
+                size="small"
+                color={isPaused ? 'default' : 'error'}
+                label={isPaused ? 'Paused' : 'Recording'}
+                sx={{mb: 1}}
+              />
+            )}
+
+            <Box
+              component="dl"
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                columnGap: 1,
+                m: 0,
+              }}
+            >
+              {stats.map(({label: statLabel, value}) => (
+                // Reversed so the value reads first but the label comes first
+                // in the markup, as a description list needs
+                <Box
+                  key={statLabel}
+                  sx={{display: 'flex', flexDirection: 'column-reverse'}}
+                >
+                  <Typography
+                    component="dt"
+                    variant="caption"
+                    color="text.secondary"
+                  >
+                    {statLabel}
+                  </Typography>
+                  <Typography
+                    component="dd"
+                    variant="body1"
+                    sx={{
+                      m: 0,
+                      fontWeight: 600,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {value}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+
+            {isTracking && (
+              <Stack
+                direction="row"
+                sx={{
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  columnGap: 1,
+                  mt: 1,
+                  pt: 0.5,
+                  borderTop: 1,
+                  borderColor: 'divider',
+                }}
+              >
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{minWidth: 0, fontVariantNumeric: 'tabular-nums'}}
+                >
+                  {lastSavedAt
+                    ? `Saved ${new Date(lastSavedAt).toLocaleTimeString()}`
+                    : 'Not saved yet'}
+                  {unsavedPoints > 0 ? ` · ${unsavedPoints} to save` : ''}
+                </Typography>
+                <Button
+                  size="small"
+                  disabled={isSaving || unsavedPoints === 0}
+                  onClick={handleSaveNow}
+                  sx={{flexShrink: 0, whiteSpace: 'nowrap', minHeight: 36}}
+                >
+                  Save now
+                </Button>
+              </Stack>
+            )}
+          </Paper>
+        )}
+
+        {storedTrack && (
+          <Box sx={{mt: 2}}>
+            <MapPreview value={storedTrack} config={mapConfig} />
+          </Box>
+        )}
+      </Box>
+    </FieldWrapper>
+  );
+};
+
+// ============================================================================
+// Main Export & Field Spec
+// ============================================================================
+
+/** GPSTrack field component — routes to preview or full mode. */
+export const GPSTrack: React.FC<GPSTrackComponentProps> = props => {
+  if (props.config.mode === 'preview') {
+    return <GPSTrackPreview {...props} />;
+  } else if (props.config.mode === 'full') {
+    return <GPSTrackFull {...props} config={props.config as FullFormConfig} />;
+  }
+  return null;
+};
+
+/**
+ * Checks a stored track without visiting its points. The form validates every
+ * field on each keystroke, and a track can hold tens of thousands of points.
+ */
+const StoredTrackSchema = z.custom<GPSTrackFeature>(value => {
+  const track = value as Partial<GPSTrackFeature> | null | undefined;
+  return (
+    track?.type === 'Feature' &&
+    (track.geometry?.type === 'Point' ||
+      track.geometry?.type === 'LineString') &&
+    Array.isArray(track.geometry.coordinates) &&
+    Array.isArray(track.properties?.points) &&
+    track.properties.points.length > 0
+  );
+});
+
+/** Accepts no track, unless the field is required. */
+const valueSchema = (props: GPSTrackFieldProps) => {
+  const schema = schemaWithAbsent(
+    null,
+    z.union([StoredTrackSchema, z.null()], {
+      error: 'A GPS track is required',
+    })
+  );
+  if (props.required) {
+    return schema.refine(val => val !== null, {
+      message: 'A GPS track is required',
+    });
+  }
+  return schema;
+};
+
+/** Field specification for registering the GPSTrack component. */
+export const gpsTrackFieldSpec: FieldInfo<GPSTrackComponentProps> = {
+  namespace: 'faims-custom',
+  name: 'GPSTrack',
+  returns: 'faims-core::JSON',
+  component: GPSTrack,
+  fieldPropsSchema: GPSTrackPropsSchema,
+  fieldDataSchemaFunction: valueSchema,
+  view: {component: MapRenderer, config: {}},
+};

@@ -21,6 +21,7 @@ import {
   NavigationType,
 } from './types';
 import {logError} from '../../../logging';
+import {useBackgroundTaskStore} from '../../../backgroundTasks/context';
 
 // ============================================================================
 // Types
@@ -124,6 +125,7 @@ export function useNavigationDataPreparation({
   flushSave,
 }: UseNavigationDataPreparationParams): UseNavigationDataPreparationResult {
   const dataEngine = useMemo(() => config.dataEngine(), [config]);
+  const taskStore = useBackgroundTaskStore();
 
   // ---------------------------------------------------------------------------
   // Query for navigation information
@@ -268,49 +270,69 @@ export function useNavigationDataPreparation({
     // Create the onCreate handler
     const onCreate = async () => {
       try {
-        // Get parent form data
-        const parentFormData = await dataEngine.form.getExistingFormData({
-          recordId: head.recordId,
-          revisionId: head.revisionId,
-        });
+        const res = await taskStore.runExclusiveForRecord(
+          head.recordId,
+          async () => {
+            const activeLease = await taskStore.getCurrentLease(head.recordId);
+            // Get parent form data (honouring any active detached revision lease)
+            const parentFormData = await dataEngine.form.getExistingFormData({
+              recordId: head.recordId,
+              revisionId: activeLease?.revisionId ?? head.revisionId,
+            });
 
-        // Get the related field value
-        const relevantFieldValue = parentFormData.data[head.fieldId]?.data;
-        const {success, error} =
-          relatedFieldValueSchema.safeParse(relevantFieldValue);
+            // Get the related field value
+            const relevantFieldValue = parentFormData.data[head.fieldId]?.data;
+            const {success, error} =
+              relatedFieldValueSchema.safeParse(relevantFieldValue);
 
-        if (!success) {
-          onError(
-            'Failed to parse related field data. Try refreshing the app or contact a system administrator.'
-          );
-          logError(new Error('Failed to parse related field value:'), {error});
+            if (!success) {
+              onError(
+                'Failed to parse related field data. Try refreshing the app or contact a system administrator.'
+              );
+              logError(new Error('Failed to parse related field value:'), {
+                error,
+              });
+              return null;
+            }
+
+            // The engine derives the related form, the relation and its vocab
+            // pair from the field, writes the new row's own edge, and hands back
+            // what the parent's field must hold.
+            const created = await dataEngine.form.createRelatedRecord({
+              parentRecordId: head.recordId,
+              parentFieldId: head.fieldId,
+              createdBy: config.user,
+              parentFieldValue: relevantFieldValue,
+            });
+
+            // The AVP blob, not the field's stricter form value: a link already
+            // stored with the legacy empty vocab pair comes back through here.
+            parentFormData.data[head.fieldId].data = created.linked;
+
+            // The parent may have been revised since this child was opened, and
+            // only a revision with no parent can be saved in 'new' mode
+            const parentMode = parentFormData.context.revision.parents.length
+              ? 'parent'
+              : (activeLease?.mode ?? head.parentMode);
+
+            // Update parent revision
+            await dataEngine.form.updateRevision({
+              revisionId: parentFormData.revisionId,
+              mode: parentMode,
+              recordId: parentFormData.context.record._id,
+              update: parentFormData.data,
+              updatedBy: activeUser,
+              bumpRevisionUpdatedAt: true,
+              bumpRecordUpdatedAt: true,
+            });
+
+            return created;
+          }
+        );
+
+        if (!res) {
           return;
         }
-
-        // The engine derives the related form, the relation and its vocab
-        // pair from the field, writes the new row's own edge, and hands back
-        // what the parent's field must hold.
-        const res = await dataEngine.form.createRelatedRecord({
-          parentRecordId: head.recordId,
-          parentFieldId: head.fieldId,
-          createdBy: config.user,
-          parentFieldValue: relevantFieldValue,
-        });
-
-        // The AVP blob, not the field's stricter form value: a link already
-        // stored with the legacy empty vocab pair comes back through here.
-        parentFormData.data[head.fieldId].data = res.linked;
-
-        // Update parent revision
-        await dataEngine.form.updateRevision({
-          revisionId: parentFormData.revisionId,
-          mode: head.parentMode,
-          recordId: parentFormData.context.record._id,
-          update: parentFormData.data,
-          updatedBy: activeUser,
-          bumpRevisionUpdatedAt: true,
-          bumpRecordUpdatedAt: true,
-        });
 
         // Flush current form before navigating
         await flushSave();
@@ -342,6 +364,7 @@ export function useNavigationDataPreparation({
     config,
     flushSave,
     onError,
+    taskStore,
   ]);
 
   return {

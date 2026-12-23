@@ -34,7 +34,7 @@ Hydrated pages are fat (full `data` per row). Keep `limit` modest (around 50) an
 
 ## Local store
 
-Key by `recordId`. Upsert on `revisionId` / `updated` so an edit replaces the row instead of doubling it. Geometry lives on TakePoint / MapFormField **field values**, not as a record-level coordinate — extract it at ingest if you need points, polygons, or hex bins.
+Key by `recordId`. Upsert on `revisionId` / `updated` so an edit replaces the row instead of doubling it. Geometry lives on TakePoint / GPSTrack / MapFormField **field values**, not as a record-level coordinate — extract it at ingest if you need points, polygons, or hex bins.
 
 After that, pans, filters, and charts should hit the store, not the API.
 

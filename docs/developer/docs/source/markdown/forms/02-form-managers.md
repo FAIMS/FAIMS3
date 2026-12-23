@@ -42,14 +42,15 @@ The base rendering component. Receives a configured TanStack Form instance and r
 
 ### Props
 
-| Prop                 | Type                              | Description                    |
-| -------------------- | --------------------------------- | ------------------------------ |
-| `formName`           | `string`                          | Form/viewset ID from UISpec    |
-| `form`               | `FaimsForm`                       | TanStack Form instance         |
-| `uiSpec`             | `UiSpecModel`                     | UI specification               |
-| `config`             | `FormManagerConfig`               | Mode and feature configuration |
-| `fieldVisibilityMap` | `FieldVisibilityMap \| undefined` | Visible fields per section     |
-| `debugMode`          | `boolean`                         | Show form state debugger       |
+| Prop                     | Type                              | Description                      |
+| ------------------------ | --------------------------------- | -------------------------------- |
+| `formName`               | `string`                          | Form/viewset ID from UISpec      |
+| `form`                   | `FaimsForm`                       | TanStack Form instance           |
+| `uiSpec`                 | `UiSpecModel`                     | UI specification                 |
+| `config`                 | `FormManagerConfig`               | Mode and feature configuration   |
+| `fieldVisibilityMap`     | `FieldVisibilityMap \| undefined` | Visible fields per section       |
+| `debugMode`              | `boolean`                         | Show form state debugger         |
+| `navigateToFieldRequest` | `NavigateToFieldRequest \| null`  | Field to switch to and scroll to |
 
 ### Behaviour
 
@@ -70,17 +71,20 @@ Full-featured form manager with backend synchronisation.
 
 ### Props
 
-| Prop                | Type                     | Description                       |
-| ------------------- | ------------------------ | --------------------------------- |
-| `recordId`          | `string`                 | Record being edited               |
-| `activeUser`        | `string`                 | Current user identifier           |
-| `initialData`       | `FaimsFormData`          | Pre-populated form values         |
-| `existingRecord`    | `HydratedRecordDocument` | Full record context               |
-| `revisionId`        | `string`                 | Starting revision ID              |
-| `mode`              | `AvpUpdateMode`          | `'new'` \| `'parent'`             |
-| `config`            | `FullFormConfig`         | Injected dependencies             |
-| `navigationContext` | `FormNavigationContext`  | Parent/child navigation state     |
-| `onReady`           | `(handle) => void`       | Callback with form control handle |
+| Prop                       | Type                     | Description                                                                               |
+| -------------------------- | ------------------------ | ----------------------------------------------------------------------------------------- |
+| `recordId`                 | `string`                 | Record being edited                                                                       |
+| `activeUser`               | `string`                 | Current user identifier                                                                   |
+| `initialData`              | `FaimsFormData`          | Pre-populated form values                                                                 |
+| `existingRecord`           | `HydratedRecordDocument` | Full record context                                                                       |
+| `revisionId`               | `string`                 | Starting revision ID                                                                      |
+| `mode`                     | `AvpUpdateMode`          | `'new'` \| `'parent'`                                                                     |
+| `config`                   | `FullFormConfig`         | Injected dependencies                                                                     |
+| `navigationContext`        | `FormNavigationContext`  | Parent/child navigation state                                                             |
+| `onReady`                  | `(handle) => void`       | Callback with form control handle                                                         |
+| `recordLabel`              | `string`                 | Record's HRID, to name its background tasks                                               |
+| `initialWorkingRevisionId` | `string`                 | Revision that background tasks were saving to while the form was closed, to carry on with |
+| `initialEdited`            | `boolean`                | Whether that revision was already created, so the first edit does not add another         |
 
 ### Responsibilities
 

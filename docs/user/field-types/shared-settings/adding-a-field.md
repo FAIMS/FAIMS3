@@ -46,7 +46,7 @@ The tab bar organises field types into nine categories:
 | **NUMBERS**      | Number field, Auto Incrementing Field                                                     |
 | **DATE & TIME**  | Date and time picker, Date only picker, Month only picker                                 |
 | **MEDIA**        | Take Photo, Upload a File                                                                 |
-| **LOCATION**     | Take GPS Point, Map Field                                                                 |
+| **LOCATION**     | Take GPS Point, GPS Track, Map Field                                                      |
 | **CHOICE**       | Select one, Select Multiple, Select Field (Hierarchical)                                  |
 | **RELATIONSHIP** | Related Records                                                                           |
 | **DISPLAY**      | Rich Text                                                                                 |

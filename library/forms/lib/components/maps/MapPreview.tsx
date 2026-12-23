@@ -6,14 +6,14 @@ import VectorLayer from 'ol/layer/Vector';
 import 'ol/ol.css';
 import VectorSource from 'ol/source/Vector';
 import {Circle as CircleStyle, Fill, Stroke, Style} from 'ol/style';
-import React, {useEffect, useMemo, useRef} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createTileStore} from './tileDB/TileStore';
 import {
   GeoJSONFeatureOrCollection,
   GeoJSONFeatureOrCollectionSchema,
   MapConfig,
 } from './types';
-import {logError, logWarn} from '../../logging';
+import {logError} from '../../logging';
 
 /**
  * Extracts and validates GeoJSON geometry from the field value
@@ -73,86 +73,14 @@ interface MapPreviewProps {
 /**
  * MapPreview component that displays GeoJSON data on an OpenLayers map
  */
-export const MapPreview: React.FC<MapPreviewProps> = props => {
-  const mapRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<Map | null>(null);
-  const tileStore = useMemo(() => createTileStore(props.config), []);
+export const MapPreview: React.FC<MapPreviewProps> = ({config, value}) => {
+  const hasValue = value !== undefined && value !== null;
+  const geoJSON = useMemo(() => extractGeoJSON(value), [value]);
 
-  useEffect(() => {
-    // Don't initialize if no map container
-    if (!mapRef.current) return;
-
-    // don't attempt extraction if there is no response
-    if (props.value === undefined || props.value === null) {
-      return;
-    }
-
-    // Extract GeoJSON from the value
-    const geoJSON = extractGeoJSON(props.value);
-    if (!geoJSON) {
-      logWarn('No valid GeoJSON found in MapFormField value');
-      return;
-    }
-
-    // Create vector source from GeoJSON
-    const vectorSource = new VectorSource({
-      features: new GeoJSON().readFeatures(geoJSON, {
-        // data source
-        dataProjection: 'EPSG:4326',
-        // map
-        featureProjection: 'EPSG:3857',
-      }),
-    });
-
-    // Create vector layer for the GeoJSON data with custom styling
-    const vectorLayer = new VectorLayer({
-      source: vectorSource,
-      style: createFeatureStyle(),
-    });
-
-    const tileLayer = tileStore.getTileLayer();
-
-    // Initialize the map
-    const map = new Map({
-      target: mapRef.current,
-      layers: [tileLayer, vectorLayer],
-      view: new View({
-        center: [0, 0],
-        zoom: 2,
-      }),
-      controls: [],
-      interactions: [],
-    });
-
-    // Fit the view to the geometry extent if features exist
-    const extent = vectorSource.getExtent();
-    if (extent && extent.every(coord => isFinite(coord))) {
-      map.getView().fit(extent, {
-        padding: [50, 50, 50, 50],
-        maxZoom: 16,
-      });
-    }
-
-    // Store map instance for cleanup
-    mapInstanceRef.current = map;
-
-    // Cleanup function
-    return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.setTarget(undefined);
-        mapInstanceRef.current = null;
-      }
-    };
-  }, [props.value]);
-
-  // don't attempt extraction if there is no response - and don't show error for
-  // preview
-  if (props.value === undefined || props.value === null) {
+  // Nothing to show or complain about if there is no response, as in a preview
+  if (!hasValue) {
     return null;
   }
-
-  // Extract GeoJSON for validation display
-  const geoJSON = extractGeoJSON(props.value);
 
   if (!geoJSON) {
     return (
@@ -162,9 +90,72 @@ export const MapPreview: React.FC<MapPreviewProps> = props => {
     );
   }
 
+  return <GeoJSONMap geoJSON={geoJSON} config={config} />;
+};
+
+/**
+ * The map itself. Kept for as long as it is on screen, and only its features
+ * replaced: a GPS track changes with every save, and each map holds on to a
+ * drawing context and tiles.
+ */
+const GeoJSONMap: React.FC<{
+  geoJSON: GeoJSONFeatureOrCollection;
+  config: MapConfig;
+}> = ({geoJSON, config}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<Map | null>(null);
+  const [vectorSource] = useState(() => new VectorSource());
+
+  useEffect(() => {
+    const map = new Map({
+      target: containerRef.current!,
+      layers: [
+        createTileStore(config).getTileLayer(),
+        new VectorLayer({source: vectorSource, style: createFeatureStyle()}),
+      ],
+      view: new View({
+        center: [0, 0],
+        zoom: 2,
+      }),
+      controls: [],
+      interactions: [],
+    });
+    mapRef.current = map;
+
+    return () => {
+      mapRef.current = null;
+      // Disposing of a map leaves its layers listening to it
+      map.setLayers([]);
+      map.dispose();
+    };
+    // The map settings are fixed for as long as the app is open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // After the effect above, so that there is a map to fit
+  useEffect(() => {
+    vectorSource.clear();
+    vectorSource.addFeatures(
+      new GeoJSON().readFeatures(geoJSON, {
+        // data source
+        dataProjection: 'EPSG:4326',
+        // map
+        featureProjection: 'EPSG:3857',
+      })
+    );
+    // Fit the view to the geometry extent if features exist
+    const extent = vectorSource.getExtent();
+    if (extent && extent.every(coord => isFinite(coord))) {
+      mapRef.current?.getView().fit(extent, {
+        padding: [50, 50, 50, 50],
+        maxZoom: 16,
+      });
+    }
+  }, [geoJSON, vectorSource]);
+
   return (
     <div
-      ref={mapRef}
+      ref={containerRef}
       style={{
         width: '100%',
         height: '250px',

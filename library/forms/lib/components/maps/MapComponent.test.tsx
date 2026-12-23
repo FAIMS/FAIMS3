@@ -6,7 +6,8 @@
  *   plus GPS, and the iOS Safari permission gesture on pointer up.
  */
 
-import {Position} from '@capacitor/geolocation';
+import {Capacitor} from '@capacitor/core';
+import {Geolocation, Position} from '@capacitor/geolocation';
 import {act, fireEvent, render, waitFor} from '@testing-library/react';
 import Polygon from 'ol/geom/Polygon';
 import Map from 'ol/Map';
@@ -176,6 +177,39 @@ describe('MapComponent heading', () => {
     headingState.requestWebPermission.mockReset();
     headingState.onHeadingChange = undefined;
     watchState.callback = undefined;
+  });
+
+  it('starts a new watch after an error on iOS, where the old one is dead', async () => {
+    const platform = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    await renderMap();
+    vi.mocked(Geolocation.watchPosition).mockClear();
+    vi.mocked(Geolocation.clearWatch).mockClear();
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        watchState.callback?.(null, {message: 'position unavailable'});
+      });
+      // At once, as a GPS track clears its own at the same time
+      expect(Geolocation.clearWatch).toHaveBeenCalledExactlyOnceWith({
+        id: 'watch-1',
+      });
+      expect(Geolocation.watchPosition).not.toHaveBeenCalled();
+
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(Geolocation.watchPosition).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      platform.mockRestore();
+    }
+  });
+
+  it('keeps the same watch after an error on other platforms', async () => {
+    await renderMap();
+    vi.mocked(Geolocation.clearWatch).mockClear();
+    await act(async () => {
+      watchState.callback?.(null, {message: 'timeout'});
+    });
+    expect(Geolocation.clearWatch).not.toHaveBeenCalled();
   });
 
   it('renders accuracy in metres and only changes geometry for a changed fix', async () => {

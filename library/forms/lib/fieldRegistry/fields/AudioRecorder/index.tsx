@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import {logError} from '@faims3/data-model';
+import {Capacitor} from '@capacitor/core';
+import {BaseFieldParametersSchema, logError} from '@faims3/data-model';
 import CancelIcon from '@mui/icons-material/Cancel';
 import DeleteIcon from '@mui/icons-material/Delete';
 import MicIcon from '@mui/icons-material/Mic';
-import PauseIcon from '@mui/icons-material/Pause';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import StopIcon from '@mui/icons-material/Stop';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -16,18 +15,29 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import {Capacitor} from '@capacitor/core';
-import {CapacitorAudioRecorder} from '@capgo/capacitor-audio-recorder';
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useMemo, useState} from 'react';
 import {z} from 'zod';
-import {schemaWithAbsent} from '../../../validationModule/readableErrors';
-import {FullFormConfig} from '../../../formModule/formManagers/types';
-import {BaseFieldParametersSchema} from '@faims3/data-model';
+import {
+  RecordingButtons,
+  recordingControls,
+  useBackgroundProcess,
+} from '../../../backgroundTasks';
+import {FailedTaskAlert} from '../../../backgroundTasks/components/FailedTaskAlert';
+import {
+  FullFormConfig,
+  FullFormManagerConfig,
+} from '../../../formModule/formManagers/types';
 import {FormFieldContextProps} from '../../../formModule/types';
 import {useAttachments} from '../../../hooks/useAttachment';
 import {AudioRecorderRender} from '../../../rendering/fields/view/specialised/AudioRecorder';
+import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
+import {
+  AudioRecordingTaskMeta,
+  createAudioRecordingRun,
+  formatDuration,
+} from './recordingTask';
 
 // ============================================================================
 // Types & Schema
@@ -46,72 +56,8 @@ interface FullAudioRecorderFieldProps extends AudioRecorderFieldProps {
   config: FullFormConfig;
 }
 
-/** Fallback MIME type and extension used when recording blob has no type */
-const FALLBACK_MIME = 'audio/mp4';
-const FALLBACK_EXT = 'm4a';
-
-// ============================================================================
-// Recording Lock
-// ============================================================================
-
-let activeRecordingFieldId: string | null = null;
-
-function acquireRecordingLock(fieldId: string): boolean {
-  if (activeRecordingFieldId !== null && activeRecordingFieldId !== fieldId) {
-    return false;
-  }
-  activeRecordingFieldId = fieldId;
-  return true;
-}
-
-function releaseRecordingLock(fieldId: string): void {
-  if (activeRecordingFieldId === fieldId) {
-    activeRecordingFieldId = null;
-  }
-}
-
-function isRecordingLocked(fieldId: string): boolean {
-  return activeRecordingFieldId !== null && activeRecordingFieldId !== fieldId;
-}
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/** Formats milliseconds as m:ss for display. */
-function formatDuration(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000);
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
-/** Derives a file extension from a MIME type string. */
-function extensionFromMime(mime: string): string {
-  const baseMime = mime.split(';')[0].trim();
-  const map: Record<string, string> = {
-    'audio/webm': 'webm',
-    'audio/ogg': 'ogg',
-    'audio/mp4': 'm4a',
-    'audio/mpeg': 'mp3',
-    'audio/wav': 'wav',
-  };
-  return map[baseMime] ?? FALLBACK_EXT;
-}
-
-/** Converts plugin's stop result to Blob. */
-async function blobFromResult(result: {
-  blob?: Blob;
-  uri?: string;
-}): Promise<Blob | null> {
-  if (result.blob) return result.blob;
-  if (result.uri) {
-    const src = Capacitor.convertFileSrc(result.uri);
-    const response = await fetch(src);
-    return await response.blob();
-  }
-  return null;
-}
+/** Lock shared by every audio field, as only one can use the microphone. */
+const AUDIO_EXCLUSIVE_KEY = 'microphone';
 
 // ============================================================================
 // Preview
@@ -151,56 +97,38 @@ const AudioRecorderPreview: React.FC<AudioRecorderFieldProps> = props => {
 };
 
 // ============================================================================
-// Recording Controls
+// Recording Controls (inline; cross-section/child controls live in BackgroundTaskBar)
 // ============================================================================
 
 interface RecordingControlsProps {
   isRecording: boolean;
   isPaused: boolean;
+  isSaving: boolean;
   elapsed: number;
   disabled: boolean;
   atLimit: boolean;
   lockedByOther: boolean;
+  lockOwnerLabel?: string;
   onStart: () => void;
-  onPause: () => void;
-  onResume: () => void;
-  onStop: () => void;
+  onAction: (actionId: string) => void | Promise<void>;
   onCancel: () => void;
 }
 
 const RecordingControls: React.FC<RecordingControlsProps> = ({
   isRecording,
   isPaused,
+  isSaving,
   elapsed,
   disabled,
   atLimit,
   lockedByOther,
+  lockOwnerLabel,
   onStart,
-  onPause,
-  onResume,
-  onStop,
+  onAction,
   onCancel,
 }) => {
   return (
-    <Box
-      sx={
-        isRecording
-          ? {
-              position: 'fixed',
-              bottom: 0,
-              left: 0,
-              right: 0,
-              zIndex: 1300,
-              bgcolor: 'background.paper',
-              borderTop: 2,
-              borderColor: 'error.main',
-              py: 1.5,
-              px: 3,
-              boxShadow: 6,
-            }
-          : {}
-      }
-    >
+    <Box>
       <Stack
         direction="row"
         spacing={1}
@@ -217,37 +145,18 @@ const RecordingControls: React.FC<RecordingControlsProps> = ({
             Record
           </Button>
         )}
-        {isRecording && !isPaused && (
-          <Button
-            variant="outlined"
-            startIcon={<PauseIcon />}
-            onClick={onPause}
-          >
-            Pause
-          </Button>
-        )}
-        {isRecording && isPaused && (
-          <Button
-            variant="outlined"
-            startIcon={<PlayArrowIcon />}
-            onClick={onResume}
-          >
-            Resume
-          </Button>
-        )}
         {isRecording && (
           <>
-            <Button
-              variant="contained"
-              color="error"
-              startIcon={<StopIcon />}
-              onClick={onStop}
-            >
-              Stop
-            </Button>
+            <RecordingButtons
+              isPaused={isPaused}
+              isSaving={isSaving}
+              stopLabel="Stop"
+              onAction={onAction}
+            />
             <Button
               variant="text"
               startIcon={<CancelIcon />}
+              disabled={isSaving}
               onClick={onCancel}
             >
               Cancel
@@ -262,9 +171,29 @@ const RecordingControls: React.FC<RecordingControlsProps> = ({
         )}
       </Stack>
 
+      {isRecording && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{display: 'block', mt: 1}}
+        >
+          Recording continues across sections and child forms
+          {/* A hidden browser tab keeps recording, but a native app can't */}
+          {Capacitor.isNativePlatform() &&
+            ', but pauses while you are out of the app'}
+          .
+        </Typography>
+      )}
+
       {lockedByOther && !isRecording && (
-        <Typography variant="caption" color="text.secondary" sx={{mt: 1}}>
-          Another audio field is currently recording.
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{display: 'block', mt: 1}}
+        >
+          {lockOwnerLabel
+            ? `"${lockOwnerLabel}" is currently using the microphone.`
+            : 'Another audio field is currently recording.'}
         </Typography>
       )}
     </Box>
@@ -288,241 +217,134 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     state,
     fieldId,
     setFieldData,
-    addAttachment,
     removeAttachment,
-    setAttachmentSaving,
   } = props;
 
-  const [isRecording, setIsRecording] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startedAtRef = useRef(0);
-  const isRecordingRef = useRef(false);
-  const addAttachmentRef = useRef(addAttachment);
-  const setFieldDataRef = useRef(setFieldData);
-  const stateRef = useRef(state);
-  const triggerRef = useRef(props.trigger);
+  const managerConfig = props.config as FullFormManagerConfig;
+  const {recordId, formId, formLabel, recordLabel} = managerConfig.taskContext;
 
-  useEffect(() => {
-    addAttachmentRef.current = addAttachment;
-  }, [addAttachment]);
-  useEffect(() => {
-    setFieldDataRef.current = setFieldData;
-  }, [setFieldData]);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
-  useEffect(() => {
-    triggerRef.current = props.trigger;
-  }, [props.trigger]);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const {
+    activeTask,
+    failedTask,
+    lockOwner,
+    isLockedByOther,
+    start,
+    dispatchAction,
+    cancel,
+    retry,
+    dismissFailed,
+  } = useBackgroundProcess<AudioRecordingTaskMeta, string[]>({
+    recordId,
+    fieldId,
+    exclusiveKey: AUDIO_EXCLUSIVE_KEY,
+  });
+
+  const isRecording = Boolean(activeTask);
+  // A failed save leaves audio that only the failed task still holds
+  const hasUnsavedFailure = failedTask?.hasUnsavedData ?? false;
+  const isPaused = activeTask?.meta.isPaused ?? false;
+  const isSaving =
+    activeTask?.meta.isSaving === true || activeTask?.status === 'completing';
+  const elapsed = activeTask?.meta.elapsedMs ?? 0;
 
   const attachmentIds = (state.value?.data as string[]) ?? [];
   const atLimit = maxRecordings > 0 && attachmentIds.length >= maxRecordings;
-  const lockedByOther = isRecordingLocked(fieldId);
 
   const attachmentService = useMemo(
     () => props.config.attachmentEngine(),
     [props.config]
   );
-  const loadedFiles = useAttachments(
-    (state.value?.attachments || []).map(att => att.attachmentId),
-    attachmentService
+  const storedIds = (state.value?.attachments || []).map(
+    att => att.attachmentId
   );
+  const loadedFiles = useAttachments(storedIds, attachmentService);
+  // `attachments` is newest first and `data` is oldest first, so match by ID.
+  // By position, a row would play one recording and remove another.
+  const recordings = attachmentIds.map(attachmentId => ({
+    attachmentId,
+    file: loadedFiles[storedIds.indexOf(attachmentId)],
+  }));
 
-  /** Finalise recording on unmount. Stops recording & saves */
-  useEffect(() => {
-    return () => {
-      if (tickRef.current) clearInterval(tickRef.current);
-
-      if (isRecordingRef.current) {
-        isRecordingRef.current = false;
-        releaseRecordingLock(fieldId);
-
-        CapacitorAudioRecorder.stopRecording()
-          .then(async result => {
-            const blob = await blobFromResult(result);
-            if (!blob) return;
-
-            const typedBlob =
-              blob.type && blob.type.length > 0
-                ? blob
-                : new Blob([blob], {type: FALLBACK_MIME});
-
-            const mime = typedBlob.type || FALLBACK_MIME;
-            const newId = await addAttachmentRef.current({
-              blob: typedBlob,
-              contentType: mime,
-              type: 'file',
-              fileFormat: extensionFromMime(mime),
-            });
-
-            const currentData =
-              (stateRef.current.value?.data as string[] | undefined) ?? [];
-            setFieldDataRef.current([...currentData, newId]);
-
-            await triggerRef.current.commit();
-          })
-          .catch(e => {
-            logError(e);
-          });
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  /** Starts 250ms interval that updates elapsed time display. Optional offset to resume from pause. */
-  const startTimer = useCallback((from = 0) => {
-    startedAtRef.current = Date.now() - from;
-    tickRef.current = setInterval(
-      () => setElapsed(Date.now() - startedAtRef.current),
-      250
-    );
-  }, []);
-
-  /** Clears the elapsed time interval so the display freezes. */
-  const stopTimer = useCallback(() => {
-    if (tickRef.current) {
-      clearInterval(tickRef.current);
-      tickRef.current = null;
+  /** Registers a lineage-scoped background recording task. */
+  const handleStart = useCallback(() => {
+    setLocalError(null);
+    if (failedTask) {
+      dismissFailed();
     }
-  }, []);
 
-  /** Requests permissions, acquires the recording lock, and starts recording. */
-  const handleStart = useCallback(async () => {
-    setError(null);
-
-    if (!acquireRecordingLock(fieldId)) {
-      setError('Another audio field is currently recording.');
+    if (isLockedByOther) {
+      setLocalError('Another audio field is currently recording.');
       return;
     }
 
     try {
-      const perm = await CapacitorAudioRecorder.checkPermissions();
-      if (perm.recordAudio !== 'granted') {
-        const req = await CapacitorAudioRecorder.requestPermissions();
-        if (req.recordAudio !== 'granted') {
-          releaseRecordingLock(fieldId);
-          setError('Microphone permission denied.');
-          return;
-        }
-      }
-      /** Cancel any leftover recording from a previous session. */
-      try {
-        await CapacitorAudioRecorder.cancelRecording();
-      } catch {
-        /** No active recording to cancel — safe to ignore. */
-      }
-      await CapacitorAudioRecorder.startRecording({
-        bitRate,
-        sampleRate,
+      start({
+        recordId,
+        formId,
+        fieldId,
+        label: label || 'Audio Recording',
+        formLabel,
+        recordLabel,
+        fieldLabel: label || fieldId,
+        typeBadge: {label: 'Audio', icon: <MicIcon />},
+        scope: 'lineage',
+        dedupeKey: `audio:${recordId}:${fieldId}`,
+        exclusiveKey: AUDIO_EXCLUSIVE_KEY,
+        controls: recordingControls(false, {canDiscard: true}),
+        initialMeta: {
+          elapsedMs: 0,
+          isPaused: false,
+          isSaving: false,
+        },
+        run: createAudioRecordingRun({
+          label: label || 'Audio Recording',
+          bitRate,
+          sampleRate,
+        }),
       });
-      setIsRecording(true);
-      isRecordingRef.current = true;
-      setIsPaused(false);
-      startTimer();
-      /** Signal to the form that an attachment operation is in progress. */
-      setAttachmentSaving?.(true);
-    } catch (e) {
-      releaseRecordingLock(fieldId);
-      logError(e);
-      setError(e instanceof Error ? e.message : 'Failed to start recording.');
-    }
-  }, [bitRate, sampleRate, startTimer, fieldId, setAttachmentSaving]);
-
-  /** Pauses the active recording and freezes the timer. */
-  const handlePause = useCallback(async () => {
-    try {
-      await CapacitorAudioRecorder.pauseRecording();
-      setIsPaused(true);
-      stopTimer();
     } catch (e) {
       logError(e);
-      setError(e instanceof Error ? e.message : 'Failed to pause recording.');
+      setLocalError(
+        e instanceof Error ? e.message : 'Failed to start recording.'
+      );
     }
-  }, [stopTimer]);
+  }, [
+    failedTask,
+    dismissFailed,
+    isLockedByOther,
+    start,
+    recordId,
+    formId,
+    fieldId,
+    label,
+    formLabel,
+    recordLabel,
+    bitRate,
+    sampleRate,
+  ]);
 
-  /** Resumes a paused recording and restarts the timer from where it left off. */
-  const handleResume = useCallback(async () => {
-    try {
-      await CapacitorAudioRecorder.resumeRecording();
-      setIsPaused(false);
-      startTimer(elapsed);
-    } catch (e) {
-      logError(e);
-      setError(e instanceof Error ? e.message : 'Failed to resume recording.');
-    }
-  }, [elapsed, startTimer]);
-
-  /** Discards the current recording without saving. */
-  const handleCancel = useCallback(async () => {
-    try {
-      await CapacitorAudioRecorder.cancelRecording();
-    } catch {
-      /** Nothing persisted; safe to ignore. */
-    }
-    stopTimer();
-    setIsRecording(false);
-    isRecordingRef.current = false;
-    setIsPaused(false);
-    setElapsed(0);
-    releaseRecordingLock(fieldId);
-    setAttachmentSaving?.(false);
-  }, [stopTimer, fieldId, setAttachmentSaving]);
-
-  /** Stops recording, converts the result to a blob, and saves an attachment. */
-  const handleStop = useCallback(async () => {
-    stopTimer();
-    setIsRecording(false);
-    isRecordingRef.current = false;
-    setIsPaused(false);
-    releaseRecordingLock(fieldId);
-    // Keep the attachment lock (set on handleStart) through blob conversion and save.
-    try {
-      const result = await CapacitorAudioRecorder.stopRecording();
-      const blob = await blobFromResult(result);
-      if (!blob) {
-        setError('Recording produced no audio.');
-        return;
-      }
-      const typedBlob =
-        blob.type && blob.type.length > 0
-          ? blob
-          : new Blob([blob], {type: FALLBACK_MIME});
-
-      const mime = typedBlob.type || FALLBACK_MIME;
-      const newId = await addAttachment({
-        blob: typedBlob,
-        contentType: mime,
-        type: 'file',
-        fileFormat: extensionFromMime(mime),
-      });
-
-      setFieldData((prev: string[] | undefined) => [...(prev ?? []), newId]);
-      setElapsed(0);
-    } catch (e) {
-      logError(e);
-      setError(e instanceof Error ? e.message : 'Failed to save recording.');
-    } finally {
-      setAttachmentSaving?.(false);
-    }
-  }, [stopTimer, addAttachment, setFieldData, fieldId, setAttachmentSaving]);
+  const handleCancel = useCallback(() => {
+    void cancel();
+  }, [cancel]);
 
   /** Removes a saved recording by attachment ID. */
   const handleRemove = useCallback(
     (attachmentId: string) => {
       removeAttachment({attachmentId});
-      const currentData = state.value?.data as string[] | undefined;
-      setFieldData((currentData ?? []).filter(id => id !== attachmentId));
-      setError(null);
+      setFieldData((prev: string[] | undefined) =>
+        (prev ?? []).filter(id => id !== attachmentId)
+      );
+      setLocalError(null);
     },
-    [removeAttachment, setFieldData, state.value?.data]
+    [removeAttachment, setFieldData]
   );
 
+  // FailedTaskAlert says what went wrong with a failed task
   let relevantErrors = state.meta.errors as unknown as string[];
-  if (error) {
-    relevantErrors = [...relevantErrors, error];
+  if (localError) {
+    relevantErrors = [...relevantErrors, localError];
   }
 
   return (
@@ -534,17 +356,32 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
       errors={relevantErrors}
     >
       <Box sx={{width: '100%'}}>
+        {failedTask && (
+          <FailedTaskAlert
+            task={failedTask}
+            fallbackMessage="Audio recording failed."
+            onRetry={() => void retry()}
+            onDismiss={dismissFailed}
+          />
+        )}
+
+        {activeTask?.problem && (
+          <Alert severity="warning" sx={{mb: 1.5}}>
+            {activeTask.problem}
+          </Alert>
+        )}
+
         <RecordingControls
           isRecording={isRecording}
           isPaused={isPaused}
+          isSaving={isSaving}
           elapsed={elapsed}
-          disabled={disabled}
+          disabled={disabled || hasUnsavedFailure}
           atLimit={atLimit}
-          lockedByOther={lockedByOther}
+          lockedByOther={isLockedByOther}
+          lockOwnerLabel={lockOwner?.label}
           onStart={handleStart}
-          onPause={handlePause}
-          onResume={handleResume}
-          onStop={handleStop}
+          onAction={dispatchAction}
           onCancel={handleCancel}
         />
 
@@ -560,9 +397,9 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
             <Typography variant="subtitle2">
               Recordings ({attachmentIds.length})
             </Typography>
-            {loadedFiles.map((file, idx) => (
+            {recordings.map(({attachmentId, file}, idx) => (
               <Box
-                key={attachmentIds[idx]}
+                key={attachmentId}
                 sx={{
                   display: 'flex',
                   flexDirection: 'column',
@@ -583,13 +420,13 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
                       aria-label="Remove recording"
                       size="small"
                       color="error"
-                      onClick={() => handleRemove(attachmentIds[idx])}
+                      onClick={() => handleRemove(attachmentId)}
                     >
                       <DeleteIcon fontSize="small" />
                     </IconButton>
                   )}
                 </Box>
-                {file.data?.url && (
+                {file?.data?.url && (
                   <audio
                     controls
                     controlsList="nodownload"
@@ -598,7 +435,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
                     preload="metadata"
                   />
                 )}
-                {file.isLoading && (
+                {file?.isLoading && (
                   <Typography variant="caption" color="text.secondary">
                     Loading...
                   </Typography>

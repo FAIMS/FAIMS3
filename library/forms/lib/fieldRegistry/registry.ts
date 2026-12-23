@@ -11,6 +11,7 @@ import {
   monthPickerFieldSpec,
 } from './fields/DateFields';
 import {fileUploaderFieldSpec} from './fields/FileUploader';
+import {gpsTrackFieldSpec} from './fields/GPSTrack';
 import {mapFieldSpec} from './fields/MapField';
 import {multiSelectFieldSpec} from './fields/MultiSelect';
 import {numberFieldSpec} from './fields/NumberField';
@@ -57,6 +58,7 @@ const FieldSpecList: FieldInfo<FullFieldProps & any>[] = [
   checkboxFieldSpec,
   radioGroupFieldSpec,
   takePointFieldSpec,
+  gpsTrackFieldSpec,
   takeBearingFieldSpec,
   mapFieldSpec,
   qrCodeFieldSpec,

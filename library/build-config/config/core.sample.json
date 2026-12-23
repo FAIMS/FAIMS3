@@ -49,7 +49,8 @@
     "navigation": "breadcrumbs",
     "showStatusTab": true,
     "showNewNotebook": true,
-    "showRecordSummaryCounts": true
+    "showRecordSummaryCounts": true,
+    "gpsTrackMaxPoints": 17280
   },
   "maps": {
     "mapSource": "maptiler",

@@ -6,10 +6,13 @@
 import type archiver from 'archiver';
 import {describe, expect, it} from 'vitest';
 import {
+  buildViewsetFieldSummaries,
   extraExportColumnNames,
+  type CompiledNotebookUiSpec,
   type FieldSummary,
   type HydratedDataRecord,
 } from '@faims3/data-model';
+import {processRecordForSpatial} from '../src/couchdb/export/geospatialExport';
 import {
   generateFilenameForAttachment,
   processRecordAttachments,
@@ -133,6 +136,7 @@ describe('export identity split', () => {
 
   it.each([
     ['faims-custom', 'TakePoint', null],
+    ['faims-custom', 'GPSTrack', null],
     ['faims-custom', 'TakeBearing', null],
     ['faims-custom', 'AddressField', {display_name: '1 Main St', address: {}}],
     ['mapping-plugin', 'MapFormField', null],
@@ -332,6 +336,104 @@ describe('export identity split', () => {
     expect(row.location_longitude).toBe(151.2);
     expect(row.location_accuracy).toBe(4);
     expect(row.location_latitude_1).toBe('second');
+  });
+
+  it('exports GPSTrack LineString and Point features for CSV and geospatial exports', async () => {
+    const lineTrack = {
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [151.2, -33.86],
+          [151.201, -33.861],
+          [151.202, -33.862],
+        ],
+      },
+      properties: {
+        startedAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:01:00.000Z',
+        pointCount: 3,
+        refreshRateSeconds: 5,
+        saveIntervalSeconds: 30,
+        totalDistanceMeters: 288,
+        points: [],
+      },
+    };
+
+    const csvRow = csvFormatValue({
+      componentNamespace: 'faims-custom',
+      componentName: 'GPSTrack',
+      exportName: 'transect',
+      value: lineTrack,
+      hrid: 'REC-1',
+      filenames: [],
+      viewsetId: 'Survey',
+    });
+
+    expect(csvRow.transect).toEqual(lineTrack);
+    expect(csvRow.transect_point_count).toBe(3);
+    expect(csvRow.transect_start_latitude).toBe(-33.86);
+    expect(csvRow.transect_start_longitude).toBe(151.2);
+    expect(csvRow.transect_end_latitude).toBe(-33.862);
+    expect(csvRow.transect_end_longitude).toBe(151.202);
+
+    const singlePointTrack = {
+      ...lineTrack,
+      geometry: {type: 'Point', coordinates: [151.2, -33.86]},
+    };
+    const singleRow = csvFormatValue({
+      componentNamespace: 'faims-custom',
+      componentName: 'GPSTrack',
+      exportName: 'transect',
+      value: singlePointTrack,
+      hrid: 'REC-1',
+      filenames: [],
+      viewsetId: 'Survey',
+    });
+    expect(singleRow.transect_point_count).toBe(1);
+    expect(singleRow.transect_start_latitude).toBe(-33.86);
+    expect(singleRow.transect_end_latitude).toBe(-33.86);
+
+    const uiSpec = {
+      fields: {
+        f_track: {
+          exportName: 'transect',
+          'component-namespace': 'faims-custom',
+          'component-name': 'GPSTrack',
+          'type-returned': 'faims-core::JSON',
+          'component-parameters': {name: 'f_track', label: 'Transect'},
+        },
+      },
+      views: {sectionA: {fields: ['f_track'], label: 'Section A'}},
+      viewsets: {Survey: {views: ['sectionA'], label: 'Survey'}},
+      visible_types: ['Survey'],
+    } as unknown as CompiledNotebookUiSpec;
+
+    const viewFieldsMap = buildViewsetFieldSummaries({uiSpecification: uiSpec});
+    expect(viewFieldsMap.Survey[0].isSpatial).toBe(true);
+
+    const processed = await processRecordForSpatial(
+      {
+        record_id: 'rec-track-1',
+        revision_id: 'rev-1',
+        hrid: 'TRK-1',
+        type: 'Survey',
+        created: new Date('2026-01-01T00:00:00.000Z'),
+        created_by: 'tester',
+        updated: new Date('2026-01-01T00:01:00.000Z'),
+        updated_by: 'tester',
+        data: {f_track: lineTrack},
+        annotations: {},
+      } as unknown as HydratedDataRecord,
+      viewFieldsMap,
+      [],
+      {} as never,
+      uiSpec
+    );
+
+    expect(processed.geometries).toHaveLength(1);
+    expect(processed.geometries[0].geometry).toEqual(lineTrack.geometry);
+    expect(processed.geometries[0].geometrySource.fieldId).toBe('f_track');
   });
 
   it('ZIP and CSV agree on attachment names when export names share a folder', () => {

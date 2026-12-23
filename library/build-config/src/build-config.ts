@@ -38,6 +38,7 @@ import {
   EmailServiceTypeSchema,
   ForceRemoteDeletionSchema,
   GdalNumThreadsJsonSchema,
+  GpsTrackMaxPointsSchema,
   KeySourceSchema,
   MapSourceSchema,
   MapStyleSchema,
@@ -270,6 +271,13 @@ const NotebookAndRecordUxBuildConfigSchema = z
     showStatusTab: z.boolean().default(true),
     showNewNotebook: z.boolean().default(true),
     showRecordSummaryCounts: z.boolean().default(true),
+    /**
+     * Most points any GPS track can hold. Notebook authors choose a limit for
+     * each field up to this, and the app enforces it on existing notebooks.
+     */
+    gpsTrackMaxPoints: GpsTrackMaxPointsSchema.default(
+      SHARED_DEFAULTS.gpsTrackMaxPoints
+    ),
   })
   .strict();
 

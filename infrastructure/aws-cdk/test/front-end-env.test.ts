@@ -23,6 +23,7 @@ describe('buildFaimsAppBundlingEnv', () => {
     expect(env.VITE_CLUSTER_ADMIN_GROUP_NAME).toBe('cluster-admin');
     expect(env.VITE_SHOW_NEW_NOTEBOOK).toBe('true');
     expect(env.VITE_SHOW_RECORD_SUMMARY_COUNTS).toBe('true');
+    expect(env.VITE_GPS_TRACK_MAX_POINTS).toBe('17280');
     expect(env.VITE_SHOW_WIPE).toBe('true');
     expect(env.VITE_SHOW_POUCHDB_BROWSER).toBe('true');
     expect(env.VITE_SHOW_ON_DEVICE_BACKUP).toBe('true');

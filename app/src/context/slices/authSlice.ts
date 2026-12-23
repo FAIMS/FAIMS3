@@ -548,6 +548,59 @@ export const refreshAllUsers = createAsyncThunk<void, void>(
 );
 
 /**
+ * Asks the server to invalidate a connection's refresh token. Best effort: it is
+ * only a nicety, and the server may be out of reach.
+ */
+const revokeRefreshToken = async (
+  serverUrl: string | undefined,
+  connection: TokenInfo | undefined
+): Promise<void> => {
+  if (!serverUrl || !connection?.refreshToken) return;
+  try {
+    await fetch(`${serverUrl}/auth/logout`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${connection.token}`,
+      },
+      body: JSON.stringify({
+        refreshToken: connection.refreshToken,
+      } satisfies PutLogoutInput),
+    });
+  } catch (error) {
+    console.warn('Failed to invalidate refresh token:', error);
+  }
+};
+
+/**
+ * Logs a user out. If they are the active user, another connected user becomes
+ * active, if there is one.
+ */
+export const logout = createAsyncThunk<void, ServerUserIdentity>(
+  'auth/logout',
+  async ({serverId, username}, {dispatch, getState}) => {
+    const state = getState() as RootState;
+    const appDispatch = dispatch as AppDispatch;
+    const connection = state.auth.servers[serverId]?.users[username];
+    const serverUrl = state.projects.servers[serverId]?.serverUrl;
+
+    if (!serverUrl) {
+      appDispatch(
+        addAlert({
+          message:
+            'Logout warning. The current server is not configured correctly. Logging out anyway.',
+          severity: 'warning',
+        })
+      );
+    }
+
+    // Before calling the server, which is slow to fail on a poor connection
+    appDispatch(removeServerConnection({serverId, username}));
+    await revokeRefreshToken(serverUrl, connection);
+  }
+);
+
+/**
  * Begins impersonating a user on the active server. Calls the impersonation
  * endpoint as the current (admin) active user, stores the returned token pair
  * as an additional connection tagged with the admin's username, and makes it
@@ -655,22 +708,7 @@ export const stopImpersonation = createAsyncThunk<void, void>(
       state.auth.servers[serverId]?.users[impersonatedUsername];
     const serverUrl = (getState() as RootState).projects.servers[serverId]
       ?.serverUrl;
-    if (serverUrl && impersonatedConnection?.refreshToken) {
-      try {
-        await fetch(`${serverUrl}/auth/logout`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${impersonatedConnection.token}`,
-          },
-          body: JSON.stringify({
-            refreshToken: impersonatedConnection.refreshToken,
-          } satisfies PutLogoutInput),
-        });
-      } catch (error) {
-        console.warn('Failed to invalidate impersonation token:', error);
-      }
-    }
+    await revokeRefreshToken(serverUrl, impersonatedConnection);
 
     // Remove the impersonated connection.
     appDispatch(

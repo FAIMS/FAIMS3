@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Shared extraction of a notebook's record geometry: each record's GIS field
- * values (Map / TakePoint components) read via the data engine and returned as
- * GeoJSON features tagged with the owning record.
+ * values (Map / TakePoint / GPSTrack components) read via the data engine and
+ * returned as GeoJSON features tagged with the owning record.
  *
  * This is the geometry source for the notebook's {@link OverviewMap} tab. It
  * lives in its own module to keep the extraction pipeline and its unit tests
@@ -164,11 +164,17 @@ export function recordFeatureSyncKey(
     return '';
   }
   // Prefix so an empty plotted collection is not the same key as "no data".
+  // Include geometry type and LineString vertex count so live-syncing GPSTrack
+  // features redraw as points append onto the same working revision.
   return `c:${collection.features
-    .map(
-      feature =>
-        `${feature.properties.record_id}:${feature.properties.revision_id}:${feature.properties.form_id}`
-    )
+    .map(feature => {
+      const geomSuffix =
+        feature.geometry.type === 'LineString' &&
+        Array.isArray(feature.geometry.coordinates)
+          ? `:${feature.geometry.type}:${feature.geometry.coordinates.length}`
+          : `:${feature.geometry.type}`;
+      return `${feature.properties.record_id}:${feature.properties.revision_id}:${feature.properties.form_id}${geomSuffix}`;
+    })
     .join('|')}`;
 }
 

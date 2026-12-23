@@ -30,26 +30,21 @@ import {
   Typography,
 } from '@mui/material';
 import React from 'react';
-import {NavigateFunction, NavLink, useNavigate} from 'react-router-dom';
+import {NavLink} from 'react-router-dom';
 import * as ROUTES from '../../../constants/routes';
 import {
   listAllConnections,
-  removeServerConnection,
+  logout,
   selectActiveUser,
   selectIsAuthenticated,
   selectIsImpersonating,
   setActiveUserAndRefreshProjects,
-  TokenInfo,
 } from '../../../context/slices/authSlice';
-import {addAlert} from '../../../context/slices/alertSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
 import {theme} from '../../themes';
 import {Server} from '../../../context/slices/projectSlice';
-import {
-  Action,
-  globalRolesGrantAction,
-  PutLogoutInput,
-} from '@faims3/data-model';
+import {Action, globalRolesGrantAction} from '@faims3/data-model';
+import {useLeaveThen} from '../../../utils/useLeaveThen';
 import ImpersonateDialog from './impersonate-dialog';
 import FeedbackDialog from '../feedback/FeedbackDialog';
 
@@ -93,10 +88,10 @@ const AuthenticatedDisplayComponent = ({
   const [impersonateOpen, setImpersonateOpen] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
   const open = Boolean(anchorEl);
-  const navigate = useNavigate();
+  const leaveThen = useLeaveThen();
 
   const authState = useAppSelector(state => state.auth);
-  const {activeUser, servers: authServers} = authState;
+  const {activeUser} = authState;
   const isImpersonating = useAppSelector(selectIsImpersonating);
   const dispatch = useAppDispatch();
 
@@ -139,61 +134,34 @@ const AuthenticatedDisplayComponent = ({
     setSwitchMenuOpen(false);
   };
 
-  const handleConnectionChange = (
-    serverId: string,
-    username: string,
-    navigate: NavigateFunction
-  ) => {
-    dispatch(setActiveUserAndRefreshProjects({serverId, username}));
-    setSwitchMenuOpen(false);
-
-    // Always go to home page after changing active user (we might already be
-    // here)
-    navigate(ROUTES.INDEX);
+  /**
+   * Closes the menu, then does one of the actions in it. A second tap can land
+   * while the menu fades out, and must not log out whoever is active next.
+   */
+  const closeMenuThen = (action: () => void) => {
+    if (!open) return;
+    handleClose();
+    action();
   };
+
+  const handleConnectionChange = (serverId: string, username: string) =>
+    closeMenuThen(() =>
+      leaveThen(
+        'Switch account',
+        () => dispatch(setActiveUserAndRefreshProjects({serverId, username})),
+        // Always go to home page after changing active user
+        {goHome: true}
+      )
+    );
 
   const toggleSwitchMenu = () => {
     setSwitchMenuOpen(!switchMenuOpen);
   };
 
-  const handleLogout = async ({
-    serverId,
-    username,
-    conductorUrl,
-  }: {
-    serverId: string;
-    username: string;
-    conductorUrl: string;
-  }) => {
-    if (!conductorUrl) {
-      dispatch(
-        addAlert({
-          message:
-            'Logout warning. The current server is not configured correctly. Logging out anyway.',
-          severity: 'warning',
-        })
-      );
-    }
-
-    const targetUser: TokenInfo | undefined =
-      authServers[serverId]?.users[username];
-
-    // invalidate the refresh token - client nicety to do this so don't stress
-    // too much about errors here
-    await fetch(`${conductorUrl}/auth/logout`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${targetUser?.token ?? ''}`,
-      },
-      body: JSON.stringify({
-        refreshToken: targetUser?.refreshToken ?? '',
-      } satisfies PutLogoutInput),
-    });
-
-    // remove the server connection on logout
-    dispatch(removeServerConnection({serverId, username}));
-  };
+  const handleLogout = (serverId: string, username: string) =>
+    closeMenuThen(() =>
+      leaveThen('Log out', () => dispatch(logout({serverId, username})))
+    );
 
   return (
     <>
@@ -352,8 +320,7 @@ const AuthenticatedDisplayComponent = ({
                     onClick={() =>
                       handleConnectionChange(
                         connection.serverId,
-                        connection.parsedToken.username,
-                        navigate
+                        connection.parsedToken.username
                       )
                     }
                     selected={
@@ -427,13 +394,10 @@ const AuthenticatedDisplayComponent = ({
         {/* Logout button */}
         {activeUser && (
           <MenuItem
-            onClick={async () => {
-              await handleLogout({
-                serverId: activeUser.serverId,
-                username: activeUser.username,
-                conductorUrl: activeServerInfo?.serverUrl ?? '',
-              });
-            }}
+            data-testid="app-nav-logout"
+            onClick={() =>
+              handleLogout(activeUser.serverId, activeUser.username)
+            }
           >
             <ListItemIcon>
               <LogoutIcon fontSize="small" />

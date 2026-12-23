@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {UiSpecModel} from '../src/uiSpecification/types';
-import {getNotebookFieldTypes} from '../src/uiSpecification/utils';
+import {
+  getNotebookFieldTypes,
+  isValidForSpatialExport,
+} from '../src/uiSpecification/utils';
 
 const photoField = {
   exportName: 'Site-Photos',
@@ -121,5 +124,42 @@ describe('getNotebookFieldTypes', () => {
     });
 
     expect(fields.map(f => f.exportName)).toEqual(['foo_bar', 'foo_bar_1']);
+  });
+
+  it('marks GPSTrack as spatial and reserves its derived export suffix columns', () => {
+    const spec = {
+      fields: {
+        f_track: {
+          ...photoField,
+          exportName: 'transect',
+          'component-namespace': 'faims-custom',
+          'component-name': 'GPSTrack',
+          'type-returned': 'faims-core::JSON',
+        },
+        f_count: {
+          ...photoField,
+          exportName: 'transect point count',
+          'component-name': 'TextField',
+          'type-returned': 'faims-core::String',
+        },
+      },
+      views: {
+        'section-1': {fields: ['f_track', 'f_count'], label: 'Section 1'},
+      },
+      viewsets: {survey: {views: ['section-1'], label: 'Survey'}},
+      visible_types: ['survey'],
+    } as UiSpecModel;
+
+    const fields = getNotebookFieldTypes({
+      uiSpecification: spec,
+      viewID: 'survey',
+    });
+
+    expect(fields[0].isSpatial).toBe(true);
+    expect(isValidForSpatialExport({uiSpecification: spec})).toBe(true);
+    expect(fields.map(f => f.exportName)).toEqual([
+      'transect',
+      'transect_point_count_1',
+    ]);
   });
 });

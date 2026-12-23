@@ -2,9 +2,11 @@
 import {
   AvpUpdateMode,
   attachmentSaveTrace,
+  createAsyncMutex,
   currentlyVisibleMap,
   FormDataEntry,
   getFormLabel,
+  getHridFieldNameForViewset,
   getRelatedRecordFields,
   HydratedRecordDocument,
   ValuesObject,
@@ -20,15 +22,21 @@ import {
   Typography,
 } from '@mui/material';
 import {ConfirmDialog} from '../../components/ConfirmDialog';
+import {
+  BackgroundTaskSnapshot,
+  isActiveTaskStatus,
+  ScopeBoundaryDialog,
+  useBackgroundTaskStore,
+} from '../../backgroundTasks';
+import {
+  AddAttachmentInput,
+  storeFieldAttachment,
+} from '../../storeFieldAttachment';
 import {useForm} from '@tanstack/react-form';
 import {debounce, DebouncedFunc} from 'lodash';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {logError, logInfo, logWarn} from '../../logging';
-import {
-  formDataExtractor,
-  isBlockedAttachmentContentType,
-  isBlockedAttachmentSource,
-} from '../../utils';
+import {formDataExtractor} from '../../utils';
 import {completion, getFieldId} from '../utils';
 import {
   collectFieldErrorMessages,
@@ -58,6 +66,7 @@ import {
   FormNavigationContext,
   FullFormConfig,
   FullFormManagerConfig,
+  NavigateToFieldRequest,
 } from './types';
 import {initializeAutoIncrementFields} from './utils/autoIncrementInitializer';
 
@@ -107,6 +116,12 @@ export interface EditableFormManagerProps {
   onReady?: (handle: EditableFormManagerHandle) => void;
   /** Insertable heading slot */
   headingSlot?: React.ReactNode;
+  /** Human-readable record label (HRID) for background task chrome */
+  recordLabel?: string;
+  /** Adopted working revision ID when returning to a record with detached tasks */
+  initialWorkingRevisionId?: string;
+  /** Whether the adopted working revision was already created this session */
+  initialEdited?: boolean;
   /** Enable debug logging for save operations */
   debugMode?: boolean;
 }
@@ -141,8 +156,10 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   // Revision & Edit State
   // ---------------------------------------------------------------------------
-  const [edited, setEdited] = useState(false);
-  const [workingRevisionId, setWorkingRevisionId] = useState(props.revisionId);
+  const [edited, setEdited] = useState(props.initialEdited ?? false);
+  const [workingRevisionId, setWorkingRevisionId] = useState(
+    props.initialWorkingRevisionId ?? props.revisionId
+  );
   const editedRef = useRef(edited);
   const workingRevisionIdRef = useRef(workingRevisionId);
   editedRef.current = edited;
@@ -161,6 +178,24 @@ export const EditableFormManager: React.FC<
     () => props.config.dataEngine(),
     [props.config.dataEngine]
   );
+
+  // ---------------------------------------------------------------------------
+  // Record name shown on background tasks. Taken from the form rather than read
+  // back after each save, so it costs nothing and can't arrive out of order.
+  // ---------------------------------------------------------------------------
+  const taskStore = useBackgroundTaskStore();
+  const hridField = useMemo(
+    () =>
+      getHridFieldNameForViewset({
+        uiSpecification: dataEngine.uiSpec,
+        viewSetId: props.formId,
+      }),
+    [dataEngine.uiSpec, props.formId]
+  );
+
+  useEffect(() => {
+    taskStore.setRecordLabel(props.recordId, props.recordLabel);
+  }, [taskStore, props.recordId, props.recordLabel]);
 
   // ---------------------------------------------------------------------------
   // Parent Values (for {{_PARENT.Field-ID}} templates and {_PARENT.Field-ID}
@@ -217,6 +252,8 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   const pendingValuesRef = useRef(false);
   const isSavingRef = useRef(false);
+  /** One save at a time, so an older one can't finish last and undo a newer one */
+  const [saveMutex] = useState(createAsyncMutex);
   /** True after a successful content save this session — flush then stamps the record. */
   const contentSavedThisSessionRef = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -318,7 +355,7 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   // Save Implementation
   // ---------------------------------------------------------------------------
-  const performSave = useCallback(async (): Promise<boolean> => {
+  const saveCurrentValues = useCallback(async (): Promise<boolean> => {
     attachmentSaveTrace('performSave:start', {
       pendingValues: pendingValuesRef.current,
       isSaving: isSavingRef.current,
@@ -360,6 +397,12 @@ export const EditableFormManager: React.FC<
       });
 
       contentSavedThisSessionRef.current = true;
+      // A record with a blank HRID goes by its ID, as in the data engine
+      const hrid = hridField && form.state.values?.[hridField]?.data;
+      taskStore.setRecordLabel(
+        props.recordId,
+        hrid && typeof hrid === 'string' ? hrid : props.recordId
+      );
       attachmentSaveTrace('performSave:complete', {
         revisionId: revisionToUpdate,
       });
@@ -387,12 +430,25 @@ export const EditableFormManager: React.FC<
     props.existingRecord,
     dataEngine,
     buildContext,
+    hridField,
+    taskStore,
   ]);
 
-  const performSaveRef = useRef(performSave);
+  const saveCurrentValuesRef = useRef(saveCurrentValues);
   useEffect(() => {
-    performSaveRef.current = performSave;
-  }, [performSave]);
+    saveCurrentValuesRef.current = saveCurrentValues;
+  }, [saveCurrentValues]);
+
+  /** Saves the form as it is once any save under way is done. */
+  const performSave = useCallback(
+    ({onlyIfPending = false} = {}): Promise<boolean> =>
+      saveMutex(async () => {
+        // The save it waited for has already taken in these changes
+        if (onlyIfPending && !pendingValuesRef.current) return true;
+        return await saveCurrentValuesRef.current();
+      }),
+    [saveMutex]
+  );
 
   // ---------------------------------------------------------------------------
   // Debounced Save
@@ -407,16 +463,16 @@ export const EditableFormManager: React.FC<
     }
 
     const debouncedFn = debounce(async () => {
-      await performSaveRef.current();
+      await performSave({onlyIfPending: true});
     }, FORM_SYNC_DEBOUNCE_MS);
 
     debouncedSaveRef.current = debouncedFn;
     return debouncedFn;
-  }, [debugMode]);
+  }, [performSave]);
 
   useEffect(() => {
     return () => debouncedSave.cancel();
-  }, [debouncedSave, debugMode]);
+  }, [debouncedSave]);
 
   // ---------------------------------------------------------------------------
   // Change Handler
@@ -462,7 +518,7 @@ export const EditableFormManager: React.FC<
       pendingValuesRef.current || edited || contentSavedThisSessionRef.current;
     let failedSaves = 0;
     const saveOrCountFailure = async () => {
-      const ok = await performSaveRef.current();
+      const ok = await performSave();
       if (!ok) failedSaves += 1;
       return ok;
     };
@@ -515,6 +571,7 @@ export const EditableFormManager: React.FC<
     attachmentSaveTrace('flushSave:complete', {waitIterations});
   }, [
     debouncedSave,
+    performSave,
     debugMode,
     dataEngine,
     props.recordId,
@@ -740,105 +797,26 @@ export const EditableFormManager: React.FC<
   // Attachment Handlers
   // ---------------------------------------------------------------------------
   const handleAddAttachment = useCallback(
-    async ({
-      fieldId,
-      blob,
-      base64,
-      contentType,
-      type,
-      fileFormat,
-    }: {
-      fieldId: string;
-      blob?: Blob;
-      base64?: string;
-      contentType: string;
-      type: 'photo' | 'file';
-      fileFormat: string;
-    }) => {
-      if (!blob && !base64) {
-        throw new Error('Either blob or base64 data must be provided');
-      }
-
-      // Single choke point for every field (FileUploader, TakePhoto,
-      // AudioRecorder, ...): active content types are never stored, whatever
-      // UI produced them. Same type / extension / leading-byte checks as
-      // the field UIs; mirrors the CouchDB validate_doc_update list.
-      const blocked =
-        isBlockedAttachmentContentType(contentType) ||
-        (blob !== undefined &&
-          (await isBlockedAttachmentSource({
-            blob,
-            filename: `${type}.${fileFormat}`,
-            format: fileFormat,
-          })));
-      if (blocked) {
-        throw new Error(
-          `Attachments of type ${contentType} are not allowed (SVG and HTML files cannot be uploaded).`
-        );
-      }
-
+    async ({fieldId, ...file}: AddAttachmentInput & {fieldId: string}) => {
       attachmentSaveTrace('handleAddAttachment:start', {
         fieldId,
-        type,
-        fileFormat,
-        contentType,
-        hasBlob: Boolean(blob),
-        blobSize: blob?.size,
-        hasBase64: Boolean(base64),
-        base64Length: base64?.length,
+        type: file.type,
+        fileFormat: file.fileFormat,
+        contentType: file.contentType,
+        hasBlob: Boolean(file.blob),
+        blobSize: file.blob?.size,
+        hasBase64: Boolean(file.base64),
+        base64Length: file.base64?.length,
       });
 
-      const revisionToUse = await ensureWorkingRevision();
-      if (!revisionToUse) {
-        throw new Error('No working revision available for attachment');
-      }
-
-      attachmentSaveTrace('handleAddAttachment:revision-ready', {
-        fieldId,
-        revisionId: revisionToUse,
+      const attachment = await storeFieldAttachment({
+        file,
+        service: props.config.attachmentEngine(),
+        recordId: props.recordId,
+        createdBy: props.activeUser,
+        getRevisionId: ensureWorkingRevision,
       });
-
-      const timestamp = new Date().toISOString();
-      const filename = `${type === 'photo' ? 'photo' : 'file'}_${timestamp}.${fileFormat}`;
-
-      let attachmentResult;
-      const metadata = {
-        attachmentDetails: {filename, contentType},
-        recordContext: {
-          recordId: props.recordId,
-          revisionId: revisionToUse,
-          created: timestamp,
-          createdBy: props.activeUser,
-        },
-      };
-
-      if (base64) {
-        attachmentSaveTrace('handleAddAttachment:before-storeBase64', {
-          fieldId,
-        });
-        attachmentResult = await props.config
-          .attachmentEngine()
-          .storeAttachmentFromBase64({base64, metadata});
-        attachmentSaveTrace('handleAddAttachment:after-storeBase64', {
-          fieldId,
-          attachmentId: attachmentResult.identifier.id,
-        });
-      } else if (blob) {
-        attachmentSaveTrace('handleAddAttachment:before-storeBlob', {
-          fieldId,
-        });
-        attachmentResult = await props.config
-          .attachmentEngine()
-          .storeAttachmentFromBlob({blob, metadata});
-        attachmentSaveTrace('handleAddAttachment:after-storeBlob', {
-          fieldId,
-          attachmentId: attachmentResult.identifier.id,
-        });
-      } else {
-        throw new Error('Either blob or base64 data must be provided');
-      }
-
-      const attachmentId = attachmentResult.identifier.id;
+      const {attachmentId} = attachment;
 
       attachmentSaveTrace('handleAddAttachment:before-setFieldValue', {
         fieldId,
@@ -849,16 +827,11 @@ export const EditableFormManager: React.FC<
         const state = prev ?? {};
         return {
           ...state,
-          attachments: [
-            {
-              attachmentId,
-              filename: attachmentResult.metadata.filename,
-              fileType: attachmentResult.metadata.contentType,
-            },
-            ...(state.attachments ?? []),
-          ],
+          attachments: [attachment, ...(state.attachments ?? [])],
         };
       });
+      // The form listener does not fire for a field that is not on screen
+      onChange();
       attachmentSaveTrace('handleAddAttachment:complete', {
         fieldId,
         attachmentId,
@@ -871,6 +844,7 @@ export const EditableFormManager: React.FC<
       props.recordId,
       props.activeUser,
       form,
+      onChange,
     ]
   );
 
@@ -902,6 +876,50 @@ export const EditableFormManager: React.FC<
     },
     [ensureWorkingRevision, form]
   );
+
+  // ---------------------------------------------------------------------------
+  // Background Task Session Registration
+  // ---------------------------------------------------------------------------
+  const [navigateToFieldRequest, setNavigateToFieldRequest] =
+    useState<NavigateToFieldRequest | null>(null);
+
+  useEffect(() => {
+    const unregister = taskStore.registerFormSession({
+      recordId: props.recordId,
+      mode: props.mode,
+      activeUser: props.activeUser,
+      getWorkingRevisionId: () => workingRevisionIdRef.current,
+      hasCreatedWorkingRevision: () => editedRef.current,
+      getFieldEntry: fieldId => form.state.values?.[fieldId],
+      updateFieldData: (fieldId, updater) => {
+        form.setFieldValue(fieldId, (prev: FormDataEntry | undefined) => {
+          const current = prev ?? {};
+          return {
+            ...current,
+            data: updater(current.data),
+          };
+        });
+        // The form listener does not fire for a field that is not on screen,
+        // which would leave `flushSave` with nothing to write.
+        onChange();
+      },
+      addAttachment: handleAddAttachment,
+      flushSave,
+      navigateToField: fieldId => {
+        setNavigateToFieldRequest({fieldId, nonce: Date.now()});
+      },
+    });
+    return unregister;
+  }, [
+    taskStore,
+    props.recordId,
+    props.mode,
+    props.activeUser,
+    form,
+    handleAddAttachment,
+    flushSave,
+    onChange,
+  ]);
 
   // ---------------------------------------------------------------------------
   // Navigation Data Preparation (using refactored hook)
@@ -947,8 +965,13 @@ export const EditableFormManager: React.FC<
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
   const pendingFinishRef = useRef<null | (() => void | Promise<void>)>(null);
   const firstIssueFieldRef = useRef<string | null>(null);
-  // Prevents a double-click from running the guard twice while flushSave is awaiting.
-  const guardInFlightRef = useRef(false);
+  /** Tasks being asked about, and what to do once the user has decided */
+  const [taskPrompt, setTaskPrompt] = useState<{
+    tasks: BackgroundTaskSnapshot[];
+    proceed: () => Promise<void>;
+  } | null>(null);
+  // Prevents a double-click from leaving twice while a step is awaiting.
+  const isLeavingRef = useRef(false);
   const [issueCount, setIssueCount] = useState(0);
 
   const formLabel = useMemo(
@@ -971,49 +994,132 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   const isAttachmentSaving = attachmentSavingCounts.size > 0;
 
-  // On Finish: flush pending saves, then check for unresolved issues.
-  // If nothing's outstanding, finish straight away; otherwise open the dialog.
-  const guardFinish = useCallback(
-    (onClick: () => void | Promise<void>) => async () => {
-      if (guardInFlightRef.current) return;
-      guardInFlightRef.current = true;
+  /** Runs the next step in leaving the form, unless one is already under way. */
+  const leave = useCallback(
+    async (step: () => Promise<void>) => {
+      if (isLeavingRef.current) return;
+      isLeavingRef.current = true;
       try {
-        try {
-          await flushSave();
-        } catch (err) {
-          logWarn('[guardFinish] flushSave failed before issue check', {err});
-          return;
-        }
-
-        const progress = completion({
-          uiSpec: dataEngine.uiSpec,
-          formId: props.formId,
-          data: form.state.values ?? {},
-          visibilityMap: visibleMap,
-        });
-
-        const problematic = new Set<string>(progress.incompleteRequired);
-        for (const [name, meta] of Object.entries(form.state.fieldMeta ?? {})) {
-          if ((meta?.errors as unknown[] | undefined)?.length) {
-            problematic.add(name);
-          }
-        }
-
-        if (problematic.size === 0) {
-          await onClick();
-          return;
-        }
-
-        const [firstField] = problematic;
-        setIssueCount(problematic.size);
-        firstIssueFieldRef.current = firstField ?? null;
-        pendingFinishRef.current = onClick;
-        setConfirmFinishOpen(true);
+        await step();
+      } catch (err) {
+        logWarn('[EditableFormManager] Failed to leave form', {err});
+        handleError('Could not finish this form. Please try again.');
       } finally {
-        guardInFlightRef.current = false;
+        isLeavingRef.current = false;
       }
     },
+    [handleError]
+  );
+
+  /** Saves, then carries on once the user accepts any issues in these fields. */
+  const confirmIssues = useCallback(
+    async (
+      shouldCheck: (fieldId: string) => boolean,
+      proceed: () => void | Promise<void>
+    ) => {
+      try {
+        await flushSave();
+      } catch (err) {
+        // Which has told the user
+        logWarn('[confirmIssues] flushSave failed before issue check', {err});
+        return;
+      }
+
+      const progress = completion({
+        uiSpec: dataEngine.uiSpec,
+        formId: props.formId,
+        data: form.state.values ?? {},
+        visibilityMap: visibleMap,
+      });
+
+      const problematic = new Set<string>(progress.incompleteRequired);
+      for (const [name, meta] of Object.entries(form.state.fieldMeta ?? {})) {
+        if ((meta?.errors as unknown[] | undefined)?.length) {
+          problematic.add(name);
+        }
+      }
+
+      const issues = [...problematic].filter(shouldCheck);
+      if (issues.length === 0) {
+        await proceed();
+        return;
+      }
+
+      setIssueCount(issues.length);
+      firstIssueFieldRef.current = issues[0];
+      pendingFinishRef.current = proceed;
+      setConfirmFinishOpen(true);
+    },
     [flushSave, dataEngine.uiSpec, form, visibleMap, props.formId]
+  );
+
+  /** Carries on once the user has decided about tasks that can't follow them. */
+  const confirmTasks = useCallback(
+    async (proceed: () => Promise<void>) => {
+      const {navigationType, explicitParentInfo} = navigationData;
+      const isReturningToParent =
+        navigationType === 'child' && explicitParentInfo;
+      const tasks = taskStore.findCrossedTasks({
+        nextRecordId: isReturningToParent ? explicitParentInfo.recordId : null,
+        nextLineageRecordIds:
+          isReturningToParent && props.navigationContext.mode === 'child'
+            ? props.navigationContext.lineage
+                .slice(0, -1)
+                .map(entry => entry.recordId)
+            : [],
+      });
+      if (tasks.length === 0) {
+        await proceed();
+        return;
+      }
+      setTaskPrompt({tasks, proceed});
+    },
+    [
+      navigationData.navigationType,
+      navigationData.explicitParentInfo,
+      props.navigationContext,
+      taskStore,
+    ]
+  );
+
+  const guardTasks = useCallback(
+    (onClick: () => void | Promise<void>) => () =>
+      leave(() => confirmTasks(async () => onClick())),
+    [leave, confirmTasks]
+  );
+
+  // On Finish: check for unresolved issues before stopping any recording, as the
+  // user may go back to fix them. A field that is still recording may only seem
+  // empty, so it is checked once its task has stopped, and not at all if the
+  // user keeps it running.
+  const guardFinish = useCallback(
+    (onClick: () => void | Promise<void>) => () =>
+      leave(async () => {
+        const getRecordingFields = () =>
+          new Set(
+            taskStore
+              .getSnapshots()
+              .filter(
+                task =>
+                  task.recordId === props.recordId &&
+                  isActiveTaskStatus(task.status)
+              )
+              .map(task => task.fieldId)
+          );
+        const skipped = getRecordingFields();
+        await confirmIssues(
+          fieldId => !skipped.has(fieldId),
+          () =>
+            confirmTasks(async () => {
+              const recording = getRecordingFields();
+              await confirmIssues(
+                fieldId => skipped.has(fieldId) && !recording.has(fieldId),
+                onClick
+              );
+            })
+        );
+      }),
+    [leave, confirmIssues, confirmTasks, taskStore, props.recordId]
   );
 
   // Lock nav buttons while an attachment saves; finish buttons go via guardFinish.
@@ -1027,11 +1133,15 @@ export const EditableFormManager: React.FC<
             statusText: 'saving attachment…',
           }
         : b;
-      return b.requiresFinishGuard
-        ? {...base, onClick: guardFinish(b.onClick)}
-        : base;
+      if (b.requiresFinishGuard) {
+        return {...base, onClick: guardFinish(b.onClick)};
+      }
+      if (b.requiresTaskGuard) {
+        return {...base, onClick: guardTasks(b.onClick)};
+      }
+      return base;
     });
-  }, [navigationButtons, isAttachmentSaving, guardFinish]);
+  }, [navigationButtons, isAttachmentSaving, guardFinish, guardTasks]);
 
   const onCompleteHandlerWithAttachmentLock = useMemo(() => {
     if (isAttachmentSaving) {
@@ -1067,11 +1177,21 @@ export const EditableFormManager: React.FC<
       trigger: {
         commit: flushSave,
       },
+      taskContext: {
+        recordId: props.recordId,
+        formId: props.formId,
+        formLabel,
+        recordLabel: props.recordLabel ?? props.recordId,
+      },
     }),
     [
       onCompleteHandlerWithAttachmentLock,
       props.config,
       props.navigationContext,
+      props.recordId,
+      props.formId,
+      formLabel,
+      props.recordLabel,
       handleAddAttachment,
       handleRemoveAttachment,
       setAttachmentSaving,
@@ -1207,6 +1327,7 @@ export const EditableFormManager: React.FC<
           config={formManagerConfig}
           navigationContext={props.navigationContext}
           fieldVisibilityMap={visibleMap}
+          navigateToFieldRequest={navigateToFieldRequest}
           debugMode={debugMode}
         />
       </ConditionValuesContext.Provider>
@@ -1215,6 +1336,23 @@ export const EditableFormManager: React.FC<
       <NavigationButtonsDisplay
         buttons={navigationButtonsWithAttachmentLock}
         marginBottom={0.5}
+      />
+
+      {/* Asks about recordings that can't carry on where the user is going */}
+      <ScopeBoundaryDialog
+        tasks={taskPrompt?.tasks ?? []}
+        canKeepRunning
+        onStay={() => setTaskPrompt(null)}
+        onProceed={() => {
+          setTaskPrompt(null);
+          if (taskPrompt) void leave(taskPrompt.proceed);
+        }}
+        onSaveFailed={() => {
+          setTaskPrompt(null);
+          handleError(
+            'A background task could not be saved, so you have not left this form.'
+          );
+        }}
       />
 
       {/* Warning dialog when Finish is pressed with issues still open. */}
@@ -1239,7 +1377,7 @@ export const EditableFormManager: React.FC<
             logWarn('[Finish anyway] flushSave failed', {err});
             return;
           }
-          if (fn) await fn();
+          if (fn) await leave(async () => fn());
         }}
         title={`Are you sure you want to finish ${formLabel}?`}
         cancelLabel="Go back and review"

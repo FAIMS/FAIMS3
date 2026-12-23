@@ -34,6 +34,7 @@ import {
   getTakePhotoMinimumMessage,
 } from '../fieldRegistry/fields/TakePhoto/valueSchema';
 import {takePointFieldSpec} from '../fieldRegistry/fields/TakePoint';
+import {gpsTrackFieldSpec} from '../fieldRegistry/fields/GPSTrack';
 import {templatedStringFieldSpec} from '../fieldRegistry/fields/TemplatedStringField';
 import {
   emailFieldSpec,
@@ -223,6 +224,54 @@ const cases: Case[] = [
     invalid: {value: {type: 'nope'}, message: /location|valid/i},
   },
   {
+    name: 'GPSTrack',
+    spec: gpsTrackFieldSpec,
+    props: {},
+    requiredMessage: 'A GPS track is required',
+    absentValues: [undefined, null],
+    valid: {
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [151.2, -33.86],
+          [151.201, -33.861],
+        ],
+      },
+      properties: {
+        startedAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:10.000Z',
+        pointCount: 2,
+        refreshRateSeconds: 5,
+        saveIntervalSeconds: 30,
+        totalDistanceMeters: 144,
+        points: [
+          {
+            timestamp: 1000,
+            longitude: 151.2,
+            latitude: -33.86,
+            altitude: null,
+            accuracy: 4,
+            altitude_accuracy: null,
+            speed: null,
+            heading: null,
+          },
+          {
+            timestamp: 6000,
+            longitude: 151.201,
+            latitude: -33.861,
+            altitude: null,
+            accuracy: 4,
+            altitude_accuracy: null,
+            speed: null,
+            heading: null,
+          },
+        ],
+      },
+    },
+    invalid: {value: {type: 'nope'}, message: /track|valid/i},
+  },
+  {
     name: 'Map',
     spec: mapFieldSpec,
     props: {center: [0, 0]},
@@ -334,6 +383,7 @@ describe('field validation error messages', () => {
       audioRecorderFieldSpec,
       takePhotoFieldSpec,
       takePointFieldSpec,
+      gpsTrackFieldSpec,
       mapFieldSpec,
       addressFieldSpec,
       relatedRecordFieldSpec,

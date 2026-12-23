@@ -20,6 +20,7 @@ import {RichTextEditor} from '../../components/Fields/RichTextEditor';
 import {TakeBearingFieldEditor} from '../../components/Fields/TakeBearingFieldEditor';
 import {TakePhotoFieldEditor} from '../../components/Fields/TakePhotoField';
 import {TakePointFieldEditor} from '../../components/Fields/TakePointFieldEditor';
+import {GPSTrackFieldEditor} from '../../components/Fields/GPSTrackFieldEditor';
 import {TemplatedStringFieldEditor} from '../../components/Fields/TemplatedStringFieldEditor';
 import {TextFieldEditor} from '../../components/Fields/TextFieldEditor';
 import {ComputedFieldEditor} from '@/designer/components/Fields/ComputedFieldEditor';
@@ -65,6 +66,7 @@ export const fieldEditorRegistry: Record<string, FieldEditorRenderer> = {
   MapFormField: ({fieldName}) => <MapFormFieldEditor fieldName={fieldName} />,
   AddressField: ({fieldName}) => <AddressFieldEditor fieldName={fieldName} />,
   TakePoint: ({fieldName}) => <TakePointFieldEditor fieldName={fieldName} />,
+  GPSTrack: ({fieldName}) => <GPSTrackFieldEditor fieldName={fieldName} />,
   TakeBearing: ({fieldName}) => (
     <TakeBearingFieldEditor fieldName={fieldName} />
   ),

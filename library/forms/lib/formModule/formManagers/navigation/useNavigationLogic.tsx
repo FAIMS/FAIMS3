@@ -194,6 +194,8 @@ export function useNavigationLogic({
         statusText,
         icon: <AddIcon fontSize="small" />,
         variant: 'secondary',
+        // Ask about tasks first: onCreate writes the new record straight away
+        requiresTaskGuard: true,
       });
     }
 

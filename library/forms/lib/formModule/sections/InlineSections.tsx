@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {UiSpecModel} from '@faims3/data-model';
-import {FieldVisibilityMap, FormManagerConfig} from '../formManagers/types';
+import {
+  FieldVisibilityMap,
+  FormManagerConfig,
+  NavigateToFieldRequest,
+} from '../formManagers/types';
 import {FaimsForm} from '../types';
 import {FormSection} from './FormSection';
 import {useEffect} from 'react';
@@ -19,7 +23,16 @@ export const InlineSectionDisplay: React.FC<{
   /** Visibility information - undefined means full visibility (disabling this
    * feature) */
   fieldVisibilityMap: FieldVisibilityMap | undefined;
+  /** Programmatic request (e.g. from BackgroundTaskDrawer) to scroll to a field */
+  navigateToFieldRequest?: NavigateToFieldRequest | null;
 }> = props => {
+  useEffect(() => {
+    const targetFieldId = props.navigateToFieldRequest?.fieldId;
+    if (!targetFieldId) return;
+    const scrollId = getFieldId({fieldId: targetFieldId});
+    const el = document.getElementById(scrollId);
+    el?.scrollIntoView({behavior: 'smooth', block: 'center'});
+  }, [props.navigateToFieldRequest]);
   useEffect(() => {
     // When we first mount the component, if we have a valid nav context then we
     // should scroll to this field

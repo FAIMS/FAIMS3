@@ -5,6 +5,12 @@
  * Used by the field chooser and `fieldAdded` reducer via {@link getFieldSpec}.
  */
 
+import {
+  DEFAULT_GPS_MAX_POINTS,
+  DEFAULT_GPS_MIN_DISTANCE_METERS,
+  DEFAULT_GPS_REFRESH_RATE_SECONDS,
+  DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+} from '@faims3/forms';
 import {CategoryKey} from './field-categories';
 import {FieldType} from './state/initial';
 
@@ -411,6 +417,29 @@ const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
     category: CategoryKey.LOCATION,
     showInChooser: true,
     order: 22,
+  },
+
+  GPSTrack: {
+    'component-namespace': 'faims-custom',
+    'component-name': 'GPSTrack',
+    'type-returned': 'faims-core::JSON',
+    'component-parameters': {
+      name: 'gps-track-field',
+      helperText: '',
+      label: 'GPS Track',
+      refreshRateSeconds: DEFAULT_GPS_REFRESH_RATE_SECONDS,
+      saveIntervalSeconds: DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+      enableHighAccuracy: true,
+      minDistanceMeters: DEFAULT_GPS_MIN_DISTANCE_METERS,
+      maxPoints: DEFAULT_GPS_MAX_POINTS,
+    },
+    initialValue: null,
+    humanReadableName: 'GPS Track',
+    humanReadableDescription:
+      'Continuously record a GPS path in the background with real-time interval sync',
+    category: CategoryKey.LOCATION,
+    showInChooser: true,
+    order: 23,
   },
 
   TakeBearing: {

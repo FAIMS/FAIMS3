@@ -76,6 +76,8 @@ map-based spatial data.
 
 - **[Take point](../field-types/location-fields/take-gps-point.md)** — Single-tap GPS coordinate capture,
   returning a GeoJSON point with accuracy metadata.
+- **[GPS Track](../field-types/location-fields/gps-track.md)** — Records the path walked or driven, while
+  the collector carries on with other work.
 - **[Map field](../field-types/location-fields/map-input.md)** — Interactive map for drawing points, lines,
   and polygons on base map tiles.
 - **[Address](../field-types/text-fields/address.md)** — Structured address capture storing data in a geocoding-compatible format. _(**Beta** feature.)_

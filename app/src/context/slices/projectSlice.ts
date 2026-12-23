@@ -13,6 +13,7 @@ import {
   Role,
   UiSpecProperties,
   assessNotebookSchemaCompatibility,
+  createAsyncMutex,
 } from '@faims3/data-model';
 import {
   createAsyncThunk,
@@ -74,7 +75,6 @@ import {
 import {offlineMapRegionsEqual} from '@faims3/forms';
 import type {SyncMode} from '../../sync/syncMode';
 import {isReplicating, syncModeIncludesPull} from '../../sync/syncMode';
-import {createAsyncMutex} from '../../utils/asyncMutex';
 import {clearPushOnlyBannerDismissal} from '../../utils/pushOnlyBannerDismissal';
 import {reportNotebookSchemaCompatibility} from '../../logging';
 import {

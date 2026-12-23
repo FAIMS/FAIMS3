@@ -45,6 +45,8 @@ const ATTACHMENT_COMPONENTS = new Set([
 /** Component key for single-point GPS location (lat/long/accuracy). */
 const LOCATION_COMPONENT = 'faims-custom::TakePoint';
 
+/** Component key for multi-point GPS track (Point or LineString GeoJSON Feature). */
+const GPS_TRACK_COMPONENT = 'faims-custom::GPSTrack';
 /** Component key for compass bearing (raw JSON blob + value + source). */
 const BEARING_COMPONENT = 'faims-custom::TakeBearing';
 
@@ -166,6 +168,34 @@ export const csvFormatValue = ({
       result[`${columnName}_longitude`] = '';
       result[`${columnName}_accuracy`] = '';
     }
+    return result;
+  }
+
+  // Handle GPS track fields (GeoJSON Feature with Point or LineString geometry).
+  if (componentKey === GPS_TRACK_COMPONENT) {
+    const {type, coordinates} = value?.geometry ?? {};
+    let points: unknown[] = [];
+    if (type === 'Point') points = [coordinates];
+    else if (type === 'LineString' && Array.isArray(coordinates)) {
+      points = coordinates;
+    }
+    const start = points[0];
+    const end = points[points.length - 1];
+    // Blank on error/malformed shape
+    const isValid = [start, end].every(
+      point => Array.isArray(point) && point.length >= 2
+    );
+    const [startLongitude, startLatitude] = isValid
+      ? (start as number[])
+      : ['', ''];
+    const [endLongitude, endLatitude] = isValid ? (end as number[]) : ['', ''];
+
+    result[columnName] = value;
+    result[`${columnName}_point_count`] = isValid ? points.length : '';
+    result[`${columnName}_start_latitude`] = startLatitude;
+    result[`${columnName}_start_longitude`] = startLongitude;
+    result[`${columnName}_end_latitude`] = endLatitude;
+    result[`${columnName}_end_longitude`] = endLongitude;
     return result;
   }
 

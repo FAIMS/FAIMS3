@@ -56,6 +56,7 @@ const FieldSpecList: FieldInfo<FullFieldProps & any>[] = [
   checkboxFieldSpec,
   radioGroupFieldSpec,
   takePointFieldSpec,
+  gpsTrackFieldSpec,
   mapFieldSpec,
   qrCodeFieldSpec,
   datePickerFieldSpec,

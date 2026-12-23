@@ -15,6 +15,7 @@ import {
   FormNavigationContextSchema,
   FullFormConfig,
   RedirectInfo,
+  useBackgroundTaskStore,
 } from '@faims3/forms';
 import {
   Alert,
@@ -25,7 +26,7 @@ import {
   Typography,
 } from '@mui/material';
 import {useQuery} from '@tanstack/react-query';
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   useBlocker,
   useLocation,
@@ -39,7 +40,11 @@ import {
   getAddressAutosuggestService,
   getMapConfig,
 } from '../../buildconfig';
-import {getEditRecordRoute, getViewRecordRoute} from '../../constants/routes';
+import {
+  getEditRecordRoute,
+  getViewRecordRoute,
+  isWithinNotebook,
+} from '../../constants/routes';
 import {selectActiveUser} from '../../context/slices/authSlice';
 import {compiledSpecService} from '../../context/slices/helpers/compiledSpecService';
 import {isNotebookDesignLocked} from '../../context/slices/helpers/notebookDefinition';
@@ -55,8 +60,11 @@ import {useIsOnline, useUiSpecLayout} from '../../utils/customHooks';
 import {tryLocalGetDataDb} from '../../utils/database';
 import {NOTEBOOK_LIST_ROUTE} from '../../utils/remoteProjectRemoval';
 import {useAutoIncrementService} from '../../utils/useIncrementerService';
+import {getSessionChange} from '../../utils/useLeaveThen';
 import {AutoIncrementEditForm} from '../components/autoincrement/edit-form';
 import {NotebookDesignLockedAlert} from '../components/notebook/NotebookSchemaCompatibility';
+import {UnfinishedRecordDialog} from '../components/notebook/UnfinishedRecordDialog';
+import {useTaskLeavePrompt} from '../components/notebook/useTaskLeavePrompt';
 import {theme} from '../themes';
 
 const DEFAULT_LAYOUT: 'tabs' | 'inline' = 'tabs';
@@ -99,11 +107,12 @@ export const EditRecordPage = () => {
 
   // Get mode=XXX from the query params
   const [searchParams] = useSearchParams();
-  const mode = searchParams.get('mode') as AvpUpdateMode;
+  const requestedMode = searchParams.get('mode') as AvpUpdateMode;
 
   const navigate = useNavigate();
   const activeUser = useAppSelector(selectActiveUser);
   const navigationContext = useFormNavigationContext();
+  const taskStore = useBackgroundTaskStore();
   const project = useAppSelector(state =>
     projectId ? selectProjectById(state, projectId) : undefined
   );
@@ -146,9 +155,14 @@ export const EditRecordPage = () => {
   // navigation management
   const [formHandle, setFormHandle] =
     useState<EditableFormManagerHandle | null>(null);
+  const formHandleRef = useRef(formHandle);
+  formHandleRef.current = formHandle;
 
   // Snackbar to explain when navigation is blocked due to pending saves
   const [navBlockedOpen, setNavBlockedOpen] = useState(false);
+
+  // Snackbar to explain that the session was kept, as something did not save
+  const [sessionKeptOpen, setSessionKeptOpen] = useState(false);
 
   // Are we resolving auto incrementer issues?
   const [resolvingAutoIncrementer, setResolvingAutoIncrementer] = useState<{
@@ -156,39 +170,117 @@ export const EditRecordPage = () => {
     onResolved: () => void;
   } | null>(null);
 
-  // Establish the blocker function (this is how we check if we need to block
-  // nav events while anything is still pending)
+  /** Find the background tasks that could not follow the user to this location. */
+  const findCrossedTasks = useCallback(
+    (nextLocation: {pathname: string; state?: unknown}) => {
+      const leavingNotebook = !isWithinNotebook(
+        nextLocation.pathname,
+        notebook
+      );
+      const recordMatch = nextLocation.pathname.match(/\/records\/([^/]+)$/);
+      const nextRecordId = recordMatch
+        ? decodeURIComponent(recordMatch[1])
+        : null;
+      const parsedState = FormNavigationContextSchema.safeParse(
+        nextLocation.state
+      );
+      const nextLineageRecordIds =
+        parsedState.success && parsedState.data.mode === 'child'
+          ? parsedState.data.lineage.map(entry => entry.recordId)
+          : [];
+      return taskStore.findCrossedTasks({
+        nextRecordId,
+        nextLineageRecordIds,
+        leavingNotebook,
+      });
+    },
+    [notebook, taskStore]
+  );
+
+  // Establish the blocker function (blocks on pending form saves, attachment
+  // locks, background tasks whose scope boundary would be crossed, or ending the
+  // session with the record open).
   const blocker = useBlocker(({currentLocation, nextLocation}) => {
-    return (
-      (formHandle?.hasPendingChanges() === true ||
-        formHandle?.isAttachmentSaving() === true) &&
-      currentLocation.pathname !== nextLocation.pathname
-    );
+    if (currentLocation.pathname === nextLocation.pathname) {
+      return false;
+    }
+    if (formHandle && getSessionChange(nextLocation.state)) {
+      return true;
+    }
+    if (
+      formHandle?.hasPendingChanges() === true ||
+      formHandle?.isAttachmentSaving() === true
+    ) {
+      return true;
+    }
+    return findCrossedTasks(nextLocation).length > 0;
   });
 
-  // When navigation is blocked, briefly show a snackbar so the user knows why
-  useEffect(() => {
-    if (blocker.state === 'blocked') {
-      setNavBlockedOpen(true);
+  // Logging out or changing user with the record open. This has its own prompt,
+  // which also deals with pending saves and tasks.
+  const sessionChange =
+    blocker.state === 'blocked' && formHandle
+      ? getSessionChange(blocker.location.state)
+      : undefined;
+  const isSessionChanging = sessionChange !== undefined;
+
+  // Asks when a navigation would cross the scope of an active continuous task
+  // (e.g. AudioRecorder or GPSTrack).
+  const {setTasks: setLeaveTasks, prompt: taskLeavePrompt} = useTaskLeavePrompt(
+    blocker,
+    {
+      // Tasks cannot outlive the notebook, so only offer this inside it
+      canKeepRunning:
+        blocker.state === 'blocked' &&
+        isWithinNotebook(blocker.location.pathname, notebook),
     }
-  }, [blocker.state]);
+  );
 
-  // Also show the snackbar on every browser back/forward attempt that would be blocked
+  // React to blocked navigations: ask the user to wait for a save, or what to do
+  // with tasks that can't go with them.
   useEffect(() => {
-    const handlePopState = () => {
-      const shouldBlock =
-        formHandle?.hasPendingChanges() === true ||
-        formHandle?.isAttachmentSaving() === true;
-      if (shouldBlock) {
-        setNavBlockedOpen(true);
-      }
-    };
+    if (blocker.state !== 'blocked') {
+      setLeaveTasks([]);
+      return;
+    }
 
-    window.addEventListener('popstate', handlePopState);
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [formHandle]);
+    // The notebook was removed and its local database closed, so there is
+    // nowhere left to save to and nothing to wait for.
+    if (!project) {
+      blocker.proceed();
+      return;
+    }
+
+    if (isSessionChanging) {
+      setLeaveTasks([]);
+      return;
+    }
+
+    const hasFormLock =
+      formHandle?.hasPendingChanges() === true ||
+      formHandle?.isAttachmentSaving() === true;
+    if (hasFormLock) {
+      setNavBlockedOpen(true);
+      // Left blocked, it could go ahead later, when the user has moved on
+      blocker.reset();
+      return;
+    }
+
+    const crossedTasks = findCrossedTasks(blocker.location);
+    if (crossedTasks.length > 0) {
+      setLeaveTasks(crossedTasks);
+      return;
+    }
+
+    blocker.proceed();
+  }, [
+    blocker,
+    project,
+    formHandle,
+    isSessionChanging,
+    findCrossedTasks,
+    setLeaveTasks,
+  ]);
 
   const dataEngine = useCallback(() => {
     return new DataEngine({
@@ -204,23 +296,65 @@ export const EditRecordPage = () => {
     isPending,
     isRefetching,
     error,
+    dataUpdatedAt,
+    errorUpdatedAt,
   } = useQuery({
     queryKey: ['formData', recordId],
     queryFn: async () => {
-      // Get the hydrated record data in the form format
-      return await dataEngine().form.getExistingFormData({
-        recordId: recordId!,
-      });
+      // Drain any in-flight detached background task write and adopt its
+      // working revision lease before hydrating form state.
+      const lease = await taskStore.prepareForAttach(recordId!);
+      try {
+        const existing = await dataEngine().form.getExistingFormData({
+          recordId: recordId!,
+          revisionId: lease?.revisionId,
+        });
+        return {
+          ...existing,
+          leasedRevisionId: lease?.revisionId,
+          leasedHasCreatedWorkingRevision: lease?.hasCreatedWorkingRevision,
+          leasedMode: lease?.mode,
+        };
+      } catch (err) {
+        taskStore.cancelPrepareForAttach(recordId!);
+        throw err;
+      }
     },
     enabled: canLoadRecord,
     // Try offline
     networkMode: 'always',
     // Always refetch on mount to get fresh data
     refetchOnMount: 'always',
+    // But not under an open form, which it would replace, losing the last edits
+    refetchOnReconnect: false,
     // Don't cache this
     staleTime: 0,
     gcTime: 0,
   });
+
+  // A link made while the record was being created still asks for 'new', but the
+  // record may have been revised since, such as by "Go to field". Only a
+  // revision with no parent can be saved in 'new' mode.
+  const mode: AvpUpdateMode =
+    requestedMode === 'new' && formData?.context.revision.parents.length
+      ? 'parent'
+      : requestedMode;
+
+  // Background saves to this record wait while it loads. A form that opened has
+  // let them go by now, as a child's effects run first, but there may not be one:
+  // the record may be deleted, locked or have failed to load.
+  const isLoaded = !isPending && !isRefetching;
+  useEffect(() => {
+    if (recordId && isLoaded) taskStore.cancelPrepareForAttach(recordId);
+  }, [recordId, isLoaded, dataUpdatedAt, errorUpdatedAt, taskStore]);
+
+  // Nor is there one if the page unmounts first
+  useEffect(() => {
+    if (!recordId) return;
+    return () => {
+      taskStore.cancelPrepareForAttach(recordId);
+    };
+  }, [recordId, taskStore]);
 
   // Query to fetch the relevant viewset
   const relevantUiSpec = useUiSpecLayout({
@@ -264,6 +398,7 @@ export const EditRecordPage = () => {
       mode: 'full' as const,
       platform: CAPACITOR_PLATFORM,
       appName: config.mapAttribution,
+      gpsTrackMaxPoints: config.gpsTrackMaxPoints,
       recordId: recordId!,
       projectId: projectId!,
       decodedToken: activeUser!.parsedToken,
@@ -397,10 +532,66 @@ export const EditRecordPage = () => {
     ) : undefined;
   }, [formData, formLabel, mode]);
 
+  // Every return below that shows a page includes these: the blocker still
+  // applies there, so without them a blocked navigation has no way forward.
+  const leavePrompts = (
+    <>
+      {taskLeavePrompt}
+
+      {sessionChange && (
+        <UnfinishedRecordDialog
+          key={sessionChange.id}
+          label={sessionChange.label}
+          formHandle={formHandleRef}
+          onStay={() => blocker.reset?.()}
+          onProceed={() => blocker.proceed?.()}
+          onSaveFailed={() => {
+            setSessionKeptOpen(true);
+            blocker.reset?.();
+          }}
+        />
+      )}
+      <Snackbar
+        open={sessionKeptOpen}
+        autoHideDuration={6000}
+        onClose={() => setSessionKeptOpen(false)}
+        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
+      >
+        <Alert severity="error" onClose={() => setSessionKeptOpen(false)}>
+          Not everything could be saved, so you are still logged in to the same
+          account.
+        </Alert>
+      </Snackbar>
+
+      <Snackbar
+        open={navBlockedOpen}
+        autoHideDuration={2500}
+        onClose={(_, reason) => {
+          if (reason === 'clickaway') return;
+          setNavBlockedOpen(false);
+        }}
+        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
+      >
+        <Alert
+          severity="info"
+          variant="filled"
+          onClose={() => setNavBlockedOpen(false)}
+        >
+          Saving form data and photos. Please wait...
+        </Alert>
+      </Snackbar>
+    </>
+  );
+
   // TODO: these missing info checks should probably just redirect back to the home page
   //  maybe with a flash message. (Missing project redirects via useEffect above.)
   if (!activeUser) {
-    return <div>Please log in to edit records.</div>;
+    return (
+      <>
+        <div>Please log in to edit records.</div>
+        {leavePrompts}
+      </>
+    );
   }
 
   if (!serverId || !projectId) {
@@ -409,11 +600,16 @@ export const EditRecordPage = () => {
 
   // Redirect in flight or prerequisites missing — render nothing until settled.
   if (!project || !dataDb) {
-    return null;
+    return leavePrompts;
   }
 
   if (!uiSpec) {
-    return <div>UI Specification not found</div>;
+    return (
+      <>
+        <div>UI Specification not found</div>
+        {leavePrompts}
+      </>
+    );
   }
 
   if (!recordId) {
@@ -434,6 +630,7 @@ export const EditRecordPage = () => {
         >
           Open read-only view
         </Button>
+        {leavePrompts}
       </Stack>
     );
   }
@@ -499,6 +696,15 @@ export const EditRecordPage = () => {
               // Force remount if record ID or FormID changes
               key={`${recordId}-${formData!.formId}`}
               headingSlot={headingSlot}
+              recordLabel={formData!.context.hrid}
+              initialWorkingRevisionId={formData!.leasedRevisionId}
+              // A lease from creating the record (mode 'new') is on its first
+              // revision, which has no parent. Editing in 'parent' mode needs
+              // a revision of its own on top of that one.
+              initialEdited={
+                formData!.leasedHasCreatedWorkingRevision &&
+                formData!.leasedMode === mode
+              }
               mode={mode}
               initialData={formData!.data}
               revisionId={formData!.revisionId}
@@ -517,23 +723,7 @@ export const EditRecordPage = () => {
         )}
       </div>
 
-      <Snackbar
-        open={navBlockedOpen}
-        autoHideDuration={2500}
-        onClose={(_, reason) => {
-          if (reason === 'clickaway') return;
-          setNavBlockedOpen(false);
-        }}
-        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
-      >
-        <Alert
-          severity="info"
-          variant="filled"
-          onClose={() => setNavBlockedOpen(false)}
-        >
-          Saving form data and photos. Please wait...
-        </Alert>
-      </Snackbar>
+      {leavePrompts}
     </>
   );
 };

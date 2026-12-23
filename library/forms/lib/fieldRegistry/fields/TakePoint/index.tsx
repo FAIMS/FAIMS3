@@ -27,6 +27,7 @@ import Button from '@mui/material/Button';
 import {useTheme} from '@mui/material/styles';
 import {useState} from 'react';
 import {z} from 'zod';
+import {singleFixAccuracy} from '../../../locationAccuracy';
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {LocationPermissionIssue} from '../../../components/PermissionAlerts';
 import {BaseFieldParametersSchema} from '@faims3/data-model';
@@ -204,7 +205,7 @@ export const TakePoint = (props: FieldProps) => {
     try {
       const coordinates = capacitorCoordinatesToFaimsPosition(
         await Geolocation.getCurrentPosition({
-          enableHighAccuracy,
+          enableHighAccuracy: singleFixAccuracy(enableHighAccuracy),
           timeout,
           maximumAge,
         })

@@ -132,6 +132,9 @@ const baseContract: Record<string, EnvResolver> = {
     runtime.notebookAndRecordUX.showNewNotebook ?? true,
   VITE_SHOW_RECORD_SUMMARY_COUNTS: runtime =>
     runtime.notebookAndRecordUX.showRecordSummaryCounts ?? true,
+  VITE_GPS_TRACK_MAX_POINTS: runtime =>
+    runtime.notebookAndRecordUX.gpsTrackMaxPoints ??
+    SHARED_DEFAULTS.gpsTrackMaxPoints,
   VITE_DEBUG_APP: runtime => runtime.dev.debugApp ?? false,
   VITE_DEBUG_POUCHDB: runtime => runtime.dev.debugPouchDb ?? false,
   /** iOS and Android WebView inspection. Production default is off. */

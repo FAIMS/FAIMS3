@@ -30,6 +30,20 @@ export {
   type TakePointFieldProps,
 } from './fields/TakePoint';
 export {
+  DEFAULT_GPS_MAX_POINTS,
+  DEFAULT_GPS_MIN_DISTANCE_METERS,
+  DEFAULT_GPS_REFRESH_RATE_SECONDS,
+  DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+  MAX_GPS_MAX_POINTS,
+  MAX_GPS_REFRESH_RATE_SECONDS,
+  MAX_GPS_SAVE_INTERVAL_SECONDS,
+  MIN_GPS_MAX_POINTS,
+  MIN_GPS_REFRESH_RATE_SECONDS,
+  MIN_GPS_SAVE_INTERVAL_SECONDS,
+  GPSTrackPropsSchema,
+  type GPSTrackFieldProps,
+} from './fields/GPSTrack/types';
+export {
   TakeBearingFieldPropsSchema,
   type TakeBearingFieldProps,
 } from './fields/TakeBearing';

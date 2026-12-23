@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Layer 2 — designer-only ENV schema (consumed by the Control Centre designer).
- * Both flags are optional with safe defaults.
+ * All are optional with safe defaults.
  */
 import {z} from 'zod';
-import {boolWithDefault} from '../env-coercion.js';
+import {boolWithDefault, intWithDefault} from '../env-coercion.js';
+import {GpsTrackMaxPointsSchema, SHARED_DEFAULTS} from '../shared-schemas.js';
 
 /** Designer `import.meta.env` schema. */
 export const DesignerEnvSchema = z
   .object({
     VITE_TEMPLATE_PROTECTIONS: boolWithDefault(false),
     VITE_ENABLE_PLANS_IN_DESIGNER: boolWithDefault(true),
+    VITE_GPS_TRACK_MAX_POINTS: intWithDefault(
+      SHARED_DEFAULTS.gpsTrackMaxPoints
+    ).pipe(GpsTrackMaxPointsSchema),
   })
   .strip();
 
@@ -18,7 +22,7 @@ export const DesignerEnvSchema = z
 export type DesignerEnv = z.infer<typeof DesignerEnvSchema>;
 
 /**
- * Parse designer-only Vite flags. Both keys are optional with safe defaults.
+ * Parse designer-only Vite flags. All keys are optional with safe defaults.
  */
 export function parseDesignerEnv(raw: Record<string, unknown>) {
   const env = DesignerEnvSchema.parse(raw);
@@ -27,6 +31,8 @@ export function parseDesignerEnv(raw: Record<string, unknown>) {
     templateProtections: env.VITE_TEMPLATE_PROTECTIONS,
     /** Allow adding a plan on templates that do not already have one. */
     enablePlansInDesigner: env.VITE_ENABLE_PLANS_IN_DESIGNER,
+    /** Highest point limit an author can give a GPS track field. */
+    gpsTrackMaxPoints: env.VITE_GPS_TRACK_MAX_POINTS,
   };
 }
 

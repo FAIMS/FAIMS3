@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {Geolocation} from '@capacitor/geolocation';
 import {useEffect, useState} from 'react';
+import {singleFixAccuracy} from '../../locationAccuracy';
 import {loadLastLocation, saveLastLocation} from './lastKnownLocation';
 
 /** Accept a fix this old rather than waking the GPS radio. */
@@ -28,7 +29,7 @@ export function useOccasionalDeviceLocation(
     }
     let cancelled = false;
     Geolocation.getCurrentPosition({
-      enableHighAccuracy: false,
+      enableHighAccuracy: singleFixAccuracy(false),
       timeout: LOCATION_TIMEOUT_MS,
       maximumAge: LOCATION_MAX_AGE_MS,
     })

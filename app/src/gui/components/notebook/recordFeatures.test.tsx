@@ -418,6 +418,51 @@ describe('recordFeatureCollectionsEqual', () => {
         features: [moved],
       })
     ).toBe(true);
+
+    // Growing LineString tracks on the same working revision must invalidate equality
+    const shortLine: RecordGeoJSONFeature = {
+      ...feature('a'),
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [151.2, -33.9],
+          [151.201, -33.901],
+        ],
+      },
+    };
+    const longerLine: RecordGeoJSONFeature = {
+      ...feature('a'),
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [151.2, -33.9],
+          [151.201, -33.901],
+          [151.202, -33.902],
+        ],
+      },
+    };
+    expect(
+      recordFeatureCollectionsEqual(
+        {type: 'FeatureCollection', features: [shortLine]},
+        {type: 'FeatureCollection', features: [longerLine]}
+      )
+    ).toBe(false);
+  });
+
+  it('includes GPSTrack fields in getGISFields', () => {
+    const withTrack: NotebookUiSpec = {
+      ...rawUiSpec,
+      fields: {
+        ...rawUiSpec.fields,
+        walk_track: {
+          'component-namespace': 'faims-custom',
+          'component-name': 'GPSTrack',
+          'type-returned': 'faims-core::JSON',
+          'component-parameters': {name: 'walk_track'},
+        },
+      },
+    };
+    expect(getGISFields(withTrack)).toContain('walk_track');
   });
 });
 

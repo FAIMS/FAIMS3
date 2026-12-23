@@ -30,6 +30,7 @@ import {
 } from '../../../context/slices/authSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
 import {listAllUsers} from '../../../utils/apiOperations/users';
+import {useLeaveThen} from '../../../utils/useLeaveThen';
 
 /**
  * A dialog which lists users on the active server and lets the admin start
@@ -45,6 +46,7 @@ export default function ImpersonateDialog({
   const activeUser = useAppSelector(selectActiveUser);
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const leaveThen = useLeaveThen();
   const [search, setSearch] = useState('');
   const [pendingId, setPendingId] = useState<string | null>(null);
   // Pin the admin identity while the dialog is open. activeUser switches to the
@@ -169,7 +171,11 @@ export default function ImpersonateDialog({
               <ListItemButton
                 key={user._id}
                 disabled={pendingId !== null}
-                onClick={() => handleImpersonate(user._id)}
+                onClick={() =>
+                  leaveThen('Impersonate user', () =>
+                    handleImpersonate(user._id)
+                  )
+                }
                 data-testid="app-impersonate-user-row"
                 data-user-id={user._id}
               >

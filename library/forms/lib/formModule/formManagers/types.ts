@@ -121,6 +121,13 @@ export interface FormManagerAdditions {
     /** Force a commit/save of the current record */
     commit: () => Promise<void>;
   };
+  /** Identity context for fields registering background tasks */
+  taskContext: {
+    recordId: string;
+    formId: string;
+    formLabel?: string;
+    recordLabel?: string;
+  };
 }
 
 /**
@@ -180,8 +187,16 @@ export interface FullFormConfig extends BaseFormConfig {
   incrementerService: AutoIncrementService;
   /** What is the deployed app name - helpful for error displays etc */
   appName: string;
+  /** Most points any GPS track can hold here, whatever its field allows */
+  gpsTrackMaxPoints: number;
   /** Current active user identifier (for audit trails) */
   user: string;
+}
+
+/** Asks an open form to show a field. Each has its own `nonce`, so can repeat. */
+export interface NavigateToFieldRequest {
+  fieldId: string;
+  nonce: number;
 }
 
 /**
