@@ -75,8 +75,6 @@ resource "digitalocean_loadbalancer" "couchdb-lb" {
     check_interval_seconds = 60
   }
 
-  depends_on = [digitalocean_certificate.lb_certificate]
-
   droplet_ids = [digitalocean_droplet.couchdb.id]
 }
 
