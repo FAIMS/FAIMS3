@@ -233,10 +233,9 @@ function recordUntilEnded(
     const publishElapsed = () => {
       shownSecond = Math.floor(elapsedMs / 1000);
       ctx.updateMeta(prev => ({...prev, elapsedMs, isPaused: !isCounting}));
-      ctx.reportProgress({
-        mode: 'indeterminate',
-        label: `${isCounting ? 'Recording' : 'Paused'} · ${formatDuration(elapsedMs)}`,
-      });
+      ctx.reportProgress(
+        `${isCounting ? 'Recording' : 'Paused'} · ${formatDuration(elapsedMs)}`
+      );
     };
 
     // Checked often to stay on time, but only published when the time shown
@@ -253,7 +252,7 @@ function recordUntilEnded(
       const isPaused = userPaused || isAway || recorderPaused;
       isCounting = !isPaused;
       ctx.setStatus(isPaused ? 'paused' : 'running');
-      ctx.setDegraded(problem);
+      ctx.setProblem(problem);
       ctx.setControls(recordingControls(isPaused, {canDiscard: true}));
       publishElapsed();
     };
@@ -499,13 +498,9 @@ export function createAudioRecordingRun({
   ) => {
     // Already so after Stop, but not on a retry or if the device ended it
     ctx.setStatus('completing');
-    ctx.setControls([]);
     ctx.setHasUnsavedData(true);
     ctx.updateMeta(prev => ({...prev, isPaused: false, isSaving: true}));
-    ctx.reportProgress({
-      mode: 'indeterminate',
-      label: 'Saving audio recording…',
-    });
+    ctx.reportProgress('Saving audio recording…');
     try {
       // A save that timed out may yet finish. Wait for it again, as starting
       // another could attach the recording twice.
@@ -534,7 +529,7 @@ export function createAudioRecordingRun({
       ctx.updateMeta(prev => ({...prev, isSaving: false}));
     }
     if (endedEarly) {
-      void ctx.alert({
+      ctx.alert({
         severity: 'warning',
         title: 'Recording ended early',
         message: `The device stopped recording "${label}". What was recorded up to then has been saved.`,

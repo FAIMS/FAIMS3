@@ -15,17 +15,11 @@ import {
   useTheme,
 } from '@mui/material';
 import {useBackgroundTaskStore} from '../context';
-import {
-  BackgroundTaskSnapshot,
-  describeTaskOrigin,
-  getTaskOrigins,
-  isActiveTaskStatus,
-  TaskOrigin,
-} from '../types';
+import {describeTaskOrigin, getTaskOrigins, TaskOrigin} from '../taskOrigin';
+import {BackgroundTaskSnapshot, isActiveTaskStatus} from '../types';
 import {renderTaskControlIcon} from './taskControlIcon';
 import {
   getTaskActivity,
-  getTaskProgressBar,
   getTaskStatusLabel,
   TaskStatusIcon,
 } from './taskStatus';
@@ -225,7 +219,6 @@ const TaskItem: React.FC<{
   const store = useBackgroundTaskStore();
   const active = isActiveTaskStatus(task.status);
   const activity = getTaskActivity(task);
-  const progressBar = getTaskProgressBar(task);
   const details = [
     origin?.recordName,
     // Usually the same as the title
@@ -305,44 +298,31 @@ const TaskItem: React.FC<{
         </Stack>
       )}
 
-      {(activity || progressBar?.value !== undefined) && (
-        <Stack
-          direction="row"
-          sx={{mt: 0.75, columnGap: 1, justifyContent: 'space-between'}}
+      {activity && (
+        <Typography
+          variant="body2"
+          sx={{mt: 0.75, fontVariantNumeric: 'tabular-nums'}}
         >
-          <Typography variant="body2" sx={{fontVariantNumeric: 'tabular-nums'}}>
-            {activity}
-          </Typography>
-          {progressBar?.value !== undefined && (
-            <Typography
-              variant="body2"
-              sx={{fontVariantNumeric: 'tabular-nums'}}
-            >
-              {progressBar.value}%
-            </Typography>
-          )}
-        </Stack>
+          {activity}
+        </Typography>
       )}
 
-      {progressBar && (
+      {/* Only for the final save. A recording has no end to move towards, so
+          a moving bar would make it look as if something is loading. */}
+      {task.status === 'completing' && (
         <LinearProgress
-          variant={
-            progressBar.value === undefined ? 'indeterminate' : 'determinate'
-          }
-          value={progressBar.value}
-          color={task.status === 'degraded' ? 'warning' : 'primary'}
           aria-label={`${task.label}: ${activity ?? getTaskStatusLabel(task)}`}
           sx={{mt: 0.75, borderRadius: 1}}
         />
       )}
 
-      {task.degradedReason && (
+      {task.problem && (
         <Typography
           variant="caption"
           color="warning.dark"
           sx={{display: 'block', mt: 0.5}}
         >
-          {task.degradedReason}
+          {task.problem}
         </Typography>
       )}
 

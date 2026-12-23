@@ -170,20 +170,15 @@ describe('AudioRecorder background task integration', () => {
           storeAttachmentFromBlob,
           storeAttachmentFromBase64: vi.fn(),
         }) as never,
-      platform: 'web',
       user: 'interviewer',
     };
 
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'full',
       services,
     });
 
     const session: FormSessionHandle = {
-      projectId: 'proj-1',
       recordId: 'rec-parent',
-      formId: 'InterviewForm',
       mode: 'parent',
       activeUser: 'interviewer',
       getWorkingRevisionId: () => 'rev-1',
@@ -196,7 +191,7 @@ describe('AudioRecorder background task integration', () => {
     const unregister = store.registerFormSession(session);
 
     const {unmount} = render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <AudioRecorder {...makeAudioProps('interview_audio', 'Interview')} />
       </BackgroundTaskProvider>
     );
@@ -250,13 +245,10 @@ describe('AudioRecorder background task integration', () => {
   });
 
   it('enforces exclusive microphone lock across multiple AudioRecorder fields', async () => {
-    const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
-    });
+    const store = new BackgroundTaskStore();
 
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <AudioRecorder {...makeAudioProps('audio_1', 'Primary Interview')} />
         <AudioRecorder {...makeAudioProps('audio_2', 'Follow-up Audio')} />
       </BackgroundTaskProvider>
@@ -290,10 +282,7 @@ describe('AudioRecorder background task integration', () => {
   ])(
     'keeps the audio when the $failing fails, and retry saves it once',
     async ({attachFails, attachCalls}) => {
-      const store = new BackgroundTaskStore({
-        projectId: 'proj-1',
-        mode: 'full',
-      });
+      const store = new BackgroundTaskStore();
       let failing = true;
       let data: unknown = [];
       const addAttachment = vi.fn<FormSessionHandle['addAttachment']>(
@@ -303,9 +292,7 @@ describe('AudioRecorder background task integration', () => {
         }
       );
       store.registerFormSession({
-        projectId: 'proj-1',
         recordId: 'rec-parent',
-        formId: 'InterviewForm',
         mode: 'parent',
         activeUser: 'interviewer',
         getWorkingRevisionId: () => 'rev-1',
@@ -321,7 +308,7 @@ describe('AudioRecorder background task integration', () => {
       });
 
       render(
-        <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <BackgroundTaskProvider projectId="proj-1" store={store}>
           <AudioRecorder {...makeAudioProps('audio', 'Interview')} />
         </BackgroundTaskProvider>
       );
@@ -357,12 +344,9 @@ describe('AudioRecorder background task integration', () => {
             finishStarting = resolve;
           })
       );
-      const store = new BackgroundTaskStore({
-        projectId: 'proj-1',
-        mode: 'full',
-      });
+      const store = new BackgroundTaskStore();
       render(
-        <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <BackgroundTaskProvider projectId="proj-1" store={store}>
           <AudioRecorder {...makeAudioProps('audio', 'Interview')} />
         </BackgroundTaskProvider>
       );
@@ -381,9 +365,9 @@ describe('AudioRecorder background task integration', () => {
 
   it('removes the recording that its row plays', () => {
     const props = makeAudioProps('audio', 'Interview');
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     const {container} = render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <AudioRecorder
           {...props}
           state={
@@ -424,9 +408,9 @@ describe('AudioRecorder background task integration', () => {
           answerPrompt = resolve;
         })
     );
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <AudioRecorder {...makeAudioProps('audio', 'Interview')} />
       </BackgroundTaskProvider>
     );
@@ -450,9 +434,7 @@ function openForm(store: BackgroundTaskStore) {
     async () => 'att-1'
   );
   store.registerFormSession({
-    projectId: 'proj-1',
     recordId: 'rec-parent',
-    formId: 'InterviewForm',
     mode: 'parent',
     activeUser: 'interviewer',
     getWorkingRevisionId: () => 'rev-1',
@@ -537,10 +519,10 @@ describe('AudioRecorder leaving and returning to the app', () => {
 
   /** Starts a recording, and returns what is needed to follow it. */
   async function startRecordingTask() {
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     const session = openForm(store);
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <AudioRecorder {...makeAudioProps('audio', 'Interview')} />
       </BackgroundTaskProvider>
     );
@@ -679,14 +661,14 @@ describe('AudioRecorder leaving and returning to the app', () => {
     await wait(20_000);
 
     expect(task().status).toBe('paused');
-    expect(task().degradedReason).toMatch(/could not resume/);
+    expect(task().problem).toMatch(/could not resume/);
     expect(screen.getByRole('alert')).toHaveTextContent(/could not resume/);
     expect(elapsed()).toBe(0);
     expect(resumeRecording).toHaveBeenCalledTimes(1);
 
     await press('Resume');
     expect(task().status).toBe('running');
-    expect(task().degradedReason).toBeNull();
+    expect(task().problem).toBeUndefined();
     expect(status).toBe('RECORDING');
   });
 

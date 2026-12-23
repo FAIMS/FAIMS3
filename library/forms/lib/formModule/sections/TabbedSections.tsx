@@ -27,6 +27,7 @@ import {
   FieldVisibilityMap,
   FormManagerConfig,
   FullFormManagerConfig,
+  NavigateToFieldRequest,
 } from '../formManagers/types';
 import {FaimsForm} from '../types';
 import {getFieldId} from '../utils';
@@ -679,7 +680,7 @@ interface TabbedSectionDisplayProps {
     onClick: () => void;
   };
   /** Programmatic request (e.g. from BackgroundTaskDrawer) to jump to a field */
-  navigateToFieldRequest?: {fieldId: string; nonce: number} | null;
+  navigateToFieldRequest?: NavigateToFieldRequest | null;
 }
 
 /**

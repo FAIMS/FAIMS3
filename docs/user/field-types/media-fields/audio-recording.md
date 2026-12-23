@@ -37,7 +37,7 @@ is closed during a recording, that recording is lost.
 
 To add this field, open the
 [ADD A FIELD dialog](../shared-settings/adding-a-field.md), navigate to the
-**MEDIA** tab, and click the **Audio Recording** card. Then click the
+**MEDIA** tab, and click the **Audio Recorder** card. Then click the
 **ADD FIELD** button in the lower right.
 
 ## Configuring the Field

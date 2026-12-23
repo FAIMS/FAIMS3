@@ -12,7 +12,6 @@ import {
 } from '@faims3/forms';
 import React, {useCallback, useEffect, useMemo} from 'react';
 import {useNavigate} from 'react-router-dom';
-import {CAPACITOR_PLATFORM} from '../../../buildconfig';
 import {getEditRecordRoute} from '../../../constants/routes';
 import {useNotebookRoute} from '../../../context/notebookRoute';
 import {selectActiveUser} from '../../../context/slices/authSlice';
@@ -96,7 +95,6 @@ export const NotebookBackgroundTaskShell: React.FC<{
           uiSpec,
         }),
       attachmentEngine: () => createProjectAttachmentService(projectId),
-      platform: CAPACITOR_PLATFORM,
       user: activeUser.username,
     };
   }, [projectId, uiSpec, dataDb, activeUser]);
@@ -123,7 +121,6 @@ export const NotebookBackgroundTaskShell: React.FC<{
   return (
     <BackgroundTaskProvider
       projectId={projectId ?? 'unknown'}
-      mode="full"
       services={services}
       onNavigateToField={onNavigateToField}
     >

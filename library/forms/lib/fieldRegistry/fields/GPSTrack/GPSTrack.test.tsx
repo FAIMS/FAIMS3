@@ -238,22 +238,17 @@ describe('GPSTrack background task integration', () => {
           },
         }) as never,
       attachmentEngine: () => ({}) as never,
-      platform: 'web',
       user: 'surveyor',
     };
 
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'full',
       services,
     });
 
     let attachedData: GPSTrackFeature | null = null;
     const flushSave = vi.fn(async () => undefined);
     const session: FormSessionHandle = {
-      projectId: 'proj-1',
       recordId: 'rec-parent',
-      formId: 'TransectForm',
       mode: 'parent',
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
@@ -268,7 +263,7 @@ describe('GPSTrack background task integration', () => {
     const unregister = store.registerFormSession(session);
 
     const {unmount} = render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <GPSTrack
           name="track_field"
           fieldId="track_field"
@@ -292,6 +287,7 @@ describe('GPSTrack background task integration', () => {
             {
               mode: 'full',
               appName: 'FAIMS3',
+              gpsTrackMaxPoints: 17280,
               recordId: 'rec-parent',
               recordMode: 'parent',
               mapConfig: () => ({
@@ -362,14 +358,12 @@ describe('GPSTrack background task integration', () => {
       return makePosition(151.2 + calls / 1000, -33.86, calls * 1000);
     });
 
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     let saved: GPSTrackFeature | null = null;
     let pending: GPSTrackFeature | null = null;
     let failSaves = false;
     store.registerFormSession({
-      projectId: 'proj-1',
       recordId: 'rec-1',
-      formId: 'Form',
       mode: 'parent',
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
@@ -386,7 +380,7 @@ describe('GPSTrack background task integration', () => {
     });
 
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <GPSTrack
           name="track"
           fieldId="track"
@@ -409,6 +403,7 @@ describe('GPSTrack background task integration', () => {
           config={
             {
               mode: 'full',
+              gpsTrackMaxPoints: 17280,
               recordId: 'rec-1',
               mapConfig: () => ({}),
               taskContext: {recordId: 'rec-1', formId: 'Form'},
@@ -455,10 +450,10 @@ describe('GPSTrack background task integration', () => {
           deliverFix = resolve;
         })
     );
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
 
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <GPSTrack
           name="track"
           fieldId="track"
@@ -481,6 +476,7 @@ describe('GPSTrack background task integration', () => {
           config={
             {
               mode: 'full',
+              gpsTrackMaxPoints: 17280,
               recordId: 'rec-1',
               mapConfig: () => ({}),
               taskContext: {recordId: 'rec-1', formId: 'Form'},
@@ -515,11 +511,9 @@ describe('GPSTrack background task integration', () => {
       return makePosition(151.2 + fixes / 1000, -33.86, fixes * 1000);
     });
     const saved: Record<string, GPSTrackFeature | null> = {};
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     store.registerFormSession({
-      projectId: 'proj-1',
       recordId: 'rec-1',
-      formId: 'Form',
       mode: 'parent',
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
@@ -566,7 +560,7 @@ describe('GPSTrack background task integration', () => {
       />
     );
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         {trackField('survey', 2)}
         {trackField('fence', 4)}
       </BackgroundTaskProvider>
@@ -636,11 +630,9 @@ describe('GPSTrack background task integration', () => {
       refreshRateSeconds: 2,
       saveIntervalSeconds: 600,
     });
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     store.registerFormSession({
-      projectId: 'proj-1',
       recordId: 'rec-1',
-      formId: 'Form',
       mode: 'parent',
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
@@ -653,7 +645,7 @@ describe('GPSTrack background task integration', () => {
       flushSave: async () => undefined,
     });
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <GPSTrack
           name="track"
           fieldId="track"
@@ -676,6 +668,7 @@ describe('GPSTrack background task integration', () => {
           config={
             {
               mode: 'full',
+              gpsTrackMaxPoints: 17280,
               recordId: 'rec-1',
               mapConfig: () => ({}),
               taskContext: {recordId: 'rec-1', formId: 'Form'},
@@ -721,7 +714,7 @@ describe('GPSTrack background task integration', () => {
     flushSave: () => Promise<void>,
     {
       maxPoints,
-      deploymentMax,
+      deploymentMax = 17280,
       initial = null,
     }: {
       maxPoints?: number;
@@ -731,11 +724,9 @@ describe('GPSTrack background task integration', () => {
   ) {
     let saved = initial;
     const setFieldData = vi.fn();
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     store.registerFormSession({
-      projectId: 'proj-1',
       recordId: 'rec-1',
-      formId: 'Form',
       mode: 'parent',
       activeUser: 'surveyor',
       getWorkingRevisionId: () => 'rev-1',
@@ -748,7 +739,7 @@ describe('GPSTrack background task integration', () => {
       flushSave,
     });
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <TaskAlertHost />
         <GPSTrack
           name="track"
@@ -807,8 +798,8 @@ describe('GPSTrack background task integration', () => {
       await vi.advanceTimersByTimeAsync(6500);
     });
     expect(store.getSnapshots()[0]).toMatchObject({
-      status: 'degraded',
-      degradedReason: expect.stringContaining('Auto-save delayed'),
+      status: 'running',
+      problem: expect.stringContaining('Auto-save delayed'),
     });
 
     await act(async () => {
@@ -821,7 +812,7 @@ describe('GPSTrack background task integration', () => {
     });
     expect(store.getSnapshots()[0]).toMatchObject({
       status: 'paused',
-      degradedReason: null,
+      problem: undefined,
       meta: {unsavedPoints: 0},
     });
   });
@@ -907,15 +898,15 @@ describe('GPSTrack background task integration', () => {
     getFix.mockRejectedValueOnce(new Error('unavailable'));
     await wait(2000);
     expect(store.getSnapshots()[0]).toMatchObject({
-      status: 'degraded',
-      degradedReason: 'Waiting for GPS signal…',
+      status: 'running',
+      problem: 'Waiting for GPS signal…',
       meta: {pointCount: 1, permissionError: false},
     });
 
     await wait(2000);
     expect(store.getSnapshots()[0]).toMatchObject({
       status: 'running',
-      degradedReason: null,
+      problem: undefined,
       meta: {pointCount: 2},
     });
     expect(watches.size).toBe(1);
@@ -944,7 +935,7 @@ describe('GPSTrack background task integration', () => {
     getFix.mockImplementation(() => new Promise(() => {}));
     await wait(60_000);
     expect(store.getSnapshots()[0]).toMatchObject({
-      status: 'degraded',
+      status: 'running',
       meta: {pointCount: 1},
     });
 
@@ -958,7 +949,7 @@ describe('GPSTrack background task integration', () => {
     expect(watches.size).toBe(1);
     expect(store.getSnapshots()[0]).toMatchObject({
       status: 'running',
-      degradedReason: null,
+      problem: undefined,
       meta: {pointCount: 2},
     });
     await wait(2000);
@@ -1072,7 +1063,7 @@ describe('GPSTrack background task integration', () => {
     expect(store.getAlerts()).toEqual([]);
   });
 
-  it('will not record over a full track, and confirms before removing it', () => {
+  it('will not record over a full track, and confirms before removing it', async () => {
     const initial = buildGPSTrackGeoJSON({
       samples: Array.from(
         {length: 10},
@@ -1092,11 +1083,13 @@ describe('GPSTrack background task integration', () => {
     expect(screen.getByText(/remove it first/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', {name: 'Remove Track'}));
-    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+    expect(screen.getByRole('dialog')).toHaveTextContent(
       'deletes all 10 points'
     );
     fireEvent.click(screen.getByRole('button', {name: 'Keep track'}));
     expect(setFieldData).not.toHaveBeenCalled();
+    // Let the dialog finish closing
+    await act(() => vi.advanceTimersByTimeAsync(1000));
 
     fireEvent.click(screen.getByRole('button', {name: 'Remove Track'}));
     fireEvent.click(screen.getByRole('button', {name: 'Remove track'}));

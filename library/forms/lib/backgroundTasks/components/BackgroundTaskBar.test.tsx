@@ -26,8 +26,6 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     const onNavigate = vi.fn();
     const actionSpy = vi.fn();
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
       onNavigateToField: onNavigate,
     });
 
@@ -38,17 +36,14 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
       label: 'Interview Audio',
       recordLabel: 'Site 42',
       fieldLabel: 'Interview Audio',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
-      trayVisibility: 'always',
       controls: [
         {id: 'pause', label: 'Pause', icon: 'pause'},
         {id: 'stop', label: 'Stop & Save', icon: 'stop', color: 'error'},
       ],
       initialMeta: {},
       run: async ctx => {
-        ctx.reportProgress({mode: 'indeterminate', label: 'Recording · 0:15'});
+        ctx.reportProgress('Recording · 0:15');
         await new Promise<void>(resolve => {
           ctx.onAction(actionId => {
             actionSpy(actionId);
@@ -59,7 +54,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     });
 
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <BackgroundTaskBar />
       </BackgroundTaskProvider>
     );
@@ -108,10 +103,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
   });
 
   it('shows +N more chip when multiple tasks are active', () => {
-    const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
-    });
+    const store = new BackgroundTaskStore();
     const never = () => new Promise<void>(() => undefined);
 
     store.registerTask({
@@ -119,10 +111,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
       formId: 'Survey',
       fieldId: 'audio',
       label: 'Audio',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
-      trayVisibility: 'always',
       initialMeta: {},
       run: never,
     });
@@ -131,16 +120,13 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
       formId: 'Survey',
       fieldId: 'gps',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
-      trayVisibility: 'always',
       initialMeta: {},
       run: never,
     });
 
     render(
-      <BackgroundTaskProvider projectId="proj-1" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="proj-1" store={store}>
         <BackgroundTaskBar />
       </BackgroundTaskProvider>
     );
@@ -150,7 +136,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
   });
 
   it('names the form each task belongs to, and hides raw record IDs', async () => {
-    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const store = new BackgroundTaskStore();
     const register = (recordId: string, form: string, recordLabel: string) =>
       store.registerTask({
         recordId,
@@ -159,10 +145,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
         label: `${form} track`,
         formLabel: form,
         recordLabel,
-        kind: 'continuous',
         scope: 'lineage',
-        onLeaveScope: 'confirm',
-        trayVisibility: 'always',
         initialMeta: {},
         run: () => new Promise<void>(() => undefined),
       });
@@ -171,7 +154,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     const surveyTask = register('rec-2', 'Survey', 'rec-2');
 
     render(
-      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="p" store={store}>
         <BackgroundTaskBar />
       </BackgroundTaskProvider>
     );
@@ -195,7 +178,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     config: Partial<BackgroundTaskConfig> = {},
     onStart: (ctx: TaskRunContext) => void = () => {}
   ) {
-    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const store = new BackgroundTaskStore();
     const register = (extra: Partial<BackgroundTaskConfig> = {}) => {
       let ctx!: TaskRunContext;
       const id = store.registerTask({
@@ -205,9 +188,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
         recordLabel: 'S-1',
         fieldId: 'field',
         label: 'Task',
-        kind: 'continuous',
         scope: 'notebook',
-        onLeaveScope: 'confirm',
         initialMeta: {},
         ...config,
         ...extra,
@@ -221,7 +202,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     };
     const first = register();
     render(
-      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="p" store={store}>
         <BackgroundTaskBar />
       </BackgroundTaskProvider>
     );
@@ -254,8 +235,8 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     expect(bar).toHaveTextContent('Running');
 
     act(() => {
-      ctx.reportProgress({mode: 'indeterminate', label: '12 pts'});
-      ctx.setDegraded('No GPS signal');
+      ctx.reportProgress('12 pts');
+      ctx.setProblem('No GPS signal');
     });
     expect(
       within(bar).getByRole('img', {name: 'Needs attention'})
@@ -267,7 +248,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
   it('says that a stopped recording is saving, without its old time or buttons', () => {
     const {bar, store, id} = renderBar(
       {controls: [{id: 'stop', label: 'Stop'}]},
-      ctx => ctx.reportProgress({mode: 'indeterminate', label: '0:15'})
+      ctx => ctx.reportProgress('0:15')
     );
     expect(bar).toHaveTextContent('0:15');
 
@@ -279,14 +260,19 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     expect(within(bar).queryByRole('button', {name: /Stop/})).toBeNull();
   });
 
-  it('shows a labelled bar and percentage once a value is known', () => {
-    const {bar} = renderBar({kind: 'finite'}, ctx =>
-      ctx.reportProgress({mode: 'determinate', value: 41.6, label: 'Uploading'})
-    );
-    expect(bar).toHaveTextContent('Uploading · 42%');
-    expect(
-      within(bar).getByRole('progressbar', {name: 'Task: Uploading'})
-    ).toHaveAttribute('aria-valuenow', '42');
+  it('keeps showing a problem while paused, and puts it before other tasks', () => {
+    const {bar, ctx, register} = renderBar({label: 'Track'});
+    register({label: 'Newer'});
+    act(() => {
+      ctx.setProblem('Auto-save delayed');
+      ctx.setStatus('paused');
+    });
+    expect(within(bar).getByRole('img', {name: 'Paused'})).toBeVisible();
+    expect(bar).toHaveTextContent('Track');
+    expect(bar).toHaveTextContent('Auto-save delayed');
+
+    act(() => ctx.setProblem(null));
+    expect(bar).not.toHaveTextContent('Auto-save delayed');
   });
 
   it('shows the origin when the record is not open, or tasks span records', () => {
@@ -319,7 +305,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
   });
 
   it('stops and saves every task at once, and retries any that failed', async () => {
-    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const store = new BackgroundTaskStore();
     const saved: string[] = [];
     /** Runs until stopped, then saves, failing the first `failures` times. */
     const record = (label: string, failures = 0) => {
@@ -329,9 +315,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
         formId: 'site',
         fieldId: 'field',
         label,
-        kind: 'continuous',
         scope: 'notebook',
-        onLeaveScope: 'confirm',
         controls: [{id: 'stop', label: 'Stop & Save'}],
         initialMeta: {},
         run: async ctx => {
@@ -354,7 +338,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     await store.stopTask(failing);
     const broken = record('broken', 5);
     render(
-      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="p" store={store}>
         <BackgroundTaskBar />
       </BackgroundTaskProvider>
     );
@@ -394,22 +378,19 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     appBar.id = 'app-bar';
     Object.defineProperty(appBar, 'offsetHeight', {value: 76});
     document.body.append(appBar);
-    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const store = new BackgroundTaskStore();
     store.registerTask({
       recordId: 'rec-1',
       formId: 'Survey',
       fieldId: 'gps',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
-      trayVisibility: 'always',
       initialMeta: {},
       run: () => new Promise<void>(() => undefined),
     });
 
     render(
-      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="p" store={store}>
         <BackgroundTaskBar />
       </BackgroundTaskProvider>
     );
@@ -424,106 +405,138 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
 });
 
 describe('ScopeBoundaryDialog', () => {
-  it('exposes Stay, Keep running, and Stop & save actions', () => {
-    const onStay = vi.fn();
-    const onKeepRunning = vi.fn();
-    const onStopAndContinue = vi.fn();
-
-    render(
-      <ScopeBoundaryDialog
-        open
-        tasks={[
-          {
-            id: 'task-1',
-            recordId: 'rec-1',
-            formId: 'Survey',
-            fieldId: 'gps',
-            label: 'Transect GPS',
-            recordLabel: 'Site 1',
-            kind: 'continuous',
-            scope: 'lineage',
-            onLeaveScope: 'confirm',
-            allowPromoteToNotebook: true,
-            trayVisibility: 'always',
-            status: 'running',
-            progress: {mode: 'indeterminate', label: '12 pts · 120 m'},
-            meta: {},
-            controls: [],
-            createdAt: Date.now(),
-            hasUnsavedData: false,
-            isRecordAttached: true,
-            isFieldMounted: true,
-            updatedAt: Date.now(),
-          },
-        ]}
-        onStay={onStay}
-        onKeepRunning={onKeepRunning}
-        onStopAndContinue={onStopAndContinue}
-      />
+  /** Asks about one task, which fails to save the first `failures` times. */
+  function renderDialog({failures = 0, canKeepRunning = true} = {}) {
+    const store = new BackgroundTaskStore();
+    const id = store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'gps',
+      label: 'Transect GPS',
+      recordLabel: 'Site 1',
+      scope: 'lineage',
+      initialMeta: {},
+      run: async ctx => {
+        await new Promise<void>(resolve => {
+          ctx.onAction(() => resolve());
+        });
+        ctx.setHasUnsavedData(true);
+        if (failures-- > 0) throw new Error('disk full');
+      },
+    });
+    const calls = {
+      onStay: vi.fn(),
+      onProceed: vi.fn(),
+      onSaveFailed: vi.fn(),
+    };
+    const show = () => (
+      <BackgroundTaskProvider projectId="p" store={store}>
+        <ScopeBoundaryDialog
+          tasks={[store.getTaskSnapshot(id)!]}
+          canKeepRunning={canKeepRunning}
+          {...calls}
+        />
+      </BackgroundTaskProvider>
     );
+    const {rerender} = render(show());
+    const press = (name: string) =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', {name}));
+      });
+    return {
+      store,
+      ...calls,
+      press,
+      status: () => store.getTaskSnapshot(id)?.status,
+      scope: () => store.getTaskSnapshot(id)?.scope,
+      refresh: () => rerender(show()),
+    };
+  }
 
+  it('stays, or keeps the task running, without stopping it', async () => {
+    const dialog = renderDialog();
     expect(screen.getByText('Transect GPS')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', {name: 'Stay on form'}));
-    expect(onStay).toHaveBeenCalledTimes(1);
+    await dialog.press('Stay on form');
+    expect(dialog.onStay).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', {name: 'Keep running'}));
-    expect(onKeepRunning).toHaveBeenCalledTimes(1);
+    await dialog.press('Keep running');
+    expect(dialog.onProceed).toHaveBeenCalledTimes(1);
+    expect(dialog.scope()).toBe('notebook');
+    expect(dialog.status()).toBe('running');
+  });
 
-    fireEvent.click(
-      screen.getByRole('button', {name: 'Stop & save, then continue'})
-    );
-    expect(onStopAndContinue).toHaveBeenCalledTimes(1);
+  it('saves before going on, and does not go on if that fails', async () => {
+    const dialog = renderDialog({failures: 1, canKeepRunning: false});
+    expect(screen.queryByRole('button', {name: 'Keep running'})).toBeNull();
+    await dialog.press('Stop & save, then continue');
+    expect(dialog.onSaveFailed).toHaveBeenCalledTimes(1);
+    expect(dialog.onProceed).not.toHaveBeenCalled();
+
+    dialog.refresh();
+    await dialog.press('Discard unsaved, then continue');
+    expect(dialog.onProceed).toHaveBeenCalledTimes(1);
+    expect(dialog.status()).toBe('failed');
   });
 });
 
 describe('TaskAlertHost', () => {
-  it('shows one alert at a time, and lets an alert draw itself', async () => {
-    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
-    const responses: unknown[] = [];
+  it('shows one alert at a time, which only a button can close', async () => {
+    const store = new BackgroundTaskStore();
     store.registerTask({
       recordId: 'rec-1',
       formId: 'Survey',
       formLabel: 'Site',
       fieldId: 'track',
       label: 'Track',
-      kind: 'continuous',
       scope: 'notebook',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
-        void ctx
-          .alert({severity: 'info', title: 'Standard', dismissible: true})
-          .then(r => responses.push(r));
-        void ctx
-          .alert({
-            severity: 'info',
-            title: 'Custom',
-            display: {
-              render: ({alert, onAction}) => (
-                <button onClick={() => onAction('ok')}>{alert.title}!</button>
-              ),
-            },
-          })
-          .then(r => responses.push(r));
+        ctx.alert({severity: 'info', title: 'First'});
+        ctx.alert({severity: 'info', title: 'Second'});
         await new Promise(() => {});
       },
     });
     render(
-      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="p" store={store}>
         <TaskAlertHost />
       </BackgroundTaskProvider>
     );
-    const dialog = screen.getByRole('alertdialog', {name: 'Standard'});
+    const dialog = screen.getByRole('alertdialog', {name: 'First'});
     expect(dialog).toHaveTextContent('Site');
-    expect(screen.queryByText('Custom!')).toBeNull();
+    expect(screen.queryByText('Second')).toBeNull();
 
     fireEvent.keyDown(dialog, {key: 'Escape'});
-    fireEvent.click(await screen.findByText('Custom!'));
-    await waitFor(() =>
-      expect(responses).toEqual([
-        {type: 'dismissed'},
-        {type: 'action', actionId: 'ok'},
-      ])
+    expect(store.getAlerts()).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', {name: 'OK'}));
+    expect(
+      await screen.findByRole('alertdialog', {name: 'Second'})
+    ).toBeVisible();
+  });
+});
+
+describe('BackgroundTaskProvider', () => {
+  it('warns before the page closes while a task is active', () => {
+    const store = new BackgroundTaskStore();
+    render(
+      <BackgroundTaskProvider projectId="p" store={store}>
+        {null}
+      </BackgroundTaskProvider>
     );
+    const isWarned = () => {
+      const event = new Event('beforeunload', {cancelable: true});
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(isWarned()).toBe(false);
+    store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'track',
+      label: 'Track',
+      scope: 'notebook',
+      initialMeta: {},
+      run: () => new Promise(() => {}),
+    });
+    expect(isWarned()).toBe(true);
   });
 });

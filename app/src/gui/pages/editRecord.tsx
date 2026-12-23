@@ -170,8 +170,8 @@ export const EditRecordPage = () => {
     onResolved: () => void;
   } | null>(null);
 
-  /** Find the background tasks whose scope a navigation to this location crosses. */
-  const evaluateDestinationScope = useCallback(
+  /** Find the background tasks that could not follow the user to this location. */
+  const findCrossedTasks = useCallback(
     (nextLocation: {pathname: string; state?: unknown}) => {
       const leavingNotebook = !isWithinNotebook(
         nextLocation.pathname,
@@ -188,7 +188,7 @@ export const EditRecordPage = () => {
         parsedState.success && parsedState.data.mode === 'child'
           ? parsedState.data.lineage.map(entry => entry.recordId)
           : [];
-      return taskStore.evaluateScopeBoundary({
+      return taskStore.findCrossedTasks({
         nextRecordId,
         nextLineageRecordIds,
         leavingNotebook,
@@ -213,8 +213,7 @@ export const EditRecordPage = () => {
     ) {
       return true;
     }
-    const boundary = evaluateDestinationScope(nextLocation);
-    return boundary.crossingTasks.length > 0;
+    return findCrossedTasks(nextLocation).length > 0;
   });
 
   // Logging out or changing user with the record open. This has its own prompt,
@@ -227,19 +226,18 @@ export const EditRecordPage = () => {
 
   // Asks when a navigation would cross the scope of an active continuous task
   // (e.g. AudioRecorder or GPSTrack).
-  const {
-    setTasks: setLeaveTasks,
-    showSaveFailed,
-    prompt: taskLeavePrompt,
-  } = useTaskLeavePrompt(blocker, {
-    // Tasks cannot outlive the notebook, so only offer this inside it
-    canKeepRunning:
-      blocker.state === 'blocked' &&
-      isWithinNotebook(blocker.location.pathname, notebook),
-  });
+  const {setTasks: setLeaveTasks, prompt: taskLeavePrompt} = useTaskLeavePrompt(
+    blocker,
+    {
+      // Tasks cannot outlive the notebook, so only offer this inside it
+      canKeepRunning:
+        blocker.state === 'blocked' &&
+        isWithinNotebook(blocker.location.pathname, notebook),
+    }
+  );
 
-  // React to blocked navigations: show save snackbar, auto-flush finite tasks,
-  // or prompt the user when continuous tasks cross scope.
+  // React to blocked navigations: ask the user to wait for a save, or what to do
+  // with tasks that can't go with them.
   useEffect(() => {
     if (blocker.state !== 'blocked') {
       setLeaveTasks([]);
@@ -263,40 +261,15 @@ export const EditRecordPage = () => {
       formHandle?.isAttachmentSaving() === true;
     if (hasFormLock) {
       setNavBlockedOpen(true);
+      // Left blocked, it could go ahead later, when the user has moved on
+      blocker.reset();
       return;
     }
 
-    const boundary = evaluateDestinationScope(blocker.location);
-    if (boundary.blockTasks.length > 0) {
-      setNavBlockedOpen(true);
+    const crossedTasks = findCrossedTasks(blocker.location);
+    if (crossedTasks.length > 0) {
+      setLeaveTasks(crossedTasks);
       return;
-    }
-    if (boundary.confirmTasks.length > 0) {
-      setLeaveTasks(boundary.confirmTasks);
-      return;
-    }
-    if (
-      boundary.flushTasks.length > 0 ||
-      boundary.stopAndCommitTasks.length > 0 ||
-      boundary.cancelTasks.length > 0
-    ) {
-      let cancelled = false;
-      void (async () => {
-        try {
-          await taskStore.applyAutomaticExitPolicies(boundary);
-          if (!cancelled) {
-            blocker.proceed();
-          }
-        } catch {
-          if (!cancelled) {
-            showSaveFailed();
-            blocker.reset();
-          }
-        }
-      })();
-      return () => {
-        cancelled = true;
-      };
     }
 
     blocker.proceed();
@@ -305,26 +278,9 @@ export const EditRecordPage = () => {
     project,
     formHandle,
     isSessionChanging,
-    evaluateDestinationScope,
-    taskStore,
+    findCrossedTasks,
+    setLeaveTasks,
   ]);
-
-  // Also show the snackbar on every browser back/forward attempt that would be blocked
-  useEffect(() => {
-    const handlePopState = () => {
-      const shouldBlock =
-        formHandle?.hasPendingChanges() === true ||
-        formHandle?.isAttachmentSaving() === true;
-      if (shouldBlock) {
-        setNavBlockedOpen(true);
-      }
-    };
-
-    window.addEventListener('popstate', handlePopState);
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [formHandle]);
 
   const dataEngine = useCallback(() => {
     return new DataEngine({
@@ -340,6 +296,8 @@ export const EditRecordPage = () => {
     isPending,
     isRefetching,
     error,
+    dataUpdatedAt,
+    errorUpdatedAt,
   } = useQuery({
     queryKey: ['formData', recordId],
     queryFn: async () => {
@@ -367,6 +325,8 @@ export const EditRecordPage = () => {
     networkMode: 'always',
     // Always refetch on mount to get fresh data
     refetchOnMount: 'always',
+    // But not under an open form, which it would replace, losing the last edits
+    refetchOnReconnect: false,
     // Don't cache this
     staleTime: 0,
     gcTime: 0,
@@ -380,7 +340,15 @@ export const EditRecordPage = () => {
       ? 'parent'
       : requestedMode;
 
-  // Release any pending attach barrier if the page unmounts before EditableFormManager mounts
+  // Background saves to this record wait while it loads. A form that opened has
+  // let them go by now, as a child's effects run first, but there may not be one:
+  // the record may be deleted, locked or have failed to load.
+  const isLoaded = !isPending && !isRefetching;
+  useEffect(() => {
+    if (recordId && isLoaded) taskStore.cancelPrepareForAttach(recordId);
+  }, [recordId, isLoaded, dataUpdatedAt, errorUpdatedAt, taskStore]);
+
+  // Nor is there one if the page unmounts first
   useEffect(() => {
     if (!recordId) return;
     return () => {

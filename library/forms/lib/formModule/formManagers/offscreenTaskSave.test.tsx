@@ -7,9 +7,13 @@ import {
   BackgroundTaskProvider,
   BackgroundTaskStore,
 } from '../../backgroundTasks';
-import {EditableFormManager} from './EditableFormManager';
+import {
+  EditableFormManager,
+  type EditableFormManagerProps,
+} from './EditableFormManager';
 
-// jsdom has no ResizeObserver, which the tabbed layout measures with
+// jsdom has neither of these. The tabbed layout measures with ResizeObserver.
+Element.prototype.scrollIntoView = vi.fn();
 vi.stubGlobal(
   'ResizeObserver',
   class {
@@ -35,7 +39,7 @@ const textField = (name: string) => ({
   persistent: true,
 });
 
-const uiSpec = {
+const baseSpec = {
   fields: {
     first: textField('first'),
     second: textField('second'),
@@ -61,8 +65,24 @@ const uiSpec = {
   visible_types: ['FORM'],
 } as unknown as UiSpecModel;
 
+/** The form's spec, with the given text fields required. */
+const makeUiSpec = (required: string[]) => {
+  const spec = structuredClone(baseSpec);
+  for (const name of required) {
+    spec.fields[name]['component-parameters'].required = true;
+  }
+  return spec;
+};
+
 /** Renders a real form for rec-1, sharing its task store with the test. */
-function renderForm(navigationContext: object = {mode: 'root'}) {
+function renderForm(
+  navigationContext: object = {mode: 'root'},
+  {
+    required = [],
+    ...formProps
+  }: {required?: string[]} & Partial<EditableFormManagerProps> = {}
+) {
+  const uiSpec = makeUiSpec(required);
   const hydrated = {
     hrid: 'REC-1',
     record: {_id: 'rec-1', formId: 'FORM', type: 'FORM'},
@@ -74,6 +94,7 @@ function renderForm(navigationContext: object = {mode: 'root'}) {
     },
   };
   const updateRevision = vi.fn(async (_args: {update: any}) => undefined);
+  const createRevision = vi.fn(async () => ({_id: 'rev-2'}));
   const leaveForm = vi.fn();
   const createRelatedRecord = vi.fn(async () => ({
     record: {_id: 'child-2'},
@@ -82,7 +103,7 @@ function renderForm(navigationContext: object = {mode: 'root'}) {
   const dataEngine = {
     uiSpec,
     form: {
-      createRevision: vi.fn(async () => ({_id: 'rev-2'})),
+      createRevision,
       updateRevision,
       createRelatedRecord,
       getExistingFormData: vi.fn(async () => ({
@@ -97,11 +118,11 @@ function renderForm(navigationContext: object = {mode: 'root'}) {
     },
     hydrated: {getHydratedRecord: vi.fn(async () => hydrated)},
   };
-  const store = new BackgroundTaskStore({projectId: 'project-1', mode: 'full'});
+  const store = new BackgroundTaskStore();
 
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <BackgroundTaskProvider projectId="project-1" mode="full" store={store}>
+      <BackgroundTaskProvider projectId="project-1" store={store}>
         <EditableFormManager
           recordId="rec-1"
           activeUser="user-1"
@@ -111,6 +132,7 @@ function renderForm(navigationContext: object = {mode: 'root'}) {
           existingRecord={hydrated as never}
           initialData={{first: {data: ''}, second: {data: ''}}}
           navigationContext={navigationContext as never}
+          {...formProps}
           config={
             {
               mode: 'full',
@@ -143,7 +165,13 @@ function renderForm(navigationContext: object = {mode: 'root'}) {
       </BackgroundTaskProvider>
     </QueryClientProvider>
   );
-  return {store, updateRevision, leaveForm, createRelatedRecord};
+  return {
+    store,
+    createRevision,
+    updateRevision,
+    leaveForm,
+    createRelatedRecord,
+  };
 }
 
 describe('background task writes to a field in another section', () => {
@@ -161,9 +189,7 @@ describe('background task writes to a field in another section', () => {
           formId: 'FORM',
           fieldId: 'second',
           label: 'Task',
-          kind: 'finite',
           scope: 'lineage',
-          onLeaveScope: 'confirm',
           initialMeta: {},
           run: async ctx => {
             if (kind === 'data') {
@@ -206,9 +232,7 @@ describe('names of records in background tasks', () => {
         fieldId: 'second',
         label: 'Task',
         recordLabel: 'rec-1',
-        kind: 'continuous',
         scope: 'notebook',
-        onLeaveScope: 'confirm',
         initialMeta: {},
         run: () => new Promise<void>(() => undefined),
       });
@@ -244,9 +268,7 @@ describe('finishing a form with a recording in progress', () => {
         formId: 'FORM',
         fieldId: 'second',
         label: 'Interview',
-        kind: 'continuous',
         scope: 'lineage',
-        onLeaveScope: 'confirm',
         initialMeta: {},
         run: ctx =>
           new Promise<void>((resolve, reject) => {
@@ -292,6 +314,56 @@ describe('finishing a form with a recording in progress', () => {
     expect(leaveForm).not.toHaveBeenCalled();
   });
 
+  it('checks for issues before stopping anything', async () => {
+    const {store, leaveForm} = renderForm(undefined, {required: ['first']});
+    const id = startRecording(store, async () => undefined);
+
+    await clickFinish();
+    expect(screen.queryByTestId('scope-boundary-dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Go back and review'}));
+    expect(store.getTaskSnapshot(id)?.status).toBe('running');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await clickFinish();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Finish anyway'}));
+    });
+    fireEvent.click(await screen.findByRole('button', {name: /Stop & save/}));
+    await vi.waitFor(() => expect(leaveForm).toHaveBeenCalledTimes(1));
+    expect(store.getTaskSnapshot(id)?.status).toBe('completed');
+  });
+
+  it('checks the field being recorded only once its recording has stopped', async () => {
+    const {store, leaveForm} = renderForm(undefined, {required: ['second']});
+    // Ends without storing anything
+    startRecording(store, async () => undefined);
+
+    await clickFinish();
+    expect(screen.queryByRole('button', {name: 'Finish anyway'})).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: /Stop & save/}));
+    });
+    expect(
+      await screen.findByRole('button', {name: 'Finish anyway'})
+    ).toBeTruthy();
+    expect(leaveForm).not.toHaveBeenCalled();
+  });
+
+  it('leaves a recording that is kept running, without calling it missing', async () => {
+    const {store, leaveForm} = renderForm(undefined, {required: ['second']});
+    const id = startRecording(store, async () => undefined);
+
+    await clickFinish();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Keep running'}));
+    });
+    await vi.waitFor(() => expect(leaveForm).toHaveBeenCalledTimes(1));
+    expect(store.getTaskSnapshot(id)).toMatchObject({
+      status: 'running',
+      scope: 'notebook',
+    });
+  });
+
   it('does not create another child until the recording is dealt with', async () => {
     const {store, leaveForm, createRelatedRecord, updateRevision} = renderForm({
       mode: 'child',
@@ -329,5 +401,55 @@ describe('finishing a form with a recording in progress', () => {
     expect(updateRevision).toHaveBeenCalledWith(
       expect.objectContaining({revisionId: 'parent-rev-2', mode: 'parent'})
     );
+  });
+});
+
+describe('saving a form', () => {
+  const type = (value: string) =>
+    fireEvent.change(screen.getByRole('textbox'), {target: {value}});
+
+  it('carries on with the revision that background tasks were saving to', async () => {
+    const {createRevision, updateRevision} = renderForm(undefined, {
+      initialWorkingRevisionId: 'rev-leased',
+      initialEdited: true,
+    });
+    act(() => type('Site 42'));
+    await vi.waitFor(() => expect(updateRevision).toHaveBeenCalled(), {
+      timeout: 3000,
+    });
+    expect(updateRevision).toHaveBeenCalledWith(
+      expect.objectContaining({revisionId: 'rev-leased'})
+    );
+    expect(createRevision).not.toHaveBeenCalled();
+  });
+
+  it('makes one save at a time, ending with the latest values', async () => {
+    vi.useFakeTimers();
+    try {
+      const {updateRevision} = renderForm();
+      let finishFirst!: () => void;
+      updateRevision.mockImplementationOnce(
+        () =>
+          new Promise<undefined>(resolve => {
+            finishFirst = () => resolve(undefined);
+          })
+      );
+      await act(async () => {
+        type('one');
+        await vi.advanceTimersByTimeAsync(1500);
+        type('two');
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(updateRevision).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        finishFirst();
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(updateRevision).toHaveBeenCalledTimes(2);
+      expect(updateRevision.mock.lastCall?.[0].update.first.data).toBe('two');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

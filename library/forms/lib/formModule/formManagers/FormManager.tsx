@@ -5,7 +5,11 @@ import {InlineSectionDisplay} from '../sections/InlineSections';
 import {TabbedSectionDisplay} from '../sections/TabbedSections';
 import {FaimsForm} from '../types';
 import {FormStateDisplay} from './FormStateDisplay';
-import {FieldVisibilityMap, FormManagerConfig} from './types';
+import {
+  FieldVisibilityMap,
+  FormManagerConfig,
+  NavigateToFieldRequest,
+} from './types';
 
 /**
  * Props for the base FormManager component.
@@ -23,7 +27,7 @@ export interface FormManagerProps extends ComponentProps<any> {
    * feature) */
   fieldVisibilityMap: FieldVisibilityMap | undefined;
   /** Programmatic request to switch section and scroll to a field */
-  navigateToFieldRequest?: {fieldId: string; nonce: number} | null;
+  navigateToFieldRequest?: NavigateToFieldRequest | null;
   debugMode?: boolean;
 }
 

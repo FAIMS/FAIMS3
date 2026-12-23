@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import {BackgroundTaskProvider, BackgroundTaskStore} from '@faims3/forms';
+import {
+  BackgroundTaskProvider,
+  BackgroundTaskStore,
+  type EditableFormManagerHandle,
+} from '@faims3/forms';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {useEffect} from 'react';
 import {createMemoryRouter, RouterProvider} from 'react-router-dom';
 import {describe, expect, it, vi} from 'vitest';
 import {
@@ -12,7 +17,9 @@ import {
 } from '../../constants/routes';
 import {EditRecordPage} from './editRecord';
 
-const {notebook, project, user, uiSpec, revision} = vi.hoisted(() => ({
+const {notebook, project, user, uiSpec, revision, form} = vi.hoisted(() => ({
+  /** Stands in for the open form's unsaved edits */
+  form: {isPending: false, refreshHandle: () => {}},
   revision: {deleted: false, parents: [] as string[]},
   notebook: {serverId: 'server', projectId: 'project'},
   project: {projectId: 'project', uiSpecificationId: 'spec'},
@@ -25,14 +32,27 @@ vi.mock('@faims3/forms', async importOriginal => ({
   EditableFormManager: ({
     initialEdited,
     mode,
+    onReady,
   }: {
     initialEdited?: boolean;
     mode: string;
-  }) => (
-    <div data-edited={Boolean(initialEdited)} data-mode={mode}>
-      the form
-    </div>
-  ),
+    onReady: (handle: EditableFormManagerHandle) => void;
+  }) => {
+    useEffect(() => {
+      form.refreshHandle = () =>
+        onReady({
+          flushSave: async () => {},
+          hasPendingChanges: () => form.isPending,
+          isAttachmentSaving: () => false,
+        });
+      form.refreshHandle();
+    }, [onReady]);
+    return (
+      <div data-edited={Boolean(initialEdited)} data-mode={mode}>
+        the form
+      </div>
+    );
+  },
 }));
 vi.mock('@faims3/data-model', async importOriginal => ({
   ...(await importOriginal<typeof import('@faims3/data-model')>()),
@@ -92,19 +112,13 @@ const recordPath = (recordId: string) =>
 
 /** Opens rec-1 for editing, with a recording in progress. */
 async function setup(save: () => Promise<void> = async () => undefined) {
-  const store = new BackgroundTaskStore({
-    projectId: 'project',
-    mode: 'preview',
-  });
+  const store = new BackgroundTaskStore();
   const taskId = store.registerTask({
     recordId: 'rec-1',
     formId: 'Form',
     fieldId: 'audio',
     label: 'Interview',
-    kind: 'continuous',
     scope: 'lineage',
-    onLeaveScope: 'confirm',
-    allowPromoteToNotebook: true,
     initialMeta: {},
     run: ctx =>
       new Promise<void>((resolve, reject) => {
@@ -128,7 +142,7 @@ async function setup(save: () => Promise<void> = async () => undefined) {
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <BackgroundTaskProvider projectId="project" mode="preview" store={store}>
+      <BackgroundTaskProvider projectId="project" store={store}>
         <RouterProvider router={router} />
       </BackgroundTaskProvider>
     </QueryClientProvider>
@@ -209,6 +223,71 @@ describe('leaving a record with a recording in progress', () => {
   });
 });
 
+describe('leaving while the form is saving', () => {
+  it('asks the user to wait, and does not leave by itself later', async () => {
+    const {store, taskId, router, path} = await setup();
+    await act(() => store.stopTask(taskId));
+    form.isPending = true;
+    try {
+      await act(() => router.navigate(recordList));
+      expect(screen.queryByText(/Please wait/)).not.toBeNull();
+    } finally {
+      form.isPending = false;
+    }
+    // The form hands over a new handle once it has saved
+    await act(async () => form.refreshHandle());
+    expect(path()).toBe(recordPath('rec-1'));
+
+    await act(() => router.navigate(recordList));
+    expect(path()).toBe(recordList);
+  });
+});
+
+describe('opening a record that has no form to show', () => {
+  it('lets background saves to it carry on', async () => {
+    revision.deleted = true;
+    try {
+      const store = new BackgroundTaskStore();
+      let save!: () => Promise<void>;
+      store.registerTask({
+        recordId: 'rec-1',
+        formId: 'Form',
+        fieldId: 'track',
+        label: 'Track',
+        scope: 'notebook',
+        initialMeta: {},
+        run: ctx => {
+          save = () => ctx.field.updateData(() => 'points');
+          return new Promise(() => {});
+        },
+      });
+      const router = createMemoryRouter(
+        [
+          {
+            path: NOTEBOOK_ROUTE_PATH,
+            children: [
+              {path: EDIT_RECORD_ROUTE_PATH, element: <EditRecordPage />},
+            ],
+          },
+        ],
+        {initialEntries: [recordPath('rec-1')]}
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <BackgroundTaskProvider projectId="project" store={store}>
+            <RouterProvider router={router} />
+          </BackgroundTaskProvider>
+        </QueryClientProvider>
+      );
+      await screen.findByText(/has been deleted/);
+      // It gets as far as finding that this store has nowhere to save to
+      await expect(save()).rejects.toThrow('not open');
+    } finally {
+      revision.deleted = false;
+    }
+  });
+});
+
 describe('reopening a record whose recording kept running', () => {
   it.each([
     // The first revision has no parent, so 'parent' mode must add its own
@@ -217,19 +296,12 @@ describe('reopening a record whose recording kept running', () => {
   ] as const)(
     'reuses a $leaseMode revision in parent mode: $isEdited',
     async ({leaseMode, isEdited}) => {
-      const store = new BackgroundTaskStore({
-        projectId: 'project',
-        mode: 'preview',
-      });
+      const store = new BackgroundTaskStore();
       vi.spyOn(store, 'prepareForAttach').mockResolvedValue({
-        projectId: 'project',
-        recordId: 'rec-1',
-        formId: 'Form',
         revisionId: 'rev-1',
         mode: leaseMode,
         hasCreatedWorkingRevision: true,
         activeUser: 'tester',
-        updatedAt: 0,
       });
       const router = createMemoryRouter(
         [
@@ -252,11 +324,7 @@ describe('reopening a record whose recording kept running', () => {
       );
       render(
         <QueryClientProvider client={new QueryClient()}>
-          <BackgroundTaskProvider
-            projectId="project"
-            mode="preview"
-            store={store}
-          >
+          <BackgroundTaskProvider projectId="project" store={store}>
             <RouterProvider router={router} />
           </BackgroundTaskProvider>
         </QueryClientProvider>

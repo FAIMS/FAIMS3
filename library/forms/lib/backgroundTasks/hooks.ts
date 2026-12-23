@@ -1,51 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-import {useCallback, useEffect, useMemo, useSyncExternalStore} from 'react';
+import {useCallback, useMemo, useSyncExternalStore} from 'react';
 import {useBackgroundTaskStore} from './context';
 import {
   BackgroundTaskConfig,
-  BackgroundTaskScope,
   BackgroundTaskSnapshot,
   isActiveTaskStatus,
   TaskAlertSnapshot,
 } from './types';
 
-/** Narrows `useBackgroundTasks` to tasks matching every given property. */
-export interface BackgroundTaskFilter {
-  recordId?: string;
-  fieldId?: string;
-  activeOnly?: boolean;
-  scope?: BackgroundTaskScope;
-}
-
-/**
- * Subscribe to snapshots in the nearest `BackgroundTaskStore`.
- */
-export function useBackgroundTasks(
-  filter?: BackgroundTaskFilter
-): BackgroundTaskSnapshot[] {
+/** Subscribe to every task in the nearest `BackgroundTaskStore`, newest first. */
+export function useBackgroundTasks(): BackgroundTaskSnapshot[] {
   const store = useBackgroundTaskStore();
-  const allTasks = useSyncExternalStore(
+  return useSyncExternalStore(
     store.subscribe,
     store.getSnapshots,
     store.getSnapshots
   );
-
-  return useMemo(() => {
-    if (!filter) return allTasks;
-    return allTasks.filter(task => {
-      if (filter.recordId && task.recordId !== filter.recordId) return false;
-      if (filter.fieldId && task.fieldId !== filter.fieldId) return false;
-      if (filter.scope && task.scope !== filter.scope) return false;
-      if (filter.activeOnly && !isActiveTaskStatus(task.status)) return false;
-      return true;
-    });
-  }, [
-    allTasks,
-    filter?.recordId,
-    filter?.fieldId,
-    filter?.scope,
-    filter?.activeOnly,
-  ]);
 }
 
 /** Subscribe to alerts waiting for a response, oldest first. */
@@ -58,24 +28,19 @@ export function useBackgroundTaskAlerts(): TaskAlertSnapshot[] {
   );
 }
 
-/**
- * Subscribe to tasks owned by one `(recordId, fieldId)` and inform the store
- * while this field is mounted so `trayVisibility: 'when-detached'` knows when
- * the user is viewing the field vs another section or record.
- */
+/** Subscribe to the tasks of one field. `TMeta` is trusted, not checked. */
 export function useFieldTasks<TMeta = unknown>(
-  recordId: string | undefined,
+  recordId: string,
   fieldId: string
 ): BackgroundTaskSnapshot<TMeta>[] {
-  const store = useBackgroundTaskStore();
-
-  useEffect(() => {
-    if (!recordId) return;
-    return store.registerFieldMount(recordId, fieldId);
-  }, [store, recordId, fieldId]);
-
-  const tasks = useBackgroundTasks(recordId ? {recordId, fieldId} : {fieldId});
-  return tasks as BackgroundTaskSnapshot<TMeta>[];
+  const allTasks = useBackgroundTasks();
+  return useMemo(
+    () =>
+      allTasks.filter(
+        task => task.recordId === recordId && task.fieldId === fieldId
+      ) as BackgroundTaskSnapshot<TMeta>[],
+    [allTasks, recordId, fieldId]
+  );
 }
 
 /**
@@ -102,7 +67,7 @@ export function useExclusiveLockOwner(
  * remounts after section swaps or child-form navigation.
  */
 export function useBackgroundProcess<TMeta = unknown, TData = unknown>(params: {
-  recordId: string | undefined;
+  recordId: string;
   fieldId: string;
   exclusiveKey?: string;
 }) {
@@ -153,7 +118,8 @@ export function useBackgroundProcess<TMeta = unknown, TData = unknown>(params: {
 
   const retry = useCallback(async () => {
     if (!failedTask) return;
-    await store.retryTask(failedTask.id);
+    // Shows why with the task, if it cannot be retried now
+    await store.dispatchAction(failedTask.id, 'retry');
   }, [store, failedTask]);
 
   const dismissFailed = useCallback(() => {

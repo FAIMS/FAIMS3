@@ -29,19 +29,13 @@ beforeEach(() => {
 });
 
 function setup(save: () => Promise<void> = async () => undefined) {
-  const store = new BackgroundTaskStore({
-    projectId: 'project',
-    mode: 'preview',
-  });
+  const store = new BackgroundTaskStore();
   const taskId = store.registerTask({
     recordId: 'rec-1',
     formId: 'Form',
     fieldId: 'audio',
     label: 'Interview',
-    kind: 'continuous',
     scope: 'notebook',
-    onLeaveScope: 'confirm',
-    allowPromoteToNotebook: true,
     initialMeta: {},
     run: ctx =>
       new Promise<void>((resolve, reject) => {
@@ -58,11 +52,7 @@ function setup(save: () => Promise<void> = async () => undefined) {
       {
         path: NOTEBOOK_ROUTE_PATH,
         element: (
-          <BackgroundTaskProvider
-            projectId="project"
-            mode="preview"
-            store={store}
-          >
+          <BackgroundTaskProvider projectId="project" store={store}>
             <NotebookLeaveGuard />
             <Outlet />
           </BackgroundTaskProvider>

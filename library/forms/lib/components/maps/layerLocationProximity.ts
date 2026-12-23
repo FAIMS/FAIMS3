@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {haversineMeters} from '../../geo';
+import {haversineMeters, toRadians} from '../../geo';
 /** EPSG:4326 [minLon, minLat, maxLon, maxLat]. */
 export type Extent4326 = readonly [number, number, number, number];
 
@@ -160,11 +160,6 @@ export function layerLocationRelation(
 /** Clamp `value` to `[min, max]`. */
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-/** Degrees to radians. */
-function toRadians(degrees: number): number {
-  return (degrees * Math.PI) / 180;
 }
 
 /** Radians to degrees. */

@@ -5,6 +5,10 @@ import {render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useMemo, useState} from 'react';
 import {describe, expect, it, vi} from 'vitest';
+import {
+  BackgroundTaskProvider,
+  BackgroundTaskStore,
+} from '../../../backgroundTasks';
 import {relatedRecordFieldSpec} from './index';
 import {DataEngine} from '@faims3/data-model';
 
@@ -50,6 +54,8 @@ function renderRelatedRecordField({
   multiple = true,
   stateValueUndefined = false,
   attachmentSaving = false,
+  linkable = [],
+  store = new BackgroundTaskStore(),
 }: {
   initialData: LinkEntry[] | LinkEntry | undefined;
   createRelatedRecord: (args: {
@@ -65,7 +71,11 @@ function renderRelatedRecordField({
   multiple?: boolean;
   stateValueUndefined?: boolean;
   attachmentSaving?: boolean;
+  /** Existing records offered by the link dialog */
+  linkable?: unknown[];
+  store?: BackgroundTaskStore;
 }) {
+  const updateRevision = vi.fn(async (_revision: any) => undefined);
   const commit = vi.fn(async () => undefined);
   const toRecord = vi.fn();
   const getHydratedRecord = vi.fn(async ({recordId}: {recordId: string}) =>
@@ -84,14 +94,14 @@ function renderRelatedRecordField({
     form: {
       createRelatedRecord,
       getHydratedRecords: vi.fn(async () => ({
-        records: [],
+        records: linkable.map(record => ({success: true, record})),
         hasMore: false,
         nextStartKey: undefined,
       })),
     },
     hydrated: {
       getHydratedRecord,
-      updateRevision: vi.fn(async () => undefined),
+      updateRevision,
     },
     deleteRecord: vi.fn(async () => undefined),
   } as unknown as DataEngine;
@@ -121,7 +131,7 @@ function renderRelatedRecordField({
           related_type="Sample"
           relation_type="faims-core::Child"
           multiple={multiple}
-          allowLinkToExisting={false}
+          allowLinkToExisting={linkable.length > 0}
           fieldId="samples"
           state={
             {
@@ -180,12 +190,17 @@ function renderRelatedRecordField({
     );
   };
 
-  render(<Wrapper />);
+  render(
+    <BackgroundTaskProvider projectId="project-1" store={store}>
+      <Wrapper />
+    </BackgroundTaskProvider>
+  );
 
   return {
     commit,
     toRecord,
     getHydratedRecord,
+    updateRevision,
   };
 }
 
@@ -397,5 +412,46 @@ describe('RelatedRecord create flow', () => {
     expect(createRelatedRecord).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
     expect(toRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe('RelatedRecord links to existing records', () => {
+  it('waits for a background save to the target, then links its latest revision', async () => {
+    const user = userEvent.setup();
+    const store = new BackgroundTaskStore();
+    const listed = makeHydratedRecord('sample-1');
+    const {commit, getHydratedRecord, updateRevision} =
+      renderRelatedRecordField({
+        initialData: [],
+        createRelatedRecord: vi.fn(),
+        linkable: [listed],
+        store,
+      });
+    let finishSave!: () => void;
+    const saving = store.runExclusiveForRecord(
+      'sample-1',
+      () =>
+        new Promise<void>(resolve => {
+          finishSave = resolve;
+        })
+    );
+
+    await user.click(screen.getByRole('button', {name: /link existing/i}));
+    await user.click(await screen.findByRole('button', {name: /sample-1/}));
+    expect(updateRevision).not.toHaveBeenCalled();
+
+    // The background save moved the record on to a new revision
+    getHydratedRecord.mockResolvedValue({
+      ...listed,
+      revision: {...listed.revision, _id: 'rev-newer'},
+    });
+    finishSave();
+    await saving;
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+    expect(updateRevision).toHaveBeenCalledTimes(1);
+    expect(updateRevision.mock.calls[0][0]).toMatchObject({
+      _id: 'rev-newer',
+      relationship: {parent: [expect.objectContaining({recordId: 'parent-1'})]},
+    });
   });
 });

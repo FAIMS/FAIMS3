@@ -1,18 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type {BackgroundTaskConfig, TaskControlAction} from './types';
-
-/**
- * How recording fields (audio, GPS track) behave as tasks: they carry on into
- * child records, and ask before the user goes anywhere else.
- */
-export const RECORDING_TASK_OPTIONS = {
-  kind: 'continuous',
-  scope: 'lineage',
-  onLeaveScope: 'confirm',
-  allowPromoteToNotebook: true,
-  conflictPolicy: 'reject',
-  trayVisibility: 'always',
-} as const satisfies Partial<BackgroundTaskConfig>;
+import type {TaskControlAction} from './types';
 
 /** Bar and drawer controls for a recording that is running or paused. */
 export function recordingControls(

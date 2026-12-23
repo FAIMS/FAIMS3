@@ -17,10 +17,21 @@ export const FailedTaskAlert: React.FC<{
   <Alert severity="error" sx={{mb: 1.5}}>
     {task.error ?? fallbackMessage}
     <Stack direction="row" sx={{mt: 1, gap: 1}}>
-      <Button color="inherit" variant="outlined" size="small" onClick={onRetry}>
+      <Button
+        color="inherit"
+        variant="outlined"
+        size="small"
+        sx={{minHeight: 36}}
+        onClick={onRetry}
+      >
         Retry
       </Button>
-      <Button color="inherit" size="small" onClick={onDismiss}>
+      <Button
+        color="inherit"
+        size="small"
+        sx={{minHeight: 36}}
+        onClick={onDismiss}
+      >
         {task.hasUnsavedData ? 'Discard' : 'Dismiss'}
       </Button>
     </Stack>

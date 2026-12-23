@@ -208,19 +208,14 @@ async function setup({
   saveTask?: () => Promise<void>;
 } = {}) {
   const redux = makeStore(users, impersonatingUser);
-  const tasks = new BackgroundTaskStore({
-    projectId: 'project',
-    mode: 'preview',
-  });
+  const tasks = new BackgroundTaskStore();
   if (saveTask) {
     tasks.registerTask({
       recordId: 'rec-1',
       formId: 'Form',
       fieldId: 'audio',
       label: 'Interview',
-      kind: 'continuous',
       scope: 'notebook',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: ctx =>
         new Promise<void>((resolve, reject) => {
@@ -257,11 +252,7 @@ async function setup({
             path: NOTEBOOK_ROUTE_PATH,
             element: (
               <TolerantPrivateRoute>
-                <BackgroundTaskProvider
-                  projectId="project"
-                  mode="preview"
-                  store={tasks}
-                >
+                <BackgroundTaskProvider projectId="project" store={tasks}>
                   <NotebookLeaveGuard />
                   <Outlet />
                 </BackgroundTaskProvider>

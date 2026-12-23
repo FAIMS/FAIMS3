@@ -23,8 +23,7 @@ const LeaveGuard: React.FC = () => {
   const blocker = useBlocker(
     ({nextLocation}) =>
       !isWithinNotebook(nextLocation.pathname, notebook) &&
-      store.evaluateScopeBoundary({leavingNotebook: true}).crossingTasks
-        .length > 0
+      store.findCrossedTasks({leavingNotebook: true}).length > 0
   );
   // Tasks cannot outlive the notebook, so keeping them running is not offered
   const {setTasks, prompt} = useTaskLeavePrompt(blocker);
@@ -40,7 +39,7 @@ const LeaveGuard: React.FC = () => {
     }
     setTasks(
       blocker.state === 'blocked'
-        ? store.evaluateScopeBoundary({leavingNotebook: true}).crossingTasks
+        ? store.findCrossedTasks({leavingNotebook: true})
         : []
     );
   }, [blocker, hasProject, setTasks, store]);

@@ -18,7 +18,6 @@ import {
 import React, {useCallback, useMemo, useState} from 'react';
 import {z} from 'zod';
 import {
-  RECORDING_TASK_OPTIONS,
   RecordingButtons,
   recordingControls,
   useBackgroundProcess,
@@ -282,7 +281,6 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
 
     try {
       start({
-        ...RECORDING_TASK_OPTIONS,
         recordId,
         formId,
         fieldId,
@@ -291,6 +289,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
         recordLabel,
         fieldLabel: label || fieldId,
         typeBadge: {label: 'Audio', icon: <MicIcon />},
+        scope: 'lineage',
         dedupeKey: `audio:${recordId}:${fieldId}`,
         exclusiveKey: AUDIO_EXCLUSIVE_KEY,
         controls: recordingControls(false, {canDiscard: true}),
@@ -330,13 +329,6 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     void cancel();
   }, [cancel]);
 
-  const handleRetry = useCallback(() => {
-    retry().catch(e => {
-      logError(e);
-      setLocalError(e instanceof Error ? e.message : 'Failed to retry.');
-    });
-  }, [retry]);
-
   /** Removes a saved recording by attachment ID. */
   const handleRemove = useCallback(
     (attachmentId: string) => {
@@ -368,14 +360,14 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
           <FailedTaskAlert
             task={failedTask}
             fallbackMessage="Audio recording failed."
-            onRetry={handleRetry}
+            onRetry={() => void retry()}
             onDismiss={dismissFailed}
           />
         )}
 
-        {activeTask?.degradedReason && (
+        {activeTask?.problem && (
           <Alert severity="warning" sx={{mb: 1.5}}>
-            {activeTask.degradedReason}
+            {activeTask.problem}
           </Alert>
         )}
 

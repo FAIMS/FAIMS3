@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import React, {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-} from 'react';
+import React, {createContext, useContext, useEffect, useMemo} from 'react';
 import {BackgroundTaskStore} from './store';
 import {
   BackgroundTaskServices,
@@ -18,18 +12,15 @@ const BackgroundTaskStoreContext = createContext<BackgroundTaskStore | null>(
 );
 
 /**
- * Shared fallback preview store used when a field renders outside a
- * `BackgroundTaskProvider` (for example in isolated unit tests).
+ * Used where there is no `BackgroundTaskProvider`, such as the Designer's form
+ * preview. Has no services, so tasks can only save through an open form.
  */
-const FALLBACK_PREVIEW_STORE = new BackgroundTaskStore({
-  projectId: 'preview',
-  mode: 'preview',
-});
+const FALLBACK_STORE = new BackgroundTaskStore();
 
 /** Props for `BackgroundTaskProvider`; `services` are needed to save with no form open. */
 export interface BackgroundTaskProviderProps {
+  /** A new notebook gets a new store */
   projectId: string;
-  mode: 'full' | 'preview';
   services?: BackgroundTaskServices;
   onNavigateToField?: (target: NavigateToFieldTarget) => void;
   /** Optional external store instance (useful for tests or host control) */
@@ -38,15 +29,13 @@ export interface BackgroundTaskProviderProps {
 }
 
 /**
- * Hosts a `BackgroundTaskStore` scoped to a notebook (or preview session).
+ * Hosts a `BackgroundTaskStore` for one notebook.
  *
- * Mount this above `EditRecordPage` (at `NOTEBOOK_ROUTE_PATH`) so tasks with
- * `lineage` or `notebook` scope survive child-record navigation and section
- * swaps without unmounting.
+ * Mount this above `EditRecordPage` (at `NOTEBOOK_ROUTE_PATH`) so that tasks
+ * survive child-record navigation and section swaps.
  */
 export const BackgroundTaskProvider: React.FC<BackgroundTaskProviderProps> = ({
   projectId,
-  mode,
   services,
   onNavigateToField,
   store: externalStore,
@@ -54,15 +43,10 @@ export const BackgroundTaskProvider: React.FC<BackgroundTaskProviderProps> = ({
 }) => {
   const createdStore = useMemo(() => {
     if (externalStore) return externalStore;
-    return new BackgroundTaskStore({
-      projectId,
-      mode,
-      services,
-      onNavigateToField,
-    });
-    // Recreate store only when notebook identity or mode changes
+    return new BackgroundTaskStore({services, onNavigateToField});
+    // The options are kept up to date below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [externalStore, projectId, mode]);
+  }, [externalStore, projectId]);
 
   const store = externalStore ?? createdStore;
   const ownsStore = !externalStore;
@@ -73,8 +57,6 @@ export const BackgroundTaskProvider: React.FC<BackgroundTaskProviderProps> = ({
 
   // Browser visibility & beforeunload lifecycle bridge
   useEffect(() => {
-    if (mode !== 'full' || typeof document === 'undefined') return;
-
     const handleVisibilityChange = () => {
       void store.emitAppEvent(
         document.visibilityState === 'hidden'
@@ -99,11 +81,9 @@ export const BackgroundTaskProvider: React.FC<BackgroundTaskProviderProps> = ({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [store, mode]);
+  }, [store]);
 
   // Dispose internally owned store on unmount / project switch
-  const storeRef = useRef(store);
-  storeRef.current = store;
   useEffect(() => {
     if (!ownsStore) return;
     const current = store;
@@ -120,9 +100,9 @@ export const BackgroundTaskProvider: React.FC<BackgroundTaskProviderProps> = ({
 };
 
 /**
- * Returns the nearest `BackgroundTaskStore`, falling back to a safe preview
- * store when rendered outside a provider (e.g. isolated unit tests).
+ * Returns the nearest `BackgroundTaskStore`, or a shared one with no services
+ * when rendered outside a provider.
  */
 export function useBackgroundTaskStore(): BackgroundTaskStore {
-  return useContext(BackgroundTaskStoreContext) ?? FALLBACK_PREVIEW_STORE;
+  return useContext(BackgroundTaskStoreContext) ?? FALLBACK_STORE;
 }

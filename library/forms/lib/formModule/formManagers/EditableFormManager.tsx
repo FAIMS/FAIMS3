@@ -2,6 +2,7 @@
 import {
   AvpUpdateMode,
   attachmentSaveTrace,
+  createAsyncMutex,
   currentlyVisibleMap,
   FormDataEntry,
   getFormLabel,
@@ -22,12 +23,15 @@ import {
 } from '@mui/material';
 import {ConfirmDialog} from '../../components/ConfirmDialog';
 import {
-  AddAttachmentInput,
   BackgroundTaskSnapshot,
+  isActiveTaskStatus,
   ScopeBoundaryDialog,
   useBackgroundTaskStore,
 } from '../../backgroundTasks';
-import {storeFieldAttachment} from '../../storeFieldAttachment';
+import {
+  AddAttachmentInput,
+  storeFieldAttachment,
+} from '../../storeFieldAttachment';
 import {useForm} from '@tanstack/react-form';
 import {debounce, DebouncedFunc} from 'lodash';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -62,6 +66,7 @@ import {
   FormNavigationContext,
   FullFormConfig,
   FullFormManagerConfig,
+  NavigateToFieldRequest,
 } from './types';
 import {initializeAutoIncrementFields} from './utils/autoIncrementInitializer';
 
@@ -247,6 +252,8 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   const pendingValuesRef = useRef(false);
   const isSavingRef = useRef(false);
+  /** One save at a time, so an older one can't finish last and undo a newer one */
+  const [saveMutex] = useState(createAsyncMutex);
   /** True after a successful content save this session — flush then stamps the record. */
   const contentSavedThisSessionRef = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -348,7 +355,7 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   // Save Implementation
   // ---------------------------------------------------------------------------
-  const performSave = useCallback(async (): Promise<boolean> => {
+  const saveCurrentValues = useCallback(async (): Promise<boolean> => {
     attachmentSaveTrace('performSave:start', {
       pendingValues: pendingValuesRef.current,
       isSaving: isSavingRef.current,
@@ -427,10 +434,21 @@ export const EditableFormManager: React.FC<
     taskStore,
   ]);
 
-  const performSaveRef = useRef(performSave);
+  const saveCurrentValuesRef = useRef(saveCurrentValues);
   useEffect(() => {
-    performSaveRef.current = performSave;
-  }, [performSave]);
+    saveCurrentValuesRef.current = saveCurrentValues;
+  }, [saveCurrentValues]);
+
+  /** Saves the form as it is once any save under way is done. */
+  const performSave = useCallback(
+    ({onlyIfPending = false} = {}): Promise<boolean> =>
+      saveMutex(async () => {
+        // The save it waited for has already taken in these changes
+        if (onlyIfPending && !pendingValuesRef.current) return true;
+        return await saveCurrentValuesRef.current();
+      }),
+    [saveMutex]
+  );
 
   // ---------------------------------------------------------------------------
   // Debounced Save
@@ -445,16 +463,16 @@ export const EditableFormManager: React.FC<
     }
 
     const debouncedFn = debounce(async () => {
-      await performSaveRef.current();
+      await performSave({onlyIfPending: true});
     }, FORM_SYNC_DEBOUNCE_MS);
 
     debouncedSaveRef.current = debouncedFn;
     return debouncedFn;
-  }, [debugMode]);
+  }, [performSave]);
 
   useEffect(() => {
     return () => debouncedSave.cancel();
-  }, [debouncedSave, debugMode]);
+  }, [debouncedSave]);
 
   // ---------------------------------------------------------------------------
   // Change Handler
@@ -500,7 +518,7 @@ export const EditableFormManager: React.FC<
       pendingValuesRef.current || edited || contentSavedThisSessionRef.current;
     let failedSaves = 0;
     const saveOrCountFailure = async () => {
-      const ok = await performSaveRef.current();
+      const ok = await performSave();
       if (!ok) failedSaves += 1;
       return ok;
     };
@@ -553,6 +571,7 @@ export const EditableFormManager: React.FC<
     attachmentSaveTrace('flushSave:complete', {waitIterations});
   }, [
     debouncedSave,
+    performSave,
     debugMode,
     dataEngine,
     props.recordId,
@@ -861,31 +880,17 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   // Background Task Session Registration
   // ---------------------------------------------------------------------------
-  const [navigateToFieldRequest, setNavigateToFieldRequest] = useState<{
-    fieldId: string;
-    nonce: number;
-  } | null>(null);
-  const [scopeConfirmTasks, setScopeConfirmTasks] = useState<
-    BackgroundTaskSnapshot[]
-  >([]);
-  const [scopeConfirmBusy, setScopeConfirmBusy] = useState(false);
-  const pendingScopeFinishRef = useRef<null | (() => Promise<void>)>(null);
+  const [navigateToFieldRequest, setNavigateToFieldRequest] =
+    useState<NavigateToFieldRequest | null>(null);
 
   useEffect(() => {
     const unregister = taskStore.registerFormSession({
-      projectId: props.config.projectId,
       recordId: props.recordId,
-      formId: props.formId,
       mode: props.mode,
       activeUser: props.activeUser,
       getWorkingRevisionId: () => workingRevisionIdRef.current,
       hasCreatedWorkingRevision: () => editedRef.current,
-      getFieldEntry: fieldId =>
-        (
-          form.state.values as
-            | Record<string, FormDataEntry | undefined>
-            | undefined
-        )?.[fieldId],
+      getFieldEntry: fieldId => form.state.values?.[fieldId],
       updateFieldData: (fieldId, updater) => {
         form.setFieldValue(fieldId, (prev: FormDataEntry | undefined) => {
           const current = prev ?? {};
@@ -907,9 +912,7 @@ export const EditableFormManager: React.FC<
     return unregister;
   }, [
     taskStore,
-    props.config.projectId,
     props.recordId,
-    props.formId,
     props.mode,
     props.activeUser,
     form,
@@ -962,8 +965,13 @@ export const EditableFormManager: React.FC<
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
   const pendingFinishRef = useRef<null | (() => void | Promise<void>)>(null);
   const firstIssueFieldRef = useRef<string | null>(null);
-  // Prevents a double-click from running the guard twice while flushSave is awaiting.
-  const guardInFlightRef = useRef(false);
+  /** Tasks being asked about, and what to do once the user has decided */
+  const [taskPrompt, setTaskPrompt] = useState<{
+    tasks: BackgroundTaskSnapshot[];
+    proceed: () => Promise<void>;
+  } | null>(null);
+  // Prevents a double-click from leaving twice while a step is awaiting.
+  const isLeavingRef = useRef(false);
   const [issueCount, setIssueCount] = useState(0);
 
   const formLabel = useMemo(
@@ -986,13 +994,34 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   const isAttachmentSaving = attachmentSavingCounts.size > 0;
 
-  // Proceed with flush + issue check after scope-boundary tasks are resolved.
-  const runFinishValidationAndNavigate = useCallback(
-    async (onClick: () => void | Promise<void>) => {
+  /** Runs the next step in leaving the form, unless one is already under way. */
+  const leave = useCallback(
+    async (step: () => Promise<void>) => {
+      if (isLeavingRef.current) return;
+      isLeavingRef.current = true;
+      try {
+        await step();
+      } catch (err) {
+        logWarn('[EditableFormManager] Failed to leave form', {err});
+        handleError('Could not finish this form. Please try again.');
+      } finally {
+        isLeavingRef.current = false;
+      }
+    },
+    [handleError]
+  );
+
+  /** Saves, then carries on once the user accepts any issues in these fields. */
+  const confirmIssues = useCallback(
+    async (
+      shouldCheck: (fieldId: string) => boolean,
+      proceed: () => void | Promise<void>
+    ) => {
       try {
         await flushSave();
       } catch (err) {
-        logWarn('[guardFinish] flushSave failed before issue check', {err});
+        // Which has told the user
+        logWarn('[confirmIssues] flushSave failed before issue check', {err});
         return;
       }
 
@@ -1010,81 +1039,87 @@ export const EditableFormManager: React.FC<
         }
       }
 
-      if (problematic.size === 0) {
-        await onClick();
+      const issues = [...problematic].filter(shouldCheck);
+      if (issues.length === 0) {
+        await proceed();
         return;
       }
 
-      const [firstField] = problematic;
-      setIssueCount(problematic.size);
-      firstIssueFieldRef.current = firstField ?? null;
-      pendingFinishRef.current = onClick;
+      setIssueCount(issues.length);
+      firstIssueFieldRef.current = issues[0];
+      pendingFinishRef.current = proceed;
       setConfirmFinishOpen(true);
     },
     [flushSave, dataEngine.uiSpec, form, visibleMap, props.formId]
   );
 
-  // Resolve background tasks that leaving would affect, then carry on. Nothing
-  // is done if the user chooses to stay.
-  const guardTasks = useCallback(
-    (proceed: () => Promise<void>) => async () => {
-      if (guardInFlightRef.current) return;
-      guardInFlightRef.current = true;
-      try {
-        const nextDestination =
-          navigationData.navigationType === 'child' &&
-          navigationData.explicitParentInfo
-            ? {
-                nextRecordId: navigationData.explicitParentInfo.recordId,
-                nextLineageRecordIds:
-                  props.navigationContext.mode === 'child'
-                    ? props.navigationContext.lineage
-                        .slice(0, -1)
-                        .map(entry => entry.recordId)
-                    : [],
-              }
-            : {
-                nextRecordId: null,
-                nextLineageRecordIds: [],
-              };
-
-        const boundary = taskStore.evaluateScopeBoundary(nextDestination);
-        if (boundary.blockTasks.length > 0) {
-          handleError(
-            `Wait for "${boundary.blockTasks[0].label}" to finish before leaving this form.`
-          );
-          return;
-        }
-        await taskStore.applyAutomaticExitPolicies(boundary);
-        if (boundary.confirmTasks.length > 0) {
-          pendingScopeFinishRef.current = proceed;
-          setScopeConfirmTasks(boundary.confirmTasks);
-          return;
-        }
-
+  /** Carries on once the user has decided about tasks that can't follow them. */
+  const confirmTasks = useCallback(
+    async (proceed: () => Promise<void>) => {
+      const {navigationType, explicitParentInfo} = navigationData;
+      const isReturningToParent =
+        navigationType === 'child' && explicitParentInfo;
+      const tasks = taskStore.findCrossedTasks({
+        nextRecordId: isReturningToParent ? explicitParentInfo.recordId : null,
+        nextLineageRecordIds:
+          isReturningToParent && props.navigationContext.mode === 'child'
+            ? props.navigationContext.lineage
+                .slice(0, -1)
+                .map(entry => entry.recordId)
+            : [],
+      });
+      if (tasks.length === 0) {
         await proceed();
-      } catch (err) {
-        logWarn('[guardTasks] Failed to leave form', {err});
-        handleError('Could not finish this form. Please try again.');
-      } finally {
-        guardInFlightRef.current = false;
+        return;
       }
+      setTaskPrompt({tasks, proceed});
     },
     [
       navigationData.navigationType,
       navigationData.explicitParentInfo,
       props.navigationContext,
       taskStore,
-      handleError,
     ]
   );
 
-  // On Finish: resolve background tasks first, then flush pending saves and
-  // check for unresolved issues.
+  const guardTasks = useCallback(
+    (onClick: () => void | Promise<void>) => () =>
+      leave(() => confirmTasks(async () => onClick())),
+    [leave, confirmTasks]
+  );
+
+  // On Finish: check for unresolved issues before stopping any recording, as the
+  // user may go back to fix them. A field that is still recording may only seem
+  // empty, so it is checked once its task has stopped, and not at all if the
+  // user keeps it running.
   const guardFinish = useCallback(
-    (onClick: () => void | Promise<void>) =>
-      guardTasks(() => runFinishValidationAndNavigate(onClick)),
-    [guardTasks, runFinishValidationAndNavigate]
+    (onClick: () => void | Promise<void>) => () =>
+      leave(async () => {
+        const getRecordingFields = () =>
+          new Set(
+            taskStore
+              .getSnapshots()
+              .filter(
+                task =>
+                  task.recordId === props.recordId &&
+                  isActiveTaskStatus(task.status)
+              )
+              .map(task => task.fieldId)
+          );
+        const skipped = getRecordingFields();
+        await confirmIssues(
+          fieldId => !skipped.has(fieldId),
+          () =>
+            confirmTasks(async () => {
+              const recording = getRecordingFields();
+              await confirmIssues(
+                fieldId => skipped.has(fieldId) && !recording.has(fieldId),
+                onClick
+              );
+            })
+        );
+      }),
+    [leave, confirmIssues, confirmTasks, taskStore, props.recordId]
   );
 
   // Lock nav buttons while an attachment saves; finish buttons go via guardFinish.
@@ -1102,7 +1137,7 @@ export const EditableFormManager: React.FC<
         return {...base, onClick: guardFinish(b.onClick)};
       }
       if (b.requiresTaskGuard) {
-        return {...base, onClick: guardTasks(async () => b.onClick())};
+        return {...base, onClick: guardTasks(b.onClick)};
       }
       return base;
     });
@@ -1303,49 +1338,20 @@ export const EditableFormManager: React.FC<
         marginBottom={0.5}
       />
 
-      {/* Scope-boundary confirmation when active continuous tasks cross scope on Finish */}
+      {/* Asks about recordings that can't carry on where the user is going */}
       <ScopeBoundaryDialog
-        open={scopeConfirmTasks.length > 0}
-        tasks={scopeConfirmTasks}
-        busy={scopeConfirmBusy}
-        onStay={() => {
-          pendingScopeFinishRef.current = null;
-          setScopeConfirmTasks([]);
+        tasks={taskPrompt?.tasks ?? []}
+        canKeepRunning
+        onStay={() => setTaskPrompt(null)}
+        onProceed={() => {
+          setTaskPrompt(null);
+          if (taskPrompt) void leave(taskPrompt.proceed);
         }}
-        onStopAndContinue={async () => {
-          const toStop = scopeConfirmTasks.map(t => t.id);
-          const next = pendingScopeFinishRef.current;
-          setScopeConfirmBusy(true);
-          try {
-            await taskStore.stopAndCommitTaskIds(toStop);
-            setScopeConfirmTasks([]);
-            pendingScopeFinishRef.current = null;
-            if (next) await next();
-          } catch (err) {
-            logWarn(
-              '[ScopeBoundaryDialog] Failed to stop tasks before finish',
-              {
-                err,
-              }
-            );
-            pendingScopeFinishRef.current = null;
-            setScopeConfirmTasks([]);
-            handleError(
-              'A background task could not be saved, so you have not left this form.'
-            );
-          } finally {
-            setScopeConfirmBusy(false);
-          }
-        }}
-        onKeepRunning={async () => {
-          const toPromote = scopeConfirmTasks.map(t => t.id);
-          const next = pendingScopeFinishRef.current;
-          for (const id of toPromote) {
-            taskStore.promoteTaskScope(id, 'notebook');
-          }
-          setScopeConfirmTasks([]);
-          pendingScopeFinishRef.current = null;
-          if (next) await next();
+        onSaveFailed={() => {
+          setTaskPrompt(null);
+          handleError(
+            'A background task could not be saved, so you have not left this form.'
+          );
         }}
       />
 
@@ -1371,7 +1377,7 @@ export const EditableFormManager: React.FC<
             logWarn('[Finish anyway] flushSave failed', {err});
             return;
           }
-          if (fn) await fn();
+          if (fn) await leave(async () => fn());
         }}
         title={`Are you sure you want to finish ${formLabel}?`}
         cancelLabel="Go back and review"

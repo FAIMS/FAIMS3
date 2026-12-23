@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 const EARTH_RADIUS_METERS = 6371000;
 
-const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
+/** Converts degrees to radians. */
+export const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 
 /** Great-circle distance in meters between two WGS84 points. */
 export function haversineMeters(

@@ -12,11 +12,12 @@ that are easier to walk than to draw.
 
 Tracking carries on in the background, so collectors can fill out the rest
 of the form, move to another section, or open a child record. A bar at the
-top of the screen shows each track and its controls. Tap the bar to see
+top of the screen shows the track and its controls. Tap the bar to see
 which form and field a track belongs to, or to go back to it.
 
 - **Several tracks can record at once**, such as one for the whole survey
-  and another for a single fence line. Each has its own controls.
+  and another for a single fence line. The bar has room for one of them, so tap
+  it to see the controls for each, or to use **Stop & save all**.
 - **Points are saved as the track records**, and again when it is paused or
   stopped.
 - **A stopped track can be continued.** New points are added to the end of

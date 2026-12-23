@@ -16,19 +16,13 @@ function snapshot(
     recordLabel: 'S-1',
     fieldId: 'field',
     label: 'Task',
-    kind: 'continuous',
     scope: 'notebook',
-    onLeaveScope: 'confirm',
-    allowPromoteToNotebook: true,
-    trayVisibility: 'always',
     status: 'running',
     meta: {},
     controls: [],
     createdAt: 0,
-    updatedAt: 0,
     hasUnsavedData: false,
     isRecordAttached: true,
-    isFieldMounted: true,
     ...overrides,
   };
 }
@@ -44,55 +38,40 @@ function renderDrawer(...tasks: Array<Partial<BackgroundTaskSnapshot>>) {
   return tasks.map((_, i) => screen.getByTestId(`bg-task-item-task-${i}`));
 }
 
-const indeterminate = (label?: string) =>
-  ({mode: 'indeterminate', label}) as const;
-
 describe('BackgroundTaskDrawer', () => {
   it.each([
-    ['queued', 'Waiting'],
     ['running', 'Running'],
     ['paused', 'Paused'],
-    ['degraded', 'Needs attention'],
     ['completed', 'Saved'],
     ['failed', 'Failed'],
     ['cancelled', 'Discarded'],
-  ] as const)(
-    'gives a %s continuous task a status and no progress bar',
-    (status, text) => {
-      const [item] = renderDrawer({status, progress: indeterminate('12 pts')});
-      expect(within(item).getByText(text)).toBeVisible();
-      expect(within(item).queryByRole('progressbar')).toBeNull();
-    }
-  );
+  ] as const)('gives a %s task a status and no moving bar', (status, text) => {
+    const [item] = renderDrawer({status, progress: '12 pts'});
+    expect(within(item).getByText(text)).toBeVisible();
+    expect(within(item).queryByRole('progressbar')).toBeNull();
+  });
 
-  it('shows a moving bar, and what it is for, only while work is finishing', () => {
-    const [saving, silent, finite] = renderDrawer(
-      {status: 'completing', progress: indeterminate('Saving audio…')},
-      {status: 'completing'},
-      {kind: 'finite', progress: indeterminate('Uploading')}
+  it('says what is wrong with a task that is carrying on', () => {
+    const [item] = renderDrawer({problem: 'No signal', progress: '12 pts'});
+    expect(within(item).getByText('Needs attention')).toBeVisible();
+    expect(within(item).getByText('No signal')).toBeVisible();
+    expect(within(item).getByText('12 pts')).toBeVisible();
+  });
+
+  it('shows a moving bar, and what it is for, while a task is finishing', () => {
+    const [saving, silent] = renderDrawer(
+      {status: 'completing', progress: 'Saving audio…'},
+      {status: 'completing'}
     );
     for (const [item, text] of [
       [saving, 'Saving audio…'],
       [silent, 'Saving…'],
-      [finite, 'Uploading'],
     ] as const) {
       expect(within(item).getByText(text)).toBeVisible();
-      const bar = within(item).getByRole('progressbar', {
-        name: `Task: ${text}`,
-      });
-      expect(bar).not.toHaveAttribute('aria-valuenow');
+      expect(
+        within(item).getByRole('progressbar', {name: `Task: ${text}`})
+      ).not.toHaveAttribute('aria-valuenow');
     }
-  });
-
-  it('shows a percentage when a value is known, whatever the kind of task', () => {
-    const [item] = renderDrawer({
-      progress: {mode: 'determinate', value: 40, label: 'Track'},
-    });
-    expect(within(item).getByText('40%')).toBeVisible();
-    expect(within(item).getByRole('progressbar')).toHaveAttribute(
-      'aria-valuenow',
-      '40'
-    );
   });
 
   it('shows the type of each task, if it has one', () => {
@@ -111,12 +90,7 @@ describe('BackgroundTaskDrawer', () => {
     const controls = [{id: 'stop', label: 'Stop & Save'}];
     const stopAll = () => screen.queryByRole('button', {name: /save all/});
 
-    renderDrawer(
-      {controls},
-      {status: 'completing'},
-      {kind: 'finite'},
-      {status: 'completed'}
-    );
+    renderDrawer({controls}, {status: 'completing'}, {}, {status: 'completed'});
     expect(stopAll()).toBeNull();
     cleanup();
 

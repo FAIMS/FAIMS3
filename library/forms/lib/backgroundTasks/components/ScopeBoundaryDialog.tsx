@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import React from 'react';
+import React, {useState} from 'react';
 import {
   Button,
   Chip,
@@ -14,51 +14,59 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
-import {
-  BackgroundTaskSnapshot,
-  describeTaskOrigin,
-  getTaskOrigins,
-} from '../types';
+import {useBackgroundTaskStore} from '../context';
+import {describeTaskOrigin, getTaskOrigins} from '../taskOrigin';
+import {BackgroundTaskSnapshot} from '../types';
 
-/** Props for `ScopeBoundaryDialog`; `tasks` are those the navigation would affect. */
+/** Props for `ScopeBoundaryDialog`. */
 export interface ScopeBoundaryDialogProps {
-  open: boolean;
+  /** Tasks that leaving would affect. Nothing is shown if there are none. */
   tasks: BackgroundTaskSnapshot[];
-  /** True while stopping/flushing tasks before continuing navigation */
-  busy?: boolean;
-  /** Keep the user on the current screen */
+  /** Offer to carry on without stopping. Not possible outside the notebook. */
+  canKeepRunning: boolean;
   onStay: () => void;
-  /** Stop and save every crossing task, then proceed with navigation */
-  onStopAndContinue: () => void;
-  /**
-   * Optional: promote eligible tasks to `notebook` scope and continue without
-   * stopping them. Shown only when every crossing task permits promotion.
-   */
-  onKeepRunning?: () => void;
-  /**
-   * Optional: drop the data of tasks that failed to save, stop and save the
-   * rest, then proceed. Shown only when a listed task has failed.
-   */
-  onDiscardAndContinue?: () => void;
+  /** Called once the user's choice has been carried out */
+  onProceed: () => void;
+  /** A task could not be saved, so the user should not leave */
+  onSaveFailed: () => void;
 }
 
 /**
- * Prompts the user when navigation would leave the scope of one or more
- * active continuous background tasks (e.g. finishing a parent form while
- * `AudioRecorder` or `GPSTrack` is still recording), or would lose data that a
- * failed task has not saved.
+ * Asks what to do with tasks before the user goes somewhere they can't follow
+ * (e.g. finishing a parent form while `GPSTrack` is still recording), or that
+ * would lose data that a failed task has not saved. Then does it.
  */
 export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
-  open,
   tasks,
-  busy = false,
+  canKeepRunning,
   onStay,
-  onStopAndContinue,
-  onKeepRunning,
-  onDiscardAndContinue,
+  onProceed,
+  onSaveFailed,
 }) => {
+  const store = useBackgroundTaskStore();
+  const [busy, setBusy] = useState(false);
+  if (tasks.length === 0) return null;
+
+  const saveAndProceed = async (toSave: BackgroundTaskSnapshot[]) => {
+    setBusy(true);
+    try {
+      await store.stopAndCommitTaskIds(toSave.map(task => task.id));
+    } catch {
+      onSaveFailed();
+      return;
+    } finally {
+      setBusy(false);
+    }
+    onProceed();
+  };
+
+  const keepRunning = () => {
+    tasks.forEach(task => store.keepRunningInNotebook(task.id));
+    onProceed();
+  };
+
   const hasFailed = tasks.some(t => t.status === 'failed');
-  const allFailed = tasks.length > 0 && tasks.every(t => t.status === 'failed');
+  const allFailed = tasks.every(t => t.status === 'failed');
   const stateText = allFailed
     ? 'not saved'
     : hasFailed
@@ -68,11 +76,7 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
     ? 'Try saving again, then continue'
     : 'Stop & save, then continue';
 
-  const canKeepRunning =
-    Boolean(onKeepRunning) &&
-    tasks.length > 0 &&
-    !hasFailed &&
-    tasks.every(t => t.allowPromoteToNotebook);
+  const offerKeepRunning = canKeepRunning && !hasFailed;
 
   const origins = getTaskOrigins(tasks);
   const heading =
@@ -82,7 +86,7 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
 
   return (
     <Dialog
-      open={open}
+      open
       onClose={busy ? undefined : onStay}
       maxWidth="sm"
       fullWidth
@@ -93,7 +97,7 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
         <Typography variant="body2" color="text.secondary" sx={{mb: 1.5}}>
           {hasFailed
             ? 'Anything that is not saved will be lost if you leave. Try saving again, discard it, or stay here.'
-            : `Leaving here affects the active task${tasks.length === 1 ? '' : 's'} below. Choose whether to stop and save before continuing${canKeepRunning ? ', keep running across the notebook,' : ''} or stay here.`}
+            : `Leaving here affects the active task${tasks.length === 1 ? '' : 's'} below. Choose whether to stop and save before continuing${offerKeepRunning ? ', keep running across the notebook,' : ''} or stay here.`}
         </Typography>
 
         <List dense disablePadding>
@@ -126,7 +130,7 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
                 secondary={
                   task.status === 'failed'
                     ? (task.error ?? 'Not saved')
-                    : (task.progress?.label ??
+                    : (task.progress ??
                       (task.status === 'paused' ? 'Paused' : 'Running'))
                 }
               />
@@ -141,9 +145,9 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
         <Button onClick={onStay} disabled={busy} variant="text">
           Stay on form
         </Button>
-        {canKeepRunning && onKeepRunning && (
+        {offerKeepRunning && (
           <Button
-            onClick={onKeepRunning}
+            onClick={keepRunning}
             disabled={busy}
             variant="outlined"
             color="primary"
@@ -151,9 +155,11 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
             Keep running
           </Button>
         )}
-        {hasFailed && onDiscardAndContinue && (
+        {hasFailed && (
           <Button
-            onClick={onDiscardAndContinue}
+            onClick={() =>
+              saveAndProceed(tasks.filter(task => task.status !== 'failed'))
+            }
             disabled={busy}
             variant="outlined"
             color="error"
@@ -162,7 +168,7 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
           </Button>
         )}
         <Button
-          onClick={onStopAndContinue}
+          onClick={() => saveAndProceed(tasks)}
           disabled={busy}
           variant="contained"
           color="primary"

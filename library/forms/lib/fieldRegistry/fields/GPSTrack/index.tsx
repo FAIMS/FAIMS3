@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import type {Position} from '@capacitor/geolocation';
 import {logError} from '@faims3/data-model';
 import DeleteIcon from '@mui/icons-material/Delete';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
@@ -17,13 +16,12 @@ import {
 import React, {useCallback, useMemo, useState} from 'react';
 import {z} from 'zod';
 import {
-  RECORDING_TASK_OPTIONS,
   RecordingButtons,
   recordingControls,
   useBackgroundProcess,
 } from '../../../backgroundTasks';
 import {FailedTaskAlert} from '../../../backgroundTasks/components/FailedTaskAlert';
-import {TaskAlertDialog} from '../../../backgroundTasks/components/TaskAlertDialog';
+import {ConfirmDialog} from '../../../components/ConfirmDialog';
 import {MapPreview} from '../../../components/maps/MapPreview';
 import {LocationPermissionIssue} from '../../../components/PermissionAlerts';
 import {
@@ -34,19 +32,8 @@ import {MapRenderer} from '../../../rendering/fields/view/specialised/Mapping';
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
-import {limitReachedAlert, limitWarningAlert} from './limitAlerts';
-import {isPermissionDeniedError, locationSource} from './locationSource';
-import {
-  buildGPSTrackGeoJSON,
-  computeTrackDistanceMeters,
-  sampleDistanceMeters,
-  extractTrackSamples,
-  formatDistance,
-  formatTrackProgressLabel,
-  limitWarningPoints,
-  positionToTrackSample,
-  shouldAcceptSample,
-} from './trackUtils';
+import {createGPSTrackTask} from './trackingTask';
+import {formatDistance} from './trackUtils';
 import {
   DEFAULT_GPS_MAX_POINTS,
   DEFAULT_GPS_MIN_DISTANCE_METERS,
@@ -57,7 +44,6 @@ import {
   GPSTrackFeature,
   GPSTrackFieldProps,
   GPSTrackPropsSchema,
-  GPSTrackSample,
   GPSTrackTaskMeta,
 } from './types';
 
@@ -107,7 +93,7 @@ const GPSTrackPreview: React.FC<GPSTrackComponentProps> = props => {
           padding: theme.spacing(3),
           textAlign: 'center',
           bgcolor: theme.palette.grey[100],
-          borderRadius: theme.spacing(2),
+          borderRadius: 4,
           marginTop: theme.spacing(1.5),
         }}
       >
@@ -152,10 +138,8 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   const managerConfig = props.config as FullFormManagerConfig;
   const {recordId, formId, formLabel, recordLabel} = managerConfig.taskContext;
   const appName = props.config.appName ?? 'FAIMS3';
-  const maxPoints = Math.min(
-    fieldMaxPoints,
-    props.config.gpsTrackMaxPoints ?? Infinity
-  );
+  const maxPoints = Math.min(fieldMaxPoints, props.config.gpsTrackMaxPoints);
+  const trackLabel = label || 'GPS Track';
 
   const [localError, setLocalError] = useState<string | null>(null);
   const [confirmingRemoval, setConfirmingRemoval] = useState(false);
@@ -208,343 +192,29 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
       dismissFailed();
     }
 
-    const existingSamples = extractTrackSamples(storedTrack);
-    const existingStartedAt =
-      storedTrack?.properties?.startedAt ?? new Date().toISOString();
-    const initialDistance = computeTrackDistanceMeters(existingSamples);
-    const lastExisting = existingSamples[existingSamples.length - 1];
-
-    const safeRefreshMs = Math.max(1000, Math.round(refreshRateSeconds * 1000));
-    const safeSaveMs = Math.max(5000, Math.round(saveIntervalSeconds * 1000));
-
-    // Held outside `run` so a retry after a failed final save still has the
-    // points that were not stored.
-    const samples: GPSTrackSample[] = [...existingSamples];
-    // Kept as a running total: adding up a long track on every sample is slow
-    let totalDistance = initialDistance;
-    let dirtyCount = 0;
-    let finalSavePending = false;
-
     try {
       start({
-        ...RECORDING_TASK_OPTIONS,
         recordId,
         formId,
         fieldId,
-        label: label || 'GPS Track',
+        label: trackLabel,
         formLabel,
         recordLabel,
         fieldLabel: label || fieldId,
         typeBadge: {label: 'GPS track', icon: <RouteIcon />},
+        scope: 'lineage',
         dedupeKey: `gps-track:${recordId}:${fieldId}`,
         controls: recordingControls(false),
-        initialMeta: {
-          isPaused: false,
-          isSaving: false,
-          pointCount: existingSamples.length,
-          totalDistanceMeters: initialDistance,
-          lastAccuracyMeters: lastExisting?.accuracy ?? null,
-          lastSampleAt: lastExisting?.timestamp ?? null,
-          lastSavedAt: storedTrack ? Date.now() : null,
-          unsavedPoints: 0,
-          permissionError: false,
-        },
-        run: async ctx => {
-          const startedAt = existingStartedAt;
-          const trackLabel = label || 'GPS Track';
-          let paused = false;
-          let finished = false;
-          let limitWarned = false;
-          let stoppedAtLimit = false;
-          let hasHadFix = false;
-          // Kept apart so that a good fix does not hide a failed save
-          let saveProblem: string | null = null;
-          let locationProblem: string | null = null;
-          const showProblems = () =>
-            ctx.setDegraded(saveProblem ?? locationProblem);
-          let inFlightSave: Promise<void> | null = null;
-          let hasCommittedOnce = existingSamples.length > 0;
-          let stopSampling = () => {};
-
-          const publishTelemetry = (
-            extra: Partial<GPSTrackTaskMeta> = {}
-          ): GPSTrackTaskMeta => {
-            const last = samples[samples.length - 1];
-            let nextMeta!: GPSTrackTaskMeta;
-            ctx.updateMeta(prev => {
-              nextMeta = {
-                ...prev,
-                isPaused: paused,
-                pointCount: samples.length,
-                totalDistanceMeters: totalDistance,
-                lastAccuracyMeters: last?.accuracy ?? prev.lastAccuracyMeters,
-                lastSampleAt: last?.timestamp ?? prev.lastSampleAt,
-                unsavedPoints: dirtyCount,
-                ...extra,
-              };
-              return nextMeta;
-            });
-            ctx.reportProgress({
-              mode: 'indeterminate',
-              label: formatTrackProgressLabel(nextMeta),
-            });
-            return nextMeta;
-          };
-
-          const flushTrackToRecord = async (
-            force = false,
-            throwOnError = false
-          ) => {
-            if (inFlightSave) {
-              if (!force) return;
-              await inFlightSave;
-            }
-            if (samples.length === 0) return;
-            if (!force && dirtyCount === 0) return;
-
-            const runSave = async () => {
-              const snapshotSamples = samples.map(s => ({...s}));
-              const committedDirty = dirtyCount;
-              ctx.updateMeta(prev => ({...prev, isSaving: true}));
-
-              try {
-                const feature = buildGPSTrackGeoJSON({
-                  samples: snapshotSamples,
-                  startedAt,
-                  updatedAt: new Date().toISOString(),
-                  refreshRateSeconds,
-                  saveIntervalSeconds,
-                  totalDistanceMeters: Math.round(totalDistance * 100) / 100,
-                });
-                if (feature) {
-                  await ctx.field.updateData(() => feature, {
-                    commit: 'immediate',
-                  });
-                  dirtyCount = Math.max(0, dirtyCount - committedDirty);
-                  hasCommittedOnce = true;
-                  saveProblem = null;
-                  showProblems();
-                  publishTelemetry({
-                    isSaving: false,
-                    lastSavedAt: Date.now(),
-                  });
-                } else {
-                  ctx.updateMeta(prev => ({...prev, isSaving: false}));
-                }
-              } catch (err) {
-                logError(err);
-                ctx.updateMeta(prev => ({...prev, isSaving: false}));
-                if (throwOnError) {
-                  throw new Error(
-                    'Could not save the GPS track. Retry to save the remaining points.'
-                  );
-                }
-                saveProblem = 'Auto-save delayed; retrying on next interval.';
-                showProblems();
-              }
-            };
-
-            const p = runSave();
-            inFlightSave = p;
-            try {
-              await p;
-            } finally {
-              if (inFlightSave === p) {
-                inFlightSave = null;
-              }
-            }
-          };
-
-          const checkLimit = () => {
-            if (finished) return;
-            if (samples.length >= maxPoints) {
-              stoppedAtLimit = true;
-              void ctx.stop();
-            } else if (
-              !limitWarned &&
-              samples.length >= limitWarningPoints(maxPoints)
-            ) {
-              limitWarned = true;
-              void ctx.alert(
-                limitWarningAlert({
-                  label: trackLabel,
-                  pointCount: samples.length,
-                  maxPoints,
-                  refreshRateSeconds,
-                })
-              );
-            }
-          };
-
-          const addFix = async (position: Position) => {
-            hasHadFix = true;
-            const sample = positionToTrackSample(position);
-            const prev = samples[samples.length - 1];
-            if (shouldAcceptSample(prev, sample, minDistanceMeters)) {
-              if (prev) totalDistance += sampleDistanceMeters(prev, sample);
-              samples.push(sample);
-              dirtyCount += 1;
-            }
-            locationProblem = null;
-            showProblems();
-            publishTelemetry({permissionError: false});
-
-            // Commit immediately on the very first point so teammates and
-            // OverviewMap see the track begin without waiting for the save interval.
-            if (!hasCommittedOnce && samples.length > 0) {
-              await flushTrackToRecord(true);
-            }
-            checkLimit();
-          };
-
-          // Retrying a failed final save: store what is left, don't record more
-          if (finalSavePending) {
-            ctx.setStatus('completing');
-            ctx.setControls([]);
-            await flushTrackToRecord(true, true);
-            finalSavePending = false;
-            return;
-          }
-
-          await new Promise<void>((resolve, reject) => {
-            const saveTimer = setInterval(() => {
-              // Also while paused, in case the save made on pausing failed
-              if (dirtyCount > 0) {
-                void flushTrackToRecord(false);
-              }
-            }, safeSaveMs);
-
-            /** Ends everything that could still add to or save the track. */
-            const finish = () => {
-              finished = true;
-              clearInterval(saveTimer);
-              stopSampling();
-              unsubscribers.forEach(unsubscribe => unsubscribe());
-            };
-
-            const onLocationProblem = (err: unknown) => {
-              logError(err);
-              const permDenied = isPermissionDeniedError(err);
-              publishTelemetry({permissionError: permDenied});
-              if (permDenied && !hasHadFix) {
-                finish();
-                reject(new Error('Location permission denied.'));
-                return;
-              }
-              locationProblem = permDenied
-                ? 'Location permission denied.'
-                : 'Waiting for GPS signal…';
-              showProblems();
-            };
-
-            // The first fix after starting or resuming is always a new one: an
-            // older fix could be from before the user reached the start of this
-            // track.
-            const startSampling = () => {
-              stopSampling = locationSource.subscribe({
-                intervalMs: safeRefreshMs,
-                enableHighAccuracy,
-                timeoutMs: timeout,
-                onFix: position => void addFix(position).catch(logError),
-                onProblem: onLocationProblem,
-              });
-            };
-
-            const finalizeStop = async () => {
-              if (finished) return;
-              finish();
-              ctx.setControls([]);
-              ctx.reportProgress({
-                mode: 'indeterminate',
-                label: 'Saving GPS track…',
-              });
-              try {
-                if (samples.length > 0 && dirtyCount > 0) {
-                  await flushTrackToRecord(true, true);
-                }
-                if (stoppedAtLimit) {
-                  void ctx.alert(
-                    limitReachedAlert({
-                      label: trackLabel,
-                      maxPoints,
-                      saved: true,
-                    })
-                  );
-                }
-                resolve();
-              } catch (err) {
-                finalSavePending = true;
-                ctx.setHasUnsavedData(true);
-                if (stoppedAtLimit) {
-                  void ctx.alert(
-                    limitReachedAlert({
-                      label: trackLabel,
-                      maxPoints,
-                      saved: false,
-                    })
-                  );
-                }
-                publishTelemetry();
-                reject(
-                  err instanceof Error
-                    ? err
-                    : new Error('Failed to save GPS track.')
-                );
-              }
-            };
-
-            const finalizeCancel = () => {
-              if (finished) return;
-              finish();
-              resolve();
-            };
-
-            const handleAction = async (actionId: string) => {
-              if (finished) return;
-              if (actionId === 'pause' && !paused) {
-                paused = true;
-                stopSampling();
-                ctx.setStatus('paused');
-                ctx.setControls(recordingControls(true));
-                publishTelemetry();
-                if (dirtyCount > 0) {
-                  await flushTrackToRecord(false);
-                }
-              } else if (actionId === 'resume' && paused) {
-                paused = false;
-                locationProblem = null;
-                ctx.setStatus('running');
-                showProblems();
-                ctx.setControls(recordingControls(false));
-                publishTelemetry();
-                startSampling();
-              } else if (actionId === 'save-now') {
-                await flushTrackToRecord(true);
-              } else if (actionId === 'stop') {
-                await finalizeStop();
-              } else if (actionId === 'cancel') {
-                finalizeCancel();
-              }
-            };
-
-            const unsubscribers = [
-              ctx.onAction(handleAction),
-              ctx.onAppEvent('app:background', () => {
-                locationSource.appHidden();
-                if (dirtyCount > 0) {
-                  void flushTrackToRecord(false);
-                }
-              }),
-              // Restarts location for every track that is not paused
-              ctx.onAppEvent('app:foreground', () =>
-                locationSource.appVisible()
-              ),
-            ];
-            ctx.signal.addEventListener('abort', finalizeCancel, {once: true});
-
-            startSampling();
-          });
-        },
+        ...createGPSTrackTask({
+          label: trackLabel,
+          storedTrack,
+          refreshRateSeconds,
+          saveIntervalSeconds,
+          minDistanceMeters,
+          maxPoints,
+          enableHighAccuracy,
+          timeoutMs: timeout,
+        }),
       });
     } catch (e) {
       logError(e);
@@ -563,6 +233,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     formId,
     fieldId,
     label,
+    trackLabel,
     formLabel,
     recordLabel,
     enableHighAccuracy,
@@ -574,13 +245,6 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   const handleSaveNow = useCallback(() => {
     void dispatchAction('save-now');
   }, [dispatchAction]);
-
-  const handleRetry = useCallback(() => {
-    retry().catch(e => {
-      logError(e);
-      setLocalError(e instanceof Error ? e.message : 'Failed to retry.');
-    });
-  }, [retry]);
 
   const handleRemove = useCallback(() => {
     if (isTracking) return;
@@ -618,14 +282,14 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
           <FailedTaskAlert
             task={failedTask}
             fallbackMessage="GPS track recording failed."
-            onRetry={handleRetry}
+            onRetry={() => void retry()}
             onDismiss={dismissFailed}
           />
         )}
 
-        {activeTask?.degradedReason && (
+        {activeTask?.problem && (
           <Alert severity="warning" sx={{mb: 1.5}}>
-            {activeTask.degradedReason}
+            {activeTask.problem}
           </Alert>
         )}
 
@@ -674,35 +338,24 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
           </Alert>
         )}
 
-        {confirmingRemoval && !isTracking && (
-          <TaskAlertDialog
-            severity="warning"
-            title="Remove this GPS track?"
-            message={
-              <>
-                This deletes all {storedPointCount.toLocaleString()} points (
-                {formatDistance(storedDistance)}) from “{label || 'GPS Track'}”
-                {hasUnsavedFailure && ', including points not saved yet'}.{' '}
-                <strong>You can’t undo this.</strong>
-              </>
-            }
-            dismissible
-            actions={[
-              {id: 'keep', label: 'Keep track'},
-              {
-                id: 'remove',
-                label: 'Remove track',
-                color: 'error',
-                variant: 'contained',
-              },
-            ]}
-            onAction={actionId => {
-              setConfirmingRemoval(false);
-              if (actionId === 'remove') handleRemove();
-            }}
-            onDismiss={() => setConfirmingRemoval(false)}
-          />
-        )}
+        <ConfirmDialog
+          open={confirmingRemoval && !isTracking}
+          title="Remove this GPS track?"
+          confirmLabel="Remove track"
+          cancelLabel="Keep track"
+          onClose={() => setConfirmingRemoval(false)}
+          onConfirm={() => {
+            setConfirmingRemoval(false);
+            handleRemove();
+          }}
+        >
+          <Typography>
+            This deletes all {storedPointCount.toLocaleString()} points (
+            {formatDistance(storedDistance)}) from “{trackLabel}”
+            {hasUnsavedFailure && ', including points not saved yet'}.{' '}
+            <strong>You can’t undo this.</strong>
+          </Typography>
+        </ConfirmDialog>
 
         {isTracking && (
           <Typography
@@ -797,9 +450,9 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 </Typography>
                 <Button
                   size="small"
-                  disabled={isSaving || displayPointCount === 0}
+                  disabled={isSaving || unsavedPoints === 0}
                   onClick={handleSaveNow}
-                  sx={{flexShrink: 0, whiteSpace: 'nowrap'}}
+                  sx={{flexShrink: 0, whiteSpace: 'nowrap', minHeight: 36}}
                 >
                   Save now
                 </Button>

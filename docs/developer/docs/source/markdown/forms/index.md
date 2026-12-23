@@ -38,29 +38,41 @@ notebook. The code is in `library/forms/lib/backgroundTasks`. Open
 [draw.io](https://app.diagrams.net) for diagrams of the architecture, saving
 with or without the form open, navigation, and the task lifecycle.
 
+`BackgroundTaskStore` runs the tasks and is what the UI talks to. Behind it,
+`RecordWriter` (`recordWriter.ts`) saves their data: through the form while the
+record is open, or straight to the record's revision while it is not. Writes to
+one record run one at a time. While a record's page is loading, writes to it
+wait until its form is ready, or until the page finds there is no form to show.
+
+A task's `scope` is how far the user can go before being asked what to do with
+it:
+
+- `lineage`: the task's own record, and records opened from it.
+- `notebook`: anywhere in the notebook. "Keep running" widens a task to this.
+
+`findCrossedTasks` lists the tasks a navigation would affect, and
+`ScopeBoundaryDialog` asks about them. Finish checks the form first, so nothing
+is stopped if the user goes back to fix an answer. Fields still being recorded
+are left out of that check, and checked once their recording stops.
+
 A task can alert the user from `run`, wherever they are in the notebook:
 
 ```ts
-const response = await ctx.alert({
+ctx.alert({
   key: 'limit', // replaces this task's open alert with the same key
   severity: 'warning',
   title: 'Track almost full',
   message: 'Recording will stop soon.',
   actions: [
     {id: 'stop', label: 'Stop & save now', taskAction: 'stop'},
-    {id: 'keep', label: 'Keep recording', onSelect: () => {}},
+    {id: 'keep', label: 'Keep recording'},
   ],
 });
 ```
 
-- `response.type` is `action` (with an `actionId`), `dismissed`, or `withdrawn`
-  if the alert was replaced or its task finished first.
-- `taskAction` is sent to the task, as its own buttons are. `onSelect` is a
-  callback.
-- Set `outlivesTask` if the alert should stay open after the task finishes, and
-  `dismissible` to allow closing it with Escape or a tap outside.
-- `display` changes the icon, width or source line, or replaces the dialog
-  through `render`.
+- `taskAction` is sent to the task, as its own buttons are. Every button closes
+  the alert, and nothing else does while the task runs.
+- Set `outlivesTask` if the alert should stay open after the task finishes.
 
 `TaskAlertHost` shows alerts one at a time. They only appear inside the app, not
 as system notifications.
@@ -71,14 +83,9 @@ progress:
 - Set `typeBadge` when registering a task to say what type of work it is, such
   as `{label: 'GPS track', icon: <RouteIcon />}`. Give it an icon if you can: on
   small screens the bar has no room for the label.
-- A progress bar only appears when it means something. A task that reports
-  `{mode: 'determinate', value}` gets one with its percentage. Otherwise only
-  `finite` tasks, and tasks saving after being stopped, get a moving one. A
-  `continuous` task with no value shows its status instead, such as "Running" or
-  "Paused".
-- `progress.label` is shown in every case, so use it to say what is happening,
-  such as "Uploading photo 2 of 5". It is cleared when the task is stopped, and
-  again when it finishes.
+- `ctx.reportProgress` sets a short live summary, such as "27 pts · ±5m".
+- `ctx.setProblem` says what is wrong with a task that is carrying on, such as a
+  lost GPS signal. Pass `null` once it is fixed.
 - Tasks are named by their record's current HRID, which the open form passes to
   `setRecordLabel` after each save. The `recordLabel` a task registers with is
   only a starting point. Records that would read the same also show when their

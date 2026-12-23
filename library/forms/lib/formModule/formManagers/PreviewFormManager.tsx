@@ -17,7 +17,6 @@ import {PreviewFormConfig} from './types';
 import {MapConfig} from '../../components/maps/types';
 import {FormManager} from './FormManager';
 import {logInfo} from '../../logging';
-import {BackgroundTaskProvider} from '../../backgroundTasks/context';
 const queryClient = new QueryClient();
 
 /**
@@ -148,20 +147,18 @@ export const PreviewFormManager = (props: PreviewFormManagerProps) => {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <BackgroundTaskProvider projectId="preview" mode="preview">
-        {/* Context (not a Field prop) so memo'd fields that do not consume
-            condition values skip bag updates; only ConditionValuesBridge
-            subscribes. */}
-        <ConditionValuesContext.Provider value={conditionValues}>
-          <FormManager
-            form={form}
-            formName={props.formName}
-            uiSpec={uiSpec}
-            config={config}
-            fieldVisibilityMap={visibleMap}
-          />
-        </ConditionValuesContext.Provider>
-      </BackgroundTaskProvider>
+      {/* Context (not a Field prop) so memo'd fields that do not consume
+          condition values skip bag updates; only ConditionValuesBridge
+          subscribes. */}
+      <ConditionValuesContext.Provider value={conditionValues}>
+        <FormManager
+          form={form}
+          formName={props.formName}
+          uiSpec={uiSpec}
+          config={config}
+          fieldVisibilityMap={visibleMap}
+        />
+      </ConditionValuesContext.Provider>
     </QueryClientProvider>
   );
 };

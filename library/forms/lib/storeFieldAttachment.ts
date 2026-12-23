@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import {attachmentSaveTrace, type IAttachmentService} from '@faims3/data-model';
-import type {AddAttachmentInput} from './backgroundTasks/types';
 import {
   isBlockedAttachmentContentType,
   isBlockedAttachmentSource,
 } from './utils';
+
+/** A file for a field to store, given as either `blob` or `base64`. */
+export interface AddAttachmentInput {
+  blob?: Blob;
+  base64?: string;
+  contentType: string;
+  type: 'photo' | 'file';
+  fileFormat: string;
+}
 
 /**
  * Checks, names and stores a file captured by a field. Every field's files go

@@ -173,41 +173,29 @@ export const csvFormatValue = ({
 
   // Handle GPS track fields (GeoJSON Feature with Point or LineString geometry).
   if (componentKey === GPS_TRACK_COMPONENT) {
-    result[columnName] = value;
-    const geom = value instanceof Object ? value.geometry : undefined;
-    if (
-      geom?.type === 'LineString' &&
-      Array.isArray(geom.coordinates) &&
-      geom.coordinates.length >= 2 &&
-      Array.isArray(geom.coordinates[0]) &&
-      geom.coordinates[0].length >= 2 &&
-      Array.isArray(geom.coordinates[geom.coordinates.length - 1]) &&
-      geom.coordinates[geom.coordinates.length - 1].length >= 2
-    ) {
-      const start = geom.coordinates[0];
-      const end = geom.coordinates[geom.coordinates.length - 1];
-      result[`${columnName}_point_count`] = geom.coordinates.length;
-      result[`${columnName}_start_latitude`] = start[1];
-      result[`${columnName}_start_longitude`] = start[0];
-      result[`${columnName}_end_latitude`] = end[1];
-      result[`${columnName}_end_longitude`] = end[0];
-    } else if (
-      geom?.type === 'Point' &&
-      Array.isArray(geom.coordinates) &&
-      geom.coordinates.length >= 2
-    ) {
-      result[`${columnName}_point_count`] = 1;
-      result[`${columnName}_start_latitude`] = geom.coordinates[1];
-      result[`${columnName}_start_longitude`] = geom.coordinates[0];
-      result[`${columnName}_end_latitude`] = geom.coordinates[1];
-      result[`${columnName}_end_longitude`] = geom.coordinates[0];
-    } else {
-      result[`${columnName}_point_count`] = '';
-      result[`${columnName}_start_latitude`] = '';
-      result[`${columnName}_start_longitude`] = '';
-      result[`${columnName}_end_latitude`] = '';
-      result[`${columnName}_end_longitude`] = '';
+    const {type, coordinates} = value?.geometry ?? {};
+    let points: unknown[] = [];
+    if (type === 'Point') points = [coordinates];
+    else if (type === 'LineString' && Array.isArray(coordinates)) {
+      points = coordinates;
     }
+    const start = points[0];
+    const end = points[points.length - 1];
+    // Blank on error/malformed shape
+    const isValid = [start, end].every(
+      point => Array.isArray(point) && point.length >= 2
+    );
+    const [startLongitude, startLatitude] = isValid
+      ? (start as number[])
+      : ['', ''];
+    const [endLongitude, endLatitude] = isValid ? (end as number[]) : ['', ''];
+
+    result[columnName] = value;
+    result[`${columnName}_point_count`] = isValid ? points.length : '';
+    result[`${columnName}_start_latitude`] = startLatitude;
+    result[`${columnName}_start_longitude`] = startLongitude;
+    result[`${columnName}_end_latitude`] = endLatitude;
+    result[`${columnName}_end_longitude`] = endLongitude;
     return result;
   }
 

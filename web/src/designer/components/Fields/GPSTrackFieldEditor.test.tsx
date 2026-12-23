@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  GPS_TRACK_MAX_POINTS_CEILING,
+  GPS_TRACK_MAX_POINTS_FLOOR,
+} from '@faims3/build-config';
+import {MAX_GPS_MAX_POINTS, MIN_GPS_MAX_POINTS} from '@faims3/forms';
 import {ThemeProvider} from '@mui/material/styles';
 import {fireEvent, render, screen} from '@testing-library/react';
 import {ReactNode} from 'react';
@@ -154,5 +159,13 @@ describe('GPSTrackFieldEditor', () => {
     } finally {
       config.gpsTrackMaxPoints = original;
     }
+  });
+
+  // The forms library does not depend on build-config, so has its own copy
+  it('accepts the same range of points as the deployment setting', () => {
+    expect([MIN_GPS_MAX_POINTS, MAX_GPS_MAX_POINTS]).toEqual([
+      GPS_TRACK_MAX_POINTS_FLOOR,
+      GPS_TRACK_MAX_POINTS_CEILING,
+    ]);
   });
 });

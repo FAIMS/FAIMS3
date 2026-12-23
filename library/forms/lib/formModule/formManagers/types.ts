@@ -188,9 +188,15 @@ export interface FullFormConfig extends BaseFormConfig {
   /** What is the deployed app name - helpful for error displays etc */
   appName: string;
   /** Most points any GPS track can hold here, whatever its field allows */
-  gpsTrackMaxPoints?: number;
+  gpsTrackMaxPoints: number;
   /** Current active user identifier (for audit trails) */
   user: string;
+}
+
+/** Asks an open form to show a field. Each has its own `nonce`, so can repeat. */
+export interface NavigateToFieldRequest {
+  fieldId: string;
+  nonce: number;
 }
 
 /**

@@ -102,7 +102,6 @@ function createMockServices(
         storeAttachmentFromBlob,
         storeAttachmentFromBase64: vi.fn(),
       }) as never,
-    platform: 'web',
     user: 'tester',
   };
 
@@ -131,9 +130,7 @@ function createMockSession(
   );
 
   const session: FormSessionHandle = {
-    projectId: 'proj-1',
     recordId,
-    formId: 'Survey',
     mode: 'parent',
     activeUser: 'tester',
     getWorkingRevisionId: () => 'rev-1',
@@ -180,8 +177,6 @@ describe('BackgroundTaskStore', () => {
       },
     });
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'full',
       services,
     });
 
@@ -200,9 +195,7 @@ describe('BackgroundTaskStore', () => {
       formId: 'Survey',
       fieldId: 'track',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
         // Tick 1: attached
@@ -265,8 +258,6 @@ describe('BackgroundTaskStore', () => {
       'rec-1': {track: {data: []}},
     });
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'full',
       services,
     });
     store.registerFormSession(createMockSession('rec-1').session)();
@@ -280,9 +271,7 @@ describe('BackgroundTaskStore', () => {
       formId: 'Survey',
       fieldId: 'track',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'notebook',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
         await ctx.field.updateData(() => ['pt-1']);
@@ -325,8 +314,6 @@ describe('BackgroundTaskStore', () => {
       },
     });
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'full',
       services,
     });
 
@@ -340,9 +327,7 @@ describe('BackgroundTaskStore', () => {
       formId: 'Survey',
       fieldId: 'audio',
       label: 'Interview Audio',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
         const id = await ctx.field.storeAttachment({
@@ -366,144 +351,75 @@ describe('BackgroundTaskStore', () => {
     expect(revisions['rev-2'].audio.attachments[0].attachmentId).toBe('att-1');
   });
 
-  it('enforces exclusiveKey with reject and replace conflict policies', async () => {
-    const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
-    });
+  it('lets only one active task hold an exclusiveKey', async () => {
+    const store = new BackgroundTaskStore();
+    const register = (fieldId: string, run: () => Promise<void>) =>
+      store.registerTask({
+        recordId: 'rec-1',
+        formId: 'Survey',
+        fieldId,
+        label: `Audio ${fieldId}`,
+        scope: 'lineage',
+        exclusiveKey: 'microphone',
+        initialMeta: {},
+        run,
+      });
     const firstDone = createDeferred();
+    const first = register('audio-1', () => firstDone.promise);
+    expect(() => register('audio-2', async () => {})).toThrow(/Audio audio-1/);
 
-    const makeConfig = (
-      fieldId: string,
-      conflictPolicy: 'reject' | 'replace',
-      gate: ReturnType<typeof createDeferred<void>>
-    ): BackgroundTaskConfig<Record<string, never>> => ({
-      recordId: 'rec-1',
-      formId: 'Survey',
-      fieldId,
-      label: `Audio ${fieldId}`,
-      kind: 'continuous',
-      scope: 'lineage',
-      onLeaveScope: 'confirm',
-      exclusiveKey: 'microphone',
-      conflictPolicy,
-      initialMeta: {},
-      run: async ctx => {
-        await Promise.race([
-          gate.promise,
-          new Promise<void>(r =>
-            ctx.signal.addEventListener('abort', () => r(), {once: true})
-          ),
-        ]);
-      },
-    });
-
-    const id1 = store.registerTask(makeConfig('audio-1', 'reject', firstDone));
-    expect(store.getExclusiveLockOwner('microphone')?.id).toBe(id1);
-
-    expect(() =>
-      store.registerTask(makeConfig('audio-2', 'reject', createDeferred()))
-    ).toThrow(/Audio audio-1/);
-
-    const secondDone = createDeferred();
-    const id2 = store.registerTask(
-      makeConfig('audio-2', 'replace', secondDone)
+    firstDone.resolve();
+    await vi.waitFor(() =>
+      expect(getTask(store, first)?.status).toBe('completed')
     );
-    expect(getTask(store, id1)?.status).toBe('cancelled');
-    expect(store.getExclusiveLockOwner('microphone')?.id).toBe(id2);
-
-    secondDone.resolve();
-    await vi.waitFor(() => {
-      expect(getTask(store, id2)?.status).toBe('completed');
-    });
-    expect(store.getExclusiveLockOwner('microphone')).toBeUndefined();
+    const second = register('audio-2', () => new Promise(() => {}));
+    await store.cancelTask(second);
+    expect(() => register('audio-1', async () => {})).not.toThrow();
   });
 
-  it('evaluates scope boundaries accurately for record, lineage, and notebook scopes', () => {
-    const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
-    });
-    const never = () => new Promise<void>(() => undefined);
+  it('finds the tasks that cannot follow the user, for each scope', async () => {
+    const store = new BackgroundTaskStore();
+    const register = (scope: 'lineage' | 'notebook') =>
+      store.registerTask({
+        recordId: 'parent-1',
+        formId: 'Site',
+        fieldId: scope,
+        label: scope,
+        scope,
+        initialMeta: {},
+        run: () => new Promise<void>(() => undefined),
+      });
+    const lineage = register('lineage');
+    const notebook = register('notebook');
+    const crossed = (
+      ...args: Parameters<BackgroundTaskStore['findCrossedTasks']>
+    ) => store.findCrossedTasks(...args).map(t => t.id);
 
-    const lineageId = store.registerTask({
-      recordId: 'parent-1',
-      formId: 'Site',
-      fieldId: 'audio',
-      label: 'Interview Audio',
-      kind: 'continuous',
-      scope: 'lineage',
-      onLeaveScope: 'confirm',
-      allowPromoteToNotebook: true,
-      initialMeta: {},
-      run: never,
-    });
+    // Into a child form, and back
+    expect(
+      crossed({nextRecordId: 'child-1', nextLineageRecordIds: ['parent-1']})
+    ).toEqual([]);
+    expect(crossed({nextRecordId: 'parent-1'})).toEqual([]);
 
-    const recordTaskId = store.registerTask({
-      recordId: 'parent-1',
-      formId: 'Site',
-      fieldId: 'upload',
-      label: 'Photo Upload',
-      kind: 'finite',
-      scope: 'record',
-      onLeaveScope: 'flush',
-      initialMeta: {},
-      run: never,
-    });
+    // To an unrelated record, or the record list
+    expect(crossed({nextRecordId: 'other-1'})).toEqual([lineage]);
+    expect(crossed({nextRecordId: null})).toEqual([lineage]);
 
-    // Navigating to a child form keeps lineage task alive, flushes record-scoped task
-    const toChild = store.evaluateScopeBoundary({
-      nextRecordId: 'child-1',
-      nextLineageRecordIds: ['parent-1', 'child-1'],
-    });
-    expect(toChild.confirmTasks).toHaveLength(0);
-    expect(toChild.flushTasks.map(t => t.id)).toEqual([recordTaskId]);
+    store.keepRunningInNotebook(lineage);
+    expect(crossed({nextRecordId: null})).toEqual([]);
+    expect(crossed({leavingNotebook: true})).toEqual([lineage, notebook]);
 
-    // Navigating back to parent also keeps lineage task alive
-    const toParent = store.evaluateScopeBoundary({
-      nextRecordId: 'parent-1',
-      nextLineageRecordIds: ['parent-1'],
-    });
-    expect(toParent.confirmTasks).toHaveLength(0);
-
-    // Leaving record tree completely prompts for the lineage task
-    const leave = store.evaluateScopeBoundary({
-      nextRecordId: undefined,
-      nextLineageRecordIds: [],
-    });
-    expect(leave.confirmTasks.map(t => t.id)).toEqual([lineageId]);
-    expect(leave.flushTasks.map(t => t.id)).toEqual([recordTaskId]);
-
-    // Promoting to notebook allows leaving the record without prompting
-    store.promoteTaskScope(lineageId, 'notebook');
-    const leaveAfterPromote = store.evaluateScopeBoundary({
-      nextRecordId: undefined,
-      nextLineageRecordIds: [],
-    });
-    expect(leaveAfterPromote.confirmTasks).toHaveLength(0);
-
-    // Leaving the notebook still prompts for notebook-scoped tasks
-    const leaveNotebook = store.evaluateScopeBoundary({
-      leavingNotebook: true,
-    });
-    expect(leaveNotebook.confirmTasks.map(t => t.id)).toEqual([lineageId]);
-
-    store.disposeAll();
+    await store.disposeAll();
   });
 
   it('rejects stopAndCommitTaskIds when a final save fails', async () => {
-    const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
-    });
+    const store = new BackgroundTaskStore();
     const id = store.registerTask({
       recordId: 'rec-1',
       formId: 'Survey',
       fieldId: 'gps',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: ctx =>
         new Promise<void>((_resolve, reject) => {
@@ -518,19 +434,14 @@ describe('BackgroundTaskStore', () => {
   });
 
   it('prompts for failed tasks with unsaved data only when leaving the notebook', async () => {
-    const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
-    });
+    const store = new BackgroundTaskStore();
     let attempts = 0;
     const id = store.registerTask({
       recordId: 'rec-1',
       formId: 'Survey',
       fieldId: 'audio',
       label: 'Audio',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
         attempts += 1;
@@ -541,9 +452,7 @@ describe('BackgroundTaskStore', () => {
     await vi.waitFor(() => expect(getTask(store, id)?.status).toBe('failed'));
 
     const crossing = (leavingNotebook: boolean) =>
-      store
-        .evaluateScopeBoundary({leavingNotebook})
-        .confirmTasks.map(t => t.id);
+      store.findCrossedTasks({leavingNotebook}).map(t => t.id);
     expect(crossing(false)).toEqual([]);
     expect(crossing(true)).toEqual([id]);
 
@@ -557,10 +466,7 @@ describe('BackgroundTaskStore', () => {
   });
 
   it('delivers app:background events and supports graceful stopTask + retryTask', async () => {
-    const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'preview',
-    });
+    const store = new BackgroundTaskStore();
     const bgHandler = vi.fn();
     let attempts = 0;
 
@@ -569,9 +475,7 @@ describe('BackgroundTaskStore', () => {
       formId: 'Survey',
       fieldId: 'gps',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
         attempts += 1;
@@ -592,7 +496,7 @@ describe('BackgroundTaskStore', () => {
     });
     expect(getTask(store, id)?.error).toBe('Transient GPS error');
 
-    await store.retryTask(id);
+    store.retryTask(id);
     expect(getTask(store, id)?.status).toBe('running');
 
     store.emitAppEvent('app:background');
@@ -605,8 +509,6 @@ describe('BackgroundTaskStore', () => {
   it('retries a failed save on the revision the record was created with', async () => {
     const {services, mocks} = createMockServices({'rec-1': {}});
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'full',
       services,
     });
     const {session} = createMockSession('rec-1');
@@ -621,9 +523,7 @@ describe('BackgroundTaskStore', () => {
       formId: 'Survey',
       fieldId: 'track',
       label: 'Track',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
         await start.promise;
@@ -638,7 +538,7 @@ describe('BackgroundTaskStore', () => {
     await vi.waitFor(() =>
       expect(getTask(store, taskId)?.status).toBe('failed')
     );
-    await store.retryTask(taskId);
+    store.retryTask(taskId);
     await vi.waitFor(() =>
       expect(getTask(store, taskId)?.status).toBe('completed')
     );
@@ -656,8 +556,6 @@ describe('BackgroundTaskStore', () => {
       'rec-1': {track: {data: []}},
     });
     const store = new BackgroundTaskStore({
-      projectId: 'proj-1',
-      mode: 'full',
       services,
     });
     const earlierSave = createDeferred();
@@ -673,9 +571,7 @@ describe('BackgroundTaskStore', () => {
       formId: 'Survey',
       fieldId: 'track',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: ctx => {
         addPoint = point =>
@@ -711,17 +607,124 @@ describe('BackgroundTaskStore', () => {
     expect(mocks.createRevision).toHaveBeenCalledTimes(1);
   });
 
+  /** A task that adds a point to its track each time it is asked. */
+  function startTrack(store: BackgroundTaskStore) {
+    let addPoint!: (point: string) => Promise<void>;
+    store.registerTask<object, string[]>({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'track',
+      label: 'GPS Track',
+      scope: 'lineage',
+      initialMeta: {},
+      run: ctx => {
+        addPoint = point =>
+          ctx.field.updateData(prev => [...(prev ?? []), point], {
+            commit: 'immediate',
+          });
+        return new Promise(() => undefined);
+      },
+    });
+    return {addPoint};
+  }
+
+  it('holds back a save that was already queued when a form began to load', async () => {
+    const {services, mocks} = createMockServices({
+      'rec-1': {track: {data: []}},
+    });
+    const store = new BackgroundTaskStore({services});
+    const {addPoint} = startTrack(store);
+
+    const otherWriter = createDeferred();
+    const blocking = store.runExclusiveForRecord(
+      'rec-1',
+      () => otherWriter.promise
+    );
+    // Past the first check for a loading form, and waiting for its turn
+    const queued = addPoint('queued');
+    await Promise.resolve();
+    const attaching = store.prepareForAttach('rec-1');
+    otherWriter.resolve();
+    await Promise.all([blocking, attaching]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.updateRevision).not.toHaveBeenCalled();
+
+    const {session, entries} = createMockSession('rec-1');
+    store.registerFormSession(session);
+    await queued;
+    expect(entries.track.data).toEqual(['queued']);
+    expect(mocks.updateRevision).not.toHaveBeenCalled();
+    await store.disposeAll();
+  });
+
+  it('holds back saves however long a form takes, until it opens or is given up on', async () => {
+    vi.useFakeTimers();
+    try {
+      const {services, mocks} = createMockServices({
+        'rec-1': {track: {data: []}},
+      });
+      const store = new BackgroundTaskStore({services});
+      const {addPoint} = startTrack(store);
+      await store.prepareForAttach('rec-1');
+      const saving = addPoint('late');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(mocks.updateRevision).not.toHaveBeenCalled();
+
+      store.cancelPrepareForAttach('rec-1');
+      await saving;
+      expect(mocks.updateRevision).toHaveBeenCalledTimes(1);
+      await store.disposeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails a save that has nowhere to go, rather than dropping it', async () => {
+    const store = new BackgroundTaskStore();
+    const {addPoint} = startTrack(store);
+    await expect(addPoint('lost')).rejects.toThrow('not open');
+
+    // It can still save through an open form
+    const {session, entries} = createMockSession('rec-1');
+    store.registerFormSession(session);
+    await addPoint('kept');
+    expect(entries.track.data).toEqual(['kept']);
+    await store.disposeAll();
+  });
+
+  it('cancels a task even if its run ends by itself while that is handled', async () => {
+    const store = new BackgroundTaskStore();
+    const releaseRecorder = createDeferred();
+    const id = store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'audio',
+      label: 'Interview',
+      scope: 'lineage',
+      initialMeta: {},
+      run: ctx =>
+        new Promise<void>(resolve => {
+          ctx.signal.addEventListener('abort', () => resolve());
+          ctx.onAction(() => releaseRecorder.promise);
+        }),
+    });
+    const cancelling = store.cancelTask(id);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(getTask(store, id)?.status).toBe('running');
+    releaseRecorder.resolve();
+    await cancelling;
+    expect(getTask(store, id)?.status).toBe('cancelled');
+  });
+
   it('ignores a pause that finishes after the task has stopped', async () => {
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     const nativePause = createDeferred();
     const id = store.registerTask({
       recordId: 'rec-1',
       formId: 'Survey',
       fieldId: 'audio',
       label: 'Interview',
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       exclusiveKey: 'microphone',
       initialMeta: {},
       run: ctx =>
@@ -741,20 +744,17 @@ describe('BackgroundTaskStore', () => {
     await pausing;
 
     expect(getTask(store, id)?.status).toBe('completed');
-    expect(store.getExclusiveLockOwner('microphone')).toBeUndefined();
   });
 
   it('says what to stop when a retry needs a lock that is in use', async () => {
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     const register = (label: string, run: () => Promise<void>) =>
       store.registerTask({
         recordId: 'rec-1',
         formId: 'Survey',
         fieldId: label,
         label,
-        kind: 'continuous',
         scope: 'lineage',
-        onLeaveScope: 'confirm',
         exclusiveKey: 'microphone',
         initialMeta: {},
         run,
@@ -776,16 +776,14 @@ describe('BackgroundTaskStore', () => {
 
   /** Runs a task until it is stopped, and gives back its context. */
   function startAlertingTask(onAction = vi.fn()) {
-    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const store = new BackgroundTaskStore();
     let ctx!: TaskRunContext<Record<string, never>>;
     const id = store.registerTask<Record<string, never>>({
       recordId: 'rec-1',
       formId: 'Survey',
       fieldId: 'track',
       label: 'GPS Track',
-      kind: 'continuous',
       scope: 'notebook',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: c => {
         ctx = c;
@@ -800,15 +798,12 @@ describe('BackgroundTaskStore', () => {
     return {store, id, ctx, onAction};
   }
 
-  it('answers an alert once, running its callback and task action', async () => {
+  it('answers an alert once, running its task action', async () => {
     const {store, id, ctx, onAction} = startAlertingTask();
-    const onSelect = vi.fn(() => {
-      throw new Error('callback failed');
-    });
-    const response = ctx.alert({
+    ctx.alert({
       severity: 'warning',
       title: 'Almost full',
-      actions: [{id: 'finish', label: 'Finish', taskAction: 'stop', onSelect}],
+      actions: [{id: 'finish', label: 'Finish', taskAction: 'stop'}],
     });
     const [alert] = store.getAlerts();
     await Promise.all([
@@ -816,9 +811,6 @@ describe('BackgroundTaskStore', () => {
       store.respondToAlert(alert.id, 'finish'),
     ]);
 
-    expect(await response).toEqual({type: 'action', actionId: 'finish'});
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    // A callback that throws does not hold up the task action
     expect(onAction).toHaveBeenCalledTimes(1);
     expect(getTask(store, id)?.status).toBe('completed');
     expect(store.getAlerts()).toEqual([]);
@@ -826,43 +818,32 @@ describe('BackgroundTaskStore', () => {
 
   it('replaces alerts by key, and closes them with the task unless they outlive it', async () => {
     const {store, id, ctx} = startAlertingTask();
-    const first = ctx.alert({key: 'a', severity: 'info', title: 'First'});
-    const second = ctx.alert({key: 'a', severity: 'info', title: 'Second'});
-    expect(await first).toEqual({type: 'withdrawn'});
-    const lasting = ctx.alert({
-      severity: 'info',
-      title: 'Lasting',
-      outlivesTask: true,
-    });
+    const titles = () => store.getAlerts().map(a => a.title);
+    ctx.alert({key: 'a', severity: 'info', title: 'First'});
+    ctx.alert({key: 'a', severity: 'info', title: 'Second'});
+    ctx.alert({severity: 'info', title: 'Lasting', outlivesTask: true});
+    expect(titles()).toEqual(['Second', 'Lasting']);
 
     await ctx.stop();
     expect(getTask(store, id)?.status).toBe('completed');
-    expect(await second).toEqual({type: 'withdrawn'});
-    expect(store.getAlerts().map(a => a.title)).toEqual(['Lasting']);
+    expect(titles()).toEqual(['Lasting']);
 
-    store.dismissAlert(store.getAlerts()[0].id);
-    expect(await lasting).toEqual({type: 'dismissed'});
+    await store.respondToAlert(store.getAlerts()[0].id, 'ok');
+    expect(titles()).toEqual([]);
   });
 
-  it('withdraws every alert when a task is cancelled or the notebook closes', async () => {
+  it('closes every alert when a task is cancelled or the notebook closes', async () => {
     for (const end of ['cancel', 'dispose'] as const) {
       const {store, id, ctx} = startAlertingTask();
-      const response = ctx.alert({
-        severity: 'info',
-        title: 'Lasting',
-        outlivesTask: true,
-      });
+      ctx.alert({severity: 'info', title: 'Lasting', outlivesTask: true});
       await (end === 'cancel' ? store.cancelTask(id) : store.disposeAll());
-      expect(await response).toEqual({type: 'withdrawn'});
-      expect(
-        await ctx.alert({severity: 'info', title: 'Late', outlivesTask: true})
-      ).toEqual({type: 'withdrawn'});
+      ctx.alert({severity: 'info', title: 'Late', outlivesTask: true});
       expect(store.getAlerts()).toEqual([]);
     }
   });
 
   it('shares the type badge, and drops progress and problems once finished', async () => {
-    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const store = new BackgroundTaskStore();
     const finish = createDeferred();
     const typeBadge = {label: 'GPS track'};
     const id = store.registerTask({
@@ -871,20 +852,18 @@ describe('BackgroundTaskStore', () => {
       fieldId: 'track',
       label: 'Track',
       typeBadge,
-      kind: 'continuous',
       scope: 'lineage',
-      onLeaveScope: 'confirm',
       initialMeta: {},
       run: async ctx => {
-        ctx.reportProgress({mode: 'indeterminate', label: 'Saving…'});
-        ctx.setDegraded('No signal');
+        ctx.reportProgress('Saving…');
+        ctx.setProblem('No signal');
         await finish.promise;
       },
     });
     expect(getTask(store, id)).toMatchObject({
       typeBadge,
-      progress: {label: 'Saving…'},
-      degradedReason: 'No signal',
+      progress: 'Saving…',
+      problem: 'No signal',
     });
 
     finish.resolve();
@@ -892,14 +871,12 @@ describe('BackgroundTaskStore', () => {
       expect(getTask(store, id)?.status).toBe('completed')
     );
     expect(getTask(store, id)?.progress).toBeUndefined();
-    expect(getTask(store, id)?.degradedReason).toBeNull();
+    expect(getTask(store, id)?.problem).toBeUndefined();
   });
 
   it('names a record by its latest HRID, for running and later tasks', async () => {
     const {services, hrids} = createMockServices();
     const store = new BackgroundTaskStore({
-      projectId: 'p',
-      mode: 'full',
       services,
     });
     let ctx!: TaskRunContext;
@@ -912,9 +889,7 @@ describe('BackgroundTaskStore', () => {
         recordLabel: 'rec-1',
         fieldId,
         label: 'Track',
-        kind: 'continuous',
         scope: 'notebook',
-        onLeaveScope: 'confirm',
         initialMeta: {},
         run: c => {
           ctx = c;
@@ -934,7 +909,7 @@ describe('BackgroundTaskStore', () => {
 
     const second = register('b');
     expect(getTask(store, second)?.recordLabel).toBe('Site 42');
-    void ctx.alert({severity: 'info', title: 'Hello'});
+    ctx.alert({severity: 'info', title: 'Hello'});
     expect(store.getAlerts()[0].source).toBe('Survey · Site 42');
 
     // Renamed on another device, and picked up by a save with no form open
@@ -953,9 +928,7 @@ describe('BackgroundTaskStore finished tasks', () => {
     formId: 'Survey',
     fieldId: 'field',
     label: 'Task',
-    kind: 'continuous',
     scope: 'notebook',
-    onLeaveScope: 'confirm',
     initialMeta: {},
     run: async () => {},
     ...overrides,
@@ -964,9 +937,8 @@ describe('BackgroundTaskStore finished tasks', () => {
   it('removes saved and discarded tasks after a few seconds, but not failed ones', async () => {
     vi.useFakeTimers();
     try {
-      const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
-      const onDispose = vi.fn();
-      const saved = store.registerTask(config({onDispose}));
+      const store = new BackgroundTaskStore();
+      const saved = store.registerTask(config());
       const discarded = store.registerTask(
         config({run: () => new Promise(() => {})})
       );
@@ -980,7 +952,6 @@ describe('BackgroundTaskStore finished tasks', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(store.getTaskSnapshot(saved)).toBeUndefined();
       expect(store.getSnapshots().map(t => t.id)).toEqual([failed]);
-      expect(onDispose).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -989,11 +960,11 @@ describe('BackgroundTaskStore finished tasks', () => {
   it('keeps an alert that outlives its task open once the task is removed', async () => {
     vi.useFakeTimers();
     try {
-      const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+      const store = new BackgroundTaskStore();
       store.registerTask(
         config({
           run: async ctx => {
-            void ctx.alert({
+            ctx.alert({
               severity: 'info',
               title: 'Limit reached',
               outlivesTask: true,

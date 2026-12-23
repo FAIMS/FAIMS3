@@ -39,8 +39,7 @@ export const UnfinishedRecordDialog: React.FC<UnfinishedRecordDialogProps> = ({
   onSaveFailed,
 }) => {
   const store = useBackgroundTaskStore();
-  const findTasks = () =>
-    store.evaluateScopeBoundary({leavingNotebook: true}).crossingTasks;
+  const findTasks = () => store.findCrossedTasks({leavingNotebook: true});
   // Held from when we asked, so the list does not empty as the tasks stop
   const [tasks] = useState(findTasks);
   const [saving, setSaving] = useState(false);

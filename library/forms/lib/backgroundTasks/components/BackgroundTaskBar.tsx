@@ -5,7 +5,6 @@ import {
   Box,
   Chip,
   IconButton,
-  LinearProgress,
   Paper,
   Stack,
   Tooltip,
@@ -15,18 +14,12 @@ import {
 import {useAppBarHeight} from '../../hooks/useAppBarHeight';
 import {useBackgroundTaskStore} from '../context';
 import {useBackgroundTasks} from '../hooks';
-import {
-  BackgroundTaskSnapshot,
-  describeTaskOrigin,
-  getTaskOrigins,
-  isActiveTaskStatus,
-  TaskOrigin,
-} from '../types';
+import {describeTaskOrigin, getTaskOrigins, TaskOrigin} from '../taskOrigin';
+import {BackgroundTaskSnapshot, isActiveTaskStatus} from '../types';
 import {BackgroundTaskDrawer} from './BackgroundTaskDrawer';
 import {renderTaskControlIcon} from './taskControlIcon';
 import {
   getTaskActivity,
-  getTaskProgressBar,
   getTaskStatusLabel,
   TaskStatusIcon,
 } from './taskStatus';
@@ -44,37 +37,23 @@ const BAR_Z_INDEX = 100;
 /** Used by TabbedSections.tsx to scroll sections clear of the bar */
 export const BACKGROUND_TASK_BAR_ID = 'background-task-bar';
 
-/** Applies `trayVisibility`. Failed tasks show unless hidden. */
-function shouldShowInBar(task: BackgroundTaskSnapshot): boolean {
-  if (task.trayVisibility === 'hidden') return false;
-  if (task.status === 'failed') return true;
-  if (!isActiveTaskStatus(task.status)) return false;
-  if (task.trayVisibility === 'on-error') return false;
-  if (task.trayVisibility === 'when-detached') {
-    return !task.isFieldMounted || !task.isRecordAttached;
-  }
-  return true;
-}
-
-/** The task the bar shows when there are several. */
+/** The task the bar shows when there are several: the one most in need of help. */
 function pickPrimaryTask(
   tasks: BackgroundTaskSnapshot[]
 ): BackgroundTaskSnapshot | undefined {
-  // Priority: failed > degraded > continuous active > finite active
   return (
     tasks.find(t => t.status === 'failed') ??
-    tasks.find(t => t.status === 'degraded') ??
-    tasks.find(t => t.kind === 'continuous' && isActiveTaskStatus(t.status)) ??
-    tasks.find(t => isActiveTaskStatus(t.status))
+    tasks.find(t => t.problem) ??
+    tasks[0]
   );
 }
 
 /** What the bar says about how its task is going. */
 function getBarDetail(task: BackgroundTaskSnapshot): string {
   return (
-    (task.status === 'failed' ? task.error : undefined) ??
-    // The problem matters more than the count or time it would replace
-    (task.status === 'degraded' ? task.degradedReason : undefined) ??
+    task.error ??
+    // Matters more than the count or time it would replace
+    task.problem ??
     getTaskActivity(task) ??
     getTaskStatusLabel(task)
   );
@@ -96,7 +75,10 @@ export const BackgroundTaskBar: React.FC = () => {
   const appBarHeight = useAppBarHeight();
 
   const visibleTasks = useMemo(
-    () => allTasks.filter(shouldShowInBar),
+    () =>
+      allTasks.filter(
+        task => isActiveTaskStatus(task.status) || task.status === 'failed'
+      ),
     [allTasks]
   );
   const primary = useMemo(() => pickPrimaryTask(visibleTasks), [visibleTasks]);
@@ -107,17 +89,15 @@ export const BackgroundTaskBar: React.FC = () => {
 
   const extraCount = Math.max(0, visibleTasks.length - 1);
   const isError = primary?.status === 'failed';
-  const isDegraded = primary?.status === 'degraded';
-  const isRecording =
-    primary?.kind === 'continuous' && primary.status !== 'completing';
+  const hasProblem = Boolean(primary?.problem);
 
   const borderColor = isError
     ? theme.palette.error.main
-    : isDegraded
+    : hasProblem
       ? theme.palette.warning.main
-      : isRecording
-        ? theme.palette.error.light
-        : theme.palette.primary.main;
+      : primary?.status === 'completing'
+        ? theme.palette.primary.main
+        : theme.palette.error.light;
 
   // Only named when it is not obvious: the task is not from the open record, or
   // there are others that it could be confused with. Uses every task, as the
@@ -127,8 +107,6 @@ export const BackgroundTaskBar: React.FC = () => {
     primary && (!primary.isRecordAttached || spansRecords)
       ? getTaskOrigins(allTasks).get(primary.recordId)
       : undefined;
-
-  const progressValue = primary && getTaskProgressBar(primary)?.value;
 
   // Show at most 2 quick inline actions in the compact bar; full controls live in the drawer
   const quickControls = (primary?.controls ?? []).slice(0, 2);
@@ -238,11 +216,10 @@ export const BackgroundTaskBar: React.FC = () => {
                     // Keeps digits the same width, so counts don't jitter
                     fontVariantNumeric: 'tabular-nums',
                     // Problems can be long, unlike counts and times
-                    flexShrink: {sm: isError || isDegraded ? 1 : 0},
+                    flexShrink: {sm: isError || hasProblem ? 1 : 0},
                   }}
                 >
                   {getBarDetail(primary)}
-                  {progressValue !== undefined && ` · ${progressValue}%`}
                 </Typography>
               </Stack>
 
@@ -313,16 +290,6 @@ export const BackgroundTaskBar: React.FC = () => {
               </Tooltip>
             </Stack>
           </Box>
-
-          {/* Work of unknown length has the spinner instead */}
-          {progressValue !== undefined && (
-            <LinearProgress
-              variant="determinate"
-              value={progressValue}
-              aria-label={`${primary.label}: ${getBarDetail(primary)}`}
-              sx={{height: 2}}
-            />
-          )}
         </Paper>
       )}
 
