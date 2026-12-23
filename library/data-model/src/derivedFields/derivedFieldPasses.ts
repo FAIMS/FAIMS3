@@ -8,6 +8,7 @@
  */
 
 import {CompiledUiSpecModel, ExprValue, ValuesObject} from '../uiSpecification';
+import {recomputeAggregateFields} from './aggregateFields';
 import {recomputeComputedFields} from './computedFields';
 import {
   FieldValueMapperLookup,
@@ -15,6 +16,7 @@ import {
 } from './fieldValueMappers';
 import {RecordContext} from './recordContext';
 import {recomputeDerivedFields} from './templatedFields';
+import {hasComputedValueChanged} from './valueUtils';
 import {
   getBuiltinTemplateFunction,
   TemplateFunctionLookup,
@@ -25,9 +27,11 @@ import {
  * aggregate, computed, templated.
  *
  * Computed runs first so a template embedding a computed value reads the
- * fresh result. The aggregate pass slots in after it, followed by a second
- * computed pass for expressions that read an aggregate. Templated runs last.
- * Each pass reads the values the earlier passes produced.
+ * fresh result, and so a settled aggregate reads a computed tolerance. The
+ * aggregate pass follows, then a second computed pass for expressions that
+ * read an aggregate. Templated runs last. Each pass reads the values the
+ * earlier passes produced. The second computed pass runs only when an
+ * aggregate changed.
  *
  * @param templated False skips the templated pass, for callers that leave
  * templated strings as stored
@@ -62,15 +66,34 @@ export function runDerivedFieldPasses({
     changes ||= pass.changes;
   };
 
-  apply(
+  const computed = () =>
     recomputeComputedFields({
       values: current,
       uiSpecification,
       formId,
       context,
       getValueMapper,
-    })
-  );
+    });
+
+  apply(computed());
+  const aggregates = recomputeAggregateFields({
+    values: current,
+    uiSpecification,
+    formId,
+    context,
+  });
+  if (aggregates.changes) {
+    apply(aggregates);
+    apply(computed());
+    // The first computed pass read the aggregates' earlier values, so drop
+    // any update the second pass brought back to the starting value.
+    for (const fieldName of Object.keys(updates)) {
+      if (!hasComputedValueChanged(values[fieldName], updates[fieldName])) {
+        delete updates[fieldName];
+      }
+    }
+    changes = Object.keys(updates).length > 0;
+  }
   if (templated) {
     apply(
       recomputeDerivedFields({

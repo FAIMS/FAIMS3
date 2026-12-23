@@ -9,6 +9,7 @@
  */
 
 import {getParentFormsForForm, ValuesObject} from '../uiSpecification';
+import {isAggregateField} from './aggregateFields';
 import {isComputedFieldName} from './computedFields';
 import {referencedParentFields} from './parentFieldScan';
 import {
@@ -76,12 +77,13 @@ export const resolveParentValues = async ({
       uiSpecification: engine.uiSpec,
       formId,
     });
-    // A referenced field that is itself computed needs the full read, which
-    // resolves it; a per-field fetch returns its stored value.
-    const wantsComputed = (wanted ?? []).some(fieldId =>
-      isComputedFieldName(
-        engine.uiSpec.fields[fieldId]?.['component-name'] ?? ''
-      )
+    // A referenced field that is itself computed or an aggregate needs the
+    // full read, which resolves it; a per-field fetch returns its stored value.
+    const wantsComputed = (wanted ?? []).some(
+      fieldId =>
+        isComputedFieldName(
+          engine.uiSpec.fields[fieldId]?.['component-name'] ?? ''
+        ) || isAggregateField(engine.uiSpec.fields[fieldId])
     );
     for (const rel of parents) {
       // In a list or export run the full read below is shared by every child
