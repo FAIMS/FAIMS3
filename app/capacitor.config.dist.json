@@ -12,6 +12,9 @@
       "backgroundColor": "#FAFAFB",
       "overlaysWebView": false
     },
+    "SystemBars": {
+      "style": "LIGHT"
+    },
     "CapacitorHttp": {
       "enabled": false
     }

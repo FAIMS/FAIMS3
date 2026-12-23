@@ -1,8 +1,8 @@
 diff --git a/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift b/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift
-index df2adf2f01e959660f98fcca370f484e245fccce..316047d1efa84a60a89cc231561c3218c5d1c924 100644
+index 22a5d9b697f69bfe0fa68d2c43d1d17878872c48..47be0e9ef8af78fc7bfc2bd17b5bc855a0373ecf 100644
 --- a/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift
 +++ b/ios/Sources/CapgoCompassPlugin/CapgoCompassPlugin.swift
-@@ -24,14 +24,13 @@ public class CapgoCompassPlugin: CAPPlugin, CAPBridgedPlugin {
+@@ -27,14 +27,13 @@ public class CapgoCompassPlugin: CAPPlugin, CAPBridgedPlugin {
      private var permissionCallId: String?
  
      override public func load() {
@@ -19,7 +19,7 @@ index df2adf2f01e959660f98fcca370f484e245fccce..316047d1efa84a60a89cc231561c3218
          }
  
          NotificationCenter.default.addObserver(
-@@ -59,34 +58,43 @@ public class CapgoCompassPlugin: CAPPlugin, CAPBridgedPlugin {
+@@ -62,42 +61,51 @@ public class CapgoCompassPlugin: CAPPlugin, CAPBridgedPlugin {
      }
  
      @objc func startListening(_ call: CAPPluginCall) {
@@ -32,7 +32,19 @@ index df2adf2f01e959660f98fcca370f484e245fccce..316047d1efa84a60a89cc231561c3218
 +                call.resolve()
 +                return
 +            }
++
++            // Parse optional throttling configuration
++            let minInterval = call.getInt("minInterval")
++            let minHeadingChange = call.getDouble("minHeadingChange")
  
+-        // Parse optional throttling configuration
+-        let minInterval = call.getInt("minInterval")
+-        let minHeadingChange = call.getDouble("minHeadingChange")
+-
+-        let intervalMs = minInterval ?? 100
+-        let headingChange = minHeadingChange ?? 2.0
+-        implementation.setThrottling(minIntervalMs: intervalMs, minHeadingChange: headingChange)
+-
 -        isListening = true
 -        implementation.setHeadingCallback { [weak self] heading in
 -            guard let self = self else { return }
@@ -40,6 +52,10 @@ index df2adf2f01e959660f98fcca370f484e245fccce..316047d1efa84a60a89cc231561c3218
 -                self.notifyListeners("headingChange", data: [
 -                    "value": heading
 -                ])
++            let intervalMs = minInterval ?? 100
++            let headingChange = minHeadingChange ?? 2.0
++            implementation.setThrottling(minIntervalMs: intervalMs, minHeadingChange: headingChange)
++
 +            isListening = true
 +            implementation.setHeadingCallback { [weak self] heading in
 +                guard let self = self else { return }
@@ -72,12 +88,12 @@ index df2adf2f01e959660f98fcca370f484e245fccce..316047d1efa84a60a89cc231561c3218
 +                call.resolve()
 +                return
 +            }
-+
+ 
+-        call.resolve()
 +            isListening = false
 +            implementation.setHeadingCallback(nil)
 +            implementation.stopListeners()
- 
--        call.resolve()
++
 +            call.resolve()
 +        }
      }
