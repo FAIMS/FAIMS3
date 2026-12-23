@@ -26,6 +26,7 @@ const FALLBACK_PREVIEW_STORE = new BackgroundTaskStore({
   mode: 'preview',
 });
 
+/** Props for `BackgroundTaskProvider`; `services` are needed to save with no form open. */
 export interface BackgroundTaskProviderProps {
   projectId: string;
   mode: 'full' | 'preview';

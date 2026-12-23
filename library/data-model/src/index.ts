@@ -8,6 +8,7 @@
  */
 
 // Files in this module
+export * from './asyncMutex';
 export * from './brand-colours';
 export * from './api';
 export * from './callbacks';

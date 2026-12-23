@@ -5,14 +5,10 @@ import {BaseFieldParametersSchema, logError} from '@faims3/data-model';
 import CancelIcon from '@mui/icons-material/Cancel';
 import DeleteIcon from '@mui/icons-material/Delete';
 import MicIcon from '@mui/icons-material/Mic';
-import PauseIcon from '@mui/icons-material/Pause';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import StopIcon from '@mui/icons-material/Stop';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
   Box,
   Button,
-  CircularProgress,
   IconButton,
   Paper,
   Stack,
@@ -22,7 +18,9 @@ import {
 import React, {useCallback, useMemo, useState} from 'react';
 import {z} from 'zod';
 import {
-  TaskControlAction,
+  RECORDING_TASK_OPTIONS,
+  RecordingButtons,
+  recordingControls,
   TaskRunContext,
   useBackgroundProcess,
 } from '../../../backgroundTasks';
@@ -107,16 +105,6 @@ async function blobFromResult(result: {
   return null;
 }
 
-function recordingControls(isPaused: boolean): TaskControlAction[] {
-  return [
-    isPaused
-      ? {id: 'resume', label: 'Resume', icon: 'resume', color: 'primary'}
-      : {id: 'pause', label: 'Pause', icon: 'pause', color: 'inherit'},
-    {id: 'stop', label: 'Stop & Save', icon: 'stop', color: 'error'},
-    {id: 'cancel', label: 'Discard', icon: 'cancel', color: 'inherit'},
-  ];
-}
-
 // ============================================================================
 // Preview
 // ============================================================================
@@ -168,9 +156,7 @@ interface RecordingControlsProps {
   lockedByOther: boolean;
   lockOwnerLabel?: string;
   onStart: () => void;
-  onPause: () => void;
-  onResume: () => void;
-  onStop: () => void;
+  onAction: (actionId: string) => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -184,9 +170,7 @@ const RecordingControls: React.FC<RecordingControlsProps> = ({
   lockedByOther,
   lockOwnerLabel,
   onStart,
-  onPause,
-  onResume,
-  onStop,
+  onAction,
   onCancel,
 }) => {
   return (
@@ -207,43 +191,14 @@ const RecordingControls: React.FC<RecordingControlsProps> = ({
             Record
           </Button>
         )}
-        {isRecording && !isPaused && (
-          <Button
-            variant="outlined"
-            startIcon={<PauseIcon />}
-            disabled={isSaving}
-            onClick={onPause}
-          >
-            Pause
-          </Button>
-        )}
-        {isRecording && isPaused && (
-          <Button
-            variant="outlined"
-            startIcon={<PlayArrowIcon />}
-            disabled={isSaving}
-            onClick={onResume}
-          >
-            Resume
-          </Button>
-        )}
         {isRecording && (
           <>
-            <Button
-              variant="contained"
-              color="error"
-              startIcon={
-                isSaving ? (
-                  <CircularProgress size={16} color="inherit" />
-                ) : (
-                  <StopIcon />
-                )
-              }
-              disabled={isSaving}
-              onClick={onStop}
-            >
-              {isSaving ? 'Saving…' : 'Stop'}
-            </Button>
+            <RecordingButtons
+              isPaused={isPaused}
+              isSaving={isSaving}
+              stopLabel="Stop"
+              onAction={onAction}
+            />
             <Button
               variant="text"
               startIcon={<CancelIcon />}
@@ -319,7 +274,6 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     isLockedByOther,
     start,
     dispatchAction,
-    stop,
     cancel,
     retry,
     dismissFailed,
@@ -344,10 +298,16 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     () => props.config.attachmentEngine(),
     [props.config]
   );
-  const loadedFiles = useAttachments(
-    (state.value?.attachments || []).map(att => att.attachmentId),
-    attachmentService
+  const storedIds = (state.value?.attachments || []).map(
+    att => att.attachmentId
   );
+  const loadedFiles = useAttachments(storedIds, attachmentService);
+  // `attachments` is newest first and `data` is oldest first, so match by ID.
+  // By position, a row would play one recording and remove another.
+  const recordings = attachmentIds.map(attachmentId => ({
+    attachmentId,
+    file: loadedFiles[storedIds.indexOf(attachmentId)],
+  }));
 
   /** Registers a lineage-scoped background recording task. */
   const handleStart = useCallback(() => {
@@ -404,6 +364,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
 
     try {
       start({
+        ...RECORDING_TASK_OPTIONS,
         recordId,
         formId,
         fieldId,
@@ -411,15 +372,9 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
         formLabel,
         recordLabel,
         fieldLabel: label || fieldId,
-        kind: 'continuous',
-        scope: 'lineage',
-        onLeaveScope: 'confirm',
-        allowPromoteToNotebook: true,
         dedupeKey: `audio:${recordId}:${fieldId}`,
         exclusiveKey: AUDIO_EXCLUSIVE_KEY,
-        conflictPolicy: 'reject',
-        trayVisibility: 'always',
-        controls: recordingControls(false),
+        controls: recordingControls(false, {canDiscard: true}),
         initialMeta: {
           elapsedMs: 0,
           isPaused: false,
@@ -600,7 +555,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
                   paused = true;
                   clearTick();
                   ctx.setStatus('paused');
-                  ctx.setControls(recordingControls(true));
+                  ctx.setControls(recordingControls(true, {canDiscard: true}));
                   publishElapsed();
                 } catch (err) {
                   logError(err);
@@ -614,7 +569,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
                   paused = false;
                   ctx.setDegraded(null);
                   ctx.setStatus('running');
-                  ctx.setControls(recordingControls(false));
+                  ctx.setControls(recordingControls(false, {canDiscard: true}));
                   startTick();
                 } catch (err) {
                   logError(err);
@@ -660,18 +615,6 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
     bitRate,
     sampleRate,
   ]);
-
-  const handlePause = useCallback(() => {
-    void dispatchAction('pause');
-  }, [dispatchAction]);
-
-  const handleResume = useCallback(() => {
-    void dispatchAction('resume');
-  }, [dispatchAction]);
-
-  const handleStop = useCallback(() => {
-    void stop();
-  }, [stop]);
 
   const handleCancel = useCallback(() => {
     void cancel();
@@ -730,9 +673,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
           lockedByOther={isLockedByOther}
           lockOwnerLabel={lockOwner?.label}
           onStart={handleStart}
-          onPause={handlePause}
-          onResume={handleResume}
-          onStop={handleStop}
+          onAction={dispatchAction}
           onCancel={handleCancel}
         />
 
@@ -748,9 +689,9 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
             <Typography variant="subtitle2">
               Recordings ({attachmentIds.length})
             </Typography>
-            {loadedFiles.map((file, idx) => (
+            {recordings.map(({attachmentId, file}, idx) => (
               <Box
-                key={attachmentIds[idx]}
+                key={attachmentId}
                 sx={{
                   display: 'flex',
                   flexDirection: 'column',
@@ -771,13 +712,13 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
                       aria-label="Remove recording"
                       size="small"
                       color="error"
-                      onClick={() => handleRemove(attachmentIds[idx])}
+                      onClick={() => handleRemove(attachmentId)}
                     >
                       <DeleteIcon fontSize="small" />
                     </IconButton>
                   )}
                 </Box>
-                {file.data?.url && (
+                {file?.data?.url && (
                   <audio
                     controls
                     controlsList="nodownload"
@@ -786,7 +727,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
                     preload="metadata"
                   />
                 )}
-                {file.isLoading && (
+                {file?.isLoading && (
                   <Typography variant="caption" color="text.secondary">
                     Loading...
                   </Typography>

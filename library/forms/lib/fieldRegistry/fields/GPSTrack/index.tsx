@@ -2,16 +2,12 @@
 import {logError} from '@faims3/data-model';
 import DeleteIcon from '@mui/icons-material/Delete';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
-import PauseIcon from '@mui/icons-material/Pause';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RouteIcon from '@mui/icons-material/Route';
-import StopIcon from '@mui/icons-material/Stop';
 import {
   Alert,
   Box,
   Button,
   Chip,
-  CircularProgress,
   Paper,
   Stack,
   Typography,
@@ -20,10 +16,13 @@ import {
 import React, {useCallback, useMemo, useState} from 'react';
 import {z} from 'zod';
 import {
-  TaskControlAction,
+  RECORDING_TASK_OPTIONS,
+  RecordingButtons,
+  recordingControls,
   useBackgroundProcess,
 } from '../../../backgroundTasks';
 import {FailedTaskAlert} from '../../../backgroundTasks/components/FailedTaskAlert';
+import {TaskAlertDialog} from '../../../backgroundTasks/components/TaskAlertDialog';
 import {MapPreview} from '../../../components/maps/MapPreview';
 import {LocationPermissionIssue} from '../../../components/PermissionAlerts';
 import {
@@ -34,6 +33,7 @@ import {MapRenderer} from '../../../rendering/fields/view/specialised/Mapping';
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
+import {limitReachedAlert, limitWarningAlert} from './limitAlerts';
 import {locationSource} from './locationSource';
 import {
   buildGPSTrackGeoJSON,
@@ -42,10 +42,12 @@ import {
   extractTrackSamples,
   formatDistance,
   formatTrackProgressLabel,
+  limitWarningPoints,
   positionToTrackSample,
   shouldAcceptSample,
 } from './trackUtils';
 import {
+  DEFAULT_GPS_MAX_POINTS,
   DEFAULT_GPS_MIN_DISTANCE_METERS,
   DEFAULT_GPS_REFRESH_RATE_SECONDS,
   DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
@@ -75,15 +77,10 @@ const TRACKING_BUTTON_SX = {
   whiteSpace: 'nowrap',
 } as const;
 
-function trackControls(isPaused: boolean): TaskControlAction[] {
-  return [
-    isPaused
-      ? {id: 'resume', label: 'Resume', icon: 'resume', color: 'primary'}
-      : {id: 'pause', label: 'Pause', icon: 'pause', color: 'inherit'},
-    {id: 'stop', label: 'Stop & Save', icon: 'stop', color: 'error'},
-  ];
-}
-
+/**
+ * Whether location access was refused. Also checks the message, because native
+ * errors do not always have the browser's code.
+ */
 function isPermissionDeniedError(err: unknown): boolean {
   if (!err) return false;
   const code = (err as {code?: number}).code;
@@ -159,6 +156,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     saveIntervalSeconds = DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
     enableHighAccuracy = true,
     minDistanceMeters = DEFAULT_GPS_MIN_DISTANCE_METERS,
+    maxPoints: fieldMaxPoints = DEFAULT_GPS_MAX_POINTS,
     timeout = DEFAULT_GPS_TIMEOUT_MS,
     state,
     fieldId,
@@ -169,21 +167,19 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   const managerConfig = props.config as FullFormManagerConfig;
   const {recordId, formId, formLabel, recordLabel} = managerConfig.taskContext;
   const appName = props.config.appName ?? 'FAIMS3';
+  const maxPoints = Math.min(
+    fieldMaxPoints,
+    props.config.gpsTrackMaxPoints ?? Infinity
+  );
 
   const [localError, setLocalError] = useState<string | null>(null);
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
 
-  const {
-    activeTask,
-    failedTask,
-    start,
-    dispatchAction,
-    stop,
-    retry,
-    dismissFailed,
-  } = useBackgroundProcess<GPSTrackTaskMeta, GPSTrackFeature | null>({
-    recordId,
-    fieldId,
-  });
+  const {activeTask, failedTask, start, dispatchAction, retry, dismissFailed} =
+    useBackgroundProcess<GPSTrackTaskMeta, GPSTrackFeature | null>({
+      recordId,
+      fieldId,
+    });
 
   const isTracking = Boolean(activeTask);
   const isPaused = activeTask?.meta.isPaused ?? false;
@@ -196,6 +192,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
   const storedTrack = (state.value?.data ?? null) as GPSTrackFeature | null;
   const storedPointCount = storedTrack?.properties?.pointCount ?? 0;
   const storedDistance = storedTrack?.properties?.totalDistanceMeters ?? 0;
+  const isFull = !isTracking && storedPointCount >= maxPoints;
 
   const displayPointCount = activeTask
     ? activeTask.meta.pointCount
@@ -245,6 +242,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
 
     try {
       start({
+        ...RECORDING_TASK_OPTIONS,
         recordId,
         formId,
         fieldId,
@@ -252,14 +250,8 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
         formLabel,
         recordLabel,
         fieldLabel: label || fieldId,
-        kind: 'continuous',
-        scope: 'lineage',
-        onLeaveScope: 'confirm',
-        allowPromoteToNotebook: true,
         dedupeKey: `gps-track:${recordId}:${fieldId}`,
-        conflictPolicy: 'reject',
-        trayVisibility: 'always',
-        controls: trackControls(false),
+        controls: recordingControls(false),
         initialMeta: {
           isPaused: false,
           isSaving: false,
@@ -273,9 +265,19 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
         },
         run: async ctx => {
           const startedAt = existingStartedAt;
+          const trackLabel = label || 'GPS Track';
           let paused = false;
           let finished = false;
-          let samplingInFlight = false;
+          let limitWarned = false;
+          let stoppedAtLimit = false;
+          // Goes up on each pause, so a fix asked for before it can be dropped
+          let samplingPeriod = 0;
+          let samplingInFlight: number | null = null;
+          // Kept apart so that a good fix does not hide a failed save
+          let saveProblem: string | null = null;
+          let locationProblem: string | null = null;
+          const showProblems = () =>
+            ctx.setDegraded(saveProblem ?? locationProblem);
           let inFlightSave: Promise<void> | null = null;
           let hasCommittedOnce = existingSamples.length > 0;
           let sampleTimer: ReturnType<typeof setInterval> | null = null;
@@ -348,7 +350,8 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                   });
                   dirtyCount = Math.max(0, dirtyCount - committedDirty);
                   hasCommittedOnce = true;
-                  ctx.setDegraded(null);
+                  saveProblem = null;
+                  showProblems();
                   publishTelemetry({
                     isSaving: false,
                     lastSavedAt: Date.now(),
@@ -364,9 +367,8 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                     'Could not save the GPS track. Retry to save the remaining points.'
                   );
                 }
-                ctx.setDegraded(
-                  'Auto-save delayed; retrying on next interval.'
-                );
+                saveProblem = 'Auto-save delayed; retrying on next interval.';
+                showProblems();
               }
             };
 
@@ -381,22 +383,44 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             }
           };
 
+          const checkLimit = () => {
+            if (finished) return;
+            if (samples.length >= maxPoints) {
+              stoppedAtLimit = true;
+              void ctx.stop();
+            } else if (
+              !limitWarned &&
+              samples.length >= limitWarningPoints(maxPoints)
+            ) {
+              limitWarned = true;
+              void ctx.alert(
+                limitWarningAlert({
+                  label: trackLabel,
+                  pointCount: samples.length,
+                  maxPoints,
+                  refreshRateSeconds,
+                })
+              );
+            }
+          };
+
           // The first fix after starting or resuming must be a new one: an older
           // fix could be from before the user reached the start of this track.
           const sampleOnce = async (
             isInitial: boolean,
             needsNewFix = false
           ) => {
-            if (finished || paused || samplingInFlight) return;
-            samplingInFlight = true;
+            const period = samplingPeriod;
+            if (finished || paused || samplingInFlight === period) return;
+            samplingInFlight = period;
             try {
               const position = await locationSource.getPosition({
                 enableHighAccuracy,
                 timeout,
                 maxAgeMs: needsNewFix ? 0 : safeRefreshMs / 2,
               });
-              // Stopped or cancelled while waiting for this fix
-              if (finished) return;
+              // Stopped, cancelled or paused while waiting for this fix
+              if (finished || period !== samplingPeriod) return;
               const sample = positionToTrackSample(position);
               const prev = samples[samples.length - 1];
               if (shouldAcceptSample(prev, sample, minDistanceMeters)) {
@@ -404,7 +428,8 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 samples.push(sample);
                 dirtyCount += 1;
               }
-              ctx.setDegraded(null);
+              locationProblem = null;
+              showProblems();
               publishTelemetry({permissionError: false});
 
               // Commit immediately on the very first point so teammates and
@@ -412,6 +437,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
               if (!hasCommittedOnce && samples.length > 0) {
                 await flushTrackToRecord(true);
               }
+              checkLimit();
             } catch (err) {
               if (finished) return;
               logError(err);
@@ -420,14 +446,14 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 publishTelemetry({permissionError: true});
                 throw new Error('Location permission denied.');
               }
+              if (period !== samplingPeriod) return;
               publishTelemetry({permissionError: permDenied});
-              ctx.setDegraded(
-                permDenied
-                  ? 'Location permission denied.'
-                  : 'Waiting for GPS signal…'
-              );
+              locationProblem = permDenied
+                ? 'Location permission denied.'
+                : 'Waiting for GPS signal…';
+              showProblems();
             } finally {
-              samplingInFlight = false;
+              if (samplingInFlight === period) samplingInFlight = null;
             }
           };
 
@@ -445,7 +471,8 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             }, safeRefreshMs);
 
             saveTimer = setInterval(() => {
-              if (!paused && dirtyCount > 0) {
+              // Also while paused, in case the save made on pausing failed
+              if (dirtyCount > 0) {
                 void flushTrackToRecord(false);
               }
             }, safeSaveMs);
@@ -465,10 +492,28 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 if (samples.length > 0 && dirtyCount > 0) {
                   await flushTrackToRecord(true, true);
                 }
+                if (stoppedAtLimit) {
+                  void ctx.alert(
+                    limitReachedAlert({
+                      label: trackLabel,
+                      maxPoints,
+                      saved: true,
+                    })
+                  );
+                }
                 resolve();
               } catch (err) {
                 finalSavePending = true;
                 ctx.setHasUnsavedData(true);
+                if (stoppedAtLimit) {
+                  void ctx.alert(
+                    limitReachedAlert({
+                      label: trackLabel,
+                      maxPoints,
+                      saved: false,
+                    })
+                  );
+                }
                 publishTelemetry();
                 reject(
                   err instanceof Error
@@ -495,17 +540,19 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
               if (finished) return;
               if (actionId === 'pause' && !paused) {
                 paused = true;
+                samplingPeriod += 1;
                 ctx.setStatus('paused');
-                ctx.setControls(trackControls(true));
+                ctx.setControls(recordingControls(true));
                 publishTelemetry();
                 if (dirtyCount > 0) {
                   await flushTrackToRecord(false);
                 }
               } else if (actionId === 'resume' && paused) {
                 paused = false;
-                ctx.setDegraded(null);
+                locationProblem = null;
                 ctx.setStatus('running');
-                ctx.setControls(trackControls(false));
+                showProblems();
+                ctx.setControls(recordingControls(false));
                 publishTelemetry();
                 void sampleOnce(false, true);
               } else if (actionId === 'save-now') {
@@ -571,23 +618,12 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     enableHighAccuracy,
     timeout,
     minDistanceMeters,
+    maxPoints,
   ]);
-
-  const handlePause = useCallback(() => {
-    void dispatchAction('pause');
-  }, [dispatchAction]);
-
-  const handleResume = useCallback(() => {
-    void dispatchAction('resume');
-  }, [dispatchAction]);
 
   const handleSaveNow = useCallback(() => {
     void dispatchAction('save-now');
   }, [dispatchAction]);
-
-  const handleStop = useCallback(() => {
-    void stop();
-  }, [stop]);
 
   const handleRetry = useCallback(() => {
     retry().catch(e => {
@@ -596,11 +632,13 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
     });
   }, [retry]);
 
-  const handleClear = useCallback(() => {
+  const handleRemove = useCallback(() => {
     if (isTracking) return;
+    // Otherwise a retry could bring the removed track back
+    dismissFailed();
     setFieldData(null);
     setLocalError(null);
-  }, [isTracking, setFieldData]);
+  }, [isTracking, dismissFailed, setFieldData]);
 
   const showPermissionAlert =
     activeTask?.meta.permissionError === true ||
@@ -645,7 +683,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
           direction="row"
           sx={{alignItems: 'center', flexWrap: 'wrap', gap: 1}}
         >
-          {!isTracking && (
+          {!isTracking && !isFull && (
             <Button
               variant="contained"
               color="primary"
@@ -658,33 +696,13 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
           )}
 
           {isTracking && (
-            <>
-              <Button
-                variant="outlined"
-                startIcon={isPaused ? <PlayArrowIcon /> : <PauseIcon />}
-                disabled={isSaving}
-                onClick={isPaused ? handleResume : handlePause}
-                sx={TRACKING_BUTTON_SX}
-              >
-                {isPaused ? 'Resume' : 'Pause'}
-              </Button>
-              <Button
-                variant="contained"
-                color="error"
-                startIcon={
-                  isSaving ? (
-                    <CircularProgress size={16} color="inherit" />
-                  ) : (
-                    <StopIcon />
-                  )
-                }
-                disabled={isSaving}
-                onClick={handleStop}
-                sx={TRACKING_BUTTON_SX}
-              >
-                {isSaving ? 'Saving…' : 'Stop & Save'}
-              </Button>
-            </>
+            <RecordingButtons
+              isPaused={isPaused}
+              isSaving={isSaving}
+              stopLabel="Stop & Save"
+              onAction={dispatchAction}
+              buttonSx={TRACKING_BUTTON_SX}
+            />
           )}
 
           {!isTracking && storedPointCount > 0 && !disabled && (
@@ -692,12 +710,49 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
               variant="text"
               color="error"
               startIcon={<DeleteIcon />}
-              onClick={handleClear}
+              onClick={() => setConfirmingRemoval(true)}
             >
-              Clear Track
+              Remove Track
             </Button>
           )}
         </Stack>
+
+        {isFull && (
+          <Alert severity="info" sx={{mt: 1.5}}>
+            This track has reached its limit of {maxPoints.toLocaleString()}{' '}
+            points. To record another one here, remove it first.
+          </Alert>
+        )}
+
+        {confirmingRemoval && !isTracking && (
+          <TaskAlertDialog
+            severity="warning"
+            title="Remove this GPS track?"
+            message={
+              <>
+                This deletes all {storedPointCount.toLocaleString()} points (
+                {formatDistance(storedDistance)}) from “{label || 'GPS Track'}”
+                {hasUnsavedFailure && ', including points not saved yet'}.{' '}
+                <strong>You can’t undo this.</strong>
+              </>
+            }
+            dismissible
+            actions={[
+              {id: 'keep', label: 'Keep track'},
+              {
+                id: 'remove',
+                label: 'Remove track',
+                color: 'error',
+                variant: 'contained',
+              },
+            ]}
+            onAction={actionId => {
+              setConfirmingRemoval(false);
+              if (actionId === 'remove') handleRemove();
+            }}
+            onDismiss={() => setConfirmingRemoval(false)}
+          />
+        )}
 
         {isTracking && (
           <Typography
@@ -843,6 +898,7 @@ const StoredTrackSchema = z.custom<GPSTrackFeature>(value => {
   );
 });
 
+/** Accepts no track, unless the field is required. */
 const valueSchema = (props: GPSTrackFieldProps) => {
   const schema = schemaWithAbsent(
     null,

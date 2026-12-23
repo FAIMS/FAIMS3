@@ -789,53 +789,44 @@ export const TabbedSectionDisplay: React.FC<TabbedSectionDisplayProps> = ({
     config.mode === 'full' &&
     (config as FullFormManagerConfig).attachmentSaving?.isSaving() === true;
 
+  /**
+   * Opens the section holding a field, then scrolls to the field once it has had
+   * `delayMs` to render. If that section is already open, only waits when
+   * `alwaysWait` is set.
+   *
+   * @returns Cancels the scroll, if it is still to come
+   */
+  const goToField = (
+    targetFieldId: string,
+    {delayMs, alwaysWait = false}: {delayMs: number; alwaysWait?: boolean}
+  ): (() => void) | undefined => {
+    const targetSection = sections.find(sectionId =>
+      getFieldsForView(spec, sectionId).includes(targetFieldId)
+    );
+    if (!targetSection) return undefined;
+    const isOpen = targetSection === activeSection;
+    if (!isOpen) setActiveSection(targetSection);
+    if (isOpen && !alwaysWait) {
+      scrollToField(targetFieldId);
+      return undefined;
+    }
+    const timeout = setTimeout(() => scrollToField(targetFieldId), delayMs);
+    return () => clearTimeout(timeout);
+  };
+
   // Handle initial navigation context - scroll to field if specified
   useEffect(() => {
-    if (config.mode === 'full') {
-      if (config.navigationContext.scrollTarget !== undefined) {
-        const targetFieldId = config.navigationContext.scrollTarget.fieldId;
-
-        // Find which section contains this field
-        const targetSection = sections.find(sectionId => {
-          const sectionFields = getFieldsForView(spec, sectionId);
-          return sectionFields.includes(targetFieldId);
-        });
-
-        if (targetSection) {
-          // Navigate to the section if it's different from current
-          if (targetSection !== activeSection) {
-            setActiveSection(targetSection);
-          }
-
-          // Scroll to the field after a delay to allow rendering
-          const timeout = setTimeout(() => {
-            scrollToField(targetFieldId);
-          }, 500);
-
-          return () => {
-            clearTimeout(timeout);
-          };
-        }
-      }
-    }
+    if (config.mode !== 'full') return;
+    const targetFieldId = config.navigationContext.scrollTarget?.fieldId;
+    if (targetFieldId === undefined) return;
+    // The form has only just mounted, so wait even if the section is open
+    return goToField(targetFieldId, {delayMs: 500, alwaysWait: true});
   }, []);
 
   // Handle programmatic field navigation (e.g. "Go to field" in BackgroundTaskDrawer)
   useEffect(() => {
-    const targetFieldId = navigateToFieldRequest?.fieldId;
-    if (!targetFieldId) return;
-    const targetSection = sections.find(sectionId =>
-      getFieldsForView(spec, sectionId).includes(targetFieldId)
-    );
-    if (!targetSection) return;
-    if (targetSection !== activeSection) {
-      setActiveSection(targetSection);
-      const timeout = setTimeout(() => {
-        scrollToField(targetFieldId);
-      }, 150);
-      return () => clearTimeout(timeout);
-    }
-    scrollToField(targetFieldId);
+    if (!navigateToFieldRequest?.fieldId) return;
+    return goToField(navigateToFieldRequest.fieldId, {delayMs: 150});
     // Only respond to new requests (nonce changes on each click)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigateToFieldRequest]);

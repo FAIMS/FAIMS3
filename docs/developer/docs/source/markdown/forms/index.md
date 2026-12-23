@@ -38,6 +38,33 @@ notebook. The code is in `library/forms/lib/backgroundTasks`. Open
 [draw.io](https://app.diagrams.net) for diagrams of the architecture, saving
 with or without the form open, navigation, and the task lifecycle.
 
+A task can alert the user from `run`, wherever they are in the notebook:
+
+```ts
+const response = await ctx.alert({
+  key: 'limit', // replaces this task's open alert with the same key
+  severity: 'warning',
+  title: 'Track almost full',
+  message: 'Recording will stop soon.',
+  actions: [
+    {id: 'stop', label: 'Stop & save now', taskAction: 'stop'},
+    {id: 'keep', label: 'Keep recording', onSelect: () => {}},
+  ],
+});
+```
+
+- `response.type` is `action` (with an `actionId`), `dismissed`, or `withdrawn`
+  if the alert was replaced or its task finished first.
+- `taskAction` is sent to the task, as its own buttons are. `onSelect` is a
+  callback.
+- Set `outlivesTask` if the alert should stay open after the task finishes, and
+  `dismissible` to allow closing it with Escape or a tap outside.
+- `display` changes the icon, width or source line, or replaces the dialog
+  through `render`.
+
+`TaskAlertHost` shows alerts one at a time. They only appear inside the app, not
+as system notifications.
+
 ### Special Fields
 
 | Document                                                                     | Description            |

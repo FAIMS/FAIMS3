@@ -138,6 +138,21 @@ export function formatDistance(meters: number): string {
   return `${(meters / 1000).toFixed(2)} km`;
 }
 
+/** How many points a track has when the user is warned about its limit. */
+export function limitWarningPoints(maxPoints: number): number {
+  return Math.floor(maxPoints * 0.9);
+}
+
+/** Formats seconds as `45 sec`, `48 min` or `1 hr 20 min`, rounding down. */
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${Math.floor(seconds)} sec`;
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return [hours && `${hours} hr`, minutes % 60 && `${minutes % 60} min`]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** Formats a compact telemetry string for the global background task bar. */
 export function formatTrackProgressLabel(meta: GPSTrackTaskMeta): string {
   const parts: string[] = [];

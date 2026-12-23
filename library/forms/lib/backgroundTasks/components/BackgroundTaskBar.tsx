@@ -39,6 +39,7 @@ const BAR_Z_INDEX = 100;
 /** Used by TabbedSections.tsx to scroll sections clear of the bar */
 export const BACKGROUND_TASK_BAR_ID = 'background-task-bar';
 
+/** Applies `trayVisibility`. Failed tasks show unless hidden. */
 function shouldShowInBar(task: BackgroundTaskSnapshot): boolean {
   if (task.trayVisibility === 'hidden') return false;
   if (task.status === 'failed') return true;
@@ -50,6 +51,7 @@ function shouldShowInBar(task: BackgroundTaskSnapshot): boolean {
   return true;
 }
 
+/** The task the bar shows when there are several. */
 function pickPrimaryTask(
   tasks: BackgroundTaskSnapshot[]
 ): BackgroundTaskSnapshot | undefined {

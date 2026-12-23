@@ -11,6 +11,18 @@ export const DEFAULT_GPS_REFRESH_RATE_SECONDS = 5;
 export const DEFAULT_GPS_SAVE_INTERVAL_SECONDS = 30;
 export const DEFAULT_GPS_MIN_DISTANCE_METERS = 0;
 export const DEFAULT_GPS_TIMEOUT_MS = 10000;
+export const MIN_GPS_REFRESH_RATE_SECONDS = 1;
+export const MAX_GPS_REFRESH_RATE_SECONDS = 3600;
+export const MIN_GPS_SAVE_INTERVAL_SECONDS = 5;
+export const MAX_GPS_SAVE_INTERVAL_SECONDS = 3600;
+/** 8 hours at the default refresh rate. */
+export const DEFAULT_GPS_MAX_POINTS = 5760;
+export const MIN_GPS_MAX_POINTS = 10;
+/**
+ * The most any deployment can allow (`GPS_TRACK_MAX_POINTS_CEILING` in
+ * build-config). Each deployment sets its own, usually lower, cap.
+ */
+export const MAX_GPS_MAX_POINTS = 150_000;
 
 /** Settings an author can give a GPSTrack field. */
 export const GPSTrackPropsSchema = BaseFieldParametersSchema.extend({
@@ -18,15 +30,15 @@ export const GPSTrackPropsSchema = BaseFieldParametersSchema.extend({
   /** GPS sampling interval in seconds. */
   refreshRateSeconds: z
     .number()
-    .min(1)
-    .max(3600)
+    .min(MIN_GPS_REFRESH_RATE_SECONDS)
+    .max(MAX_GPS_REFRESH_RATE_SECONDS)
     .optional()
     .default(DEFAULT_GPS_REFRESH_RATE_SECONDS),
   /** How often the track is committed to record storage for real-time sync (seconds). */
   saveIntervalSeconds: z
     .number()
-    .min(5)
-    .max(3600)
+    .min(MIN_GPS_SAVE_INTERVAL_SECONDS)
+    .max(MAX_GPS_SAVE_INTERVAL_SECONDS)
     .optional()
     .default(DEFAULT_GPS_SAVE_INTERVAL_SECONDS),
   /** Request high-accuracy GPS readings. */
@@ -37,6 +49,14 @@ export const GPSTrackPropsSchema = BaseFieldParametersSchema.extend({
     .min(0)
     .optional()
     .default(DEFAULT_GPS_MIN_DISTANCE_METERS),
+  /** Most points a track can hold. Recording stops when it gets there. */
+  maxPoints: z
+    .number()
+    .int()
+    .min(MIN_GPS_MAX_POINTS)
+    .max(MAX_GPS_MAX_POINTS)
+    .optional()
+    .default(DEFAULT_GPS_MAX_POINTS),
   /** Geolocation per-sample timeout in milliseconds. */
   timeout: z.number().positive().optional().default(DEFAULT_GPS_TIMEOUT_MS),
 });
@@ -87,7 +107,10 @@ export const GPSTrackPropertiesSchema = z.object({
   points: z.array(GPSTrackSampleSchema).min(1),
 });
 
-/** The field's stored value: the whole track as one GeoJSON Feature. */
+/**
+ * The field's stored value: the whole track as one GeoJSON Feature. Defines the
+ * type only; forms use the quicker `StoredTrackSchema` to validate.
+ */
 export const GPSTrackFeatureSchema = z.object({
   type: z.literal('Feature'),
   geometry: GPSTrackGeometrySchema,

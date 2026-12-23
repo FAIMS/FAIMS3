@@ -21,7 +21,9 @@ const {notebook, project, user, uiSpec} = vi.hoisted(() => ({
 
 vi.mock('@faims3/forms', async importOriginal => ({
   ...(await importOriginal<typeof import('@faims3/forms')>()),
-  EditableFormManager: () => <div>the form</div>,
+  EditableFormManager: ({initialEdited}: {initialEdited?: boolean}) => (
+    <div data-edited={Boolean(initialEdited)}>the form</div>
+  ),
 }));
 vi.mock('@faims3/data-model', async importOriginal => ({
   ...(await importOriginal<typeof import('@faims3/data-model')>()),
@@ -196,4 +198,62 @@ describe('leaving a record with a recording in progress', () => {
     );
     expect(path()).toBe(recordPath('child-1'));
   });
+});
+
+describe('reopening a record whose recording kept running', () => {
+  it.each([
+    // The first revision has no parent, so 'parent' mode must add its own
+    {leaseMode: 'new', isEdited: 'false'},
+    {leaseMode: 'parent', isEdited: 'true'},
+  ] as const)(
+    'reuses a $leaseMode revision in parent mode: $isEdited',
+    async ({leaseMode, isEdited}) => {
+      const store = new BackgroundTaskStore({
+        projectId: 'project',
+        mode: 'preview',
+      });
+      vi.spyOn(store, 'prepareForAttach').mockResolvedValue({
+        projectId: 'project',
+        recordId: 'rec-1',
+        formId: 'Form',
+        revisionId: 'rev-1',
+        mode: leaseMode,
+        hasCreatedWorkingRevision: true,
+        activeUser: 'tester',
+        updatedAt: 0,
+      });
+      const router = createMemoryRouter(
+        [
+          {
+            path: NOTEBOOK_ROUTE_PATH,
+            children: [
+              {path: EDIT_RECORD_ROUTE_PATH, element: <EditRecordPage />},
+            ],
+          },
+        ],
+        {
+          initialEntries: [
+            getEditRecordRoute({
+              ...notebook,
+              recordId: 'rec-1',
+              mode: 'parent',
+            }),
+          ],
+        }
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <BackgroundTaskProvider
+            projectId="project"
+            mode="preview"
+            store={store}
+          >
+            <RouterProvider router={router} />
+          </BackgroundTaskProvider>
+        </QueryClientProvider>
+      );
+      const form = await screen.findByText('the form');
+      expect(form.dataset.edited).toBe(isEdited);
+    }
+  );
 });

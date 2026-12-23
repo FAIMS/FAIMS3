@@ -7,6 +7,7 @@ import {
   BackgroundTaskProvider,
   BackgroundTaskServices,
   NavigateToFieldTarget,
+  TaskAlertHost,
   useBackgroundTaskStore,
 } from '@faims3/forms';
 import React, {useCallback, useEffect, useMemo} from 'react';
@@ -129,6 +130,7 @@ export const NotebookBackgroundTaskShell: React.FC<{
       <NativeLifecycleBridge />
       <NotebookLeaveGuard />
       <BackgroundTaskBar />
+      <TaskAlertHost />
       {children}
     </BackgroundTaskProvider>
   );

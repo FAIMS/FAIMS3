@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import type {FormDataEntry} from '@faims3/data-model';
+import {
+  createAsyncMutex,
+  createAsyncSemaphore,
+  type DataEngine,
+  type FormDataEntry,
+} from '@faims3/data-model';
 import {logError, logWarn} from '../logging';
 import {storeFieldAttachment} from '../storeFieldAttachment';
-import {createTaskMutex, createTaskSemaphore} from './mutex';
 import {
   BackgroundAppEvent,
   BackgroundTaskConfig,
@@ -10,12 +14,16 @@ import {
   BackgroundTaskServices,
   BackgroundTaskSnapshot,
   BackgroundTaskStatus,
+  describeTaskRecord,
   DetachedRecordLease,
   FormSessionHandle,
   isActiveTaskStatus,
   NavigateToFieldTarget,
   ScopeBoundaryCheckInput,
   ScopeBoundaryEvaluation,
+  TaskAlertConfig,
+  TaskAlertResponse,
+  TaskAlertSnapshot,
   TaskControlAction,
   TaskFieldAdapter,
   TaskProgress,
@@ -45,6 +53,11 @@ interface InternalTask<TMeta = unknown, TData = unknown> {
   disposed: boolean;
 }
 
+interface OpenAlert {
+  snapshot: TaskAlertSnapshot;
+  resolve: (response: TaskAlertResponse) => void;
+}
+
 /** Options for a `BackgroundTaskStore`; `services` are needed to save with no form open. */
 export interface BackgroundTaskStoreOptions {
   projectId: string;
@@ -56,12 +69,14 @@ export interface BackgroundTaskStoreOptions {
 /** Longest a background save waits for a form that is loading. */
 const ATTACH_BARRIER_TIMEOUT_MS = 10_000;
 
+let alertIdCounter = 0;
 let taskIdCounter = 0;
 function nextTaskId(): string {
   taskIdCounter += 1;
   return `bgtask-${Date.now()}-${taskIdCounter}`;
 }
 
+/** Key for a field in `mountedFields`. */
 function fieldMountKey(recordId: string, fieldId: string): string {
   return `${recordId}::${fieldId}`;
 }
@@ -82,11 +97,11 @@ export class BackgroundTaskStore {
   private readonly mountedFields = new Map<string, number>();
   private readonly recordMutexes = new Map<
     string,
-    ReturnType<typeof createTaskMutex>
+    ReturnType<typeof createAsyncMutex>
   >();
   private readonly concurrencySemaphores = new Map<
     string,
-    ReturnType<typeof createTaskSemaphore>
+    ReturnType<typeof createAsyncSemaphore>
   >();
   private readonly exclusiveOwners = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
@@ -99,6 +114,10 @@ export class BackgroundTaskStore {
 
   private cachedSnapshots: BackgroundTaskSnapshot[] = [];
   private snapshotDirty = true;
+
+  /** Alerts waiting for a response, oldest first */
+  private openAlerts: OpenAlert[] = [];
+  private alertSnapshots: TaskAlertSnapshot[] = [];
 
   constructor(options: BackgroundTaskStoreOptions) {
     this.projectId = options.projectId;
@@ -123,6 +142,7 @@ export class BackgroundTaskStore {
   // Observable subscription (for React useSyncExternalStore)
   // ---------------------------------------------------------------------------
 
+  /** Calls `listener` on every change to a task or alert. Returns an unsubscribe. */
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
@@ -130,6 +150,7 @@ export class BackgroundTaskStore {
     };
   };
 
+  /** All tasks, newest first. The same array is returned until something changes. */
   getSnapshots = (): BackgroundTaskSnapshot[] => {
     if (!this.snapshotDirty) {
       return this.cachedSnapshots;
@@ -145,6 +166,7 @@ export class BackgroundTaskStore {
     return list;
   };
 
+  /** One task's current state. `TMeta` is trusted, not checked. */
   getTaskSnapshot<TMeta = unknown>(
     taskId: string
   ): BackgroundTaskSnapshot<TMeta> | undefined {
@@ -198,13 +220,98 @@ export class BackgroundTaskStore {
   }
 
   // ---------------------------------------------------------------------------
+  // Alerts
+  // ---------------------------------------------------------------------------
+
+  /** Alerts waiting for a response, oldest first. */
+  getAlerts = (): TaskAlertSnapshot[] => this.alertSnapshots;
+
+  private setOpenAlerts(alerts: OpenAlert[]): void {
+    this.openAlerts = alerts;
+    this.alertSnapshots = alerts.map(alert => alert.snapshot);
+    this.emitChange();
+  }
+
+  private raiseAlert(
+    task: InternalTask<any, any>,
+    config: TaskAlertConfig
+  ): Promise<TaskAlertResponse> {
+    // The task has gone, or has finished and would have closed this alert
+    if (
+      task.disposed ||
+      (!isActiveTaskStatus(task.status) && !config.outlivesTask)
+    )
+      return Promise.resolve({type: 'withdrawn'});
+    if (config.key !== undefined) {
+      this.withdrawAlerts(
+        alert => alert.taskId === task.id && alert.key === config.key
+      );
+    }
+    alertIdCounter += 1;
+    const snapshot: TaskAlertSnapshot = {
+      ...config,
+      id: `bgalert-${alertIdCounter}`,
+      taskId: task.id,
+      source: describeTaskRecord(task.config),
+      actions: config.actions?.length
+        ? config.actions
+        : [{id: 'ok', label: 'OK', variant: 'contained'}],
+    };
+    return new Promise(resolve => {
+      this.setOpenAlerts([...this.openAlerts, {snapshot, resolve}]);
+    });
+  }
+
+  private withdrawAlerts(matches: (alert: TaskAlertSnapshot) => boolean): void {
+    const withdrawn = this.openAlerts.filter(a => matches(a.snapshot));
+    if (withdrawn.length === 0) return;
+    this.setOpenAlerts(this.openAlerts.filter(a => !withdrawn.includes(a)));
+    withdrawn.forEach(alert => alert.resolve({type: 'withdrawn'}));
+  }
+
+  private takeAlert(alertId: string): OpenAlert | undefined {
+    const alert = this.openAlerts.find(a => a.snapshot.id === alertId);
+    if (alert) this.setOpenAlerts(this.openAlerts.filter(a => a !== alert));
+    return alert;
+  }
+
+  /** Answers an alert with one of its actions, closing it. */
+  async respondToAlert(alertId: string, actionId: string): Promise<void> {
+    const action = this.alertSnapshots
+      .find(a => a.id === alertId)
+      ?.actions.find(a => a.id === actionId);
+    // Already answered or withdrawn, such as by a double tap
+    if (!action) return;
+    const alert = this.takeAlert(alertId);
+    if (!alert) return;
+
+    alert.resolve({type: 'action', actionId});
+    try {
+      await action.onSelect?.();
+    } catch (err) {
+      logError(
+        new Error(`[BackgroundTaskStore] Alert action "${actionId}" failed`),
+        {taskId: alert.snapshot.taskId, error: err}
+      );
+    }
+    if (action.taskAction) {
+      await this.dispatchAction(alert.snapshot.taskId, action.taskAction);
+    }
+  }
+
+  /** Closes an alert without choosing an action. */
+  dismissAlert(alertId: string): void {
+    this.takeAlert(alertId)?.resolve({type: 'dismissed'});
+  }
+
+  // ---------------------------------------------------------------------------
   // Per-record mutex & concurrency pools
   // ---------------------------------------------------------------------------
 
   private getRecordMutex(recordId: string) {
     let mutex = this.recordMutexes.get(recordId);
     if (!mutex) {
-      mutex = createTaskMutex();
+      mutex = createAsyncMutex();
       this.recordMutexes.set(recordId, mutex);
     }
     return mutex;
@@ -221,7 +328,7 @@ export class BackgroundTaskStore {
   private getConcurrencySemaphore(key: string, max: number) {
     let sem = this.concurrencySemaphores.get(key);
     if (!sem) {
-      sem = createTaskSemaphore(max);
+      sem = createAsyncSemaphore(max);
       this.concurrencySemaphores.set(key, sem);
     }
     return sem;
@@ -231,6 +338,7 @@ export class BackgroundTaskStore {
   // Field mount tracking
   // ---------------------------------------------------------------------------
 
+  /** Records that a field is on screen, until the returned function is called. */
   registerFieldMount(recordId: string, fieldId: string): () => void {
     const key = fieldMountKey(recordId, fieldId);
     this.mountedFields.set(key, (this.mountedFields.get(key) ?? 0) + 1);
@@ -293,6 +401,10 @@ export class BackgroundTaskStore {
     }
   }
 
+  /**
+   * Routes saves for a record through its open form. The returned function hands
+   * the form's working revision to the store if a task may still save to it.
+   */
   registerFormSession(handle: FormSessionHandle): () => void {
     this.sessions.set(handle.recordId, handle);
     // Let writes that waited for this form carry on, now through its session
@@ -303,7 +415,7 @@ export class BackgroundTaskStore {
     }
 
     this.emitChange();
-    void this.notifyRecordEvent(handle.recordId, 'form:attached');
+    void this.notifyActiveTasks('form:attached', handle.recordId);
 
     return () => {
       // Only unregister if this handle is still the active one
@@ -311,8 +423,7 @@ export class BackgroundTaskStore {
         return;
       }
 
-      const hasActiveForRecord = this.hasActiveTasksForRecord(handle.recordId);
-      if (hasActiveForRecord) {
+      if (this.needsLease(handle.recordId)) {
         this.leases.set(handle.recordId, {
           projectId: handle.projectId,
           recordId: handle.recordId,
@@ -329,7 +440,7 @@ export class BackgroundTaskStore {
 
       this.sessions.delete(handle.recordId);
       this.emitChange();
-      void this.notifyRecordEvent(handle.recordId, 'form:detached');
+      void this.notifyActiveTasks('form:detached', handle.recordId);
     };
   }
 
@@ -351,11 +462,17 @@ export class BackgroundTaskStore {
     return undefined;
   }
 
-  hasActiveTasksForRecord(recordId: string): boolean {
+  /**
+   * Whether a detached record's lease may still be written to: by an active
+   * task, or by retrying a failed one. A retry without the lease would add a
+   * revision, which a record still open in 'new' mode cannot be saved on.
+   */
+  private needsLease(recordId: string): boolean {
     for (const task of this.tasks.values()) {
       if (
         task.config.recordId === recordId &&
-        isActiveTaskStatus(task.status)
+        (isActiveTaskStatus(task.status) ||
+          (task.status === 'failed' && task.hasUnsavedData))
       ) {
         return true;
       }
@@ -363,6 +480,13 @@ export class BackgroundTaskStore {
     return false;
   }
 
+  private releaseLeaseIfUnused(recordId: string): void {
+    if (!this.sessions.has(recordId) && !this.needsLease(recordId)) {
+      this.leases.delete(recordId);
+    }
+  }
+
+  /** The active task holding `exclusiveKey`, if any. */
   getExclusiveLockOwner(
     exclusiveKey: string
   ): BackgroundTaskSnapshot | undefined {
@@ -436,6 +560,36 @@ export class BackgroundTaskStore {
       return lease.revisionId;
     };
 
+    /**
+     * Rewrites this field's entry on the leased revision. Reads the latest
+     * stored data first, so sibling edits (e.g. newly linked child records)
+     * are preserved.
+     */
+    const writeDetachedEntry = async (
+      engine: DataEngine,
+      lease: DetachedRecordLease,
+      revisionId: string,
+      update: (entry: FormDataEntry) => FormDataEntry
+    ): Promise<void> => {
+      const current = await engine.form.getExistingFormData({
+        recordId,
+        revisionId,
+      });
+      await engine.form.updateRevision({
+        revisionId,
+        recordId,
+        update: {
+          ...current.data,
+          [fieldId]: update(current.data[fieldId] ?? {}),
+        },
+        mode: lease.mode,
+        updatedBy: lease.activeUser,
+        bumpRevisionUpdatedAt: true,
+        bumpRecordUpdatedAt: true,
+      });
+      lease.updatedAt = Date.now();
+    };
+
     const waitForAttachBarrierIfNeeded = async () => {
       const barrier = this.attachingBarriers.get(recordId);
       if (barrier) {
@@ -492,33 +646,10 @@ export class BackgroundTaskStore {
           const lease = await ensureDetachedLease();
           const revisionId = await ensureLeasedWorkingRevision(lease);
 
-          // Read the latest stored data on the leased revision so sibling edits
-          // (e.g. newly linked child records) are preserved.
-          const current = await engine.form.getExistingFormData({
-            recordId,
-            revisionId,
-          });
-
-          const existingEntry: FormDataEntry = current.data[fieldId] ?? {};
-          const nextData = updater(existingEntry.data as TData | undefined);
-          const nextUpdate = {
-            ...current.data,
-            [fieldId]: {
-              ...existingEntry,
-              data: nextData,
-            },
-          };
-
-          await engine.form.updateRevision({
-            revisionId,
-            recordId,
-            update: nextUpdate,
-            mode: lease.mode,
-            updatedBy: lease.activeUser,
-            bumpRevisionUpdatedAt: true,
-            bumpRecordUpdatedAt: true,
-          });
-          lease.updatedAt = Date.now();
+          await writeDetachedEntry(engine, lease, revisionId, entry => ({
+            ...entry,
+            data: updater(entry.data as TData | undefined),
+          }));
         });
       },
 
@@ -555,40 +686,13 @@ export class BackgroundTaskStore {
             getRevisionId: () => ensureLeasedWorkingRevision(lease),
           });
           const {attachmentId} = attachment;
-          const {revisionId} = lease;
-
-          const current = await engine.form.getExistingFormData({
-            recordId,
-            revisionId,
-          });
-          const existingEntry: FormDataEntry = current.data[fieldId] ?? {};
-          const nextAttachments = [
-            attachment,
-            ...(existingEntry.attachments ?? []),
-          ];
-          const nextData = updateData
-            ? updateData(existingEntry.data as TData | undefined, attachmentId)
-            : existingEntry.data;
-
-          const nextUpdate = {
-            ...current.data,
-            [fieldId]: {
-              ...existingEntry,
-              attachments: nextAttachments,
-              data: nextData,
-            },
-          };
-
-          await engine.form.updateRevision({
-            revisionId,
-            recordId,
-            update: nextUpdate,
-            mode: lease.mode,
-            updatedBy: lease.activeUser,
-            bumpRevisionUpdatedAt: true,
-            bumpRecordUpdatedAt: true,
-          });
-          lease.updatedAt = Date.now();
+          await writeDetachedEntry(engine, lease, lease.revisionId, entry => ({
+            ...entry,
+            attachments: [attachment, ...(entry.attachments ?? [])],
+            data: updateData
+              ? updateData(entry.data as TData | undefined, attachmentId)
+              : entry.data,
+          }));
           return attachmentId;
         });
       },
@@ -599,6 +703,13 @@ export class BackgroundTaskStore {
   // Task Registration & Execution
   // ---------------------------------------------------------------------------
 
+  /**
+   * Starts a task and returns its ID. If an active task has the same `dedupeKey`,
+   * returns that task's ID and starts nothing.
+   *
+   * @throws if another active task holds `exclusiveKey`, unless `conflictPolicy`
+   * is 'replace', which cancels that task.
+   */
   registerTask<TMeta = unknown, TData = unknown>(
     config: BackgroundTaskConfig<TMeta, TData>
   ): string {
@@ -731,6 +842,8 @@ export class BackgroundTaskStore {
         task.hasUnsavedData = hasUnsavedData;
         this.emitChange();
       },
+      alert: config => this.raiseAlert(task, config),
+      stop: () => this.stopTask(task.id),
       onAction: handler => {
         task.actionListeners.add(handler);
         return () => {
@@ -824,13 +937,12 @@ export class BackgroundTaskStore {
       this.exclusiveOwners.delete(task.config.exclusiveKey);
     }
 
-    // Release detached lease if no active tasks remain for that record
-    if (
-      !this.sessions.has(task.config.recordId) &&
-      !this.hasActiveTasksForRecord(task.config.recordId)
-    ) {
-      this.leases.delete(task.config.recordId);
-    }
+    this.releaseLeaseIfUnused(task.config.recordId);
+    this.withdrawAlerts(
+      alert =>
+        alert.taskId === task.id &&
+        (status === 'cancelled' || !alert.outlivesTask)
+    );
 
     task.resolveCompletion();
     this.emitChange();
@@ -840,6 +952,10 @@ export class BackgroundTaskStore {
   // Task Actions & Controls
   // ---------------------------------------------------------------------------
 
+  /**
+   * Runs a control's action. Retry, stop and cancel are handled here, and others
+   * go to the task's own handlers. Failures are recorded or logged, not thrown.
+   */
   async dispatchAction(taskId: string, actionId: string): Promise<void> {
     const task = this.tasks.get(taskId);
     if (!task) return;
@@ -880,6 +996,10 @@ export class BackgroundTaskStore {
     }
   }
 
+  /**
+   * Stops an active task and waits for its final save. Resolves even if that save
+   * fails, so check the task's status, or use `stopAndCommitTaskIds`.
+   */
   async stopTask(taskId: string): Promise<void> {
     const task = this.tasks.get(taskId);
     if (!task || !isActiveTaskStatus(task.status)) return;
@@ -916,6 +1036,10 @@ export class BackgroundTaskStore {
     await task.completionPromise;
   }
 
+  /**
+   * Ends an active task without saving what it has not yet stored. A finished
+   * task is dismissed instead.
+   */
   async cancelTask(taskId: string): Promise<void> {
     const task = this.tasks.get(taskId);
     if (!task) return;
@@ -950,6 +1074,11 @@ export class BackgroundTaskStore {
     this.disposeTaskResources(task);
   }
 
+  /**
+   * Runs a failed task again. Resolves once it has restarted, not finished.
+   *
+   * @throws if another active task holds its `exclusiveKey`.
+   */
   async retryTask(taskId: string): Promise<void> {
     const task = this.tasks.get(taskId);
     if (!task || task.status !== 'failed') return;
@@ -964,6 +1093,9 @@ export class BackgroundTaskStore {
       }
       this.exclusiveOwners.set(task.config.exclusiveKey, task.id);
     }
+
+    // What they say about the failure no longer holds
+    this.withdrawAlerts(alert => alert.taskId === task.id);
 
     let resolveCompletion!: () => void;
     task.completionPromise = new Promise<void>(resolve => {
@@ -983,6 +1115,7 @@ export class BackgroundTaskStore {
     void this.executeTask(task);
   }
 
+  /** Changes how far the user can go before an active task is affected. */
   promoteTaskScope(taskId: string, scope: BackgroundTaskScope): void {
     const task = this.tasks.get(taskId);
     if (!task || !isActiveTaskStatus(task.status)) return;
@@ -991,14 +1124,18 @@ export class BackgroundTaskStore {
     this.emitChange();
   }
 
+  /** Removes a finished task, dropping any data it failed to save. */
   dismissTask(taskId: string): void {
     const task = this.tasks.get(taskId);
     if (!task || isActiveTaskStatus(task.status)) return;
+    this.withdrawAlerts(alert => alert.taskId === taskId);
     this.disposeTaskResources(task);
     this.tasks.delete(taskId);
+    this.releaseLeaseIfUnused(task.config.recordId);
     this.emitChange();
   }
 
+  /** Removes completed and cancelled tasks. Failed ones stay, to be retried. */
   clearCompleted(): void {
     let changed = false;
     for (const [id, task] of this.tasks.entries()) {
@@ -1030,6 +1167,10 @@ export class BackgroundTaskStore {
   // Scope Boundary Evaluation & Resolution
   // ---------------------------------------------------------------------------
 
+  /**
+   * Finds the tasks a navigation would affect, grouped by exit policy. Changes
+   * nothing. Leaving the notebook also counts failed tasks with unsaved data.
+   */
   evaluateScopeBoundary(
     input: ScopeBoundaryCheckInput
   ): ScopeBoundaryEvaluation {
@@ -1128,6 +1269,7 @@ export class BackgroundTaskStore {
     await this.cancelTaskIds(cancelTasks.map(t => t.id));
   }
 
+  /** Waits for active tasks to finish by themselves, whether or not they succeed. */
   async flushTaskIds(taskIds: string[]): Promise<void> {
     const pending: Promise<void>[] = [];
     for (const id of taskIds) {
@@ -1168,6 +1310,7 @@ export class BackgroundTaskStore {
     }
   }
 
+  /** Cancels the given tasks, as `cancelTask` does. */
   async cancelTaskIds(taskIds: string[]): Promise<void> {
     await Promise.all(taskIds.map(id => this.cancelTask(id)));
   }
@@ -1176,13 +1319,22 @@ export class BackgroundTaskStore {
   // App / Lifecycle Events & Navigation
   // ---------------------------------------------------------------------------
 
+  /** Tells every active task about an app event, and waits for their handlers. */
   async emitAppEvent(event: BackgroundAppEvent): Promise<void> {
-    const calls: Array<Promise<void> | void> = [];
+    await this.notifyActiveTasks(event);
+  }
+
+  private async notifyActiveTasks(
+    event: BackgroundAppEvent,
+    recordId?: string
+  ): Promise<void> {
+    const calls: Array<Promise<void>> = [];
     for (const task of this.tasks.values()) {
       if (!isActiveTaskStatus(task.status)) continue;
-      const set = task.appEventListeners.get(event);
-      if (!set) continue;
-      for (const handler of Array.from(set)) {
+      if (recordId !== undefined && task.config.recordId !== recordId) continue;
+      for (const handler of Array.from(
+        task.appEventListeners.get(event) ?? []
+      )) {
         calls.push(
           Promise.resolve(handler()).catch(err => {
             logWarn(`[BackgroundTaskStore] event "${event}" handler failed`, {
@@ -1196,30 +1348,10 @@ export class BackgroundTaskStore {
     await Promise.all(calls);
   }
 
-  private async notifyRecordEvent(
-    recordId: string,
-    event: 'form:attached' | 'form:detached'
-  ): Promise<void> {
-    const calls: Array<Promise<void> | void> = [];
-    for (const task of this.tasks.values()) {
-      if (task.config.recordId !== recordId || !isActiveTaskStatus(task.status))
-        continue;
-      const set = task.appEventListeners.get(event);
-      if (!set) continue;
-      for (const handler of Array.from(set)) {
-        calls.push(
-          Promise.resolve(handler()).catch(err => {
-            logWarn(`[BackgroundTaskStore] event "${event}" handler failed`, {
-              taskId: task.id,
-              error: err,
-            });
-          })
-        );
-      }
-    }
-    await Promise.all(calls);
-  }
-
+  /**
+   * Shows a task's field: within its form if that is open, or else by asking the
+   * app to open it.
+   */
   navigateToTaskField(taskId: string): void {
     const task = this.tasks.get(taskId);
     if (!task) return;
@@ -1254,6 +1386,7 @@ export class BackgroundTaskStore {
     for (const task of this.tasks.values()) {
       this.disposeTaskResources(task);
     }
+    this.withdrawAlerts(() => true);
     this.tasks.clear();
     this.sessions.clear();
     this.leases.clear();

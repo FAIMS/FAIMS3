@@ -20,7 +20,11 @@ which form and field a track belongs to, or to go back to it.
 - **Points are saved as the track records**, and again when it is paused or
   stopped.
 - **A stopped track can be continued.** New points are added to the end of
-  the same line. **Clear Track** removes the saved track.
+  the same line, until it reaches its point limit.
+- **Tracks have a point limit.** Collectors are warned at 90% of it, and
+  recording stops and saves when the track gets there.
+- **Each field holds one track.** To record a different one, collectors must
+  first use **Remove Track**, which asks them to confirm and can't be undone.
 - **Leaving the record** for the record list or an unrelated record asks
   whether to stay, stop and save, or keep tracking. Tracks must be saved
   before leaving the {{notebook}}.
@@ -49,12 +53,14 @@ the track records, so it should tell one track from another.
 
 ### GPS Track-Specific Settings
 
-| Setting                              | What It Does                                                                          |
-| ------------------------------------ | ------------------------------------------------------------------------------------- |
-| **Refresh Rate (seconds)**           | How often to record a point, from 1 to 3600 seconds. The default is 5.                |
-| **Auto-Save Interval (seconds)**     | How often to save new points, from 5 to 3600 seconds. The default is 30.              |
-| **Minimum Distance Filter (meters)** | Skips points closer than this to the previous one. The default, 0, keeps every point. |
-| **Button Label Text**                | Custom text for the start button. If left empty, a default label is used.             |
+| Setting                              | What It Does                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| **Refresh Rate (seconds)**           | How often to record a point, from 1 to 3600 seconds. The default is 5.                                             |
+| **Auto-Save Interval (seconds)**     | How often to save new points, from 5 to 3600 seconds. The default is 30.                                           |
+| **Minimum Distance Filter (meters)** | Skips points closer than this to the previous one. The default, 0, keeps every point.                              |
+| **Maximum Points**                   | Stops recording at this many points, from 10 up to the maximum your administrator allows (17,280 unless changed). The default, 5760, is 8 hours at the default Refresh Rate. |
+| **Button Label Text**                | Custom text for the start button. If left empty, a default label is used.                                          |
+| **Enable high-accuracy GPS**         | Asks the device for its most accurate location, which uses more battery. On by default.                            |
 
 ### Shared Field Options
 
@@ -80,6 +86,7 @@ are added after the field's own, each starting with its Export Title:
 - **For long tracks, record fewer points.** The whole track is saved each
   time, so a track lasting many hours uses less storage and battery with a
   longer Refresh Rate and Auto-Save Interval, or a Minimum Distance Filter.
+  Turning off high-accuracy GPS also saves battery, but makes the line rougher.
 - **Keep the app open and the screen on.** Phones may stop location updates
   while the app is in the background or the screen is locked, which leaves a
   gap in the track.

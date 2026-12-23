@@ -6,6 +6,7 @@ import {
   BackgroundTaskScope,
   BackgroundTaskSnapshot,
   isActiveTaskStatus,
+  TaskAlertSnapshot,
 } from './types';
 
 /** Narrows `useBackgroundTasks` to tasks matching every given property. */
@@ -45,6 +46,16 @@ export function useBackgroundTasks(
     filter?.scope,
     filter?.activeOnly,
   ]);
+}
+
+/** Subscribe to alerts waiting for a response, oldest first. */
+export function useBackgroundTaskAlerts(): TaskAlertSnapshot[] {
+  const store = useBackgroundTaskStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    store.getAlerts,
+    store.getAlerts
+  );
 }
 
 /**

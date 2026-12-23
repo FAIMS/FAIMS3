@@ -4,6 +4,7 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import {ReactNode} from 'react';
 import {Provider} from 'react-redux';
 import {describe, expect, it, vi} from 'vitest';
+import {config} from '../../buildconfig';
 import {createDesignerStore} from '../../createDesignerStore';
 import {getFieldSpec} from '../../fields';
 import {CURRENT_NOTEBOOK_UI_SCHEMA_VERSION} from '../../state/initial';
@@ -72,6 +73,11 @@ describe('GPSTrackFieldEditor', () => {
     );
     fireEvent.change(minDistInput, {target: {value: '5'}});
 
+    fireEvent.change(screen.getByLabelText('Maximum Points'), {
+      target: {value: '720'},
+    });
+    expect(screen.getByText(/at least 2 hours/)).toBeTruthy();
+
     const highAccSwitch = screen.getByRole('switch', {
       name: /Enable high-accuracy GPS/i,
     });
@@ -84,6 +90,69 @@ describe('GPSTrackFieldEditor', () => {
     expect(updatedParams.refreshRateSeconds).toBe(10);
     expect(updatedParams.saveIntervalSeconds).toBe(45);
     expect(updatedParams.minDistanceMeters).toBe(5);
+    expect(updatedParams.maxPoints).toBe(720);
     expect(updatedParams.enableHighAccuracy).toBe(false);
+  });
+
+  it('only limits the auto-save interval once typing is finished', () => {
+    const store = createStoreWithGPSTrack();
+    render(
+      <WithProviders store={store}>
+        <GPSTrackFieldEditor fieldName={TRACK_FIELD_ID} />
+      </WithProviders>
+    );
+    const input = screen.getByLabelText<HTMLInputElement>(
+      'Auto-Save Interval (seconds)'
+    );
+    const saved = () =>
+      (
+        store.getState().notebook.uiSpec.present.fields[TRACK_FIELD_ID][
+          'component-parameters'
+        ] as Record<string, unknown>
+      ).saveIntervalSeconds;
+
+    // The first digit of 120 is below the minimum, and must be left alone
+    fireEvent.change(input, {target: {value: '1'}});
+    expect(input.value).toBe('1');
+    expect(saved()).toBe(30);
+    fireEvent.change(input, {target: {value: '120'}});
+    expect(saved()).toBe(120);
+
+    fireEvent.change(input, {target: {value: '2'}});
+    fireEvent.blur(input);
+    expect(saved()).toBe(5);
+    expect(input.value).toBe('5');
+
+    fireEvent.change(input, {target: {value: ''}});
+    fireEvent.blur(input);
+    expect(saved()).toBe(5);
+    expect(input.value).toBe('5');
+  });
+
+  it('keeps the point limit within the deployment cap', () => {
+    const original = config.gpsTrackMaxPoints;
+    config.gpsTrackMaxPoints = 1000;
+    try {
+      const store = createStoreWithGPSTrack();
+      render(
+        <WithProviders store={store}>
+          <GPSTrackFieldEditor fieldName={TRACK_FIELD_ID} />
+        </WithProviders>
+      );
+      const input = screen.getByLabelText<HTMLInputElement>('Maximum Points');
+      // The field's own 5760 is over the cap
+      expect(input.value).toBe('1000');
+
+      fireEvent.change(input, {target: {value: '500'}});
+      fireEvent.change(input, {target: {value: '9000'}});
+      fireEvent.blur(input);
+      expect(
+        store.getState().notebook.uiSpec.present.fields[TRACK_FIELD_ID][
+          'component-parameters'
+        ]
+      ).toMatchObject({maxPoints: 1000});
+    } finally {
+      config.gpsTrackMaxPoints = original;
+    }
   });
 });

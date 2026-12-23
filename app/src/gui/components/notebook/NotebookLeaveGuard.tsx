@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  BackgroundTaskSnapshot,
-  ScopeBoundaryDialog,
-  useBackgroundTaskStore,
-} from '@faims3/forms';
-import {Alert, Snackbar} from '@mui/material';
-import React, {useEffect, useState} from 'react';
+import {useBackgroundTaskStore} from '@faims3/forms';
+import React, {useEffect} from 'react';
 import {matchPath, useBlocker, useLocation} from 'react-router-dom';
 import {
   EDIT_RECORD_ROUTE_PATH,
@@ -13,13 +8,17 @@ import {
   NOTEBOOK_ROUTE_PATH,
 } from '../../../constants/routes';
 import {useNotebookRoute} from '../../../context/notebookRoute';
+import {selectProjectById} from '../../../context/slices/projectSlice';
+import {useAppSelector} from '../../../context/store';
+import {useTaskLeavePrompt} from './useTaskLeavePrompt';
 
+/** The blocker and prompt, kept apart so `NotebookLeaveGuard` can unmount them. */
 const LeaveGuard: React.FC = () => {
   const {notebook} = useNotebookRoute();
   const store = useBackgroundTaskStore();
-  const [tasks, setTasks] = useState<BackgroundTaskSnapshot[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const hasProject = useAppSelector(state =>
+    Boolean(selectProjectById(state, notebook.projectId))
+  );
 
   const blocker = useBlocker(
     ({nextLocation}) =>
@@ -27,54 +26,26 @@ const LeaveGuard: React.FC = () => {
       store.evaluateScopeBoundary({leavingNotebook: true}).crossingTasks
         .length > 0
   );
+  // Tasks cannot outlive the notebook, so keeping them running is not offered
+  const {setTasks, prompt} = useTaskLeavePrompt(blocker);
 
   // Hold the list from when navigation was blocked, so it does not empty out
   // while the tasks are stopping.
   useEffect(() => {
+    // The notebook was removed and its local database closed, so there is
+    // nowhere left to save to and nothing to ask.
+    if (blocker.state === 'blocked' && !hasProject) {
+      blocker.proceed();
+      return;
+    }
     setTasks(
       blocker.state === 'blocked'
         ? store.evaluateScopeBoundary({leavingNotebook: true}).crossingTasks
         : []
     );
-  }, [blocker.state, store]);
+  }, [blocker, hasProject, setTasks, store]);
 
-  const saveAndLeave = async (toSave: BackgroundTaskSnapshot[]) => {
-    setBusy(true);
-    try {
-      await store.stopAndCommitTaskIds(toSave.map(t => t.id));
-      blocker.proceed?.();
-    } catch {
-      setSaveFailed(true);
-      blocker.reset?.();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <ScopeBoundaryDialog
-        open={blocker.state === 'blocked' && tasks.length > 0}
-        tasks={tasks}
-        busy={busy}
-        onStay={() => blocker.reset?.()}
-        onStopAndContinue={() => saveAndLeave(tasks)}
-        onDiscardAndContinue={() =>
-          saveAndLeave(tasks.filter(t => t.status !== 'failed'))
-        }
-      />
-      <Snackbar
-        open={saveFailed}
-        autoHideDuration={6000}
-        onClose={() => setSaveFailed(false)}
-        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
-      >
-        <Alert severity="error" onClose={() => setSaveFailed(false)}>
-          A background task could not be saved, so you have not left the page.
-        </Alert>
-      </Snackbar>
-    </>
-  );
+  return prompt;
 };
 
 /**

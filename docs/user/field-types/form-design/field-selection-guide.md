@@ -120,7 +120,7 @@ tabs in the ADD A FIELD dialog.
 | **[Select Field (Hierarchical)](../choice-fields/hierarchical-select.md)** | Nested vocabulary tree   | Taxonomies, large lists (>20 items)     |
 
 > **Note:** [Checkbox](../choice-fields/checkbox.md) and
-> [Select Field](../choice-fields/select.md) are deprecated; existing fields
+> Select Field are deprecated; existing fields
 > remain supported. Use **Select one option** for new yes/no toggles and
 > single-selection lists.
 
@@ -233,7 +233,7 @@ use:
   supports searching and tree navigation.
 
 > **Note:** [Checkbox](../choice-fields/checkbox.md) and
-> [Select Field](../choice-fields/select.md) (the legacy dropdown) are
+> Select Field (the legacy dropdown) are
 > deprecated. Existing fields keep working; for new forms use **Select one
 > option** instead.
 

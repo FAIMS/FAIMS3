@@ -5,6 +5,7 @@ import type {
   FormDataEntry,
   IAttachmentService,
 } from '@faims3/data-model';
+import type {ReactNode} from 'react';
 
 /**
  * How far the user may navigate before crossing a task's lifecycle boundary.
@@ -45,6 +46,7 @@ export type BackgroundTaskStatus =
   | 'failed'
   | 'cancelled';
 
+/** Icons a task control can show, drawn by `renderTaskControlIcon`. */
 export type TaskControlIcon = 'pause' | 'resume' | 'stop' | 'cancel' | 'retry';
 
 /** A button shown for a task. `id` is what `dispatchAction` passes to its handlers. */
@@ -151,6 +153,77 @@ export interface TaskFieldAdapter<TData = unknown> {
   ) => Promise<string>;
 }
 
+/** How serious an alert is. Sets its icon and color. */
+export type TaskAlertSeverity = 'info' | 'success' | 'warning' | 'error';
+
+/** A button on an alert. Choosing any button closes the alert. */
+export interface TaskAlertAction {
+  /** Given back in the alert's response */
+  id: string;
+  label: string;
+  color?: 'inherit' | 'primary' | 'error' | 'warning';
+  variant?: 'text' | 'outlined' | 'contained';
+  /** Sent to the task through `dispatchAction`, e.g. 'stop' or 'retry' */
+  taskAction?: string;
+  /** Called when chosen, before any `taskAction` */
+  onSelect?: () => void | Promise<void>;
+}
+
+/** What `display.render` is given to draw an alert and answer it. */
+export interface TaskAlertRenderProps {
+  alert: TaskAlertSnapshot;
+  onAction: (actionId: string) => void;
+  onDismiss: () => void;
+}
+
+/** Changes to how an alert is shown. */
+export interface TaskAlertDisplay {
+  /** Replaces the severity's icon, or removes it if null */
+  icon?: ReactNode;
+  maxWidth?: 'xs' | 'sm' | 'md';
+  /** Hide the form and record that the task belongs to */
+  hideSource?: boolean;
+  /** Draws the whole alert in place of the standard dialog */
+  render?: (props: TaskAlertRenderProps) => ReactNode;
+}
+
+/** An alert for `TaskRunContext.alert` to show. */
+export interface TaskAlertConfig {
+  /** A new alert replaces the task's open alert with the same key */
+  key?: string;
+  severity: TaskAlertSeverity;
+  title: string;
+  message?: ReactNode;
+  /** Defaults to a single OK button */
+  actions?: TaskAlertAction[];
+  /**
+   * Allow closing with Escape or a tap outside. Off by default, so that an
+   * alert is not lost to a stray tap.
+   */
+  dismissible?: boolean;
+  /** Stay open once the task finishes. Otherwise it closes with the task. */
+  outlivesTask?: boolean;
+  display?: TaskAlertDisplay;
+}
+
+/**
+ * How an alert ended: a button was chosen, the user dismissed it, or it was
+ * withdrawn (replaced, or its task finished) before the user answered.
+ */
+export type TaskAlertResponse =
+  | {type: 'action'; actionId: string}
+  | {type: 'dismissed'}
+  | {type: 'withdrawn'};
+
+/** An open alert, for the UI. */
+export interface TaskAlertSnapshot extends Omit<TaskAlertConfig, 'actions'> {
+  id: string;
+  taskId: string;
+  actions: TaskAlertAction[];
+  /** Form and record that the task belongs to */
+  source: string;
+}
+
 /** Everything a task's `run` function uses to save, report progress and take actions. */
 export interface TaskRunContext<TMeta = unknown, TData = unknown> {
   taskId: string;
@@ -172,6 +245,17 @@ export interface TaskRunContext<TMeta = unknown, TData = unknown> {
    * `run` must be able to save that data when retried.
    */
   setHasUnsavedData: (hasUnsavedData: boolean) => void;
+  /**
+   * Shows the user an alert, wherever they are in the notebook. Resolves with
+   * their response, and never rejects. Don't await it if the task should carry
+   * on in the meantime.
+   */
+  alert: (alert: TaskAlertConfig) => Promise<TaskAlertResponse>;
+  /**
+   * Stops this task just as its Stop button does. Resolves once the task has
+   * finished, so don't await it inside `run`.
+   */
+  stop: () => Promise<void>;
   onAction: (handler: (actionId: string) => void | Promise<void>) => () => void;
   onAppEvent: (
     event: BackgroundAppEvent,

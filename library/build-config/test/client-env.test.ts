@@ -982,3 +982,19 @@ test('parseAppEnv VITE_RESTART_SYNC_CHECKPOINT_ON_AUTH_UPGRADE defaults true and
     false
   );
 });
+
+test('GPS track point cap: optional, shared by app and designer, range checked', () => {
+  const parsers = [
+    (value?: string) =>
+      parseAppEnv({...MINIMAL_APP, VITE_GPS_TRACK_MAX_POINTS: value}),
+    (value?: string) => parseDesignerEnv({VITE_GPS_TRACK_MAX_POINTS: value}),
+  ];
+  for (const parse of parsers) {
+    assert.equal(parse().gpsTrackMaxPoints, 17280);
+    assert.equal(parse('').gpsTrackMaxPoints, 17280);
+    assert.equal(parse('5000').gpsTrackMaxPoints, 5000);
+    assert.throws(() => parse('9'));
+    assert.throws(() => parse('150001'));
+    assert.throws(() => parse('lots'));
+  }
+});

@@ -27,6 +27,7 @@ import {
 import {
   AutosuggestSourceSchema,
   ForceRemoteDeletionSchema,
+  GpsTrackMaxPointsSchema,
   MapSourceSchema,
   MapStyleSchema,
   NavigationStyleSchema,
@@ -115,6 +116,10 @@ export const AppEnvSchema = z
     VITE_SHOW_NEW_NOTEBOOK: boolWithDefault(true),
     VITE_SHOW_RECORD_SUMMARY_COUNTS: boolWithDefault(true),
     VITE_SHOW_STATUS_TAB: boolWithDefault(true),
+    /** Most points any GPS track can hold, whatever its field allows. */
+    VITE_GPS_TRACK_MAX_POINTS: intWithDefault(
+      SHARED_DEFAULTS.gpsTrackMaxPoints
+    ).pipe(GpsTrackMaxPointsSchema),
     VITE_DEBUG_APP: boolWithDefault(false),
     VITE_DEBUG_POUCHDB: boolWithDefault(false),
     /**
@@ -200,6 +205,7 @@ export function parseAppEnv(
     showNewNotebook: env.VITE_SHOW_NEW_NOTEBOOK,
     showRecordSummaryCounts: env.VITE_SHOW_RECORD_SUMMARY_COUNTS,
     showStatusTab: env.VITE_SHOW_STATUS_TAB,
+    gpsTrackMaxPoints: env.VITE_GPS_TRACK_MAX_POINTS,
     pouchBatchSize: env.VITE_POUCH_BATCH_SIZE,
     pouchBatchesLimit: env.VITE_POUCH_BATCHES_LIMIT,
     syncPushOnlyRecordThreshold: env.VITE_SYNC_PUSH_ONLY_RECORD_THRESHOLD,

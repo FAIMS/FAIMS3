@@ -16,6 +16,7 @@ import {
 } from '@mui/material';
 import {BackgroundTaskSnapshot, describeTaskRecord} from '../types';
 
+/** Props for `ScopeBoundaryDialog`; `tasks` are those the navigation would affect. */
 export interface ScopeBoundaryDialogProps {
   open: boolean;
   tasks: BackgroundTaskSnapshot[];

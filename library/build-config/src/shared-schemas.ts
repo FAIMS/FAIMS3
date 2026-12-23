@@ -124,6 +124,22 @@ export const DEFAULT_GDAL_WARP_MEMORY_MB = 256;
 /** Default `gdalwarp -multi` flag. */
 export const DEFAULT_GDAL_WARP_MULTI = true;
 
+/** Fewest points a deployment can cap GPS tracks at. */
+export const GPS_TRACK_MAX_POINTS_FLOOR = 10;
+/**
+ * Most points a deployment can allow in a GPS track. A track is one document of
+ * about 281 bytes per point, and couch-auth-proxy rejects requests over 50 MiB,
+ * so longer tracks could never sync.
+ */
+export const GPS_TRACK_MAX_POINTS_CEILING = 150_000;
+
+/** Range check for the GPS track point cap, shared by JSON and env config. */
+export const GpsTrackMaxPointsSchema = z
+  .number()
+  .int()
+  .min(GPS_TRACK_MAX_POINTS_FLOOR)
+  .max(GPS_TRACK_MAX_POINTS_CEILING);
+
 /**
  * Operational defaults that are genuinely safe to apply when a field is
  * omitted. Environment identity, URLs, and credentials do NOT live here.
@@ -133,6 +149,8 @@ export const SHARED_DEFAULTS = {
   pouchBatchSize: 10,
   /** Max concurrent PouchDB batch requests. */
   pouchBatchesLimit: 10,
+  /** Most points any GPS track can hold: 24 hours at one every 5 seconds. */
+  gpsTrackMaxPoints: 17_280,
   /** Record count at which activation defaults to push-only sync. */
   syncPushOnlyRecordThreshold: 500,
   /** How often the app/web try to refresh an access token (ms). */

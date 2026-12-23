@@ -187,6 +187,8 @@ export interface FullFormConfig extends BaseFormConfig {
   incrementerService: AutoIncrementService;
   /** What is the deployed app name - helpful for error displays etc */
   appName: string;
+  /** Most points any GPS track can hold here, whatever its field allows */
+  gpsTrackMaxPoints?: number;
   /** Current active user identifier (for audit trails) */
   user: string;
 }

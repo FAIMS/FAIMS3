@@ -18,7 +18,8 @@
   "notebookAndRecordUX": {
     "notebookListType": "tabs",
     "notebookName": "notebook",
-    "showStatusTab": true
+    "showStatusTab": true,
+    "gpsTrackMaxPoints": 17280
   },
   "android": {
     "appId": "FAIMS"

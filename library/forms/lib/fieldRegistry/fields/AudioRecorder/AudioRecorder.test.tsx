@@ -42,7 +42,8 @@ vi.mock('@capgo/capacitor-audio-recorder', () => ({
 }));
 
 vi.mock('../../../hooks/useAttachment', () => ({
-  useAttachments: () => [],
+  useAttachments: (ids: string[]) =>
+    ids.map(id => ({data: {url: `blob:${id}`}, isLoading: false})),
 }));
 
 const getActiveTasks = (store: BackgroundTaskStore) =>
@@ -364,6 +365,42 @@ describe('AudioRecorder background task integration', () => {
       expect(stopRecording).not.toHaveBeenCalled();
     }
   );
+
+  it('removes the recording that its row plays', () => {
+    const props = makeAudioProps('audio', 'Interview');
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    const {container} = render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <AudioRecorder
+          {...props}
+          state={
+            {
+              // As saved: IDs oldest first, attachments newest first
+              value: {
+                data: ['first', 'second'],
+                attachments: [
+                  {attachmentId: 'second'},
+                  {attachmentId: 'first'},
+                ],
+              },
+              meta: {errors: []},
+            } as never
+          }
+        />
+      </BackgroundTaskProvider>
+    );
+    const played = [...container.querySelectorAll('audio')].map(audio =>
+      audio.getAttribute('src')
+    );
+    expect(played).toEqual(['blob:first', 'blob:second']);
+
+    fireEvent.click(
+      screen.getAllByRole('button', {name: 'Remove recording'})[0]
+    );
+    expect(props.removeAttachment).toHaveBeenCalledWith({
+      attachmentId: 'first',
+    });
+  });
 
   it('does not start recording when cancelled at the permission prompt', async () => {
     let answerPrompt!: (result: {recordAudio: string}) => void;

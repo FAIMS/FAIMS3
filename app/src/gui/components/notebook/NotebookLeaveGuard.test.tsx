@@ -3,7 +3,7 @@ import {BackgroundTaskProvider, BackgroundTaskStore} from '@faims3/forms';
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import React from 'react';
 import {createMemoryRouter, Outlet, RouterProvider} from 'react-router-dom';
-import {describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {getNotebookRoute, NOTEBOOK_ROUTE_PATH} from '../../../constants/routes';
 import {NotebookLeaveGuard} from './NotebookLeaveGuard';
 
@@ -14,6 +14,19 @@ vi.mock('../../../context/notebookRoute', () => ({
     notebook: {serverId: 'server', projectId: 'project'},
   }),
 }));
+
+const {projects} = vi.hoisted(() => ({
+  projects: {current: {projectId: 'project'} as object | undefined},
+}));
+vi.mock('../../../context/store', () => ({
+  useAppSelector: (selector: (state: unknown) => unknown) => selector({}),
+}));
+vi.mock('../../../context/slices/projectSlice', () => ({
+  selectProjectById: () => projects.current,
+}));
+beforeEach(() => {
+  projects.current = {projectId: 'project'};
+});
 
 function setup(save: () => Promise<void> = async () => undefined) {
   const store = new BackgroundTaskStore({
@@ -99,6 +112,13 @@ describe('NotebookLeaveGuard', () => {
     fireEvent.click(
       screen.getByRole('button', {name: 'Discard unsaved, then continue'})
     );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+  });
+
+  it('leaves without asking when the notebook has been removed', async () => {
+    projects.current = undefined;
+    const {router} = setup();
+    await act(() => router.navigate('/'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
   });
 

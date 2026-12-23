@@ -13,8 +13,8 @@
  */
 
 import {Capacitor, registerPlugin} from '@capacitor/core';
+import {createAsyncSemaphore} from '@faims3/data-model';
 import {assertTileRange, throwIfAborted} from '@faims3/forms';
-import {createAsyncSemaphore} from '../../../utils/asyncMutex';
 
 /** Concurrent native tile reads. Rapid pan used to fire dozens at once. */
 export const NATIVE_FILE_RANGE_CONCURRENCY = 2;

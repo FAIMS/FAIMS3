@@ -5,6 +5,7 @@ import type {
   BackgroundTaskConfig,
   BackgroundTaskServices,
   FormSessionHandle,
+  TaskRunContext,
 } from './types';
 
 function createDeferred<T = void>() {
@@ -598,6 +599,55 @@ describe('BackgroundTaskStore', () => {
     expect(getTask(store, id)?.status).toBe('completed');
   });
 
+  it('retries a failed save on the revision the record was created with', async () => {
+    const {services, mocks} = createMockServices({'rec-1': {}});
+    const store = new BackgroundTaskStore({
+      projectId: 'proj-1',
+      mode: 'full',
+      services,
+    });
+    const {session} = createMockSession('rec-1');
+    const unregister = store.registerFormSession({
+      ...session,
+      mode: 'new',
+      hasCreatedWorkingRevision: () => true,
+    });
+    const start = createDeferred();
+    const taskId = store.registerTask<unknown, string>({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'track',
+      label: 'Track',
+      kind: 'continuous',
+      scope: 'lineage',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: async ctx => {
+        await start.promise;
+        ctx.setHasUnsavedData(true);
+        await ctx.field.updateData(() => 'points', {commit: 'immediate'});
+      },
+    });
+    unregister();
+
+    mocks.updateRevision.mockRejectedValueOnce(new Error('disk full'));
+    start.resolve();
+    await vi.waitFor(() =>
+      expect(getTask(store, taskId)?.status).toBe('failed')
+    );
+    await store.retryTask(taskId);
+    await vi.waitFor(() =>
+      expect(getTask(store, taskId)?.status).toBe('completed')
+    );
+
+    expect(mocks.createRevision).not.toHaveBeenCalled();
+    expect(mocks.updateRevision).toHaveBeenLastCalledWith(
+      expect.objectContaining({revisionId: 'rev-1', mode: 'new'})
+    );
+    // Nothing is left that could write to it
+    expect(await store.getCurrentLease('rec-1')).toBeUndefined();
+  });
+
   it('makes new saves wait for a loading form, even while an earlier save is still running', async () => {
     const {services, revisions, mocks} = createMockServices({
       'rec-1': {track: {data: []}},
@@ -719,5 +769,92 @@ describe('BackgroundTaskStore', () => {
     expect(getTask(store, failed)?.error).toBe(
       'Stop "Interview" first, then retry.'
     );
+  });
+
+  /** Runs a task until it is stopped, and gives back its context. */
+  function startAlertingTask(onAction = vi.fn()) {
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    let ctx!: TaskRunContext<Record<string, never>>;
+    const id = store.registerTask<Record<string, never>>({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'track',
+      label: 'GPS Track',
+      kind: 'continuous',
+      scope: 'notebook',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: c => {
+        ctx = c;
+        return new Promise<void>(resolve => {
+          c.onAction(actionId => {
+            onAction(actionId);
+            if (actionId === 'stop') resolve();
+          });
+        });
+      },
+    });
+    return {store, id, ctx, onAction};
+  }
+
+  it('answers an alert once, running its callback and task action', async () => {
+    const {store, id, ctx, onAction} = startAlertingTask();
+    const onSelect = vi.fn(() => {
+      throw new Error('callback failed');
+    });
+    const response = ctx.alert({
+      severity: 'warning',
+      title: 'Almost full',
+      actions: [{id: 'finish', label: 'Finish', taskAction: 'stop', onSelect}],
+    });
+    const [alert] = store.getAlerts();
+    await Promise.all([
+      store.respondToAlert(alert.id, 'finish'),
+      store.respondToAlert(alert.id, 'finish'),
+    ]);
+
+    expect(await response).toEqual({type: 'action', actionId: 'finish'});
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    // A callback that throws does not hold up the task action
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(getTask(store, id)?.status).toBe('completed');
+    expect(store.getAlerts()).toEqual([]);
+  });
+
+  it('replaces alerts by key, and closes them with the task unless they outlive it', async () => {
+    const {store, id, ctx} = startAlertingTask();
+    const first = ctx.alert({key: 'a', severity: 'info', title: 'First'});
+    const second = ctx.alert({key: 'a', severity: 'info', title: 'Second'});
+    expect(await first).toEqual({type: 'withdrawn'});
+    const lasting = ctx.alert({
+      severity: 'info',
+      title: 'Lasting',
+      outlivesTask: true,
+    });
+
+    await ctx.stop();
+    expect(getTask(store, id)?.status).toBe('completed');
+    expect(await second).toEqual({type: 'withdrawn'});
+    expect(store.getAlerts().map(a => a.title)).toEqual(['Lasting']);
+
+    store.dismissAlert(store.getAlerts()[0].id);
+    expect(await lasting).toEqual({type: 'dismissed'});
+  });
+
+  it('withdraws every alert when a task is cancelled or the notebook closes', async () => {
+    for (const end of ['cancel', 'dispose'] as const) {
+      const {store, id, ctx} = startAlertingTask();
+      const response = ctx.alert({
+        severity: 'info',
+        title: 'Lasting',
+        outlivesTask: true,
+      });
+      await (end === 'cancel' ? store.cancelTask(id) : store.disposeAll());
+      expect(await response).toEqual({type: 'withdrawn'});
+      expect(
+        await ctx.alert({severity: 'info', title: 'Late', outlivesTask: true})
+      ).toEqual({type: 'withdrawn'});
+      expect(store.getAlerts()).toEqual([]);
+    }
   });
 });

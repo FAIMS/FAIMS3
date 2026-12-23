@@ -25,6 +25,7 @@ import {
 } from '../types';
 import {renderTaskControlIcon} from './taskControlIcon';
 
+/** Props for `BackgroundTaskDrawer`; `tasks` are listed in the order given. */
 export interface BackgroundTaskDrawerProps {
   open: boolean;
   onClose: () => void;

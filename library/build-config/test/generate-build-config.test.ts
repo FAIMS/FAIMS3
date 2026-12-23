@@ -1185,6 +1185,21 @@ test('designer-only web keys emit in generated apps env', () => {
   assert.match(env, /VITE_ENABLE_PLANS_IN_DESIGNER=false/);
 });
 
+test('GPS track point cap emits its default or the configured value', () => {
+  assert.match(
+    generateEnv({config: sampleConfig, platform: 'apps'}),
+    /VITE_GPS_TRACK_MAX_POINTS=17280/
+  );
+  const config: PartialBuildConfig = {
+    ...sampleConfig,
+    notebookAndRecordUX: {gpsTrackMaxPoints: 5000},
+  };
+  assert.match(
+    generateEnv({config, platform: 'apps'}),
+    /VITE_GPS_TRACK_MAX_POINTS=5000/
+  );
+});
+
 test('sanitizeCommitVersion keeps hashes and release stamps, drops the rest', () => {
   assert.equal(
     sanitizeCommitVersion('a1b2c3d4e5f6789012345678901234567890abcd'),

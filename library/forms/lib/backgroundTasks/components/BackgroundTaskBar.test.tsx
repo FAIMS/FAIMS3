@@ -12,6 +12,7 @@ import {describe, expect, it, vi} from 'vitest';
 import {BackgroundTaskProvider} from '../context';
 import {BackgroundTaskBar} from './BackgroundTaskBar';
 import {ScopeBoundaryDialog} from './ScopeBoundaryDialog';
+import {TaskAlertHost} from './TaskAlertHost';
 import {BackgroundTaskStore} from '../store';
 
 describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
@@ -264,5 +265,57 @@ describe('ScopeBoundaryDialog', () => {
       screen.getByRole('button', {name: 'Stop & save, then continue'})
     );
     expect(onStopAndContinue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TaskAlertHost', () => {
+  it('shows one alert at a time, and lets an alert draw itself', async () => {
+    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const responses: unknown[] = [];
+    store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      formLabel: 'Site',
+      fieldId: 'track',
+      label: 'Track',
+      kind: 'continuous',
+      scope: 'notebook',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: async ctx => {
+        void ctx
+          .alert({severity: 'info', title: 'Standard', dismissible: true})
+          .then(r => responses.push(r));
+        void ctx
+          .alert({
+            severity: 'info',
+            title: 'Custom',
+            display: {
+              render: ({alert, onAction}) => (
+                <button onClick={() => onAction('ok')}>{alert.title}!</button>
+              ),
+            },
+          })
+          .then(r => responses.push(r));
+        await new Promise(() => {});
+      },
+    });
+    render(
+      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+        <TaskAlertHost />
+      </BackgroundTaskProvider>
+    );
+    const dialog = screen.getByRole('alertdialog', {name: 'Standard'});
+    expect(dialog).toHaveTextContent('Site');
+    expect(screen.queryByText('Custom!')).toBeNull();
+
+    fireEvent.keyDown(dialog, {key: 'Escape'});
+    fireEvent.click(await screen.findByText('Custom!'));
+    await waitFor(() =>
+      expect(responses).toEqual([
+        {type: 'dismissed'},
+        {type: 'action', actionId: 'ok'},
+      ])
+    );
   });
 });

@@ -14,6 +14,7 @@ import type {
   GetMapAssetDownloadUrlResponse,
 } from '@faims3/data-model';
 import {
+  createAsyncMutex,
   isTiledMapAssetKind,
   normalizedMapAssetExtension,
 } from '@faims3/data-model';
@@ -30,7 +31,6 @@ import {
   type ContextualLayerPrefs,
   type ContextualLayersState,
 } from '../../../context/slices/contextualLayersSlice';
-import {createAsyncMutex} from '../../../utils/asyncMutex';
 import {
   assignDownloadedLayer,
   filenamesToDelete,

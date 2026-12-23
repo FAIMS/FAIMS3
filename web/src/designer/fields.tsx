@@ -5,6 +5,12 @@
  * Used by the field chooser and `fieldAdded` reducer via {@link getFieldSpec}.
  */
 
+import {
+  DEFAULT_GPS_MAX_POINTS,
+  DEFAULT_GPS_MIN_DISTANCE_METERS,
+  DEFAULT_GPS_REFRESH_RATE_SECONDS,
+  DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+} from '@faims3/forms';
 import {CategoryKey} from './field-categories';
 import {FieldType} from './state/initial';
 
@@ -421,10 +427,11 @@ const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
       name: 'gps-track-field',
       helperText: '',
       label: 'GPS Track',
-      refreshRateSeconds: 5,
-      saveIntervalSeconds: 30,
+      refreshRateSeconds: DEFAULT_GPS_REFRESH_RATE_SECONDS,
+      saveIntervalSeconds: DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
       enableHighAccuracy: true,
-      minDistanceMeters: 0,
+      minDistanceMeters: DEFAULT_GPS_MIN_DISTANCE_METERS,
+      maxPoints: DEFAULT_GPS_MAX_POINTS,
     },
     initialValue: null,
     humanReadableName: 'GPS Track',

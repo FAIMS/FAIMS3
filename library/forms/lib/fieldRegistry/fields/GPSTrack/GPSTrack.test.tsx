@@ -6,6 +6,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   BackgroundTaskProvider,
   BackgroundTaskStore,
+  TaskAlertHost,
   isActiveTaskStatus,
   type BackgroundTaskServices,
   type FormSessionHandle,
@@ -17,6 +18,7 @@ import {
   buildGPSTrackGeoJSON,
   computeTrackDistanceMeters,
   formatDistance,
+  formatDuration,
   shouldAcceptSample,
 } from './trackUtils';
 
@@ -243,6 +245,7 @@ describe('GPSTrack background task integration', () => {
           enableHighAccuracy={true}
           minDistanceMeters={0}
           timeout={10000}
+          maxPoints={5760}
           state={{value: {data: null}, meta: {errors: []}} as never}
           setFieldData={vi.fn()}
           setFieldAnnotation={vi.fn()}
@@ -360,6 +363,7 @@ describe('GPSTrack background task integration', () => {
           enableHighAccuracy={true}
           minDistanceMeters={0}
           timeout={10000}
+          maxPoints={5760}
           state={{value: {data: null}, meta: {errors: []}} as never}
           setFieldData={vi.fn()}
           setFieldAnnotation={vi.fn()}
@@ -431,6 +435,7 @@ describe('GPSTrack background task integration', () => {
           enableHighAccuracy={true}
           minDistanceMeters={0}
           timeout={10000}
+          maxPoints={5760}
           state={{value: {data: null}, meta: {errors: []}} as never}
           setFieldData={vi.fn()}
           setFieldAnnotation={vi.fn()}
@@ -507,6 +512,7 @@ describe('GPSTrack background task integration', () => {
         enableHighAccuracy={true}
         minDistanceMeters={0}
         timeout={10000}
+        maxPoints={5760}
         state={{value: {data: null}, meta: {errors: []}} as never}
         setFieldData={vi.fn()}
         setFieldAnnotation={vi.fn()}
@@ -620,6 +626,7 @@ describe('GPSTrack background task integration', () => {
           enableHighAccuracy={true}
           minDistanceMeters={0}
           timeout={10000}
+          maxPoints={5760}
           state={{value: {data: saved}, meta: {errors: []}} as never}
           setFieldData={vi.fn()}
           setFieldAnnotation={vi.fn()}
@@ -668,6 +675,308 @@ describe('GPSTrack background task integration', () => {
       computeTrackDistanceMeters(saved!.properties.points),
       1
     );
+  });
+
+  /** Renders a track on an open form that saves with `flushSave`. */
+  function renderTrack(
+    flushSave: () => Promise<void>,
+    {
+      maxPoints,
+      deploymentMax,
+      initial = null,
+    }: {
+      maxPoints?: number;
+      deploymentMax?: number;
+      initial?: GPSTrackFeature | null;
+    } = {}
+  ) {
+    let saved = initial;
+    const setFieldData = vi.fn();
+    const store = new BackgroundTaskStore({projectId: 'proj-1', mode: 'full'});
+    store.registerFormSession({
+      projectId: 'proj-1',
+      recordId: 'rec-1',
+      formId: 'Form',
+      mode: 'parent',
+      activeUser: 'surveyor',
+      getWorkingRevisionId: () => 'rev-1',
+      hasCreatedWorkingRevision: () => true,
+      getFieldEntry: () => ({data: saved}),
+      updateFieldData: (_fieldId, updater) => {
+        saved = updater(saved) as GPSTrackFeature | null;
+      },
+      addAttachment: vi.fn(async () => 'unused'),
+      flushSave,
+    });
+    render(
+      <BackgroundTaskProvider projectId="proj-1" mode="full" store={store}>
+        <TaskAlertHost />
+        <GPSTrack
+          name="track"
+          fieldId="track"
+          label="Track"
+          required={false}
+          disabled={false}
+          refreshRateSeconds={2}
+          saveIntervalSeconds={5}
+          enableHighAccuracy={true}
+          minDistanceMeters={0}
+          timeout={10000}
+          maxPoints={maxPoints as number}
+          state={{value: {data: initial}, meta: {errors: []}} as never}
+          setFieldData={setFieldData}
+          setFieldAnnotation={vi.fn()}
+          addAttachment={vi.fn(async () => '')}
+          removeAttachment={vi.fn()}
+          handleBlur={vi.fn()}
+          trigger={{commit: vi.fn(async () => undefined)}}
+          config={
+            {
+              mode: 'full',
+              recordId: 'rec-1',
+              gpsTrackMaxPoints: deploymentMax,
+              mapConfig: () => ({}),
+              taskContext: {recordId: 'rec-1', formId: 'Form'},
+            } as never
+          }
+        />
+      </BackgroundTaskProvider>
+    );
+    return {
+      store,
+      setFieldData,
+      savedPoints: () => saved?.properties.pointCount,
+    };
+  }
+
+  it('keeps warning about a failed save until one works, including while paused', async () => {
+    let fixes = 0;
+    getCurrentPosition.mockImplementation(async () => {
+      fixes += 1;
+      return makePosition(151.2 + fixes / 1000, -33.86, fixes * 1000);
+    });
+    const flushSave = vi.fn(async () => undefined);
+    const {store} = renderTrack(flushSave);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Start GPS Track'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    flushSave.mockRejectedValue(new Error('disk full'));
+    // The save at 5s fails, then the fix at 6s works
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6500);
+    });
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'degraded',
+      degradedReason: expect.stringContaining('Auto-save delayed'),
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Pause'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    flushSave.mockResolvedValue(undefined);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'paused',
+      degradedReason: null,
+      meta: {unsavedPoints: 0},
+    });
+  });
+
+  it('drops a fix that arrives after pausing, and takes a new one on resuming', async () => {
+    getCurrentPosition.mockResolvedValueOnce(makePosition(151.2, -33.86, 1000));
+    const {store, savedPoints} = renderTrack(async () => undefined);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Start GPS Track'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    let deliverFix!: (position: unknown) => void;
+    getCurrentPosition.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          deliverFix = resolve;
+        })
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+      fireEvent.click(screen.getByRole('button', {name: 'Pause'}));
+      deliverFix(makePosition(151.3, -33.86, 2000));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(store.getSnapshots()[0].meta).toMatchObject({pointCount: 1});
+
+    getCurrentPosition.mockResolvedValue(makePosition(151.4, -33.86, 3000));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Resume'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(store.getSnapshots()[0].meta).toMatchObject({pointCount: 2});
+    await act(async () => {
+      await store.stopTask(store.getSnapshots()[0].id);
+    });
+    expect(savedPoints()).toBe(2);
+  });
+
+  const mockMovingFixes = () => {
+    let fixes = 0;
+    getCurrentPosition.mockImplementation(async () => {
+      fixes += 1;
+      return makePosition(151.2 + fixes / 1000, -33.86, fixes * 1000);
+    });
+  };
+
+  const startTrack = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Start GPS Track'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  };
+
+  it('warns before the point limit, then stops, saves and says so', async () => {
+    mockMovingFixes();
+    const {store, savedPoints} = renderTrack(async () => undefined, {
+      maxPoints: 20,
+    });
+    await startTrack();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000 * 16);
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    const warning = screen.getByRole('alertdialog');
+    expect(warning).toHaveTextContent('GPS track almost full');
+    expect(warning).toHaveTextContent('18 of 20 points');
+    expect(warning).toHaveTextContent('In 4 sec or more');
+    fireEvent.click(screen.getByRole('button', {name: 'Keep recording'}));
+    expect(getActiveTasks(store)).toHaveLength(1);
+
+    // Not warned again at 19 points
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(savedPoints()).toBe(20);
+    expect(getActiveTasks(store)).toHaveLength(0);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'GPS recording stopped'
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'OK'}));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('can stop from the warning, and replaces a warning left on screen', async () => {
+    mockMovingFixes();
+    const {store, savedPoints} = renderTrack(async () => undefined, {
+      maxPoints: 20,
+    });
+    await startTrack();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000 * 17);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Stop & save now'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(savedPoints()).toBe(18);
+    expect(store.getAlerts()).toEqual([]);
+
+    await startTrack();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000 * 25);
+    });
+    expect(store.getAlerts().map(a => a.title)).toEqual([
+      'GPS recording stopped',
+    ]);
+  });
+
+  it('offers to save again when the save at the limit fails', async () => {
+    mockMovingFixes();
+    const flushSave = vi.fn(async () => undefined);
+    const {store} = renderTrack(flushSave, {maxPoints: 10});
+    await startTrack();
+    flushSave.mockRejectedValue(new Error('disk full'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000 * 10);
+    });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'could not be saved'
+    );
+
+    flushSave.mockResolvedValue(undefined);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Try saving again'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(store.getSnapshots()[0].status).toBe('completed');
+    expect(store.getAlerts()).toEqual([]);
+  });
+
+  it('will not record over a full track, and confirms before removing it', () => {
+    const initial = buildGPSTrackGeoJSON({
+      samples: Array.from(
+        {length: 10},
+        (_, i) =>
+          ({timestamp: i, longitude: 151 + i / 1000, latitude: -33}) as never
+      ),
+      startedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      refreshRateSeconds: 5,
+      saveIntervalSeconds: 30,
+    });
+    const {setFieldData} = renderTrack(async () => undefined, {
+      maxPoints: 10,
+      initial,
+    });
+    expect(screen.queryByRole('button', {name: /Start|Continue/})).toBeNull();
+    expect(screen.getByText(/remove it first/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Remove Track'}));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'deletes all 10 points'
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'Keep track'}));
+    expect(setFieldData).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Remove Track'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Remove track'}));
+    expect(setFieldData).toHaveBeenCalledWith(null);
+  });
+
+  it('stops at the deployment cap when the field allows more', async () => {
+    mockMovingFixes();
+    const {savedPoints} = renderTrack(async () => undefined, {
+      maxPoints: 100,
+      deploymentMax: 10,
+    });
+    await startTrack();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000 * 20);
+    });
+    expect(savedPoints()).toBe(10);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'limit of 10 points'
+    );
+  });
+
+  it('formats durations', () => {
+    expect([45, 2880, 3600, 4800].map(formatDuration)).toEqual([
+      '45 sec',
+      '48 min',
+      '1 hr',
+      '1 hr 20 min',
+    ]);
   });
 
   it('accepts a saved track, and rejects other values', () => {

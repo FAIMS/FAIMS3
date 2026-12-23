@@ -8,7 +8,6 @@ import {
 } from '@faims3/data-model';
 import {
   AutoIncrementFieldRef,
-  BackgroundTaskSnapshot,
   EditableFormManager,
   EditableFormManagerHandle,
   FormNavigationChildEntry,
@@ -16,7 +15,6 @@ import {
   FormNavigationContextSchema,
   FullFormConfig,
   RedirectInfo,
-  ScopeBoundaryDialog,
   useBackgroundTaskStore,
 } from '@faims3/forms';
 import {
@@ -64,6 +62,7 @@ import {NOTEBOOK_LIST_ROUTE} from '../../utils/remoteProjectRemoval';
 import {useAutoIncrementService} from '../../utils/useIncrementerService';
 import {AutoIncrementEditForm} from '../components/autoincrement/edit-form';
 import {NotebookDesignLockedAlert} from '../components/notebook/NotebookSchemaCompatibility';
+import {useTaskLeavePrompt} from '../components/notebook/useTaskLeavePrompt';
 import {theme} from '../themes';
 
 const DEFAULT_LAYOUT: 'tabs' | 'inline' = 'tabs';
@@ -158,14 +157,6 @@ export const EditRecordPage = () => {
   // Snackbar to explain when navigation is blocked due to pending saves
   const [navBlockedOpen, setNavBlockedOpen] = useState(false);
 
-  // Scope-boundary confirmation state when browser/breadcrumb navigation crosses
-  // an active continuous task's scope (e.g. AudioRecorder or GPSTrack).
-  const [blockerConfirmTasks, setBlockerConfirmTasks] = useState<
-    BackgroundTaskSnapshot[]
-  >([]);
-  const [blockerBusy, setBlockerBusy] = useState(false);
-  const [taskSaveFailedOpen, setTaskSaveFailedOpen] = useState(false);
-
   // Are we resolving auto incrementer issues?
   const [resolvingAutoIncrementer, setResolvingAutoIncrementer] = useState<{
     ref: AutoIncrementFieldRef;
@@ -215,11 +206,24 @@ export const EditRecordPage = () => {
     return boundary.crossingTasks.length > 0;
   });
 
+  // Asks when a navigation would cross the scope of an active continuous task
+  // (e.g. AudioRecorder or GPSTrack).
+  const {
+    setTasks: setLeaveTasks,
+    showSaveFailed,
+    prompt: taskLeavePrompt,
+  } = useTaskLeavePrompt(blocker, {
+    // Tasks cannot outlive the notebook, so only offer this inside it
+    canKeepRunning:
+      blocker.state === 'blocked' &&
+      isWithinNotebook(blocker.location.pathname, notebook),
+  });
+
   // React to blocked navigations: show save snackbar, auto-flush finite tasks,
   // or prompt the user when continuous tasks cross scope.
   useEffect(() => {
     if (blocker.state !== 'blocked') {
-      setBlockerConfirmTasks([]);
+      setLeaveTasks([]);
       return;
     }
 
@@ -244,7 +248,7 @@ export const EditRecordPage = () => {
       return;
     }
     if (boundary.confirmTasks.length > 0) {
-      setBlockerConfirmTasks(boundary.confirmTasks);
+      setLeaveTasks(boundary.confirmTasks);
       return;
     }
     if (
@@ -261,7 +265,7 @@ export const EditRecordPage = () => {
           }
         } catch {
           if (!cancelled) {
-            setTaskSaveFailedOpen(true);
+            showSaveFailed();
             blocker.reset();
           }
         }
@@ -273,26 +277,6 @@ export const EditRecordPage = () => {
 
     blocker.proceed();
   }, [blocker, project, formHandle, evaluateDestinationScope, taskStore]);
-
-  /** Save the given tasks, then carry on with the blocked navigation. */
-  const saveTasksAndProceed = async (tasks: BackgroundTaskSnapshot[]) => {
-    setBlockerBusy(true);
-    try {
-      await taskStore.stopAndCommitTaskIds(tasks.map(t => t.id));
-      setBlockerConfirmTasks([]);
-      if (blocker.state === 'blocked') {
-        blocker.proceed();
-      }
-    } catch {
-      setTaskSaveFailedOpen(true);
-      setBlockerConfirmTasks([]);
-      if (blocker.state === 'blocked') {
-        blocker.reset();
-      }
-    } finally {
-      setBlockerBusy(false);
-    }
-  };
 
   // Also show the snackbar on every browser back/forward attempt that would be blocked
   useEffect(() => {
@@ -340,6 +324,7 @@ export const EditRecordPage = () => {
           ...existing,
           leasedRevisionId: lease?.revisionId,
           leasedHasCreatedWorkingRevision: lease?.hasCreatedWorkingRevision,
+          leasedMode: lease?.mode,
         };
       } catch (err) {
         taskStore.cancelPrepareForAttach(recordId!);
@@ -406,6 +391,7 @@ export const EditRecordPage = () => {
       mode: 'full' as const,
       platform: CAPACITOR_PLATFORM,
       appName: config.mapAttribution,
+      gpsTrackMaxPoints: config.gpsTrackMaxPoints,
       recordId: recordId!,
       projectId: projectId!,
       decodedToken: activeUser!.parsedToken,
@@ -543,47 +529,7 @@ export const EditRecordPage = () => {
   // applies there, so without them a blocked navigation has no way forward.
   const leavePrompts = (
     <>
-      <ScopeBoundaryDialog
-        open={blocker.state === 'blocked' && blockerConfirmTasks.length > 0}
-        tasks={blockerConfirmTasks}
-        busy={blockerBusy}
-        onStay={() => {
-          setBlockerConfirmTasks([]);
-          if (blocker.state === 'blocked') {
-            blocker.reset();
-          }
-        }}
-        onStopAndContinue={() => saveTasksAndProceed(blockerConfirmTasks)}
-        onDiscardAndContinue={() =>
-          saveTasksAndProceed(
-            blockerConfirmTasks.filter(t => t.status !== 'failed')
-          )
-        }
-        // Tasks cannot outlive the notebook, so only offer this inside it
-        onKeepRunning={
-          blocker.state === 'blocked' &&
-          isWithinNotebook(blocker.location.pathname, notebook)
-            ? () => {
-                for (const task of blockerConfirmTasks) {
-                  taskStore.promoteTaskScope(task.id, 'notebook');
-                }
-                setBlockerConfirmTasks([]);
-                blocker.proceed();
-              }
-            : undefined
-        }
-      />
-
-      <Snackbar
-        open={taskSaveFailedOpen}
-        autoHideDuration={6000}
-        onClose={() => setTaskSaveFailedOpen(false)}
-        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
-      >
-        <Alert severity="error" onClose={() => setTaskSaveFailedOpen(false)}>
-          A background task could not be saved, so you have not left the page.
-        </Alert>
-      </Snackbar>
+      {taskLeavePrompt}
 
       <Snackbar
         open={navBlockedOpen}
@@ -720,7 +666,13 @@ export const EditRecordPage = () => {
               headingSlot={headingSlot}
               recordLabel={formData!.context.hrid}
               initialWorkingRevisionId={formData!.leasedRevisionId}
-              initialEdited={formData!.leasedHasCreatedWorkingRevision}
+              // A lease from creating the record (mode 'new') is on its first
+              // revision, which has no parent. Editing in 'parent' mode needs
+              // a revision of its own on top of that one.
+              initialEdited={
+                formData!.leasedHasCreatedWorkingRevision &&
+                formData!.leasedMode === mode
+              }
               mode={mode}
               initialData={formData!.data}
               revisionId={formData!.revisionId}

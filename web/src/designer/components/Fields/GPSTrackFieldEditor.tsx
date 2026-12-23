@@ -1,24 +1,93 @@
 // SPDX-License-Identifier: Apache-2.0
-import {GPSTrackFieldProps} from '@faims3/forms';
+import {
+  DEFAULT_GPS_MAX_POINTS,
+  DEFAULT_GPS_MIN_DISTANCE_METERS,
+  DEFAULT_GPS_REFRESH_RATE_SECONDS,
+  DEFAULT_GPS_SAVE_INTERVAL_SECONDS,
+  MAX_GPS_REFRESH_RATE_SECONDS,
+  MAX_GPS_SAVE_INTERVAL_SECONDS,
+  MIN_GPS_MAX_POINTS,
+  MIN_GPS_REFRESH_RATE_SECONDS,
+  MIN_GPS_SAVE_INTERVAL_SECONDS,
+  type GPSTrackFieldProps,
+} from '@faims3/forms';
 import {FormControlLabel, Grid, Switch, TextField} from '@mui/material';
-import {useTextFieldLengthLimit} from '@/hooks/use-input-char-limit';
+import {useState} from 'react';
+import {config} from '../../buildconfig';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {fieldUpdated} from '../../store/slices/uiSpec';
-import DebouncedTextField from '../debounced-text-field';
 import {BaseFieldEditor} from './BaseFieldEditor';
+import {ButtonLabelField} from './ButtonLabelField';
 import {SimpleFieldWrapper} from './SimpleFieldWrapper';
 
-const MAX_NUM_CHARACTERS_BUTTON_LENGTH = 40;
-const MIN_REFRESH_RATE_SECONDS = 1;
-const MAX_REFRESH_RATE_SECONDS = 3600;
-const MIN_SAVE_INTERVAL_SECONDS = 5;
-const MAX_SAVE_INTERVAL_SECONDS = 3600;
+interface NumberSettingProps {
+  label: string;
+  value: number;
+  min: number;
+  max?: number;
+  integer?: boolean;
+  onCommit: (value: number) => void;
+}
+
+/**
+ * Number input that keeps what is typed until it loses focus. Limiting the
+ * value on each keystroke would change it part way through: with a minimum of
+ * 5, typing 120 would give 520.
+ */
+const NumberSetting = ({
+  label,
+  value,
+  min,
+  max = Infinity,
+  integer = false,
+  onCommit,
+}: NumberSettingProps) => {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const commit = (raw: string, shouldClamp: boolean) => {
+    if (raw.trim() === '') return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    if (!shouldClamp && (parsed < min || parsed > max)) return;
+    const next = Math.min(
+      max,
+      Math.max(min, integer ? Math.round(parsed) : parsed)
+    );
+    if (next !== value) onCommit(next);
+  };
+
+  return (
+    <TextField
+      type="number"
+      variant="outlined"
+      size="small"
+      fullWidth
+      value={draft ?? value}
+      slotProps={{
+        htmlInput: {
+          min,
+          max: Number.isFinite(max) ? max : undefined,
+          step: 1,
+          'aria-label': label,
+        },
+      }}
+      onChange={e => {
+        setDraft(e.target.value);
+        commit(e.target.value, false);
+      }}
+      onBlur={() => {
+        if (draft !== null) commit(draft, true);
+        setDraft(null);
+      }}
+    />
+  );
+};
 
 /**
  * Designer property editor for `GPSTrack`: configures sampling refresh rate,
- * real-time auto-save interval, minimum distance filter, high accuracy, and
- * custom button label.
+ * real-time auto-save interval, minimum distance filter, point limit, high
+ * accuracy, and custom button label.
  */
 export const GPSTrackFieldEditor = ({fieldName}: {fieldName: string}) => {
   const field = useAppSelector(
@@ -31,9 +100,19 @@ export const GPSTrackFieldEditor = ({fieldName}: {fieldName: string}) => {
   ] as unknown as Partial<GPSTrackFieldProps>;
 
   const buttonLabelText = params.buttonLabelText ?? '';
-  const refreshRateSeconds = params.refreshRateSeconds ?? 5;
-  const saveIntervalSeconds = params.saveIntervalSeconds ?? 30;
-  const minDistanceMeters = params.minDistanceMeters ?? 0;
+  const refreshRateSeconds =
+    params.refreshRateSeconds ?? DEFAULT_GPS_REFRESH_RATE_SECONDS;
+  const saveIntervalSeconds =
+    params.saveIntervalSeconds ?? DEFAULT_GPS_SAVE_INTERVAL_SECONDS;
+  const minDistanceMeters =
+    params.minDistanceMeters ?? DEFAULT_GPS_MIN_DISTANCE_METERS;
+  // The app applies this cap too, so show the limit collectors will get
+  const maxPointsCap = config.gpsTrackMaxPoints;
+  const maxPoints = Math.min(
+    params.maxPoints ?? DEFAULT_GPS_MAX_POINTS,
+    maxPointsCap
+  );
+  const maxHours = Number(((maxPoints * refreshRateSeconds) / 3600).toFixed(1));
   const enableHighAccuracy = params.enableHighAccuracy ?? true;
 
   const updateParam = (
@@ -55,53 +134,11 @@ export const GPSTrackFieldEditor = ({fieldName}: {fieldName: string}) => {
     });
   };
 
-  const handleRefreshRateChange = (raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.min(
-      MAX_REFRESH_RATE_SECONDS,
-      Math.max(MIN_REFRESH_RATE_SECONDS, Math.round(parsed))
-    );
-    updateParam(nextParams => {
-      nextParams.refreshRateSeconds = clamped;
-    });
-  };
-
-  const handleSaveIntervalChange = (raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.min(
-      MAX_SAVE_INTERVAL_SECONDS,
-      Math.max(MIN_SAVE_INTERVAL_SECONDS, Math.round(parsed))
-    );
-    updateParam(nextParams => {
-      nextParams.saveIntervalSeconds = clamped;
-    });
-  };
-
-  const handleMinDistanceChange = (raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.max(0, parsed);
-    updateParam(nextParams => {
-      nextParams.minDistanceMeters = clamped;
-    });
-  };
-
   const handleHighAccuracyChange = (checked: boolean) => {
     updateParam(nextParams => {
       nextParams.enableHighAccuracy = checked;
     });
   };
-
-  const {
-    errorText: buttonLabelErrorTxt,
-    inputValue: buttonLabelValue,
-    validateAndUpdate: validateAndUpdateButtonLabelText,
-  } = useTextFieldLengthLimit({
-    maxLength: MAX_NUM_CHARACTERS_BUTTON_LENGTH,
-    initialValue: buttonLabelText,
-  });
 
   return (
     <BaseFieldEditor fieldName={fieldName}>
@@ -109,23 +146,19 @@ export const GPSTrackFieldEditor = ({fieldName}: {fieldName: string}) => {
         <Grid size={{xs: 12, sm: 6}}>
           <SimpleFieldWrapper
             heading="Refresh Rate (seconds)"
-            helperText="How often to sample GPS coordinates (1–3600s)."
+            helperText={`How often to sample GPS coordinates (${MIN_GPS_REFRESH_RATE_SECONDS}–${MAX_GPS_REFRESH_RATE_SECONDS}s).`}
           >
-            <TextField
-              type="number"
-              variant="outlined"
-              size="small"
-              fullWidth
+            <NumberSetting
+              label="Refresh Rate (seconds)"
               value={refreshRateSeconds}
-              slotProps={{
-                htmlInput: {
-                  min: MIN_REFRESH_RATE_SECONDS,
-                  max: MAX_REFRESH_RATE_SECONDS,
-                  step: 1,
-                  'aria-label': 'Refresh Rate (seconds)',
-                },
-              }}
-              onChange={e => handleRefreshRateChange(e.target.value)}
+              min={MIN_GPS_REFRESH_RATE_SECONDS}
+              max={MAX_GPS_REFRESH_RATE_SECONDS}
+              integer
+              onCommit={value =>
+                updateParam(nextParams => {
+                  nextParams.refreshRateSeconds = value;
+                })
+              }
             />
           </SimpleFieldWrapper>
         </Grid>
@@ -133,23 +166,19 @@ export const GPSTrackFieldEditor = ({fieldName}: {fieldName: string}) => {
         <Grid size={{xs: 12, sm: 6}}>
           <SimpleFieldWrapper
             heading="Auto-Save Interval (seconds)"
-            helperText="How often accumulated points save for real-time sync (5–3600s)."
+            helperText={`How often accumulated points save for real-time sync (${MIN_GPS_SAVE_INTERVAL_SECONDS}–${MAX_GPS_SAVE_INTERVAL_SECONDS}s).`}
           >
-            <TextField
-              type="number"
-              variant="outlined"
-              size="small"
-              fullWidth
+            <NumberSetting
+              label="Auto-Save Interval (seconds)"
               value={saveIntervalSeconds}
-              slotProps={{
-                htmlInput: {
-                  min: MIN_SAVE_INTERVAL_SECONDS,
-                  max: MAX_SAVE_INTERVAL_SECONDS,
-                  step: 1,
-                  'aria-label': 'Auto-Save Interval (seconds)',
-                },
-              }}
-              onChange={e => handleSaveIntervalChange(e.target.value)}
+              min={MIN_GPS_SAVE_INTERVAL_SECONDS}
+              max={MAX_GPS_SAVE_INTERVAL_SECONDS}
+              integer
+              onCommit={value =>
+                updateParam(nextParams => {
+                  nextParams.saveIntervalSeconds = value;
+                })
+              }
             />
           </SimpleFieldWrapper>
         </Grid>
@@ -159,44 +188,46 @@ export const GPSTrackFieldEditor = ({fieldName}: {fieldName: string}) => {
             heading="Minimum Distance Filter (meters)"
             helperText="Ignore samples closer than this distance to the previous point (0 = record every sample)."
           >
-            <TextField
-              type="number"
-              variant="outlined"
-              size="small"
-              fullWidth
+            <NumberSetting
+              label="Minimum Distance Filter (meters)"
               value={minDistanceMeters}
-              slotProps={{
-                htmlInput: {
-                  min: 0,
-                  step: 1,
-                  'aria-label': 'Minimum Distance Filter (meters)',
-                },
-              }}
-              onChange={e => handleMinDistanceChange(e.target.value)}
+              min={0}
+              onCommit={value =>
+                updateParam(nextParams => {
+                  nextParams.minDistanceMeters = value;
+                })
+              }
             />
           </SimpleFieldWrapper>
         </Grid>
 
         <Grid size={{xs: 12, sm: 6}}>
           <SimpleFieldWrapper
-            heading="Button Label Text"
-            helperText="Custom text for the start button. If empty, a default label is used."
+            heading="Maximum Points"
+            helperText={`Recording stops at this many points (${MIN_GPS_MAX_POINTS}–${maxPointsCap.toLocaleString()}), with a warning at 90%. At this refresh rate, that is at least ${maxHours} hours. Large tracks use more storage and sync slowly.`}
           >
-            <DebouncedTextField
-              variant="outlined"
-              label=""
-              value={buttonLabelValue}
-              error={!!buttonLabelErrorTxt}
-              helperText={buttonLabelErrorTxt}
-              placeholder="Leave empty for default label"
-              onChange={e =>
-                validateAndUpdateButtonLabelText(
-                  e.target.value,
-                  updateButtonLabel
-                )
+            <NumberSetting
+              label="Maximum Points"
+              value={maxPoints}
+              min={MIN_GPS_MAX_POINTS}
+              max={maxPointsCap}
+              integer
+              onCommit={value =>
+                updateParam(nextParams => {
+                  nextParams.maxPoints = value;
+                })
               }
             />
           </SimpleFieldWrapper>
+        </Grid>
+
+        <Grid size={{xs: 12, sm: 6}}>
+          <ButtonLabelField
+            value={buttonLabelText}
+            helperText="Custom text for the start button. If empty, a default label is used."
+            placeholder="Leave empty for default label"
+            onChange={updateButtonLabel}
+          />
         </Grid>
 
         <Grid size={{xs: 12}}>
