@@ -1,80 +1,82 @@
 PODS:
-  - Capacitor (7.6.6):
+  - Capacitor (8.7.1):
     - CapacitorCordova
-  - CapacitorApp (7.1.2):
+  - CapacitorApp (8.1.2):
     - Capacitor
-  - CapacitorAppLauncher (7.0.4):
+  - CapacitorAppLauncher (8.0.1):
     - Capacitor
-  - CapacitorBrowser (7.0.5):
+  - CapacitorBrowser (8.0.5):
     - Capacitor
-  - CapacitorCamera (7.0.5):
+  - CapacitorCamera (8.2.8):
     - Capacitor
-  - CapacitorCommunityExif (7.0.0):
+    - IONCameraLib (~> 2.0.0)
+  - CapacitorCommunityExif (8.0.0):
     - Capacitor
-  - CapacitorCordova (7.6.6)
-  - CapacitorDevice (7.0.5):
+  - CapacitorCordova (8.7.1)
+  - CapacitorDevice (8.0.3):
     - Capacitor
-  - CapacitorFilesystem (7.1.8):
+  - CapacitorFilesystem (8.1.6):
     - Capacitor
-    - IONFilesystemLib (~> 1.1.1)
-  - CapacitorGeolocation (7.1.8):
+    - IONFilesystemLib (= 2.0.1)
+  - CapacitorGeolocation (8.2.6):
     - Capacitor
-    - IONGeolocationLib (= 1.0.1)
-  - CapacitorMlkitBarcodeScanning (7.5.0):
+    - IONGeolocationLib (= 3.0.0)
+  - CapacitorMlkitBarcodeScanning (8.2.2):
     - Capacitor
-    - GoogleMLKit/BarcodeScanning (= 7.0.0)
-  - CapacitorShare (7.0.4):
+    - GoogleMLKit/BarcodeScanning (~> 8.0.0)
+  - CapacitorShare (8.0.3):
     - Capacitor
-  - CapacitorStatusBar (7.0.6):
+  - CapacitorStatusBar (8.0.4):
     - Capacitor
-  - CapgoCapacitorAudioRecorder (7.1.10):
+  - CapgoCapacitorAudioRecorder (8.4.1):
     - Capacitor
-  - CapgoCapacitorCompass (7.1.1):
+  - CapgoCapacitorCompass (8.1.26):
     - Capacitor
   - CapgoCapacitorSpeechRecognition (8.1.3):
     - Capacitor
-  - GoogleDataTransport (10.1.0):
+  - GoogleDataTransport (10.1.1):
     - nanopb (~> 3.30910.0)
     - PromisesObjC (~> 2.4)
-  - GoogleMLKit/BarcodeScanning (7.0.0):
+  - GoogleMLKit/BarcodeScanning (8.0.0):
     - GoogleMLKit/MLKitCore
-    - MLKitBarcodeScanning (~> 6.0.0)
-  - GoogleMLKit/MLKitCore (7.0.0):
-    - MLKitCommon (~> 12.0.0)
+    - MLKitBarcodeScanning (~> 7.0.0)
+  - GoogleMLKit/MLKitCore (8.0.0):
+    - MLKitCommon (~> 13.0.0)
   - GoogleToolboxForMac/Defines (4.2.1)
   - GoogleToolboxForMac/Logger (4.2.1):
     - GoogleToolboxForMac/Defines (= 4.2.1)
   - "GoogleToolboxForMac/NSData+zlib (4.2.1)":
     - GoogleToolboxForMac/Defines (= 4.2.1)
-  - GoogleUtilities/Environment (8.1.1):
+  - GoogleUtilities/Environment (8.1.5):
     - GoogleUtilities/Privacy
-  - GoogleUtilities/Logger (8.1.1):
+  - GoogleUtilities/Logger (8.1.5):
     - GoogleUtilities/Environment
     - GoogleUtilities/Privacy
-  - GoogleUtilities/Privacy (8.1.1)
-  - GoogleUtilities/UserDefaults (8.1.1):
+  - GoogleUtilities/Privacy (8.1.5)
+  - GoogleUtilities/UserDefaults (8.1.5):
     - GoogleUtilities/Logger
     - GoogleUtilities/Privacy
   - GTMSessionFetcher/Core (3.5.0)
-  - IONFilesystemLib (1.1.2)
-  - IONGeolocationLib (1.0.1)
-  - MLImage (1.0.0-beta6)
-  - MLKitBarcodeScanning (6.0.0):
-    - MLKitCommon (~> 12.0)
-    - MLKitVision (~> 8.0)
-  - MLKitCommon (12.0.0):
+  - IONCameraLib (2.0.0)
+  - IONFilesystemLib (2.0.1)
+  - IONGeolocationLib (3.0.0)
+  - MLImage (1.0.0-beta7)
+  - MLKitBarcodeScanning (7.0.0):
+    - MLKitCommon (~> 13.0)
+    - MLKitVision (~> 9.0)
+  - MLKitCommon (13.0.0):
     - GoogleDataTransport (~> 10.0)
     - GoogleToolboxForMac/Logger (< 5.0, >= 4.2.1)
     - "GoogleToolboxForMac/NSData+zlib (< 5.0, >= 4.2.1)"
     - GoogleUtilities/Logger (~> 8.0)
     - GoogleUtilities/UserDefaults (~> 8.0)
     - GTMSessionFetcher/Core (< 4.0, >= 3.3.2)
-  - MLKitVision (8.0.0):
+  - MLKitVision (9.0.0):
     - GoogleToolboxForMac/Logger (< 5.0, >= 4.2.1)
     - "GoogleToolboxForMac/NSData+zlib (< 5.0, >= 4.2.1)"
     - GTMSessionFetcher/Core (< 4.0, >= 3.3.2)
-    - MLImage (= 1.0.0-beta6)
-    - MLKitCommon (~> 12.0)
+    - MLImage (= 1.0.0-beta7)
+    - MLKitCommon (~> 13.0)
   - nanopb (3.30910.0):
     - nanopb/decode (= 3.30910.0)
     - nanopb/encode (= 3.30910.0)
@@ -83,22 +85,22 @@ PODS:
   - PromisesObjC (2.4.1)
 
 DEPENDENCIES:
-  - "Capacitor (from `../../../node_modules/.pnpm/@capacitor+ios@7.6.6_@capacitor+core@7.6.6/node_modules/@capacitor/ios`)"
-  - "CapacitorApp (from `../../../node_modules/.pnpm/@capacitor+app@7.1.2_@capacitor+core@7.6.6/node_modules/@capacitor/app`)"
-  - "CapacitorAppLauncher (from `../../../node_modules/.pnpm/@capacitor+app-launcher@7.0.4_@capacitor+core@7.6.6/node_modules/@capacitor/app-launcher`)"
-  - "CapacitorBrowser (from `../../../node_modules/.pnpm/@capacitor+browser@7.0.5_@capacitor+core@7.6.6/node_modules/@capacitor/browser`)"
-  - "CapacitorCamera (from `../../../node_modules/.pnpm/@capacitor+camera@7.0.5_@capacitor+core@7.6.6/node_modules/@capacitor/camera`)"
-  - "CapacitorCommunityExif (from `../../../node_modules/.pnpm/@capacitor-community+exif@7.0.0_@capacitor+core@7.6.6/node_modules/@capacitor-community/exif`)"
-  - "CapacitorCordova (from `../../../node_modules/.pnpm/@capacitor+ios@7.6.6_@capacitor+core@7.6.6/node_modules/@capacitor/ios`)"
-  - "CapacitorDevice (from `../../../node_modules/.pnpm/@capacitor+device@7.0.5_@capacitor+core@7.6.6/node_modules/@capacitor/device`)"
-  - "CapacitorFilesystem (from `../../../node_modules/.pnpm/@capacitor+filesystem@7.1.8_@capacitor+core@7.6.6/node_modules/@capacitor/filesystem`)"
-  - "CapacitorGeolocation (from `../../../node_modules/.pnpm/@capacitor+geolocation@7.1.8_@capacitor+core@7.6.6/node_modules/@capacitor/geolocation`)"
-  - "CapacitorMlkitBarcodeScanning (from `../../../node_modules/.pnpm/@capacitor-mlkit+barcode-scanning@7.5.0_@capacitor+core@7.6.6/node_modules/@capacitor-mlkit/barcode-scanning`)"
-  - "CapacitorShare (from `../../../node_modules/.pnpm/@capacitor+share@7.0.4_@capacitor+core@7.6.6/node_modules/@capacitor/share`)"
-  - "CapacitorStatusBar (from `../../../node_modules/.pnpm/@capacitor+status-bar@7.0.6_@capacitor+core@7.6.6/node_modules/@capacitor/status-bar`)"
-  - "CapgoCapacitorAudioRecorder (from `../../../node_modules/.pnpm/@capgo+capacitor-audio-recorder@7.1.10_@capacitor+core@7.6.6/node_modules/@capgo/capacitor-audio-recorder`)"
-  - "CapgoCapacitorCompass (from `../../../node_modules/.pnpm/@capgo+capacitor-compass@7.1.1_patch_hash=48a7f21bccd547d2923e6685c434573051b79a31360e1_d8e99100a562356e243f2b6d0570cb78/node_modules/@capgo/capacitor-compass`)"
-  - "CapgoCapacitorSpeechRecognition (from `../../../node_modules/.pnpm/@capgo+capacitor-speech-recognition@8.1.3_@capacitor+core@7.6.6/node_modules/@capgo/capacitor-speech-recognition`)"
+  - "Capacitor (from `../../../node_modules/.pnpm/@capacitor+ios@8.7.1_@capacitor+core@8.7.1/node_modules/@capacitor/ios`)"
+  - "CapacitorApp (from `../../../node_modules/.pnpm/@capacitor+app@8.1.2_@capacitor+core@8.7.1/node_modules/@capacitor/app`)"
+  - "CapacitorAppLauncher (from `../../../node_modules/.pnpm/@capacitor+app-launcher@8.0.1_@capacitor+core@8.7.1/node_modules/@capacitor/app-launcher`)"
+  - "CapacitorBrowser (from `../../../node_modules/.pnpm/@capacitor+browser@8.0.5_@capacitor+core@8.7.1/node_modules/@capacitor/browser`)"
+  - "CapacitorCamera (from `../../../node_modules/.pnpm/@capacitor+camera@8.2.8_@capacitor+core@8.7.1/node_modules/@capacitor/camera`)"
+  - "CapacitorCommunityExif (from `../../../node_modules/.pnpm/@capacitor-community+exif@8.0.0_@capacitor+core@8.7.1/node_modules/@capacitor-community/exif`)"
+  - "CapacitorCordova (from `../../../node_modules/.pnpm/@capacitor+ios@8.7.1_@capacitor+core@8.7.1/node_modules/@capacitor/ios`)"
+  - "CapacitorDevice (from `../../../node_modules/.pnpm/@capacitor+device@8.0.3_@capacitor+core@8.7.1/node_modules/@capacitor/device`)"
+  - "CapacitorFilesystem (from `../../../node_modules/.pnpm/@capacitor+filesystem@8.1.6_@capacitor+core@8.7.1/node_modules/@capacitor/filesystem`)"
+  - "CapacitorGeolocation (from `../../../node_modules/.pnpm/@capacitor+geolocation@8.2.6_@capacitor+core@8.7.1/node_modules/@capacitor/geolocation`)"
+  - "CapacitorMlkitBarcodeScanning (from `../../../node_modules/.pnpm/@capacitor-mlkit+barcode-scanning@8.2.2_@capacitor+core@8.7.1/node_modules/@capacitor-mlkit/barcode-scanning`)"
+  - "CapacitorShare (from `../../../node_modules/.pnpm/@capacitor+share@8.0.3_@capacitor+core@8.7.1/node_modules/@capacitor/share`)"
+  - "CapacitorStatusBar (from `../../../node_modules/.pnpm/@capacitor+status-bar@8.0.4_@capacitor+core@8.7.1/node_modules/@capacitor/status-bar`)"
+  - "CapgoCapacitorAudioRecorder (from `../../../node_modules/.pnpm/@capgo+capacitor-audio-recorder@8.4.1_@capacitor+core@8.7.1/node_modules/@capgo/capacitor-audio-recorder`)"
+  - "CapgoCapacitorCompass (from `../../../node_modules/.pnpm/@capgo+capacitor-compass@8.1.26_patch_hash=5383c2a9eee77b1156433ab065ea4a38599e6b526ace_ad8cae2317e24a9288ca173f0d00967a/node_modules/@capgo/capacitor-compass`)"
+  - "CapgoCapacitorSpeechRecognition (from `../../../node_modules/.pnpm/@capgo+capacitor-speech-recognition@8.1.3_@capacitor+core@8.7.1/node_modules/@capgo/capacitor-speech-recognition`)"
 
 SPEC REPOS:
   trunk:
@@ -107,6 +109,7 @@ SPEC REPOS:
     - GoogleToolboxForMac
     - GoogleUtilities
     - GTMSessionFetcher
+    - IONCameraLib
     - IONFilesystemLib
     - IONGeolocationLib
     - MLImage
@@ -118,69 +121,70 @@ SPEC REPOS:
 
 EXTERNAL SOURCES:
   Capacitor:
-    :path: "../../../node_modules/.pnpm/@capacitor+ios@7.6.6_@capacitor+core@7.6.6/node_modules/@capacitor/ios"
+    :path: "../../../node_modules/.pnpm/@capacitor+ios@8.7.1_@capacitor+core@8.7.1/node_modules/@capacitor/ios"
   CapacitorApp:
-    :path: "../../../node_modules/.pnpm/@capacitor+app@7.1.2_@capacitor+core@7.6.6/node_modules/@capacitor/app"
+    :path: "../../../node_modules/.pnpm/@capacitor+app@8.1.2_@capacitor+core@8.7.1/node_modules/@capacitor/app"
   CapacitorAppLauncher:
-    :path: "../../../node_modules/.pnpm/@capacitor+app-launcher@7.0.4_@capacitor+core@7.6.6/node_modules/@capacitor/app-launcher"
+    :path: "../../../node_modules/.pnpm/@capacitor+app-launcher@8.0.1_@capacitor+core@8.7.1/node_modules/@capacitor/app-launcher"
   CapacitorBrowser:
-    :path: "../../../node_modules/.pnpm/@capacitor+browser@7.0.5_@capacitor+core@7.6.6/node_modules/@capacitor/browser"
+    :path: "../../../node_modules/.pnpm/@capacitor+browser@8.0.5_@capacitor+core@8.7.1/node_modules/@capacitor/browser"
   CapacitorCamera:
-    :path: "../../../node_modules/.pnpm/@capacitor+camera@7.0.5_@capacitor+core@7.6.6/node_modules/@capacitor/camera"
+    :path: "../../../node_modules/.pnpm/@capacitor+camera@8.2.8_@capacitor+core@8.7.1/node_modules/@capacitor/camera"
   CapacitorCommunityExif:
-    :path: "../../../node_modules/.pnpm/@capacitor-community+exif@7.0.0_@capacitor+core@7.6.6/node_modules/@capacitor-community/exif"
+    :path: "../../../node_modules/.pnpm/@capacitor-community+exif@8.0.0_@capacitor+core@8.7.1/node_modules/@capacitor-community/exif"
   CapacitorCordova:
-    :path: "../../../node_modules/.pnpm/@capacitor+ios@7.6.6_@capacitor+core@7.6.6/node_modules/@capacitor/ios"
+    :path: "../../../node_modules/.pnpm/@capacitor+ios@8.7.1_@capacitor+core@8.7.1/node_modules/@capacitor/ios"
   CapacitorDevice:
-    :path: "../../../node_modules/.pnpm/@capacitor+device@7.0.5_@capacitor+core@7.6.6/node_modules/@capacitor/device"
+    :path: "../../../node_modules/.pnpm/@capacitor+device@8.0.3_@capacitor+core@8.7.1/node_modules/@capacitor/device"
   CapacitorFilesystem:
-    :path: "../../../node_modules/.pnpm/@capacitor+filesystem@7.1.8_@capacitor+core@7.6.6/node_modules/@capacitor/filesystem"
+    :path: "../../../node_modules/.pnpm/@capacitor+filesystem@8.1.6_@capacitor+core@8.7.1/node_modules/@capacitor/filesystem"
   CapacitorGeolocation:
-    :path: "../../../node_modules/.pnpm/@capacitor+geolocation@7.1.8_@capacitor+core@7.6.6/node_modules/@capacitor/geolocation"
+    :path: "../../../node_modules/.pnpm/@capacitor+geolocation@8.2.6_@capacitor+core@8.7.1/node_modules/@capacitor/geolocation"
   CapacitorMlkitBarcodeScanning:
-    :path: "../../../node_modules/.pnpm/@capacitor-mlkit+barcode-scanning@7.5.0_@capacitor+core@7.6.6/node_modules/@capacitor-mlkit/barcode-scanning"
+    :path: "../../../node_modules/.pnpm/@capacitor-mlkit+barcode-scanning@8.2.2_@capacitor+core@8.7.1/node_modules/@capacitor-mlkit/barcode-scanning"
   CapacitorShare:
-    :path: "../../../node_modules/.pnpm/@capacitor+share@7.0.4_@capacitor+core@7.6.6/node_modules/@capacitor/share"
+    :path: "../../../node_modules/.pnpm/@capacitor+share@8.0.3_@capacitor+core@8.7.1/node_modules/@capacitor/share"
   CapacitorStatusBar:
-    :path: "../../../node_modules/.pnpm/@capacitor+status-bar@7.0.6_@capacitor+core@7.6.6/node_modules/@capacitor/status-bar"
+    :path: "../../../node_modules/.pnpm/@capacitor+status-bar@8.0.4_@capacitor+core@8.7.1/node_modules/@capacitor/status-bar"
   CapgoCapacitorAudioRecorder:
-    :path: "../../../node_modules/.pnpm/@capgo+capacitor-audio-recorder@7.1.10_@capacitor+core@7.6.6/node_modules/@capgo/capacitor-audio-recorder"
+    :path: "../../../node_modules/.pnpm/@capgo+capacitor-audio-recorder@8.4.1_@capacitor+core@8.7.1/node_modules/@capgo/capacitor-audio-recorder"
   CapgoCapacitorCompass:
-    :path: "../../../node_modules/.pnpm/@capgo+capacitor-compass@7.1.1_patch_hash=48a7f21bccd547d2923e6685c434573051b79a31360e1_d8e99100a562356e243f2b6d0570cb78/node_modules/@capgo/capacitor-compass"
+    :path: "../../../node_modules/.pnpm/@capgo+capacitor-compass@8.1.26_patch_hash=5383c2a9eee77b1156433ab065ea4a38599e6b526ace_ad8cae2317e24a9288ca173f0d00967a/node_modules/@capgo/capacitor-compass"
   CapgoCapacitorSpeechRecognition:
-    :path: "../../../node_modules/.pnpm/@capgo+capacitor-speech-recognition@8.1.3_@capacitor+core@7.6.6/node_modules/@capgo/capacitor-speech-recognition"
+    :path: "../../../node_modules/.pnpm/@capgo+capacitor-speech-recognition@8.1.3_@capacitor+core@8.7.1/node_modules/@capgo/capacitor-speech-recognition"
 
 SPEC CHECKSUMS:
-  Capacitor: 961efd309ab0e390a8081b63c561186f61a6714d
-  CapacitorApp: f01a913211780e0718dae9750442c3e23f96e106
-  CapacitorAppLauncher: a4f8a38922f861e585d887185ef28432e17c3eca
-  CapacitorBrowser: 6d09f59655e89aede71654ef08b98de55cf032b6
-  CapacitorCamera: 9e952270be355797f769aa835bb7643a96c871fe
-  CapacitorCommunityExif: de91ef8d7277b627af991117e06c9271fbfe59ac
-  CapacitorCordova: 3a4e0027a89a59421c918d19aee9d6ba1c7a3556
-  CapacitorDevice: ba96f933a2cb5dcdc68187503d48f7b5aa11ba9e
-  CapacitorFilesystem: c63fc54df41e5a6761785a7f3c49dc696c22e296
-  CapacitorGeolocation: ab54d708e2fcf99a7bafe0219eaa6f7a932f001a
-  CapacitorMlkitBarcodeScanning: afd6fc431b550026a2c052e11ab2b71c7ae30011
-  CapacitorShare: 25f7fc5dd0e4edbde5d6801c6de5d14a8b450a41
-  CapacitorStatusBar: 416e9e53fd6397e668d4a181cd2131617d949bd6
-  CapgoCapacitorAudioRecorder: 8f8a9c0333f4b82104bfc6a680f01107538abbb8
-  CapgoCapacitorCompass: 05ef63dfd44598d070c366613ab0daa9eac42249
-  CapgoCapacitorSpeechRecognition: 229f09c9e0ee1f05b25755f56b9ea05853153cad
-  GoogleDataTransport: aae35b7ea0c09004c3797d53c8c41f66f219d6a7
-  GoogleMLKit: eff9e23ec1d90ea4157a1ee2e32a4f610c5b3318
+  Capacitor: 7dec053f0335f7597c51fcb4c0fb13d8c2fb8e08
+  CapacitorApp: 542f92c179e3e08ed5d787846bcfa1b377e9745e
+  CapacitorAppLauncher: fc7c313549920528d0f28493b60d20de679deba4
+  CapacitorBrowser: c54567fdaba0ddb67dad113ad12b8ccb910b0a30
+  CapacitorCamera: 9650945ce7ecec759b68eee5df899646cf520329
+  CapacitorCommunityExif: 2bfda450d8af6e1b123db0792ab174a90b784a1b
+  CapacitorCordova: f92923f1220293d3ea658126657856f5b7c84ba2
+  CapacitorDevice: e5599fa82274e59220170995826a16095ad20c40
+  CapacitorFilesystem: ea9fae669c8573638db511df5290b3f44ef78edf
+  CapacitorGeolocation: 183586749b7aa474bbfe35597f3499a4e8be4ea2
+  CapacitorMlkitBarcodeScanning: 8209125077e851d131cf848621ceed9791460fa3
+  CapacitorShare: c19ef886b846555a4eca4f085d4414b6cac91d4b
+  CapacitorStatusBar: 9b98299f3d119657ea338c047e0b876714c213ad
+  CapgoCapacitorAudioRecorder: fa947670b49c37d67d7280138200fba71173f532
+  CapgoCapacitorCompass: 7afce0e88874b16f8919ad3e5fcc4e97210152b7
+  CapgoCapacitorSpeechRecognition: f9df67dc4f3a705e4709dca726a145413957ecd2
+  GoogleDataTransport: a24e58982ab3ba2f64d79613e027fe7f57e88539
+  GoogleMLKit: ddd51d7dff36ff28defa69afedd9cdce684fd857
   GoogleToolboxForMac: d1a2cbf009c453f4d6ded37c105e2f67a32206d8
-  GoogleUtilities: 4f2618a4a1e762a1ee134a1e2323bba9843e06da
+  GoogleUtilities: 7dc09b3fa9ecb5c2298b952313d14628b61b9da3
   GTMSessionFetcher: 5aea5ba6bd522a239e236100971f10cb71b96ab6
-  IONFilesystemLib: 21a63377696b2d8fab5632ecfb7d2ac67bddb68a
-  IONGeolocationLib: 20f9d0248a0b5264511fb57a37e25dd2badf797a
-  MLImage: 0ad1c5f50edd027672d8b26b0fee78a8b4a0fc56
-  MLKitBarcodeScanning: 0a3064da0a7f49ac24ceb3cb46a5bc67496facd2
-  MLKitCommon: 07c2c33ae5640e5380beaaa6e4b9c249a205542d
-  MLKitVision: 45e79d68845a2de77e2dd4d7f07947f0ed157b0e
+  IONCameraLib: 729cae576e1a952602ce750a9790b6dc7d7e2e95
+  IONFilesystemLib: 306469e4c563f61de82d7bca2bbfed9e64d1b2d2
+  IONGeolocationLib: a125d4f91ea353652026e5da6e5bee0414a57d37
+  MLImage: 2ab9c968e75f57911c16f4c9d9e8a8e9604a86a1
+  MLKitBarcodeScanning: 72c6437f13a900833b400136be53a8a5d86f42fa
+  MLKitCommon: 26b779f072a182c1603d4c88a101c350cac837b1
+  MLKitVision: fa8dea9012ac59497c79ddbe9ebf32051047ac4c
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
 
-PODFILE CHECKSUM: 6ae14d641e43ba9c43606d1aaf495b6e20da8c2d
+PODFILE CHECKSUM: f1e61930282b252a548523861f53ad14d76bd18a
 
 COCOAPODS: 1.15.2
