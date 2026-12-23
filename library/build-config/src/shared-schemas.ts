@@ -43,7 +43,12 @@ export const DownloadCookieSameSiteSchema = z.enum(['lax', 'strict', 'none']);
 /** Object-store backend for map-layer files (`S3` or `MOCK`). */
 export const AttachmentStorageTypeSchema = z.enum(['S3', 'MOCK']);
 /** Who turns the Couch map-asset queue into spatial workers. */
-export const CapacityProviderTypeSchema = z.enum(['FIXED', 'ECS', 'MOCK']);
+export const CapacityProviderTypeSchema = z.enum([
+  'FIXED',
+  'ECS',
+  'MOCK',
+  'DO_APP_PLATFORM',
+]);
 /** ECS RunTask public IP assignment mode. */
 export const EcsAssignPublicIpSchema = z.enum(['ENABLED', 'DISABLED']);
 /** GDAL worker thread setting (`ALL_CPUS` or a positive integer cap). */

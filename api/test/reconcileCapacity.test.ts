@@ -12,7 +12,10 @@ import {
   reconcileCapacity,
   staleCapacityBonus,
 } from '../src/spatial/reconcileCapacity';
-import {MockCapacityProvider} from '../src/services/capacityProvider';
+import {
+  MockCapacityProvider,
+  type ICapacityProvider,
+} from '../src/services/capacityProvider';
 
 const defaultScale = {
   max: 4,
@@ -289,6 +292,31 @@ describe('reconcileCapacity', () => {
     expect(result).toEqual({needed: 0, ensured: false});
     expect(provider.ensured).toEqual([]);
     expect(provider.running).toBe(1);
+  });
+
+  it('scales down to zero when provider supports scale-down', async () => {
+    let running = 1;
+    const calls: number[] = [];
+    const provider: ICapacityProvider = {
+      supportsScaleDown: true,
+      getCapacity: async () => ({running, pending: 0}),
+      ensureCapacity: async () => undefined,
+      setDesiredCapacity: async desired => {
+        calls.push(desired);
+        running = desired;
+      },
+    };
+
+    const result = await reconcileCapacity({
+      provider,
+      inFlight: 0,
+      unclaimed: 0,
+      ...defaultScale,
+    });
+
+    expect(result).toEqual({needed: 0, ensured: true});
+    expect(calls).toEqual([0]);
+    expect(running).toBe(0);
   });
 
   it('ensures one worker when two jobs are unclaimed and nothing is running', async () => {
