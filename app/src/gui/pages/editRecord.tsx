@@ -26,7 +26,7 @@ import {
   Typography,
 } from '@mui/material';
 import {useQuery} from '@tanstack/react-query';
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   useBlocker,
   useLocation,
@@ -60,8 +60,10 @@ import {useIsOnline, useUiSpecLayout} from '../../utils/customHooks';
 import {tryLocalGetDataDb} from '../../utils/database';
 import {NOTEBOOK_LIST_ROUTE} from '../../utils/remoteProjectRemoval';
 import {useAutoIncrementService} from '../../utils/useIncrementerService';
+import {getSessionChange} from '../../utils/useLeaveThen';
 import {AutoIncrementEditForm} from '../components/autoincrement/edit-form';
 import {NotebookDesignLockedAlert} from '../components/notebook/NotebookSchemaCompatibility';
+import {UnfinishedRecordDialog} from '../components/notebook/UnfinishedRecordDialog';
 import {useTaskLeavePrompt} from '../components/notebook/useTaskLeavePrompt';
 import {theme} from '../themes';
 
@@ -153,9 +155,14 @@ export const EditRecordPage = () => {
   // navigation management
   const [formHandle, setFormHandle] =
     useState<EditableFormManagerHandle | null>(null);
+  const formHandleRef = useRef(formHandle);
+  formHandleRef.current = formHandle;
 
   // Snackbar to explain when navigation is blocked due to pending saves
   const [navBlockedOpen, setNavBlockedOpen] = useState(false);
+
+  // Snackbar to explain that the session was kept, as something did not save
+  const [sessionKeptOpen, setSessionKeptOpen] = useState(false);
 
   // Are we resolving auto incrementer issues?
   const [resolvingAutoIncrementer, setResolvingAutoIncrementer] = useState<{
@@ -191,10 +198,14 @@ export const EditRecordPage = () => {
   );
 
   // Establish the blocker function (blocks on pending form saves, attachment
-  // locks, or background tasks whose scope boundary would be crossed).
+  // locks, background tasks whose scope boundary would be crossed, or ending the
+  // session with the record open).
   const blocker = useBlocker(({currentLocation, nextLocation}) => {
     if (currentLocation.pathname === nextLocation.pathname) {
       return false;
+    }
+    if (formHandle && getSessionChange(nextLocation.state)) {
+      return true;
     }
     if (
       formHandle?.hasPendingChanges() === true ||
@@ -205,6 +216,14 @@ export const EditRecordPage = () => {
     const boundary = evaluateDestinationScope(nextLocation);
     return boundary.crossingTasks.length > 0;
   });
+
+  // Logging out or changing user with the record open. This has its own prompt,
+  // which also deals with pending saves and tasks.
+  const sessionChange =
+    blocker.state === 'blocked' && formHandle
+      ? getSessionChange(blocker.location.state)
+      : undefined;
+  const isSessionChanging = sessionChange !== undefined;
 
   // Asks when a navigation would cross the scope of an active continuous task
   // (e.g. AudioRecorder or GPSTrack).
@@ -231,6 +250,11 @@ export const EditRecordPage = () => {
     // nowhere left to save to and nothing to wait for.
     if (!project) {
       blocker.proceed();
+      return;
+    }
+
+    if (isSessionChanging) {
+      setLeaveTasks([]);
       return;
     }
 
@@ -276,7 +300,14 @@ export const EditRecordPage = () => {
     }
 
     blocker.proceed();
-  }, [blocker, project, formHandle, evaluateDestinationScope, taskStore]);
+  }, [
+    blocker,
+    project,
+    formHandle,
+    isSessionChanging,
+    evaluateDestinationScope,
+    taskStore,
+  ]);
 
   // Also show the snackbar on every browser back/forward attempt that would be blocked
   useEffect(() => {
@@ -538,6 +569,31 @@ export const EditRecordPage = () => {
   const leavePrompts = (
     <>
       {taskLeavePrompt}
+
+      {sessionChange && (
+        <UnfinishedRecordDialog
+          key={sessionChange.id}
+          label={sessionChange.label}
+          formHandle={formHandleRef}
+          onStay={() => blocker.reset?.()}
+          onProceed={() => blocker.proceed?.()}
+          onSaveFailed={() => {
+            setSessionKeptOpen(true);
+            blocker.reset?.();
+          }}
+        />
+      )}
+      <Snackbar
+        open={sessionKeptOpen}
+        autoHideDuration={6000}
+        onClose={() => setSessionKeptOpen(false)}
+        anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
+      >
+        <Alert severity="error" onClose={() => setSessionKeptOpen(false)}>
+          Not everything could be saved, so you are still logged in to the same
+          account.
+        </Alert>
+      </Snackbar>
 
       <Snackbar
         open={navBlockedOpen}

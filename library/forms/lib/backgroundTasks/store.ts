@@ -95,6 +95,8 @@ export class BackgroundTaskStore {
   private readonly sessions = new Map<string, FormSessionHandle>();
   private readonly leases = new Map<string, DetachedRecordLease>();
   private readonly mountedFields = new Map<string, number>();
+  /** Latest known HRID of each record, by record ID. See `setRecordLabel`. */
+  private readonly recordLabels = new Map<string, string>();
   private readonly recordMutexes = new Map<
     string,
     ReturnType<typeof createAsyncMutex>
@@ -187,8 +189,10 @@ export class BackgroundTaskStore {
       fieldId: task.config.fieldId,
       sectionId: task.config.sectionId,
       label: task.config.label,
+      typeBadge: task.config.typeBadge,
       formLabel: task.config.formLabel,
-      recordLabel: task.config.recordLabel,
+      recordLabel:
+        this.recordLabels.get(task.config.recordId) ?? task.config.recordLabel,
       fieldLabel: task.config.fieldLabel,
       kind: task.config.kind,
       scope: task.scope,
@@ -252,7 +256,7 @@ export class BackgroundTaskStore {
       ...config,
       id: `bgalert-${alertIdCounter}`,
       taskId: task.id,
-      source: describeTaskRecord(task.config),
+      source: describeTaskRecord(this.toSnapshot(task)),
       actions: config.actions?.length
         ? config.actions
         : [{id: 'ok', label: 'OK', variant: 'contained'}],
@@ -352,6 +356,22 @@ export class BackgroundTaskStore {
       }
       this.emitChange();
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Record names
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Keeps the name shown for a record's tasks up to date. The one a task starts
+   * with is often still the raw record ID, as the user has yet to fill in the
+   * fields that make up the HRID. Kept even with no task running, for the next
+   * one to use.
+   */
+  setRecordLabel(recordId: string, recordLabel: string | undefined): void {
+    if (!recordLabel || this.recordLabels.get(recordId) === recordLabel) return;
+    this.recordLabels.set(recordId, recordLabel);
+    this.emitChange();
   }
 
   // ---------------------------------------------------------------------------
@@ -588,6 +608,8 @@ export class BackgroundTaskStore {
         bumpRecordUpdatedAt: true,
       });
       lease.updatedAt = Date.now();
+      // Already read, so this picks up edits from other devices for free
+      this.setRecordLabel(recordId, current.context.hrid);
     };
 
     const waitForAttachBarrierIfNeeded = async () => {
@@ -925,6 +947,9 @@ export class BackgroundTaskStore {
     if (status !== 'failed') task.hasUnsavedData = false;
     task.completedAt = Date.now();
     task.updatedAt = task.completedAt;
+    // What it was last doing, such as "Saving…", is no longer true
+    task.progress = undefined;
+    task.degradedReason = null;
     task.controls =
       status === 'failed'
         ? [{id: 'retry', label: 'Retry', icon: 'retry', color: 'primary'}]
@@ -1005,6 +1030,10 @@ export class BackgroundTaskStore {
     if (!task || !isActiveTaskStatus(task.status)) return;
 
     task.status = 'completing';
+    // Both are about the work that is ending. The task can still report on its
+    // final save.
+    task.progress = undefined;
+    task.controls = [];
     task.updatedAt = Date.now();
     this.emitChange();
 
@@ -1390,6 +1419,7 @@ export class BackgroundTaskStore {
     this.tasks.clear();
     this.sessions.clear();
     this.leases.clear();
+    this.recordLabels.clear();
     this.exclusiveOwners.clear();
     this.emitChange();
   }

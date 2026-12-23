@@ -27,6 +27,7 @@ function createMockServices(
   let revCounter = 1;
   let heads = ['rev-1'];
   let attCounter = 0;
+  const hrids: Record<string, string> = {};
 
   const createRevision = vi.fn(
     async ({recordId, revisionId}: {recordId: string; revisionId: string}) => {
@@ -44,6 +45,7 @@ function createMockServices(
       return {
         data: structuredClone(revisions[id] ?? initialData[recordId] ?? {}),
         context: {
+          hrid: hrids[recordId] ?? recordId,
           record: {
             _id: recordId,
             heads: [id],
@@ -107,6 +109,7 @@ function createMockServices(
   return {
     services,
     revisions,
+    hrids,
     mocks: {
       createRevision,
       getExistingFormData,
@@ -856,5 +859,88 @@ describe('BackgroundTaskStore', () => {
       ).toEqual({type: 'withdrawn'});
       expect(store.getAlerts()).toEqual([]);
     }
+  });
+
+  it('shares the type badge, and drops progress and problems once finished', async () => {
+    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const finish = createDeferred();
+    const typeBadge = {label: 'GPS track'};
+    const id = store.registerTask({
+      recordId: 'rec-1',
+      formId: 'Survey',
+      fieldId: 'track',
+      label: 'Track',
+      typeBadge,
+      kind: 'continuous',
+      scope: 'lineage',
+      onLeaveScope: 'confirm',
+      initialMeta: {},
+      run: async ctx => {
+        ctx.reportProgress({mode: 'indeterminate', label: 'Saving…'});
+        ctx.setDegraded('No signal');
+        await finish.promise;
+      },
+    });
+    expect(getTask(store, id)).toMatchObject({
+      typeBadge,
+      progress: {label: 'Saving…'},
+      degradedReason: 'No signal',
+    });
+
+    finish.resolve();
+    await vi.waitFor(() =>
+      expect(getTask(store, id)?.status).toBe('completed')
+    );
+    expect(getTask(store, id)?.progress).toBeUndefined();
+    expect(getTask(store, id)?.degradedReason).toBeNull();
+  });
+
+  it('names a record by its latest HRID, for running and later tasks', async () => {
+    const {services, hrids} = createMockServices();
+    const store = new BackgroundTaskStore({
+      projectId: 'p',
+      mode: 'full',
+      services,
+    });
+    let ctx!: TaskRunContext;
+    const register = (fieldId: string) =>
+      store.registerTask<unknown>({
+        recordId: 'rec-1',
+        formId: 'Survey',
+        formLabel: 'Survey',
+        // Copied when the form opened, before the user had filled it in
+        recordLabel: 'rec-1',
+        fieldId,
+        label: 'Track',
+        kind: 'continuous',
+        scope: 'notebook',
+        onLeaveScope: 'confirm',
+        initialMeta: {},
+        run: c => {
+          ctx = c;
+          return new Promise(() => undefined);
+        },
+      });
+    const first = register('a');
+    expect(getTask(store, first)?.recordLabel).toBe('rec-1');
+
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.setRecordLabel('rec-1', 'Site 42');
+    store.setRecordLabel('rec-1', 'Site 42');
+    store.setRecordLabel('rec-1', undefined);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(getTask(store, first)?.recordLabel).toBe('Site 42');
+
+    const second = register('b');
+    expect(getTask(store, second)?.recordLabel).toBe('Site 42');
+    void ctx.alert({severity: 'info', title: 'Hello'});
+    expect(store.getAlerts()[0].source).toBe('Survey · Site 42');
+
+    // Renamed on another device, and picked up by a save with no form open
+    hrids['rec-1'] = 'Site 43';
+    await ctx.field.updateData(() => 'point');
+    expect(getTask(store, first)?.recordLabel).toBe('Site 43');
+    await store.disposeAll();
   });
 });

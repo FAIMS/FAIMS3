@@ -22,15 +22,50 @@ import {
   shouldAcceptSample,
 } from './trackUtils';
 
-const {getCurrentPosition} = vi.hoisted(() => ({
-  getCurrentPosition: vi.fn(),
-}));
+/** `getFix` gives the device's next fix. The rest pass it on. */
+const {getFix, getCurrentPosition, watchPosition, clearWatch} = vi.hoisted(
+  () => ({
+    getFix: vi.fn(),
+    getCurrentPosition: vi.fn(),
+    watchPosition: vi.fn(),
+    clearWatch: vi.fn(),
+  })
+);
 
 vi.mock('@capacitor/geolocation', () => ({
-  Geolocation: {
-    getCurrentPosition,
-  },
+  Geolocation: {getCurrentPosition, watchPosition, clearWatch},
 }));
+
+type WatchCallback = (position: unknown, err?: unknown) => void;
+
+/** Timers of the watches that are running, by ID. */
+const watches = new Map<string, ReturnType<typeof setInterval>>();
+
+/** Makes a device whose watches give a fix at once, then every 2 seconds. */
+function mockDevice() {
+  watches.clear();
+  getFix.mockReset();
+  getCurrentPosition.mockReset().mockImplementation(() => getFix());
+  watchPosition
+    .mockReset()
+    .mockImplementation(async (_options: unknown, callback: WatchCallback) => {
+      const id = `watch-${watchPosition.mock.calls.length}`;
+      const giveFix = async () => {
+        try {
+          callback(await getFix());
+        } catch (err) {
+          callback(null, err);
+        }
+      };
+      watches.set(id, setInterval(giveFix, 2000));
+      void giveFix();
+      return id;
+    });
+  clearWatch.mockReset().mockImplementation(async ({id}: {id: string}) => {
+    clearInterval(watches.get(id));
+    watches.delete(id);
+  });
+}
 
 vi.mock('../../../components/maps/MapPreview', () => ({
   MapPreview: ({value}: {value: GPSTrackFeature}) => (
@@ -136,8 +171,8 @@ describe('GPSTrack trackUtils', () => {
 describe('GPSTrack background task integration', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.clearAllMocks();
     locationSource.reset();
+    mockDevice();
   });
 
   afterEach(() => {
@@ -152,7 +187,7 @@ describe('GPSTrack background task integration', () => {
       [151.202, -33.86],
       [151.203, -33.86],
     ];
-    getCurrentPosition.mockImplementation(async () => {
+    getFix.mockImplementation(async () => {
       const [lon, lat] = coords[Math.min(callIndex, coords.length - 1)];
       callIndex += 1;
       return makePosition(lon, lat, 1000 + callIndex * 2000);
@@ -281,7 +316,7 @@ describe('GPSTrack background task integration', () => {
     });
 
     // First sample is captured & saved immediately as a Point
-    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(getFix).toHaveBeenCalledTimes(1);
     expect((attachedData as GPSTrackFeature | null)?.geometry.type).toBe(
       'Point'
     );
@@ -322,7 +357,7 @@ describe('GPSTrack background task integration', () => {
 
   it('fails when the final save fails, and retry stores the buffered points', async () => {
     let calls = 0;
-    getCurrentPosition.mockImplementation(async () => {
+    getFix.mockImplementation(async () => {
       calls += 1;
       return makePosition(151.2 + calls / 1000, -33.86, calls * 1000);
     });
@@ -409,12 +444,12 @@ describe('GPSTrack background task integration', () => {
     expect(getTask(store, task.id)?.status).toBe('completed');
     expect(saved!.properties.pointCount).toBe(3);
     // The retry only saves; it does not resume recording
-    expect(getCurrentPosition).toHaveBeenCalledTimes(3);
+    expect(getFix).toHaveBeenCalledTimes(3);
   });
 
   it('stops straight away when asked before the first fix arrives', async () => {
     let deliverFix!: (position: unknown) => void;
-    getCurrentPosition.mockImplementation(
+    getFix.mockImplementation(
       () =>
         new Promise(resolve => {
           deliverFix = resolve;
@@ -467,7 +502,7 @@ describe('GPSTrack background task integration', () => {
       deliverFix(makePosition(151.2, -33.86, 1000));
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(getFix).toHaveBeenCalledTimes(1);
     expect(
       screen.getByRole('button', {name: 'Start GPS Track'})
     ).toBeInTheDocument();
@@ -475,7 +510,7 @@ describe('GPSTrack background task integration', () => {
 
   it('records overlapping tracks that share fixes and stop independently', async () => {
     let fixes = 0;
-    getCurrentPosition.mockImplementation(async () => {
+    getFix.mockImplementation(async () => {
       fixes += 1;
       return makePosition(151.2 + fixes / 1000, -33.86, fixes * 1000);
     });
@@ -542,21 +577,25 @@ describe('GPSTrack background task integration', () => {
       fireEvent.click(screen.getByRole('button', {name: 'Start survey'}));
       await vi.advanceTimersByTimeAsync(4500);
     });
-    expect(getCurrentPosition).toHaveBeenCalledTimes(3);
+    expect(getFix).toHaveBeenCalledTimes(3);
 
-    // The fence starts from a new fix, not the survey's half-second-old one
+    // The fence waits for a new fix, not the survey's half-second-old one
     await act(async () => {
       fireEvent.click(screen.getByRole('button', {name: 'Start fence'}));
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(getCurrentPosition).toHaveBeenCalledTimes(4);
-    expect(getActiveTasks(store)).toHaveLength(2);
-
-    // Then it adds no requests of its own: at 8.5s it reuses the 8s fix
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4200);
+    const active = getActiveTasks(store);
+    expect(active).toHaveLength(2);
+    expect(active.find(t => t.fieldId === 'fence')?.meta).toMatchObject({
+      pointCount: 0,
     });
-    expect(getCurrentPosition).toHaveBeenCalledTimes(6);
+
+    // It samples from the survey's watch, at 6 and 10 seconds
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(watchPosition).toHaveBeenCalledTimes(1);
+    expect(getCurrentPosition).not.toHaveBeenCalled();
 
     const fence = getActiveTasks(store).find(t => t.fieldId === 'fence')!;
     await act(async () => {
@@ -575,14 +614,14 @@ describe('GPSTrack background task integration', () => {
       await store.stopTask(survey.id);
     });
     expect(saved.survey!.properties.points.map(p => p.timestamp)).toEqual([
-      1000, 2000, 3000, 5000, 6000, 7000,
+      1000, 2000, 3000, 4000, 5000, 6000, 7000,
     ]);
     expect(saved.fence!.properties.pointCount).toBe(2);
   });
 
   it('continues a saved track, and saves on pause and when the app goes to the background', async () => {
     let fixes = 0;
-    getCurrentPosition.mockImplementation(async () => {
+    getFix.mockImplementation(async () => {
       fixes += 1;
       return makePosition(151.2 + fixes / 1000, -33.86, 10_000 + fixes * 1000);
     });
@@ -751,7 +790,7 @@ describe('GPSTrack background task integration', () => {
 
   it('keeps warning about a failed save until one works, including while paused', async () => {
     let fixes = 0;
-    getCurrentPosition.mockImplementation(async () => {
+    getFix.mockImplementation(async () => {
       fixes += 1;
       return makePosition(151.2 + fixes / 1000, -33.86, fixes * 1000);
     });
@@ -788,7 +827,7 @@ describe('GPSTrack background task integration', () => {
   });
 
   it('drops a fix that arrives after pausing, and takes a new one on resuming', async () => {
-    getCurrentPosition.mockResolvedValueOnce(makePosition(151.2, -33.86, 1000));
+    getFix.mockResolvedValueOnce(makePosition(151.2, -33.86, 1000));
     const {store, savedPoints} = renderTrack(async () => undefined);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', {name: 'Start GPS Track'}));
@@ -796,7 +835,7 @@ describe('GPSTrack background task integration', () => {
     });
 
     let deliverFix!: (position: unknown) => void;
-    getCurrentPosition.mockImplementationOnce(
+    getFix.mockImplementationOnce(
       () =>
         new Promise(resolve => {
           deliverFix = resolve;
@@ -810,7 +849,7 @@ describe('GPSTrack background task integration', () => {
     });
     expect(store.getSnapshots()[0].meta).toMatchObject({pointCount: 1});
 
-    getCurrentPosition.mockResolvedValue(makePosition(151.4, -33.86, 3000));
+    getFix.mockResolvedValue(makePosition(151.4, -33.86, 3000));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', {name: 'Resume'}));
       await vi.advanceTimersByTimeAsync(0);
@@ -824,7 +863,7 @@ describe('GPSTrack background task integration', () => {
 
   const mockMovingFixes = () => {
     let fixes = 0;
-    getCurrentPosition.mockImplementation(async () => {
+    getFix.mockImplementation(async () => {
       fixes += 1;
       return makePosition(151.2 + fixes / 1000, -33.86, fixes * 1000);
     });
@@ -836,6 +875,116 @@ describe('GPSTrack background task integration', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
   };
+
+  const click = (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole('button', {name}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  const emit = (
+    store: BackgroundTaskStore,
+    event: 'app:foreground' | 'app:background'
+  ) =>
+    act(async () => {
+      // The browser and the device both report it
+      await store.emitAppEvent(event);
+      await store.emitAppEvent(event);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+  it('says when it is waiting for a signal, until a fix comes', async () => {
+    mockMovingFixes();
+    const {store} = renderTrack(async () => undefined);
+    await startTrack();
+    expect(store.getSnapshots()[0].typeBadge?.label).toBe('GPS track');
+
+    getFix.mockRejectedValueOnce(new Error('unavailable'));
+    await wait(2000);
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'degraded',
+      degradedReason: 'Waiting for GPS signal…',
+      meta: {pointCount: 1, permissionError: false},
+    });
+
+    await wait(2000);
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'running',
+      degradedReason: null,
+      meta: {pointCount: 2},
+    });
+    expect(watches.size).toBe(1);
+  });
+
+  it('fails when location is refused at the start, and lets go of the device', async () => {
+    getFix.mockRejectedValue({message: 'Location permission was denied.'});
+    const {store} = renderTrack(async () => undefined);
+    await startTrack();
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'failed',
+      error: 'Location permission denied.',
+      meta: {permissionError: true},
+    });
+    await wait(120_000);
+    expect(watchPosition).toHaveBeenCalledTimes(1);
+    expect(watches.size).toBe(0);
+  });
+
+  it('recovers by itself on returning to the app', async () => {
+    mockMovingFixes();
+    const {store} = renderTrack(async () => undefined);
+    await startTrack();
+    await emit(store, 'app:background');
+    // The device stops giving fixes while the app is away
+    getFix.mockImplementation(() => new Promise(() => {}));
+    await wait(60_000);
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'degraded',
+      meta: {pointCount: 1},
+    });
+
+    getFix.mockReset();
+    getFix.mockImplementation(async () =>
+      makePosition(151.4 + Date.now() / 1e13, -33.86, Date.now())
+    );
+    const startsBefore = watchPosition.mock.calls.length;
+    await emit(store, 'app:foreground');
+    expect(watchPosition).toHaveBeenCalledTimes(startsBefore + 1);
+    expect(watches.size).toBe(1);
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'running',
+      degradedReason: null,
+      meta: {pointCount: 2},
+    });
+    await wait(2000);
+    expect(store.getSnapshots()[0].meta).toMatchObject({pointCount: 3});
+  });
+
+  it('stays paused on returning to the app', async () => {
+    mockMovingFixes();
+    const {store} = renderTrack(async () => undefined);
+    await startTrack();
+    await click('Pause');
+    expect(watches.size).toBe(0);
+
+    await emit(store, 'app:background');
+    await wait(5000);
+    await emit(store, 'app:foreground');
+    await wait(60_000);
+    expect(watchPosition).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshots()[0]).toMatchObject({
+      status: 'paused',
+      meta: {pointCount: 1, isPaused: true},
+    });
+
+    await click('Resume');
+    expect(store.getSnapshots()[0].meta).toMatchObject({pointCount: 2});
+  });
 
   it('warns before the point limit, then stops, saves and says so', async () => {
     mockMovingFixes();

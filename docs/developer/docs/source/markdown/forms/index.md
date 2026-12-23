@@ -65,6 +65,31 @@ const response = await ctx.alert({
 `TaskAlertHost` shows alerts one at a time. They only appear inside the app, not
 as system notifications.
 
+`BackgroundTaskBar` and `BackgroundTaskDrawer` show each task's type, state and
+progress:
+
+- Set `typeBadge` when registering a task to say what type of work it is, such
+  as `{label: 'GPS track', icon: <RouteIcon />}`. Give it an icon if you can: on
+  small screens the bar has no room for the label.
+- A progress bar only appears when it means something. A task that reports
+  `{mode: 'determinate', value}` gets one with its percentage. Otherwise only
+  `finite` tasks, and tasks saving after being stopped, get a moving one. A
+  `continuous` task with no value shows its status instead, such as "Running" or
+  "Paused".
+- `progress.label` is shown in every case, so use it to say what is happening,
+  such as "Uploading photo 2 of 5". It is cleared when the task is stopped, and
+  again when it finishes.
+- Tasks are named by their record's current HRID, which the open form passes to
+  `setRecordLabel` after each save. The `recordLabel` a task registers with is
+  only a starting point.
+
+All GPS tracks get their locations from one shared `locationSource`
+(`GPSTrack/locationSource.ts`). If any track samples more often than every 15
+seconds, one continuous watch feeds them all. Otherwise it makes a single
+request as each sample falls due. On iOS, location accuracy is one setting for
+the whole app, so use `singleFixAccuracy` when getting a location elsewhere, or
+a track that is recording may lose accuracy.
+
 ### Special Fields
 
 | Document                                                                     | Description            |

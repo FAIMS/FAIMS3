@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, {useMemo, useState} from 'react';
-import ErrorIcon from '@mui/icons-material/Error';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import PauseIcon from '@mui/icons-material/Pause';
-import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import {
   Box,
   Chip,
-  CircularProgress,
   IconButton,
   LinearProgress,
   Paper,
@@ -21,11 +17,20 @@ import {useBackgroundTaskStore} from '../context';
 import {useBackgroundTasks} from '../hooks';
 import {
   BackgroundTaskSnapshot,
-  describeTaskRecord,
+  describeTaskOrigin,
+  getTaskOrigins,
   isActiveTaskStatus,
+  TaskOrigin,
 } from '../types';
 import {BackgroundTaskDrawer} from './BackgroundTaskDrawer';
 import {renderTaskControlIcon} from './taskControlIcon';
+import {
+  getTaskActivity,
+  getTaskProgressBar,
+  getTaskStatusLabel,
+  TaskStatusIcon,
+} from './taskStatus';
+import {TaskTypeChip} from './TaskTypeChip';
 
 /** Shared by the bar's text so that its different sizes line up */
 const LINE_HEIGHT = '20px';
@@ -64,6 +69,17 @@ function pickPrimaryTask(
   );
 }
 
+/** What the bar says about how its task is going. */
+function getBarDetail(task: BackgroundTaskSnapshot): string {
+  return (
+    (task.status === 'failed' ? task.error : undefined) ??
+    // The problem matters more than the count or time it would replace
+    (task.status === 'degraded' ? task.degradedReason : undefined) ??
+    getTaskActivity(task) ??
+    getTaskStatusLabel(task)
+  );
+}
+
 /**
  * Compact persistent status bar rendered at the top of a notebook route shell
  * whenever one or more background tasks are active or need attention.
@@ -92,21 +108,27 @@ export const BackgroundTaskBar: React.FC = () => {
   const extraCount = Math.max(0, visibleTasks.length - 1);
   const isError = primary?.status === 'failed';
   const isDegraded = primary?.status === 'degraded';
-  const isPaused = primary?.status === 'paused';
-  const isContinuousRunning =
-    primary?.kind === 'continuous' &&
-    (primary.status === 'running' || primary.status === 'degraded');
+  const isRecording =
+    primary?.kind === 'continuous' && primary.status !== 'completing';
 
   const borderColor = isError
     ? theme.palette.error.main
     : isDegraded
       ? theme.palette.warning.main
-      : primary?.kind === 'continuous'
+      : isRecording
         ? theme.palette.error.light
         : theme.palette.primary.main;
 
-  const detail =
-    (isError ? primary?.error : undefined) ?? primary?.progress?.label;
+  // Only named when it is not obvious: the task is not from the open record, or
+  // there are others that it could be confused with. Uses every task, as the
+  // drawer does, so that both give a record the same name.
+  const spansRecords = new Set(visibleTasks.map(t => t.recordId)).size > 1;
+  const origin =
+    primary && (!primary.isRecordAttached || spansRecords)
+      ? getTaskOrigins(allTasks).get(primary.recordId)
+      : undefined;
+
+  const progressValue = primary && getTaskProgressBar(primary)?.value;
 
   // Show at most 2 quick inline actions in the compact bar; full controls live in the drawer
   const quickControls = (primary?.controls ?? []).slice(0, 2);
@@ -164,48 +186,24 @@ export const BackgroundTaskBar: React.FC = () => {
                 cursor: 'pointer',
               }}
             >
-              {isError ? (
-                <ErrorIcon
-                  fontSize="small"
-                  color="error"
-                  sx={{flexShrink: 0}}
-                />
-              ) : isDegraded ? (
-                <WarningAmberIcon
-                  fontSize="small"
-                  color="warning"
-                  sx={{flexShrink: 0}}
-                />
-              ) : isContinuousRunning ? (
-                <Box
-                  aria-hidden
-                  sx={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: '50%',
-                    bgcolor: 'error.main',
-                    flexShrink: 0,
-                    '@keyframes bgTaskPulse': {
-                      '0%': {opacity: 1, transform: 'scale(1)'},
-                      '50%': {opacity: 0.35, transform: 'scale(0.85)'},
-                      '100%': {opacity: 1, transform: 'scale(1)'},
-                    },
-                    animation: 'bgTaskPulse 1.4s ease-in-out infinite',
-                  }}
-                />
-              ) : isPaused ? (
-                <PauseIcon
-                  fontSize="small"
-                  color="action"
-                  sx={{flexShrink: 0}}
-                />
-              ) : (
-                <CircularProgress size={16} sx={{flexShrink: 0}} />
-              )}
+              <Box
+                role="img"
+                aria-label={getTaskStatusLabel(primary)}
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  // Fits every icon, so the text stays put between states
+                  width: 20,
+                  flexShrink: 0,
+                }}
+              >
+                <TaskStatusIcon task={primary} />
+              </Box>
 
-              {/* Two lines on phones and one on wider screens. Lines are cut
-                  short rather than wrapped, so the bar stays the same height
-                  and centred as the progress text changes. */}
+              {/* One line on wide screens. On phones the name, origin (if
+                  needed) and progress each get their own. Lines are cut short
+                  rather than wrapped, so the bar stays the same height and
+                  centred as the progress text changes. */}
               <Stack
                 direction={{xs: 'column', sm: 'row'}}
                 sx={{
@@ -219,6 +217,9 @@ export const BackgroundTaskBar: React.FC = () => {
                   direction="row"
                   sx={{alignItems: 'center', columnGap: 0.75, minWidth: 0}}
                 >
+                  {primary.typeBadge && (
+                    <TaskTypeChip badge={primary.typeBadge} compact />
+                  )}
                   <Typography
                     variant="body2"
                     noWrap
@@ -226,37 +227,23 @@ export const BackgroundTaskBar: React.FC = () => {
                   >
                     {primary.label}
                   </Typography>
-                  {!primary.isRecordAttached && (
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={describeTaskRecord(primary)}
-                      sx={{
-                        // No room beside the name on phones; the drawer has it
-                        display: {xs: 'none', sm: 'inline-flex'},
-                        height: 20,
-                        maxWidth: 220,
-                        flexShrink: 0,
-                        fontSize: '0.7rem',
-                      }}
-                    />
-                  )}
                 </Stack>
-                {detail && (
-                  <Typography
-                    variant="caption"
-                    color={isError ? 'error' : 'text.secondary'}
-                    noWrap
-                    sx={{
-                      lineHeight: LINE_HEIGHT,
-                      // Keeps digits the same width, so counts don't jitter
-                      fontVariantNumeric: 'tabular-nums',
-                      flexShrink: {sm: isError ? 1 : 0},
-                    }}
-                  >
-                    {detail}
-                  </Typography>
-                )}
+                {origin && <BarOrigin origin={origin} />}
+                <Typography
+                  variant="caption"
+                  color={isError ? 'error' : 'text.secondary'}
+                  noWrap
+                  sx={{
+                    lineHeight: LINE_HEIGHT,
+                    // Keeps digits the same width, so counts don't jitter
+                    fontVariantNumeric: 'tabular-nums',
+                    // Problems can be long, unlike counts and times
+                    flexShrink: {sm: isError || isDegraded ? 1 : 0},
+                  }}
+                >
+                  {getBarDetail(primary)}
+                  {progressValue !== undefined && ` · ${progressValue}%`}
+                </Typography>
               </Stack>
 
               {extraCount > 0 && (
@@ -264,7 +251,20 @@ export const BackgroundTaskBar: React.FC = () => {
                   size="small"
                   color="primary"
                   variant="outlined"
-                  label={`+${extraCount} more`}
+                  role="img"
+                  aria-label={`${extraCount} more`}
+                  label={
+                    <>
+                      +{extraCount}
+                      {/* On phones the task's name needs the room */}
+                      <Box
+                        component="span"
+                        sx={{display: {xs: 'none', sm: 'inline'}}}
+                      >
+                        {' more'}
+                      </Box>
+                    </>
+                  }
                   sx={{height: 22, flexShrink: 0}}
                 />
               )}
@@ -314,15 +314,15 @@ export const BackgroundTaskBar: React.FC = () => {
             </Stack>
           </Box>
 
-          {primary.progress?.mode === 'determinate' &&
-            typeof primary.progress.value === 'number' &&
-            isActiveTaskStatus(primary.status) && (
-              <LinearProgress
-                variant="determinate"
-                value={primary.progress.value}
-                sx={{height: 2}}
-              />
-            )}
+          {/* Work of unknown length has the spinner instead */}
+          {progressValue !== undefined && (
+            <LinearProgress
+              variant="determinate"
+              value={progressValue}
+              aria-label={`${primary.label}: ${getBarDetail(primary)}`}
+              sx={{height: 2}}
+            />
+          )}
         </Paper>
       )}
 
@@ -332,5 +332,67 @@ export const BackgroundTaskBar: React.FC = () => {
         tasks={allTasks}
       />
     </>
+  );
+};
+
+/** End of a long record name that is always shown */
+const RECORD_NAME_TAIL_LENGTH = 8;
+
+const CUT_SHORT = {
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'pre',
+} as const;
+
+/**
+ * The form and record a task came from. If they do not fit, both are cut short,
+ * but not the end of the record's name. HRIDs of one form often start the same
+ * and end in a number, so without the end they look alike.
+ */
+const BarOrigin: React.FC<{origin: TaskOrigin}> = ({origin}) => {
+  const {formLabel, recordName = ''} = origin;
+  const tailStart =
+    recordName.length > 2 * RECORD_NAME_TAIL_LENGTH
+      ? recordName.length - RECORD_NAME_TAIL_LENGTH
+      : 0;
+  return (
+    <Typography
+      variant="caption"
+      component="div"
+      title={describeTaskOrigin(origin)}
+      data-testid="background-task-bar-origin"
+      sx={{
+        display: 'flex',
+        minWidth: 0,
+        maxWidth: {sm: 260},
+        lineHeight: LINE_HEIGHT,
+        fontWeight: 600,
+        // Set apart as a chip where it shares a line
+        px: {sm: 1},
+        border: {sm: 1},
+        borderColor: {sm: 'divider'},
+        borderRadius: {sm: 4},
+      }}
+    >
+      {formLabel && (
+        <Box component="span" sx={CUT_SHORT}>
+          {formLabel}
+        </Box>
+      )}
+      {formLabel && recordName && (
+        <Box component="span" sx={{whiteSpace: 'pre'}}>
+          {' · '}
+        </Box>
+      )}
+      {tailStart > 0 && (
+        <Box component="span" sx={CUT_SHORT}>
+          {recordName.slice(0, tailStart)}
+        </Box>
+      )}
+      <Box component="span" sx={{whiteSpace: 'pre', flexShrink: 0}}>
+        {recordName.slice(tailStart)}
+      </Box>
+    </Typography>
   );
 };

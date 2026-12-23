@@ -7,6 +7,7 @@
 
 import {Geolocation, Position} from '@capacitor/geolocation';
 import {useQuery, useQueryClient, UseQueryResult} from '@tanstack/react-query';
+import {singleFixAccuracy} from '../locationAccuracy';
 import {logInfo, logWarn} from '../logging';
 
 export interface LocationOptions {
@@ -63,14 +64,14 @@ export function useCurrentLocation(
       try {
         // First try to get a quick response using cached position
         const cachedPosition = await Geolocation.getCurrentPosition({
-          enableHighAccuracy: false,
+          enableHighAccuracy: singleFixAccuracy(false),
           timeout: 1000, // Short timeout
           maximumAge: 60000, // Use positions up to 1 minute old
         });
 
         // Start fetching the accurate position in the background
         const accuratePositionPromise = Geolocation.getCurrentPosition({
-          enableHighAccuracy: enableHighAccuracy,
+          enableHighAccuracy: singleFixAccuracy(enableHighAccuracy),
           timeout: 15000, // Longer timeout for accuracy
           maximumAge: 0, // Force fresh position
         });
@@ -102,7 +103,7 @@ export function useCurrentLocation(
         // If cached position fails, fall back to accurate position
         logInfo('No cached position available, getting accurate position...');
         const position = await Geolocation.getCurrentPosition({
-          enableHighAccuracy: enableHighAccuracy,
+          enableHighAccuracy: singleFixAccuracy(enableHighAccuracy),
           timeout: 15000,
           maximumAge: 0,
         });

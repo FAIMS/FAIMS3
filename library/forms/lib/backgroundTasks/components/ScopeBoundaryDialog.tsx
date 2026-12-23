@@ -14,7 +14,11 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
-import {BackgroundTaskSnapshot, describeTaskRecord} from '../types';
+import {
+  BackgroundTaskSnapshot,
+  describeTaskOrigin,
+  getTaskOrigins,
+} from '../types';
 
 /** Props for `ScopeBoundaryDialog`; `tasks` are those the navigation would affect. */
 export interface ScopeBoundaryDialogProps {
@@ -70,6 +74,7 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
     !hasFailed &&
     tasks.every(t => t.allowPromoteToNotebook);
 
+  const origins = getTaskOrigins(tasks);
   const heading =
     tasks.length === 1
       ? `${tasks[0].label} is ${stateText}`
@@ -112,7 +117,9 @@ export const ScopeBoundaryDialog: React.FC<ScopeBoundaryDialogProps> = ({
                     <Chip
                       size="small"
                       variant="outlined"
-                      label={describeTaskRecord(task)}
+                      label={describeTaskOrigin(
+                        origins.get(task.recordId) ?? {}
+                      )}
                     />
                   </Stack>
                 }

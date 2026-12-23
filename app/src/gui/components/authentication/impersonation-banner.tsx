@@ -8,14 +8,13 @@
 
 import {Button, Typography} from '@mui/material';
 import Alert from '@mui/material/Alert';
-import {useNavigate} from 'react-router-dom';
-import * as ROUTES from '../../../constants/routes';
 import {
   selectActiveUser,
   selectIsImpersonating,
   stopImpersonation,
 } from '../../../context/slices/authSlice';
 import {useAppDispatch, useAppSelector} from '../../../context/store';
+import {useLeaveThen} from '../../../utils/useLeaveThen';
 
 /**
  * Renders a prominent banner while the active session is an impersonation
@@ -25,7 +24,7 @@ export default function ImpersonationBanner() {
   const isImpersonating = useAppSelector(selectIsImpersonating);
   const activeUser = useAppSelector(selectActiveUser);
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
+  const leaveThen = useLeaveThen();
 
   if (!isImpersonating || !activeUser) {
     return null;
@@ -34,10 +33,10 @@ export default function ImpersonationBanner() {
   const impersonatedName =
     activeUser.parsedToken.name || activeUser.parsedToken.username;
 
-  const handleReturn = async () => {
-    await dispatch(stopImpersonation());
-    navigate(ROUTES.INDEX);
-  };
+  const handleReturn = () =>
+    leaveThen('Return to your account', () => dispatch(stopImpersonation()), {
+      goHome: true,
+    });
 
   return (
     <Alert

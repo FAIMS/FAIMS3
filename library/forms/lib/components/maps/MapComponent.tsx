@@ -10,6 +10,7 @@
  * - Integration with parent component through callback
  */
 
+import {Capacitor} from '@capacitor/core';
 import {Geolocation, Position} from '@capacitor/geolocation';
 import {Box} from '@mui/material';
 import {View} from 'ol';
@@ -96,6 +97,14 @@ const MAP_VIEW_FIT_PADDING_PX = [24, 24, 24, 24];
 const GPS_HEADING_MIN_SPEED_MPS = 0.5;
 // fallback to Sydney
 const FALLBACK_MAP_CENTER: [number, number] = [151.2093, -33.8688];
+/** Wait before watching the location again after an error on iOS. */
+const IOS_WATCH_RESTART_MS = 10_000;
+
+function clearGpsWatch(id: string): void {
+  Geolocation.clearWatch({id}).catch(error =>
+    logWarn('Failed to clear GPS watch:', error)
+  );
+}
 
 /**
  * Instant jump when duration is omitted. `view.animate` treats a missing
@@ -356,48 +365,62 @@ const MapComponentImpl = (props: MapComponentProps) => {
     //   max wait for a fix, not an interval; the browser chooses the rate.
     // `coords.heading` is GPS course-over-ground and only changes with a fix.
     // The bearing triangle prefers the device compass and uses GPS as fallback.
-    Geolocation.watchPosition(
-      {
-        enableHighAccuracy: true,
-        timeout: 1000,
-        maximumAge: 0,
-        minimumUpdateInterval: 1000,
-      },
-      (position, err) => {
-        if (!mapMountedRef.current) {
-          return;
-        }
+    const startWatch = () => {
+      let hasEnded = false;
+      Geolocation.watchPosition(
+        {
+          enableHighAccuracy: true,
+          timeout: 1000,
+          maximumAge: 0,
+          minimumUpdateInterval: 1000,
+        },
+        (position, err) => {
+          if (!mapMountedRef.current || hasEnded) {
+            return;
+          }
 
-        if (err) {
-          logWarn('Geolocation error:', err.message || err);
-          setLocationAvailable(false);
-          return;
+          if (err) {
+            logWarn('Geolocation error:', err.message || err);
+            setLocationAvailable(false);
+            // After an error iOS gives no more locations to anything in the app,
+            // including a GPS track, until every watch has been cleared.
+            if (Capacitor.getPlatform() === 'ios') {
+              hasEnded = true;
+              if (watchIdRef.current !== null) {
+                clearGpsWatch(watchIdRef.current);
+                watchIdRef.current = null;
+              }
+              setTimeout(() => {
+                if (mapMountedRef.current) startWatch();
+              }, IOS_WATCH_RESTART_MS);
+            }
+            return;
+          }
+          if (position) {
+            liveLocationRef.current = position;
+            liveCursor.updateCursorLocation(position);
+            // Persist so the next map open uses this location instead of Sydney
+            saveLastLocation([
+              position.coords.longitude,
+              position.coords.latitude,
+            ]);
+            setLocationAvailable(true);
+          }
         }
-        if (position) {
-          liveLocationRef.current = position;
-          liveCursor.updateCursorLocation(position);
-          // Persist so the next map open uses this location instead of Sydney
-          saveLastLocation([
-            position.coords.longitude,
-            position.coords.latitude,
-          ]);
-          setLocationAvailable(true);
-        }
-      }
-    )
-      .then(id => {
-        if (!mapMountedRef.current) {
-          void Geolocation.clearWatch({id}).catch(error =>
-            logWarn('Failed to clear GPS watch on unmount:', error)
-          );
-          return;
-        }
+      )
+        .then(id => {
+          if (!mapMountedRef.current || hasEnded) {
+            clearGpsWatch(id);
+            return;
+          }
 
-        watchIdRef.current = id;
-      })
-      .catch(error => {
-        logWarn('Failed to start GPS watch:', error);
-      });
+          watchIdRef.current = id;
+        })
+        .catch(error => {
+          logWarn('Failed to start GPS watch:', error);
+        });
+    };
+    startWatch();
 
     return theMap;
   }, []);
@@ -408,9 +431,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
     return () => {
       mapMountedRef.current = false;
       if (watchIdRef.current !== null) {
-        Geolocation.clearWatch({id: watchIdRef.current}).catch(error =>
-          logWarn('Failed to clear GPS watch on unmount:', error)
-        );
+        clearGpsWatch(watchIdRef.current);
         watchIdRef.current = null;
       }
       const theMap = olMapRef.current;

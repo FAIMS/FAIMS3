@@ -5,6 +5,7 @@ import {
   currentlyVisibleMap,
   FormDataEntry,
   getFormLabel,
+  getHridFieldNameForViewset,
   getRelatedRecordFields,
   HydratedRecordDocument,
   ValuesObject,
@@ -172,6 +173,24 @@ export const EditableFormManager: React.FC<
     () => props.config.dataEngine(),
     [props.config.dataEngine]
   );
+
+  // ---------------------------------------------------------------------------
+  // Record name shown on background tasks. Taken from the form rather than read
+  // back after each save, so it costs nothing and can't arrive out of order.
+  // ---------------------------------------------------------------------------
+  const taskStore = useBackgroundTaskStore();
+  const hridField = useMemo(
+    () =>
+      getHridFieldNameForViewset({
+        uiSpecification: dataEngine.uiSpec,
+        viewSetId: props.formId,
+      }),
+    [dataEngine.uiSpec, props.formId]
+  );
+
+  useEffect(() => {
+    taskStore.setRecordLabel(props.recordId, props.recordLabel);
+  }, [taskStore, props.recordId, props.recordLabel]);
 
   // ---------------------------------------------------------------------------
   // Parent Values (for {{_PARENT.Field-ID}} templates and {_PARENT.Field-ID}
@@ -371,6 +390,12 @@ export const EditableFormManager: React.FC<
       });
 
       contentSavedThisSessionRef.current = true;
+      // A record with a blank HRID goes by its ID, as in the data engine
+      const hrid = hridField && form.state.values?.[hridField]?.data;
+      taskStore.setRecordLabel(
+        props.recordId,
+        hrid && typeof hrid === 'string' ? hrid : props.recordId
+      );
       attachmentSaveTrace('performSave:complete', {
         revisionId: revisionToUpdate,
       });
@@ -398,6 +423,8 @@ export const EditableFormManager: React.FC<
     props.existingRecord,
     dataEngine,
     buildContext,
+    hridField,
+    taskStore,
   ]);
 
   const performSaveRef = useRef(performSave);
@@ -834,7 +861,6 @@ export const EditableFormManager: React.FC<
   // ---------------------------------------------------------------------------
   // Background Task Session Registration
   // ---------------------------------------------------------------------------
-  const taskStore = useBackgroundTaskStore();
   const [navigateToFieldRequest, setNavigateToFieldRequest] = useState<{
     fieldId: string;
     nonce: number;

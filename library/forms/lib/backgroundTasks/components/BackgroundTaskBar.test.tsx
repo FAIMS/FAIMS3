@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -14,6 +15,11 @@ import {BackgroundTaskBar} from './BackgroundTaskBar';
 import {ScopeBoundaryDialog} from './ScopeBoundaryDialog';
 import {TaskAlertHost} from './TaskAlertHost';
 import {BackgroundTaskStore} from '../store';
+import type {
+  BackgroundTaskConfig,
+  FormSessionHandle,
+  TaskRunContext,
+} from '../types';
 
 describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
   it('renders active continuous task telemetry, quick actions, and drawer Go to field navigation', async () => {
@@ -139,7 +145,7 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
       </BackgroundTaskProvider>
     );
 
-    expect(screen.getByText('+1 more')).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: '1 more'})).toBeInTheDocument();
     store.disposeAll();
   });
 
@@ -172,13 +178,144 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     fireEvent.click(screen.getByLabelText('Open background tasks drawer'));
     await screen.findByText('Background Tasks (2)');
 
-    const site = within(screen.getByTestId(`bg-task-item-${siteTask}`));
-    expect(site.getByText('Site')).toBeInTheDocument();
-    expect(site.getByText(/1234/)).toBeInTheDocument();
-    const survey = within(screen.getByTestId(`bg-task-item-${surveyTask}`));
-    expect(survey.getByText('Survey')).toBeInTheDocument();
-    expect(survey.queryByText(/rec-2/)).toBeNull();
+    const site = screen.getByRole('group', {name: 'Site · 1234'});
+    expect(
+      within(site).getByTestId(`bg-task-item-${siteTask}`)
+    ).toBeInTheDocument();
+    const survey = screen.getByRole('group', {name: 'Survey'});
+    expect(
+      within(survey).getByTestId(`bg-task-item-${surveyTask}`)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/rec-2/)).toBeNull();
     store.disposeAll();
+  });
+
+  /** Renders the bar with a task that runs until it is stopped. */
+  function renderBar(
+    config: Partial<BackgroundTaskConfig> = {},
+    onStart: (ctx: TaskRunContext) => void = () => {}
+  ) {
+    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const register = (extra: Partial<BackgroundTaskConfig> = {}) => {
+      let ctx!: TaskRunContext;
+      const id = store.registerTask({
+        recordId: 'rec-1',
+        formId: 'site',
+        formLabel: 'Site',
+        recordLabel: 'S-1',
+        fieldId: 'field',
+        label: 'Task',
+        kind: 'continuous',
+        scope: 'notebook',
+        onLeaveScope: 'confirm',
+        initialMeta: {},
+        ...config,
+        ...extra,
+        run: c => {
+          ctx = c;
+          onStart(c);
+          return new Promise<void>(() => undefined);
+        },
+      });
+      return {id, ctx};
+    };
+    const first = register();
+    render(
+      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+        <BackgroundTaskBar />
+      </BackgroundTaskProvider>
+    );
+    return {
+      store,
+      register,
+      ...first,
+      bar: screen.getByTestId('background-task-bar'),
+    };
+  }
+
+  it('shows the type as an icon with a name, or as text if it has no icon', () => {
+    const {bar, store} = renderBar({
+      typeBadge: {label: 'Audio', icon: <svg data-testid="mic" />},
+    });
+    const badge = within(bar).getByRole('img', {name: 'Audio'});
+    expect(within(badge).getByTestId('mic')).toBeInTheDocument();
+
+    act(() => {
+      void store.disposeAll();
+    });
+    cleanup();
+    const noIcon = renderBar({typeBadge: {label: 'Audio'}});
+    expect(within(noIcon.bar).getByText('Audio')).toBeVisible();
+  });
+
+  it('names the state of a task that reports nothing, or has a problem', () => {
+    const {bar, ctx} = renderBar();
+    expect(within(bar).getByRole('img', {name: 'Running'})).toBeVisible();
+    expect(bar).toHaveTextContent('Running');
+
+    act(() => {
+      ctx.reportProgress({mode: 'indeterminate', label: '12 pts'});
+      ctx.setDegraded('No GPS signal');
+    });
+    expect(
+      within(bar).getByRole('img', {name: 'Needs attention'})
+    ).toBeVisible();
+    expect(bar).toHaveTextContent('No GPS signal');
+    expect(within(bar).queryByRole('progressbar')).toBeNull();
+  });
+
+  it('says that a stopped recording is saving, without its old time or buttons', () => {
+    const {bar, store, id} = renderBar(
+      {controls: [{id: 'stop', label: 'Stop'}]},
+      ctx => ctx.reportProgress({mode: 'indeterminate', label: '0:15'})
+    );
+    expect(bar).toHaveTextContent('0:15');
+
+    act(() => {
+      void store.stopTask(id);
+    });
+    expect(bar).toHaveTextContent('Saving…');
+    expect(bar).not.toHaveTextContent('0:15');
+    expect(within(bar).queryByRole('button', {name: /Stop/})).toBeNull();
+  });
+
+  it('shows a labelled bar and percentage once a value is known', () => {
+    const {bar} = renderBar({kind: 'finite'}, ctx =>
+      ctx.reportProgress({mode: 'determinate', value: 41.6, label: 'Uploading'})
+    );
+    expect(bar).toHaveTextContent('Uploading · 42%');
+    expect(
+      within(bar).getByRole('progressbar', {name: 'Task: Uploading'})
+    ).toHaveAttribute('aria-valuenow', '42');
+  });
+
+  it('shows the origin when the record is not open, or tasks span records', () => {
+    const {bar, store, register} = renderBar();
+    const origin = () =>
+      within(bar).queryByTestId('background-task-bar-origin');
+    expect(origin()).toBeVisible();
+    expect(origin()).toHaveTextContent('Site · S-1');
+
+    act(() => {
+      store.registerFormSession({recordId: 'rec-1'} as FormSessionHandle);
+    });
+    expect(origin()).toBeNull();
+
+    act(() => {
+      register({recordId: 'rec-2', recordLabel: 'S-2'});
+    });
+    expect(origin()).toBeVisible();
+
+    act(() => {
+      store.setRecordLabel('rec-1', 'Trench-2026-North-00012');
+      store.setRecordLabel('rec-2', 'Trench-2026-North-00013');
+    });
+    // The end of a long name is kept whole, as that is what sets it apart
+    expect(within(origin()!).getByText(/^.{3}0001[23]$/)).toBeInTheDocument();
+    expect(origin()).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Site · Trench-2026-North-0001[23]$/)
+    );
   });
 
   it('sticks below the app header and under full-screen overlays', () => {

@@ -24,6 +24,9 @@ to see which form and field the recording belongs to, or to go back to it.
   recording running.
 - **Leaving the {{notebook}}**: the recording must be saved first, as it
   cannot carry on outside the {{notebook}}.
+- **Leaving the app**: on phones and tablets, recording pauses when you
+  switch to another app or turn the screen off, and resumes when you return.
+  Nothing is recorded in between.
 - **One recording at a time**: stop the current recording before starting
   one in another Audio Recording field.
 

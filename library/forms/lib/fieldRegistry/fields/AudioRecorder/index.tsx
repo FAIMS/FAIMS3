@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import {Capacitor} from '@capacitor/core';
-import {CapacitorAudioRecorder} from '@capgo/capacitor-audio-recorder';
 import {BaseFieldParametersSchema, logError} from '@faims3/data-model';
 import CancelIcon from '@mui/icons-material/Cancel';
 import DeleteIcon from '@mui/icons-material/Delete';
 import MicIcon from '@mui/icons-material/Mic';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -21,7 +21,6 @@ import {
   RECORDING_TASK_OPTIONS,
   RecordingButtons,
   recordingControls,
-  TaskRunContext,
   useBackgroundProcess,
 } from '../../../backgroundTasks';
 import {FailedTaskAlert} from '../../../backgroundTasks/components/FailedTaskAlert';
@@ -35,6 +34,11 @@ import {AudioRecorderRender} from '../../../rendering/fields/view/specialised/Au
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
+import {
+  AudioRecordingTaskMeta,
+  createAudioRecordingRun,
+  formatDuration,
+} from './recordingTask';
 
 // ============================================================================
 // Types & Schema
@@ -53,57 +57,8 @@ interface FullAudioRecorderFieldProps extends AudioRecorderFieldProps {
   config: FullFormConfig;
 }
 
-/** Live state that a recording task publishes for the field to display. */
-interface AudioRecordingTaskMeta {
-  elapsedMs: number;
-  isPaused: boolean;
-  isSaving: boolean;
-}
-
-/** Fallback MIME type and extension used when recording blob has no type */
-const FALLBACK_MIME = 'audio/mp4';
-const FALLBACK_EXT = 'm4a';
 /** Lock shared by every audio field, as only one can use the microphone. */
 const AUDIO_EXCLUSIVE_KEY = 'microphone';
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/** Formats milliseconds as m:ss for display. */
-function formatDuration(ms: number): string {
-  const totalSeconds = Math.floor(Math.max(0, ms) / 1000);
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
-/** Derives a file extension from a MIME type string. */
-function extensionFromMime(mime: string): string {
-  const baseMime = mime.split(';')[0].trim();
-  const map: Record<string, string> = {
-    'audio/webm': 'webm',
-    'audio/ogg': 'ogg',
-    'audio/mp4': 'm4a',
-    'audio/mpeg': 'mp3',
-    'audio/wav': 'wav',
-  };
-  return map[baseMime] ?? FALLBACK_EXT;
-}
-
-/** Converts plugin's stop result to Blob. */
-async function blobFromResult(result: {
-  blob?: Blob;
-  uri?: string;
-}): Promise<Blob | null> {
-  if (result.blob) return result.blob;
-  if (result.uri) {
-    const src = Capacitor.convertFileSrc(result.uri);
-    const response = await fetch(src);
-    return await response.blob();
-  }
-  return null;
-}
 
 // ============================================================================
 // Preview
@@ -223,7 +178,11 @@ const RecordingControls: React.FC<RecordingControlsProps> = ({
           color="text.secondary"
           sx={{display: 'block', mt: 1}}
         >
-          Recording continues in the background across sections and child forms.
+          Recording continues across sections and child forms
+          {/* A hidden browser tab keeps recording, but a native app can't */}
+          {Capacitor.isNativePlatform() &&
+            ', but pauses while you are out of the app'}
+          .
         </Typography>
       )}
 
@@ -321,47 +280,6 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
       return;
     }
 
-    // Held outside `run` so a retry after a failed save still has the audio.
-    let unsavedAudio: Blob | null = null;
-    let attemptedId: string | null = null;
-
-    const saveAudio = async (
-      ctx: TaskRunContext<AudioRecordingTaskMeta, string[]>,
-      audio: Blob
-    ) => {
-      ctx.setControls([]);
-      ctx.updateMeta(prev => ({...prev, isPaused: false, isSaving: true}));
-      ctx.reportProgress({
-        mode: 'indeterminate',
-        label: 'Saving audio recording…',
-      });
-      try {
-        // An open form keeps the attachment even when its save fails, so in
-        // that case save the form again rather than attaching a second copy.
-        const stored = attemptedId ? await ctx.field.readData() : undefined;
-        if (attemptedId && stored?.includes(attemptedId)) {
-          await ctx.field.updateData(prev => [...(prev ?? [])], {
-            commit: 'immediate',
-          });
-        } else {
-          const mime = audio.type || FALLBACK_MIME;
-          await ctx.field.storeAttachment({
-            blob: audio,
-            contentType: mime,
-            type: 'file',
-            fileFormat: extensionFromMime(mime),
-            updateData: (prev, newId) => {
-              attemptedId = newId;
-              return [...(prev ?? []), newId];
-            },
-          });
-        }
-        unsavedAudio = null;
-      } finally {
-        ctx.updateMeta(prev => ({...prev, isSaving: false}));
-      }
-    };
-
     try {
       start({
         ...RECORDING_TASK_OPTIONS,
@@ -372,6 +290,7 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
         formLabel,
         recordLabel,
         fieldLabel: label || fieldId,
+        typeBadge: {label: 'Audio', icon: <MicIcon />},
         dedupeKey: `audio:${recordId}:${fieldId}`,
         exclusiveKey: AUDIO_EXCLUSIVE_KEY,
         controls: recordingControls(false, {canDiscard: true}),
@@ -380,220 +299,11 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
           isPaused: false,
           isSaving: false,
         },
-        run: async ctx => {
-          // Retrying a failed save: store that audio, don't record again
-          if (unsavedAudio) {
-            await saveAudio(ctx, unsavedAudio);
-            return;
-          }
-
-          // Stop and cancel can arrive while permission is being asked for or
-          // the recorder is starting, before there is anything to save.
-          let endedEarly = false;
-          const hasEnded = () => endedEarly || ctx.signal.aborted;
-
-          /** @returns Whether recording is under way */
-          const startRecorder = async (): Promise<boolean> => {
-            try {
-              const perm = await CapacitorAudioRecorder.checkPermissions();
-              if (hasEnded()) return false;
-              if (perm.recordAudio !== 'granted') {
-                const req = await CapacitorAudioRecorder.requestPermissions();
-                if (hasEnded()) return false;
-                if (req.recordAudio !== 'granted') {
-                  throw new Error('Microphone permission denied.');
-                }
-              }
-
-              // Clear any leftover native recorder state before starting
-              try {
-                await CapacitorAudioRecorder.cancelRecording();
-              } catch {
-                // Safe to ignore when no recording is active
-              }
-              if (hasEnded()) return false;
-
-              await CapacitorAudioRecorder.startRecording({
-                bitRate,
-                sampleRate,
-              });
-            } catch (err) {
-              if (hasEnded()) return false;
-              throw err;
-            }
-            if (!hasEnded()) return true;
-
-            // Ended while the recorder was starting, so release the microphone
-            try {
-              await CapacitorAudioRecorder.cancelRecording();
-            } catch (err) {
-              logError(err);
-            }
-            return false;
-          };
-
-          const starting = startRecorder();
-          const unsubStarting = ctx.onAction(async actionId => {
-            if (actionId !== 'stop' && actionId !== 'cancel') return;
-            endedEarly = true;
-            // Hold the microphone lock until the recorder has been released
-            await starting.catch(() => undefined);
-          });
-          const isStarted = await starting.finally(unsubStarting);
-          if (!isStarted) return;
-
-          let accumulatedMs = 0;
-          let segmentStart = Date.now();
-          let paused = false;
-          let finished = false;
-          let tickTimer: ReturnType<typeof setInterval> | null = null;
-
-          const clearTick = () => {
-            if (tickTimer !== null) {
-              clearInterval(tickTimer);
-              tickTimer = null;
-            }
-          };
-
-          const currentElapsed = () =>
-            paused
-              ? accumulatedMs
-              : accumulatedMs + (Date.now() - segmentStart);
-
-          const publishElapsed = () => {
-            const ms = currentElapsed();
-            ctx.updateMeta(prev => ({
-              ...prev,
-              elapsedMs: ms,
-              isPaused: paused,
-            }));
-            ctx.reportProgress({
-              mode: 'indeterminate',
-              label: `${paused ? 'Paused' : 'Recording'} · ${formatDuration(ms)}`,
-            });
-          };
-
-          const startTick = () => {
-            clearTick();
-            publishElapsed();
-            // Checked often to stay on time, but only published when the time
-            // shown changes, as every recording field re-renders with it
-            let shownSecond = Math.floor(currentElapsed() / 1000);
-            tickTimer = setInterval(() => {
-              const second = Math.floor(currentElapsed() / 1000);
-              if (second === shownSecond) return;
-              shownSecond = second;
-              publishElapsed();
-            }, 250);
-          };
-
-          startTick();
-
-          await new Promise<void>((resolve, reject) => {
-            const finalizeStop = async () => {
-              if (finished) return;
-              finished = true;
-              clearTick();
-              const finalElapsed = currentElapsed();
-              ctx.updateMeta(prev => ({
-                ...prev,
-                elapsedMs: finalElapsed,
-                isPaused: false,
-                isSaving: true,
-              }));
-              ctx.setControls([]);
-              ctx.reportProgress({
-                mode: 'indeterminate',
-                label: 'Saving audio recording…',
-              });
-
-              try {
-                const result = await CapacitorAudioRecorder.stopRecording();
-                const blob = await blobFromResult(result);
-                if (!blob) {
-                  throw new Error('Recording produced no audio.');
-                }
-                const typedBlob =
-                  blob.type && blob.type.length > 0
-                    ? blob
-                    : new Blob([blob], {type: FALLBACK_MIME});
-
-                unsavedAudio = typedBlob;
-                ctx.setHasUnsavedData(true);
-                await saveAudio(ctx, typedBlob);
-                resolve();
-              } catch (err) {
-                logError(err);
-                reject(
-                  err instanceof Error
-                    ? err
-                    : new Error('Failed to save recording.')
-                );
-              }
-            };
-
-            const finalizeCancel = async () => {
-              if (finished) return;
-              finished = true;
-              clearTick();
-              try {
-                await CapacitorAudioRecorder.cancelRecording();
-              } catch {
-                // Safe to ignore
-              }
-              resolve();
-            };
-
-            const unsubAction = ctx.onAction(async actionId => {
-              if (finished) return;
-              if (actionId === 'pause' && !paused) {
-                try {
-                  await CapacitorAudioRecorder.pauseRecording();
-                  // Stopped or discarded in the meantime
-                  if (finished) return;
-                  accumulatedMs += Date.now() - segmentStart;
-                  paused = true;
-                  clearTick();
-                  ctx.setStatus('paused');
-                  ctx.setControls(recordingControls(true, {canDiscard: true}));
-                  publishElapsed();
-                } catch (err) {
-                  logError(err);
-                  ctx.setDegraded('Could not pause recording.');
-                }
-              } else if (actionId === 'resume' && paused) {
-                try {
-                  await CapacitorAudioRecorder.resumeRecording();
-                  if (finished) return;
-                  segmentStart = Date.now();
-                  paused = false;
-                  ctx.setDegraded(null);
-                  ctx.setStatus('running');
-                  ctx.setControls(recordingControls(false, {canDiscard: true}));
-                  startTick();
-                } catch (err) {
-                  logError(err);
-                  ctx.setDegraded('Could not resume recording.');
-                }
-              } else if (actionId === 'stop') {
-                unsubAction();
-                await finalizeStop();
-              } else if (actionId === 'cancel') {
-                unsubAction();
-                await finalizeCancel();
-              }
-            });
-
-            ctx.signal.addEventListener(
-              'abort',
-              () => {
-                unsubAction();
-                void finalizeCancel();
-              },
-              {once: true}
-            );
-          });
-        },
+        run: createAudioRecordingRun({
+          label: label || 'Audio Recording',
+          bitRate,
+          sampleRate,
+        }),
       });
     } catch (e) {
       logError(e);
@@ -661,6 +371,12 @@ const AudioRecorderFull: React.FC<FullAudioRecorderFieldProps> = props => {
             onRetry={handleRetry}
             onDismiss={dismissFailed}
           />
+        )}
+
+        {activeTask?.degradedReason && (
+          <Alert severity="warning" sx={{mb: 1.5}}>
+            {activeTask.degradedReason}
+          </Alert>
         )}
 
         <RecordingControls

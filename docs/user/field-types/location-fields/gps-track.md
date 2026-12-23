@@ -89,6 +89,6 @@ are added after the field's own, each starting with its Export Title:
   Turning off high-accuracy GPS also saves battery, but makes the line rougher.
 - **Keep the app open and the screen on.** Phones may stop location updates
   while the app is in the background or the screen is locked, which leaves a
-  gap in the track.
+  gap in the track. Tracking carries on by itself when you return.
 - **Works best on mobile devices** — desktop browsers provide less accurate
   location data.

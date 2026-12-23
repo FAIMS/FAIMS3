@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+import '@testing-library/jest-dom/vitest';
+import {render, screen, within} from '@testing-library/react';
+import {describe, expect, it} from 'vitest';
+import type {BackgroundTaskSnapshot} from '../types';
+import {BackgroundTaskDrawer} from './BackgroundTaskDrawer';
+
+function snapshot(
+  overrides: Partial<BackgroundTaskSnapshot> = {}
+): BackgroundTaskSnapshot {
+  return {
+    id: 'task',
+    recordId: 'rec-1',
+    formId: 'site',
+    formLabel: 'Site',
+    recordLabel: 'S-1',
+    fieldId: 'field',
+    label: 'Task',
+    kind: 'continuous',
+    scope: 'notebook',
+    onLeaveScope: 'confirm',
+    allowPromoteToNotebook: true,
+    trayVisibility: 'always',
+    status: 'running',
+    meta: {},
+    controls: [],
+    createdAt: 0,
+    updatedAt: 0,
+    hasUnsavedData: false,
+    isRecordAttached: true,
+    isFieldMounted: true,
+    ...overrides,
+  };
+}
+
+function renderDrawer(...tasks: Array<Partial<BackgroundTaskSnapshot>>) {
+  render(
+    <BackgroundTaskDrawer
+      open
+      onClose={() => {}}
+      tasks={tasks.map((task, i) => snapshot({id: `task-${i}`, ...task}))}
+    />
+  );
+  return tasks.map((_, i) => screen.getByTestId(`bg-task-item-task-${i}`));
+}
+
+const indeterminate = (label?: string) =>
+  ({mode: 'indeterminate', label}) as const;
+
+describe('BackgroundTaskDrawer', () => {
+  it.each([
+    ['queued', 'Waiting'],
+    ['running', 'Running'],
+    ['paused', 'Paused'],
+    ['degraded', 'Needs attention'],
+    ['completed', 'Saved'],
+    ['failed', 'Failed'],
+    ['cancelled', 'Discarded'],
+  ] as const)(
+    'gives a %s continuous task a status and no progress bar',
+    (status, text) => {
+      const [item] = renderDrawer({status, progress: indeterminate('12 pts')});
+      expect(within(item).getByText(text)).toBeVisible();
+      expect(within(item).queryByRole('progressbar')).toBeNull();
+    }
+  );
+
+  it('shows a moving bar, and what it is for, only while work is finishing', () => {
+    const [saving, silent, finite] = renderDrawer(
+      {status: 'completing', progress: indeterminate('Saving audio…')},
+      {status: 'completing'},
+      {kind: 'finite', progress: indeterminate('Uploading')}
+    );
+    for (const [item, text] of [
+      [saving, 'Saving audio…'],
+      [silent, 'Saving…'],
+      [finite, 'Uploading'],
+    ] as const) {
+      expect(within(item).getByText(text)).toBeVisible();
+      const bar = within(item).getByRole('progressbar', {
+        name: `Task: ${text}`,
+      });
+      expect(bar).not.toHaveAttribute('aria-valuenow');
+    }
+  });
+
+  it('shows a percentage when a value is known, whatever the kind of task', () => {
+    const [item] = renderDrawer({
+      progress: {mode: 'determinate', value: 40, label: 'Track'},
+    });
+    expect(within(item).getByText('40%')).toBeVisible();
+    expect(within(item).getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '40'
+    );
+  });
+
+  it('shows the type of each task, if it has one', () => {
+    const [audio, gps, untyped] = renderDrawer(
+      {typeBadge: {label: 'Audio', icon: <svg data-testid="mic" />}},
+      {typeBadge: {label: 'GPS track'}},
+      {}
+    );
+    expect(within(audio).getByText('Audio')).toBeVisible();
+    expect(within(audio).getByTestId('mic')).toBeInTheDocument();
+    expect(within(gps).getByText('GPS track')).toBeVisible();
+    expect(within(untyped).getByText('Running')).toBeVisible();
+  });
+
+  it('names a single record on its tasks, without a heading', () => {
+    const [item] = renderDrawer({}, {});
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(within(item).getByText('Site')).toBeVisible();
+    expect(within(item).getByText('S-1')).toBeVisible();
+  });
+
+  it('groups tasks by record, telling apart records that read the same', () => {
+    renderDrawer(
+      {recordId: 'rec-1', recordLabel: 'S-1'},
+      {recordId: 'rec-aaaaaaaa', recordLabel: 'rec-aaaaaaaa'},
+      {recordId: 'rec-1', recordLabel: 'S-1'},
+      {recordId: 'rec-bbbbbbbb', recordLabel: 'rec-bbbbbbbb'}
+    );
+    const groups = screen.getAllByRole('group');
+    expect(
+      groups.map(g => within(g).getByRole('heading', {level: 3}).textContent)
+    ).toEqual(['Site · S-1', 'Site · #aaaaaa', 'Site · #bbbbbb']);
+    expect(
+      within(groups[0]).getAllByRole('button', {name: 'Go to field'})
+    ).toHaveLength(2);
+  });
+});

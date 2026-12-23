@@ -55,7 +55,9 @@ const uiSpec = {
     'FORM-1': {label: 'Section one', fields: ['first']},
     'FORM-2': {label: 'Section two', fields: ['second']},
   },
-  viewsets: {FORM: {label: 'Form', views: ['FORM-1', 'FORM-2']}},
+  viewsets: {
+    FORM: {label: 'Form', views: ['FORM-1', 'FORM-2'], hridField: 'first'},
+  },
   visible_types: ['FORM'],
 } as unknown as UiSpecModel;
 
@@ -191,6 +193,43 @@ describe('background task writes to a field in another section', () => {
       }
     }
   );
+});
+
+describe('names of records in background tasks', () => {
+  it('follow the HRID field as it is saved, and fall back to the ID', async () => {
+    const {store, updateRevision} = renderForm();
+    let id = '';
+    act(() => {
+      id = store.registerTask({
+        recordId: 'rec-1',
+        formId: 'FORM',
+        fieldId: 'second',
+        label: 'Task',
+        recordLabel: 'rec-1',
+        kind: 'continuous',
+        scope: 'notebook',
+        onLeaveScope: 'confirm',
+        initialMeta: {},
+        run: () => new Promise<void>(() => undefined),
+      });
+    });
+    const name = () => store.getTaskSnapshot(id)?.recordLabel;
+    const type = async (value: string) => {
+      const saves = updateRevision.mock.calls.length;
+      fireEvent.change(screen.getByRole('textbox'), {
+        target: {value},
+      });
+      await vi.waitFor(
+        () => expect(updateRevision.mock.calls.length).toBeGreaterThan(saves),
+        {timeout: 3000}
+      );
+    };
+
+    await act(() => type('Site 42'));
+    expect(name()).toBe('Site 42');
+    await act(() => type(''));
+    expect(name()).toBe('rec-1');
+  });
 });
 
 describe('finishing a form with a recording in progress', () => {

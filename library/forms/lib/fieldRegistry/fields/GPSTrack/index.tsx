@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type {Position} from '@capacitor/geolocation';
 import {logError} from '@faims3/data-model';
 import DeleteIcon from '@mui/icons-material/Delete';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
@@ -34,7 +35,7 @@ import {schemaWithAbsent} from '../../../validationModule/readableErrors';
 import {FieldInfo} from '../../types';
 import FieldWrapper from '../wrappers/FieldWrapper';
 import {limitReachedAlert, limitWarningAlert} from './limitAlerts';
-import {locationSource} from './locationSource';
+import {isPermissionDeniedError, locationSource} from './locationSource';
 import {
   buildGPSTrackGeoJSON,
   computeTrackDistanceMeters,
@@ -76,22 +77,6 @@ const TRACKING_BUTTON_SX = {
   maxWidth: 200,
   whiteSpace: 'nowrap',
 } as const;
-
-/**
- * Whether location access was refused. Also checks the message, because native
- * errors do not always have the browser's code.
- */
-function isPermissionDeniedError(err: unknown): boolean {
-  if (!err) return false;
-  const code = (err as {code?: number}).code;
-  if (code === 1) return true;
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  return (
-    msg.includes('permission') ||
-    msg.includes('denied') ||
-    msg.includes('not authorized')
-  );
-}
 
 // ============================================================================
 // Preview Mode
@@ -250,6 +235,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
         formLabel,
         recordLabel,
         fieldLabel: label || fieldId,
+        typeBadge: {label: 'GPS track', icon: <RouteIcon />},
         dedupeKey: `gps-track:${recordId}:${fieldId}`,
         controls: recordingControls(false),
         initialMeta: {
@@ -270,9 +256,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
           let finished = false;
           let limitWarned = false;
           let stoppedAtLimit = false;
-          // Goes up on each pause, so a fix asked for before it can be dropped
-          let samplingPeriod = 0;
-          let samplingInFlight: number | null = null;
+          let hasHadFix = false;
           // Kept apart so that a good fix does not hide a failed save
           let saveProblem: string | null = null;
           let locationProblem: string | null = null;
@@ -280,19 +264,7 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             ctx.setDegraded(saveProblem ?? locationProblem);
           let inFlightSave: Promise<void> | null = null;
           let hasCommittedOnce = existingSamples.length > 0;
-          let sampleTimer: ReturnType<typeof setInterval> | null = null;
-          let saveTimer: ReturnType<typeof setInterval> | null = null;
-
-          const clearTimers = () => {
-            if (sampleTimer !== null) {
-              clearInterval(sampleTimer);
-              sampleTimer = null;
-            }
-            if (saveTimer !== null) {
-              clearInterval(saveTimer);
-              saveTimer = null;
-            }
-          };
+          let stopSampling = () => {};
 
           const publishTelemetry = (
             extra: Partial<GPSTrackTaskMeta> = {}
@@ -404,85 +376,83 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
             }
           };
 
-          // The first fix after starting or resuming must be a new one: an older
-          // fix could be from before the user reached the start of this track.
-          const sampleOnce = async (
-            isInitial: boolean,
-            needsNewFix = false
-          ) => {
-            const period = samplingPeriod;
-            if (finished || paused || samplingInFlight === period) return;
-            samplingInFlight = period;
-            try {
-              const position = await locationSource.getPosition({
-                enableHighAccuracy,
-                timeout,
-                maxAgeMs: needsNewFix ? 0 : safeRefreshMs / 2,
-              });
-              // Stopped, cancelled or paused while waiting for this fix
-              if (finished || period !== samplingPeriod) return;
-              const sample = positionToTrackSample(position);
-              const prev = samples[samples.length - 1];
-              if (shouldAcceptSample(prev, sample, minDistanceMeters)) {
-                if (prev) totalDistance += sampleDistanceMeters(prev, sample);
-                samples.push(sample);
-                dirtyCount += 1;
-              }
-              locationProblem = null;
-              showProblems();
-              publishTelemetry({permissionError: false});
-
-              // Commit immediately on the very first point so teammates and
-              // OverviewMap see the track begin without waiting for the save interval.
-              if (!hasCommittedOnce && samples.length > 0) {
-                await flushTrackToRecord(true);
-              }
-              checkLimit();
-            } catch (err) {
-              if (finished) return;
-              logError(err);
-              const permDenied = isPermissionDeniedError(err);
-              if (isInitial && permDenied) {
-                publishTelemetry({permissionError: true});
-                throw new Error('Location permission denied.');
-              }
-              if (period !== samplingPeriod) return;
-              publishTelemetry({permissionError: permDenied});
-              locationProblem = permDenied
-                ? 'Location permission denied.'
-                : 'Waiting for GPS signal…';
-              showProblems();
-            } finally {
-              if (samplingInFlight === period) samplingInFlight = null;
+          const addFix = async (position: Position) => {
+            hasHadFix = true;
+            const sample = positionToTrackSample(position);
+            const prev = samples[samples.length - 1];
+            if (shouldAcceptSample(prev, sample, minDistanceMeters)) {
+              if (prev) totalDistance += sampleDistanceMeters(prev, sample);
+              samples.push(sample);
+              dirtyCount += 1;
             }
+            locationProblem = null;
+            showProblems();
+            publishTelemetry({permissionError: false});
+
+            // Commit immediately on the very first point so teammates and
+            // OverviewMap see the track begin without waiting for the save interval.
+            if (!hasCommittedOnce && samples.length > 0) {
+              await flushTrackToRecord(true);
+            }
+            checkLimit();
           };
 
           // Retrying a failed final save: store what is left, don't record more
           if (finalSavePending) {
+            ctx.setStatus('completing');
             ctx.setControls([]);
             await flushTrackToRecord(true, true);
             finalSavePending = false;
             return;
           }
 
-          const startTimers = () => {
-            sampleTimer = setInterval(() => {
-              void sampleOnce(false);
-            }, safeRefreshMs);
-
-            saveTimer = setInterval(() => {
+          await new Promise<void>((resolve, reject) => {
+            const saveTimer = setInterval(() => {
               // Also while paused, in case the save made on pausing failed
               if (dirtyCount > 0) {
                 void flushTrackToRecord(false);
               }
             }, safeSaveMs);
-          };
 
-          await new Promise<void>((resolve, reject) => {
+            /** Ends everything that could still add to or save the track. */
+            const finish = () => {
+              finished = true;
+              clearInterval(saveTimer);
+              stopSampling();
+              unsubscribers.forEach(unsubscribe => unsubscribe());
+            };
+
+            const onLocationProblem = (err: unknown) => {
+              logError(err);
+              const permDenied = isPermissionDeniedError(err);
+              publishTelemetry({permissionError: permDenied});
+              if (permDenied && !hasHadFix) {
+                finish();
+                reject(new Error('Location permission denied.'));
+                return;
+              }
+              locationProblem = permDenied
+                ? 'Location permission denied.'
+                : 'Waiting for GPS signal…';
+              showProblems();
+            };
+
+            // The first fix after starting or resuming is always a new one: an
+            // older fix could be from before the user reached the start of this
+            // track.
+            const startSampling = () => {
+              stopSampling = locationSource.subscribe({
+                intervalMs: safeRefreshMs,
+                enableHighAccuracy,
+                timeoutMs: timeout,
+                onFix: position => void addFix(position).catch(logError),
+                onProblem: onLocationProblem,
+              });
+            };
+
             const finalizeStop = async () => {
               if (finished) return;
-              finished = true;
-              clearTimers();
+              finish();
               ctx.setControls([]);
               ctx.reportProgress({
                 mode: 'indeterminate',
@@ -525,22 +495,15 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
 
             const finalizeCancel = () => {
               if (finished) return;
-              finished = true;
-              clearTimers();
+              finish();
               resolve();
             };
 
-            const unsubBg = ctx.onAppEvent('app:background', () => {
-              if (!finished && dirtyCount > 0) {
-                void flushTrackToRecord(false);
-              }
-            });
-
-            const unsubAction = ctx.onAction(async actionId => {
+            const handleAction = async (actionId: string) => {
               if (finished) return;
               if (actionId === 'pause' && !paused) {
                 paused = true;
-                samplingPeriod += 1;
+                stopSampling();
                 ctx.setStatus('paused');
                 ctx.setControls(recordingControls(true));
                 publishTelemetry();
@@ -554,45 +517,32 @@ const GPSTrackFull: React.FC<FullGPSTrackProps> = props => {
                 showProblems();
                 ctx.setControls(recordingControls(false));
                 publishTelemetry();
-                void sampleOnce(false, true);
+                startSampling();
               } else if (actionId === 'save-now') {
                 await flushTrackToRecord(true);
               } else if (actionId === 'stop') {
-                unsubAction();
-                unsubBg();
                 await finalizeStop();
               } else if (actionId === 'cancel') {
-                unsubAction();
-                unsubBg();
                 finalizeCancel();
               }
-            });
+            };
 
-            ctx.signal.addEventListener(
-              'abort',
-              () => {
-                unsubAction();
-                unsubBg();
-                finalizeCancel();
-              },
-              {once: true}
-            );
+            const unsubscribers = [
+              ctx.onAction(handleAction),
+              ctx.onAppEvent('app:background', () => {
+                locationSource.appHidden();
+                if (dirtyCount > 0) {
+                  void flushTrackToRecord(false);
+                }
+              }),
+              // Restarts location for every track that is not paused
+              ctx.onAppEvent('app:foreground', () =>
+                locationSource.appVisible()
+              ),
+            ];
+            ctx.signal.addEventListener('abort', finalizeCancel, {once: true});
 
-            // Capture the first point immediately so permission issues surface
-            // fast. The handlers above are already in place, because a fix can
-            // take a while and the user may stop before it arrives.
-            sampleOnce(true, true).then(
-              () => {
-                if (!finished) startTimers();
-              },
-              err => {
-                if (finished) return;
-                finished = true;
-                unsubAction();
-                unsubBg();
-                reject(err);
-              }
-            );
+            startSampling();
           });
         },
       });

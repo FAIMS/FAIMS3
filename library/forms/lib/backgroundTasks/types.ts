@@ -5,7 +5,7 @@ import type {
   FormDataEntry,
   IAttachmentService,
 } from '@faims3/data-model';
-import type {ReactNode} from 'react';
+import type {ReactElement, ReactNode} from 'react';
 
 /**
  * How far the user may navigate before crossing a task's lifecycle boundary.
@@ -271,6 +271,14 @@ export type TaskTrayVisibility =
   | 'on-error'
   | 'hidden';
 
+/** What sort of work a task does, shown as a badge, e.g. 'GPS track'. */
+export interface TaskTypeBadge {
+  /** Short name of the type, not of the particular field */
+  label: string;
+  /** Small icon shown beside the label */
+  icon?: ReactElement;
+}
+
 /** Describes a task to `registerTask`: whose it is, how far it may run, and its work. */
 export interface BackgroundTaskConfig<TMeta = unknown, TData = unknown> {
   recordId: string;
@@ -278,9 +286,14 @@ export interface BackgroundTaskConfig<TMeta = unknown, TData = unknown> {
   fieldId: string;
   sectionId?: string;
   label: string;
+  /** Tells this sort of task apart from others in the bar and drawer */
+  typeBadge?: TaskTypeBadge;
   /** Name of the form the record belongs to, e.g. 'Site' */
   formLabel?: string;
-  /** The record's HRID, which is its raw ID if it doesn't have one */
+  /**
+   * The record's HRID, which is its raw ID if it doesn't have one. Only used
+   * until the store learns of a newer one, through `setRecordLabel`.
+   */
   recordLabel?: string;
   fieldLabel?: string;
   kind: BackgroundTaskKind;
@@ -314,6 +327,7 @@ export interface BackgroundTaskSnapshot<TMeta = unknown> {
   fieldId: string;
   sectionId?: string;
   label: string;
+  typeBadge?: TaskTypeBadge;
   /** Name of the form the record belongs to, e.g. 'Site' */
   formLabel?: string;
   /** The record's HRID, which is its raw ID if it doesn't have one */
@@ -386,9 +400,63 @@ export function getTaskRecordName(task: TaskRecordFields): string | undefined {
   return task.formLabel ? undefined : task.recordId;
 }
 
+/** Where a task came from, in parts so that each can be cut short separately. */
+export interface TaskOrigin {
+  formLabel?: string;
+  recordName?: string;
+}
+
 /** Form and record on one line, e.g. 'Site · 1234' */
+export function describeTaskOrigin({
+  formLabel,
+  recordName,
+}: TaskOrigin): string {
+  return [formLabel, recordName].filter(Boolean).join(' · ');
+}
+
+/**
+ * One task's origin on one line. To list several tasks, use `getTaskOrigins`,
+ * which also keeps their records apart.
+ */
 export function describeTaskRecord(task: TaskRecordFields): string {
-  return [task.formLabel, getTaskRecordName(task)].filter(Boolean).join(' · ');
+  return describeTaskOrigin({
+    formLabel: task.formLabel,
+    recordName: getTaskRecordName(task),
+  });
+}
+
+/** Enough of a record ID to tell it from others, without its 'rec-' prefix. */
+function shortRecordId(recordId: string): string {
+  return recordId.replace(/^rec-/, '').slice(0, 6);
+}
+
+/**
+ * The origin of each listed task, by record ID. Records that would read the
+ * same, such as two of one form with no HRID yet, also get the start of their
+ * IDs to tell them apart.
+ */
+export function getTaskOrigins(
+  tasks: TaskRecordFields[]
+): Map<string, TaskOrigin> {
+  const byRecord = new Map(tasks.map(task => [task.recordId, task]));
+  const uses = new Map<string, number>();
+  for (const task of byRecord.values()) {
+    const text = describeTaskRecord(task);
+    uses.set(text, (uses.get(text) ?? 0) + 1);
+  }
+
+  const origins = new Map<string, TaskOrigin>();
+  for (const [recordId, task] of byRecord) {
+    const name = getTaskRecordName(task);
+    const isShared = (uses.get(describeTaskRecord(task)) ?? 0) > 1;
+    origins.set(recordId, {
+      formLabel: task.formLabel,
+      recordName: isShared
+        ? [name, `#${shortRecordId(recordId)}`].filter(Boolean).join(' ')
+        : name,
+    });
+  }
+  return origins;
 }
 
 /** Whether a task has yet to finish, including while queued or paused. */
