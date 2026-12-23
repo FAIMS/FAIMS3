@@ -45,6 +45,7 @@ import {
 } from './navigation';
 import {FormBreadcrumbs} from './navigation/NavigationBreadcrumbs';
 import {onChangeDerivedFields} from './derivedFields';
+import {useAggregateRecords} from './useAggregateRecords';
 import {
   buildConditionValues,
   resolveParentValues,
@@ -171,12 +172,16 @@ export const EditableFormManager: React.FC<
   // Values of records linked through single-link Related Records fields, keyed
   // by field ID. Re-resolved whenever a link changes (see the effect below).
   const relatedValuesRef = useRef<Record<string, ValuesObject>>({});
+  // Records the form's aggregate fields aggregate over, keyed by relation
+  // field ID. Empty until read, which leaves stored aggregates as they are.
+  const aggregateRecordsRef = useRef<Record<string, ValuesObject[]>>({});
 
   const buildContext = useCallback(
     (): RecordContext => ({
       ...getRecordContextFromRecord({record: props.existingRecord}),
       parentValues: parentValuesRef.current ?? undefined,
       relatedValues: relatedValuesRef.current,
+      aggregateRecords: aggregateRecordsRef.current,
       metadataValues: props.metadataValues,
     }),
     [props.existingRecord, props.metadataValues]
@@ -735,6 +740,33 @@ export const EditableFormManager: React.FC<
     // Mount-only, as above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Read the records the aggregate fields aggregate over, then recompute
+  // derived fields and schedule a save if anything changed - the same
+  // contract as the two effects above.
+  useAggregateRecords({
+    form: form as FaimsForm,
+    dataEngine,
+    formId: props.formId,
+    recordId: props.recordId,
+    onResolved: records => {
+      aggregateRecordsRef.current = records;
+      const derivedChanged = onChangeDerivedFields({
+        form: form as FaimsForm,
+        formId: props.formId,
+        uiSpec: dataEngine.uiSpec,
+        runListeners: false,
+        context: buildContext(),
+      });
+      if (derivedChanged) {
+        pendingValuesRef.current = true;
+        setHasPendingSave(true);
+        debouncedSave();
+      }
+      // Conditions may read an aggregate or a field computed from one.
+      updateVisibility();
+    },
+  });
 
   // ---------------------------------------------------------------------------
   // Attachment Handlers
