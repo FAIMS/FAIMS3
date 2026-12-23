@@ -1,7 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
-import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sm from 'aws-cdk-lib/aws-secretsmanager';
 import {BackupConstruct} from './components/backups';
@@ -227,11 +226,7 @@ export class FaimsInfraStack extends cdk.Stack {
 
     // Backend tasks share Conductor's security group; allow Couch :5984
     // directly inside the VPC (ALB :5984 remains only when proxy is disabled).
-    couchDb.securityGroup.connections.allowFrom(
-      conductor.serviceSecurityGroup,
-      ec2.Port.tcp(couchDb.internalPort),
-      'Allow traffic from Conductor tasks to CouchDB'
-    );
+    couchDb.wireConductor(conductor);
 
     if (couchAuthProxy) {
       couchAuthProxy.wireConductor(conductor);
@@ -241,7 +236,7 @@ export class FaimsInfraStack extends cdk.Stack {
     // ===============
     // Tiny capacity manager (desired 1) plus a worker task definition.
     // The manager RunTasks workers; they exit when idle. Not a worker service.
-    new FaimsSpatialCapacity(this, 'spatial-capacity', {
+    const spatialCapacity = new FaimsSpatialCapacity(this, 'spatial-capacity', {
       vpc: networking.vpc,
       cluster: conductor.cluster,
       securityGroups: [conductor.serviceSecurityGroup],
@@ -252,6 +247,7 @@ export class FaimsInfraStack extends cdk.Stack {
       mapAssetBucket,
       config: config.aws.spatialCapacity,
     });
+    couchDb.holdUntilInternallyReachable(spatialCapacity.managerService);
 
     // TTL CLEANUP (scheduled one-shot; not in-process cron)
     // =====================================================
