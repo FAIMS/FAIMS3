@@ -71,6 +71,11 @@ enabled, Terraform adds an optional `ttl-cleanup` App Platform **job**
 component to the API app. The job runs `node scripts/ttlCleanup.js` as a
 `POST_DEPLOY` cleanup pass after successful deployments.
 
+`do.json.couchAuthProxy` can enable deployment of a dedicated
+`couch-auth-proxy` App Platform service (image + scaling settings). When
+enabled, API `COUCHDB_PUBLIC_URL` is wired to that proxy service while
+`COUCHDB_INTERNAL_URL` remains pointed directly at CouchDB.
+
 Maintenance notifications can be configured via `do-secrets.enc.json`:
 
 - `notifications.reportWebhook` for success/completion reports

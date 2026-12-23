@@ -10,6 +10,7 @@ The long-term goal is to follow the same pattern used by the AWS deployment path
   - includes `backup` schedule/retention settings for the CouchDB restic timer
   - can include `ttlCleanup` settings for API `POST_DEPLOY` cleanup job
   - can include `spatialCapacity` overrides for DO App Platform capacity
+  - can include `couchAuthProxy` settings for an optional App Platform proxy service
 - `secrets.enc.json` is optional and encrypted via SOPS for secret overlays
 - `do-secrets.enc.json` is required for deployment and encrypted via SOPS for
   DigitalOcean-only backup credentials, signing keys, maintenance notification

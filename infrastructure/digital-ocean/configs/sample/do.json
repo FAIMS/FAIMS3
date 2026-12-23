@@ -34,7 +34,19 @@
     "app": "app-example",
     "web": "web-example",
     "docs": "docs-example",
-    "capacityManager": "cm-example"
+    "capacityManager": "cm-example",
+    "couchAuthProxy": "couch-auth-proxy-example"
+  },
+  "couchAuthProxy": {
+    "enabled": false,
+    "instanceSize": "basic-s",
+    "instanceCount": 2,
+    "imageTag": "2.1.0",
+    "image": {
+      "registryType": "GHCR",
+      "registry": "peterbaker0",
+      "repository": "couch-auth-proxy"
+    }
   },
   "ttlCleanup": {
     "enabled": true,

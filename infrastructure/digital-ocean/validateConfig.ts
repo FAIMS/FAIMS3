@@ -86,6 +86,24 @@ export const DoConfigSchema = z
         web: appPlatformName.optional(),
         docs: appPlatformName.optional(),
         capacityManager: appPlatformName.optional(),
+        couchAuthProxy: appPlatformName.optional(),
+      })
+      .strict()
+      .optional(),
+    couchAuthProxy: z
+      .object({
+        enabled: z.boolean().optional(),
+        instanceSize: nonEmptyString.optional(),
+        instanceCount: positiveInt.optional(),
+        imageTag: nonEmptyString.optional(),
+        image: z
+          .object({
+            registryType: z.enum(['GHCR', 'DOCR', 'DOCKER_HUB']).optional(),
+            registry: z.string().optional(),
+            repository: nonEmptyString.optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),

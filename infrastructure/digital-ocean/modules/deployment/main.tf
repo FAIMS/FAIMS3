@@ -16,6 +16,25 @@ locals {
   conductor_registry       = try(local.do_config.conductor.image.registry, "faims")
   conductor_repository     = try(local.do_config.conductor.image.repository, "faims3-api")
   conductor_size           = try(local.do_config.conductor.instanceSize, "basic-m")
+  couch_auth_proxy_enabled = try(local.do_config.couchAuthProxy.enabled, false)
+  couch_auth_proxy_size    = try(local.do_config.couchAuthProxy.instanceSize, "basic-s")
+  couch_auth_proxy_count   = try(local.do_config.couchAuthProxy.instanceCount, 2)
+  couch_auth_proxy_image_tag = try(
+    local.do_config.couchAuthProxy.imageTag,
+    "2.1.0"
+  )
+  couch_auth_proxy_registry_type = try(
+    local.do_config.couchAuthProxy.image.registryType,
+    "GHCR"
+  )
+  couch_auth_proxy_registry = try(
+    local.do_config.couchAuthProxy.image.registry,
+    "peterbaker0"
+  )
+  couch_auth_proxy_repository = try(
+    local.do_config.couchAuthProxy.image.repository,
+    "couch-auth-proxy"
+  )
   couch_droplet_size       = try(local.do_config.couch.dropletSize, "s-2vcpu-4gb-intel")
   couch_droplet_image      = local.do_config.couch.dropletImage
   couchdb_version          = local.do_config.couch.version
@@ -107,12 +126,13 @@ locals {
   )
   spatial_worker_app_id = local.spatial_capacity_enabled ? null : try(local.do_config.spatialCapacity.doApp.appId, null)
 
-  app_platform_domain_seed = substr(replace(lower(local.base_domain), ".", "-"), 0, 15)
-  app_platform_name_api    = try(local.do_config.appNames.api, substr("api-${local.app_platform_domain_seed}-${substr(sha1("api-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
-  app_platform_name_app    = try(local.do_config.appNames.app, substr("app-${local.app_platform_domain_seed}-${substr(sha1("app-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
-  app_platform_name_web    = try(local.do_config.appNames.web, substr("web-${local.app_platform_domain_seed}-${substr(sha1("web-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
-  app_platform_name_docs   = try(local.do_config.appNames.docs, substr("docs-${local.app_platform_domain_seed}-${substr(sha1("docs-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
-  spatial_worker_app_name  = substr("sw-${local.app_platform_domain_seed}-${substr(sha1("worker-${lower(local.base_domain)}"), 0, 7)}", 0, 32)
+  app_platform_domain_seed           = substr(replace(lower(local.base_domain), ".", "-"), 0, 15)
+  app_platform_name_api              = try(local.do_config.appNames.api, substr("api-${local.app_platform_domain_seed}-${substr(sha1("api-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  app_platform_name_app              = try(local.do_config.appNames.app, substr("app-${local.app_platform_domain_seed}-${substr(sha1("app-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  app_platform_name_web              = try(local.do_config.appNames.web, substr("web-${local.app_platform_domain_seed}-${substr(sha1("web-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  app_platform_name_docs             = try(local.do_config.appNames.docs, substr("docs-${local.app_platform_domain_seed}-${substr(sha1("docs-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  app_platform_name_couch_auth_proxy = try(local.do_config.appNames.couchAuthProxy, substr("proxy-${local.app_platform_domain_seed}-${substr(sha1("proxy-${lower(local.base_domain)}"), 0, 7)}", 0, 32))
+  spatial_worker_app_name            = substr("sw-${local.app_platform_domain_seed}-${substr(sha1("worker-${lower(local.base_domain)}"), 0, 7)}", 0, 32)
 
   do_capacity_public_env_map = {
     for key, value in {
@@ -176,6 +196,9 @@ locals {
     k => v
     if contains(["ANDROID_APP_PUBLIC_URL", "IOS_APP_PUBLIC_URL"], k)
   })
+
+  couchdb_internal_url = "https://${local.couch_domain}"
+  couchdb_public_url   = local.couch_auth_proxy_enabled ? module.couch_auth_proxy.public_url : "https://${local.couch_domain}"
 }
 
 module "config_api" {
@@ -226,6 +249,36 @@ module "couchdb" {
   couchdb_volume_snapshot_id  = local.couch_volume_snapshot_id
   swap_size_gib               = local.couch_swap_size_gib
   certificate_name            = local.couch_certificate_name
+}
+
+module "couch_auth_proxy" {
+  source = "../couch-auth-proxy"
+
+  enabled = local.couch_auth_proxy_enabled
+
+  do_token       = var.do_token
+  app_name       = local.app_platform_name_couch_auth_proxy
+  region         = local.region
+  couch_url      = "https://${local.couch_domain}"
+  instance_size  = local.couch_auth_proxy_size
+  instance_count = local.couch_auth_proxy_count
+
+  image_registry_type = local.couch_auth_proxy_registry_type
+  image_registry      = local.couch_auth_proxy_registry
+  image_repository    = local.couch_auth_proxy_repository
+  image_tag           = local.couch_auth_proxy_image_tag
+
+  couch_admin_user     = local.api_env_map.COUCHDB_USER
+  couch_admin_password = local.api_env_map.COUCHDB_PASSWORD
+  cors_origins = [
+    "https://${local.app_domain}",
+    "https://${local.web_domain}",
+    "https://localhost",
+    "capacitor://localhost",
+    "${local.config_core.android.appId}://localhost",
+  ]
+
+  registry_credentials = var.registry_credentials
 }
 
 resource "terraform_data" "couchdb_ready" {
@@ -291,7 +344,9 @@ module "api" {
   deployment_domain          = local.base_domain
   app_name                   = local.app_platform_name_api
   api_domain                 = local.api_domain
-  couchdb_public_url         = "https://${local.couch_domain}"
+  couchdb_public_url         = local.couchdb_public_url
+  couchdb_internal_url       = local.couchdb_internal_url
+  couch_auth_proxy_enabled   = local.couch_auth_proxy_enabled
   couchdb_readiness_token    = terraform_data.couchdb_ready.id
   contact_email              = local.contact_email
   do_token                   = var.do_token

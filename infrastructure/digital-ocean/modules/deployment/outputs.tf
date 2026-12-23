@@ -32,3 +32,8 @@ output "capacity_manager_app_id" {
   description = "DigitalOcean app ID for the managed capacity-manager app (null when not managed by this stack)"
   value       = local.spatial_capacity_enabled ? module.capacity_manager.app_id : null
 }
+
+output "couch_auth_proxy_app_id" {
+  description = "DigitalOcean app ID for the managed couch-auth-proxy app (null when disabled)"
+  value       = module.couch_auth_proxy.app_id
+}

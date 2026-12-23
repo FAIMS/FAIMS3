@@ -92,6 +92,7 @@ test('parseDoConfig accepts and validates App Platform app names', () => {
         web: 'web-example',
         docs: 'docs-example',
         capacityManager: 'cm-example',
+        couchAuthProxy: 'couch-auth-proxy-example',
       },
     }).appNames,
     {
@@ -100,6 +101,7 @@ test('parseDoConfig accepts and validates App Platform app names', () => {
       web: 'web-example',
       docs: 'docs-example',
       capacityManager: 'cm-example',
+      couchAuthProxy: 'couch-auth-proxy-example',
     }
   );
   assert.throws(
@@ -143,6 +145,49 @@ test('parseDoConfig accepts an overridden conductor image', () => {
       registry: 'example',
       repository: 'custom-api',
     }
+  );
+});
+
+test('parseDoConfig accepts couch auth proxy deployment settings', () => {
+  assert.deepEqual(
+    parseDoConfig({
+      ...validConfig,
+      couchAuthProxy: {
+        enabled: true,
+        instanceSize: 'basic-s',
+        instanceCount: 2,
+        imageTag: '2.1.0',
+        image: {
+          registryType: 'GHCR',
+          registry: 'peterbaker0',
+          repository: 'couch-auth-proxy',
+        },
+      },
+    }).couchAuthProxy,
+    {
+      enabled: true,
+      instanceSize: 'basic-s',
+      instanceCount: 2,
+      imageTag: '2.1.0',
+      image: {
+        registryType: 'GHCR',
+        registry: 'peterbaker0',
+        repository: 'couch-auth-proxy',
+      },
+    }
+  );
+});
+
+test('parseDoConfig rejects non-positive couch auth proxy instance count', () => {
+  assert.throws(
+    () =>
+      parseDoConfig({
+        ...validConfig,
+        couchAuthProxy: {
+          instanceCount: 0,
+        },
+      }),
+    ZodError
   );
 });
 

@@ -9,6 +9,7 @@ Top-level composition module for the full DigitalOcean stack.
   - [`do-secrets`](../do-secrets/)
 - Core infrastructure:
   - [`couchdb`](../couchdb/) (Droplet + volume + LB + firewall + backups)
+  - optional [`couch-auth-proxy`](../couch-auth-proxy/) App Platform service
 - Application layer:
   - [`api`](../api/)
   - [`webapps`](../webapps/)
@@ -24,6 +25,8 @@ Top-level composition module for the full DigitalOcean stack.
 - Builds deterministic App Platform names within DO limits
 - Merges generated env with DigitalOcean capacity settings
 - Wires shared maintenance report/alert webhooks into backup + TTL job paths
+- When `do.json.couchAuthProxy.enabled=true`, wires API `COUCHDB_PUBLIC_URL`
+  to the proxy app URL while keeping `COUCHDB_INTERNAL_URL` pointed at CouchDB
 - Gates API deployment on CouchDB load-balancer readiness
 
 ## Outputs
@@ -32,3 +35,4 @@ Top-level composition module for the full DigitalOcean stack.
 - Secret key-name inventory for generated env
 - CouchDB backup timer configuration
 - Capacity manager / spatial worker app IDs when managed
+- couch-auth-proxy app ID when enabled

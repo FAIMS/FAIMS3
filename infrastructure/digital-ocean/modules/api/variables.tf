@@ -32,11 +32,20 @@ variable "api_domain" {
   }
 }
 variable "couchdb_public_url" {
-  description = "Public HTTPS URL of the load-balanced CouchDB endpoint"
+  description = "Public HTTPS URL of the CouchDB endpoint advertised to clients"
   type        = string
   validation {
-    condition     = startswith(var.couchdb_public_url, "https://") && can(regex("^https://[a-zA-Z0-9]([a-zA-Z0-9-]*\\.)+[a-zA-Z]{2,}$", var.couchdb_public_url))
-    error_message = "couchdb_public_url must be an HTTPS FQDN URL."
+    condition     = startswith(var.couchdb_public_url, "https://")
+    error_message = "couchdb_public_url must be an HTTPS URL."
+  }
+}
+
+variable "couchdb_internal_url" {
+  description = "Internal HTTPS URL used by backend services to talk directly to CouchDB"
+  type        = string
+  validation {
+    condition     = startswith(var.couchdb_internal_url, "https://")
+    error_message = "couchdb_internal_url must be an HTTPS URL."
   }
 }
 variable "couchdb_readiness_token" {
@@ -153,6 +162,18 @@ variable "ttl_cleanup_args" {
   description = "Additional CLI args appended to the fixed ttl cleanup run command"
   type        = list(string)
   default     = []
+}
+
+variable "couch_auth_proxy_enabled" {
+  description = "Whether couch-auth-proxy is deployed as the public Couch endpoint"
+  type        = bool
+  default     = false
+}
+
+variable "couch_auth_proxy_internal_url" {
+  description = "Optional internal URL used by Conductor to warm couch-auth-proxy before ACL patching"
+  type        = string
+  default     = ""
 }
 
 variable "registry_credentials" {

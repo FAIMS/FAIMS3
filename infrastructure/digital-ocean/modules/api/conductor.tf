@@ -10,13 +10,15 @@ locals {
   }
   env = merge(local.generated_env, {
     # always use the ENV source for signing keys
-    KEY_SOURCE = "ENV"
-    # we use the public URL to connect with CouchDB through the load balancer
-    COUCHDB_INTERNAL_URL    = var.couchdb_public_url
-    COUCHDB_PUBLIC_URL      = var.couchdb_public_url
-    COUCHDB_EXTERNAL_PORT   = "443"
-    CONDUCTOR_EXTERNAL_PORT = "443"
-  })
+    KEY_SOURCE               = "ENV"
+    COUCHDB_INTERNAL_URL     = var.couchdb_internal_url
+    COUCHDB_PUBLIC_URL       = var.couchdb_public_url
+    COUCH_AUTH_PROXY_ENABLED = var.couch_auth_proxy_enabled ? "true" : "false"
+    COUCHDB_EXTERNAL_PORT    = "443"
+    CONDUCTOR_EXTERNAL_PORT  = "443"
+    }, trimspace(var.couch_auth_proxy_internal_url) != "" ? {
+    COUCH_AUTH_PROXY_INTERNAL_URL = trimspace(var.couch_auth_proxy_internal_url)
+  } : {})
   secret_env = merge(local.generated_secret_env, {
     PRIVATE_SIGNING_KEY = var.signing_private_key
     PUBLIC_SIGNING_KEY  = var.signing_public_key

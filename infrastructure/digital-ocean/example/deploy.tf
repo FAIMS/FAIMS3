@@ -57,3 +57,7 @@ output "capacity_manager_app_id" {
   value = module.deployment.capacity_manager_app_id
 }
 
+output "couch_auth_proxy_app_id" {
+  value = module.deployment.couch_auth_proxy_app_id
+}
+
