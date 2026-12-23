@@ -43,7 +43,7 @@ import {
   getViewRecordRoute,
   RecordRouteNotebook,
 } from '../../../constants/routes';
-import {buildRecordHistoryKey} from '../../../utils/customHooks';
+import {buildRecordHistoryKey} from '../../../queryKeys';
 import {
   flattenRecordHistory,
   formatHistoryEventDate,

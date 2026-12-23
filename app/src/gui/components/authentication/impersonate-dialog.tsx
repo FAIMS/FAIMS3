@@ -24,6 +24,7 @@ import {useQuery} from '@tanstack/react-query';
 import React, {useEffect, useMemo, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import * as ROUTES from '../../../constants/routes';
+import {QUERY_KEY_PREFIX} from '../../../queryKeys';
 import {
   selectActiveUser,
   startImpersonation,
@@ -69,7 +70,7 @@ export default function ImpersonateDialog({
 
   const {data, isLoading, isError, error} = useQuery({
     queryKey: [
-      'impersonation-users',
+      QUERY_KEY_PREFIX.impersonationUsers,
       pinnedAdmin?.serverId,
       pinnedAdmin?.username,
     ],

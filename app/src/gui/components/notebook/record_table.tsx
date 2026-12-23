@@ -54,7 +54,7 @@ import {
   Project,
 } from '../../../context/slices/projectSlice';
 import {useAppSelector} from '../../../context/store';
-import {buildHydrateKeys} from '../../../utils/customHooks';
+import {buildHydrateKeys} from '../../../queryKeys';
 import {localGetDataDb} from '../../../utils/database';
 import {
   formatDate,
@@ -1050,14 +1050,14 @@ const useRowHydration = (
         ? []
         : pageRows.map(row => ({
             queryKey: [
-              activeUser?.username,
-              token?.globalRoles,
-              token?.resourceRoles,
               ...buildHydrateKeys({
                 projectId,
                 recordId: row.recordId,
                 revisionId: '',
               }),
+              activeUser?.username,
+              token?.globalRoles,
+              token?.resourceRoles,
             ],
             queryFn: async () => {
               const record = await fetchAndHydrateRecord({

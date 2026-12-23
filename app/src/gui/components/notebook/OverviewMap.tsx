@@ -59,6 +59,7 @@ import {Link as RouterLink} from 'react-router-dom';
 import {useNotebookRoute} from '../../../context/notebookRoute';
 import {getMapConfig} from '../../../buildconfig';
 import * as ROUTES from '../../../constants/routes';
+import {QUERY_KEY_PREFIX} from '../../../queryKeys';
 import {
   groupRecordFeaturesByForm,
   recordFeatureSyncKey,
@@ -74,7 +75,7 @@ interface OverviewMapProps {
 }
 
 /** Query key prefix for overview map record hydration (data engine) */
-const OVERVIEW_MAP_RECORD_KEY_PREFIX = 'overview-map-record';
+const OVERVIEW_MAP_RECORD_KEY_PREFIX = QUERY_KEY_PREFIX.overviewMapRecord;
 
 /**
  * Popover content for the currently selected map feature. Hydrates the record
