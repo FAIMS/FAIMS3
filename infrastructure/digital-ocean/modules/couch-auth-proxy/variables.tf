@@ -1,9 +1,3 @@
-variable "do_token" {
-  description = "DigitalOcean access token"
-  type        = string
-  sensitive   = true
-}
-
 variable "enabled" {
   description = "Whether to create the couch-auth-proxy app"
   type        = bool
@@ -21,6 +15,21 @@ variable "app_name" {
 
 variable "region" {
   description = "Region to deploy to"
+  type        = string
+}
+
+variable "deployment_domain" {
+  description = "DigitalOcean DNS zone containing the public CouchDB hostname"
+  type        = string
+}
+
+variable "couch_domain" {
+  description = "Public CouchDB hostname owned by couch-auth-proxy"
+  type        = string
+}
+
+variable "vpc_id" {
+  description = "DigitalOcean VPC used to reach internal CouchDB services"
   type        = string
 }
 

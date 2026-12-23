@@ -18,6 +18,7 @@ Deploys the Conductor API as a DigitalOcean App Platform service.
 - Sets `COUCHDB_INTERNAL_URL` to the backend direct CouchDB endpoint
 - Sets `COUCH_AUTH_PROXY_ENABLED` based on deployment wiring, and optionally
   `COUCH_AUTH_PROXY_INTERNAL_URL` when provided
+- Attaches the app to the deployment VPC for direct internal CouchDB access
 - Injects signing keys via secret env vars
 - Uses container image settings (registry/repository/tag) supplied by parent module
 - When enabled, the TTL cleanup job runs once after each deployment

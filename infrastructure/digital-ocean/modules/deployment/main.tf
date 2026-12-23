@@ -2,14 +2,16 @@ locals {
   config_core = jsondecode(file("${var.config_dir}/core.json"))
   do_config   = jsondecode(file("${var.config_dir}/do.json"))
 
-  contact_email = try(local.config_core.support.supportEmail, try(local.do_config.contact_email, "support@example.com"))
-  base_domain   = local.config_core.domains.base
-  api_domain    = "${local.config_core.domains.services.conductor}.${local.base_domain}"
-  app_domain    = "${local.config_core.domains.services.app}.${local.base_domain}"
-  couch_domain  = "${local.config_core.domains.services.couch}.${local.base_domain}"
-  docs_domain   = "${local.config_core.domains.services.docs}.${local.base_domain}"
-  web_domain    = "${local.config_core.domains.services.web}.${local.base_domain}"
-  region        = try(local.do_config.region, "syd1")
+  contact_email                 = try(local.config_core.support.supportEmail, try(local.do_config.contact_email, "support@example.com"))
+  base_domain                   = local.config_core.domains.base
+  api_domain                    = "${local.config_core.domains.services.conductor}.${local.base_domain}"
+  app_domain                    = "${local.config_core.domains.services.app}.${local.base_domain}"
+  couch_domain                  = "${local.config_core.domains.services.couch}.${local.base_domain}"
+  couch_internal_domain         = "couchdb-lb.internal.${local.base_domain}"
+  couch_droplet_internal_domain = "couchdb.internal.${local.base_domain}"
+  docs_domain                   = "${local.config_core.domains.services.docs}.${local.base_domain}"
+  web_domain                    = "${local.config_core.domains.services.web}.${local.base_domain}"
+  region                        = try(local.do_config.region, "syd1")
 
   conductor_image_tag      = try(local.do_config.conductor.imageTag, "replace-with-pinned-tag")
   conductor_registry_type  = try(local.do_config.conductor.image.registryType, "GHCR")
@@ -102,11 +104,12 @@ locals {
   }
 
   backend_public_env_map = merge(local.api_public_env_map_from_config, {
-    KEY_SOURCE              = "ENV"
-    COUCHDB_INTERNAL_URL    = "https://${local.couch_domain}"
-    COUCHDB_PUBLIC_URL      = "https://${local.couch_domain}"
-    COUCHDB_EXTERNAL_PORT   = "443"
-    CONDUCTOR_EXTERNAL_PORT = "443"
+    KEY_SOURCE               = "ENV"
+    COUCHDB_INTERNAL_URL     = local.couch_auth_proxy_enabled ? "http://${local.couch_internal_domain}" : "https://${local.couch_domain}"
+    COUCHDB_PUBLIC_URL       = "https://${local.couch_domain}"
+    COUCH_AUTH_PROXY_ENABLED = local.couch_auth_proxy_enabled ? "true" : "false"
+    COUCHDB_EXTERNAL_PORT    = "443"
+    CONDUCTOR_EXTERNAL_PORT  = "443"
   })
 
   backend_secret_env_map = merge(local.api_secret_env_map_from_config, {
@@ -197,8 +200,12 @@ locals {
     if contains(["ANDROID_APP_PUBLIC_URL", "IOS_APP_PUBLIC_URL"], k)
   })
 
-  couchdb_internal_url = "https://${local.couch_domain}"
-  couchdb_public_url   = local.couch_auth_proxy_enabled ? module.couch_auth_proxy.public_url : "https://${local.couch_domain}"
+  couchdb_internal_url = module.couchdb.internal_url
+  couchdb_public_url   = "https://${local.couch_domain}"
+}
+
+data "digitalocean_vpc" "deployment" {
+  region = local.region
 }
 
 module "config_api" {
@@ -219,49 +226,56 @@ module "do_secrets" {
 }
 
 module "couchdb" {
-  source                      = "../couchdb"
-  deployment_domain           = local.base_domain
-  couch_domain                = local.couch_domain
-  admin_ssh_cidrs             = local.couch_admin_ssh_cidrs
-  cookie_secret               = local.api_env_map.FAIMS_COOKIE_SECRET
-  couchdb_user                = local.api_env_map.COUCHDB_USER
-  couchdb_password            = local.api_env_map.COUCHDB_PASSWORD
-  backup_endpoint             = local.do_config.backup.endpoint
-  backup_bucket               = local.do_config.backup.bucket
-  backup_on_calendar          = local.backup_on_calendar
-  backup_randomized_delay_sec = local.backup_randomized_delay_seconds
-  backup_keep_daily           = local.backup_keep_daily
-  backup_keep_weekly          = local.backup_keep_weekly
-  backup_keep_monthly         = local.backup_keep_monthly
-  backup_tag                  = local.backup_tag
-  backup_log_dir              = local.backup_log_dir
-  backup_access_key_id        = module.do_secrets.backup_access_key_id
-  backup_secret_access_key    = module.do_secrets.backup_secret_access_key
-  restic_password             = module.do_secrets.restic_password
-  backup_report_webhook       = module.do_secrets.maintenance_report_webhook
-  backup_alert_webhook        = module.do_secrets.maintenance_alert_webhook
-  do_token                    = var.do_token
-  region                      = local.region
-  droplet_size                = local.couch_droplet_size
-  droplet_image               = local.couch_droplet_image
-  couchdb_version             = local.couchdb_version
-  couchdb_volume_size         = local.couch_volume_size
-  couchdb_volume_snapshot_id  = local.couch_volume_snapshot_id
-  swap_size_gib               = local.couch_swap_size_gib
-  certificate_name            = local.couch_certificate_name
+  source                        = "../couchdb"
+  deployment_domain             = local.base_domain
+  couch_domain                  = local.couch_domain
+  couch_internal_domain         = local.couch_internal_domain
+  couch_droplet_internal_domain = local.couch_droplet_internal_domain
+  couch_auth_proxy_enabled      = local.couch_auth_proxy_enabled
+  vpc_uuid                      = data.digitalocean_vpc.deployment.id
+  admin_ssh_cidrs               = local.couch_admin_ssh_cidrs
+  cookie_secret                 = local.api_env_map.FAIMS_COOKIE_SECRET
+  couchdb_user                  = local.api_env_map.COUCHDB_USER
+  couchdb_password              = local.api_env_map.COUCHDB_PASSWORD
+  backup_endpoint               = local.do_config.backup.endpoint
+  backup_bucket                 = local.do_config.backup.bucket
+  backup_on_calendar            = local.backup_on_calendar
+  backup_randomized_delay_sec   = local.backup_randomized_delay_seconds
+  backup_keep_daily             = local.backup_keep_daily
+  backup_keep_weekly            = local.backup_keep_weekly
+  backup_keep_monthly           = local.backup_keep_monthly
+  backup_tag                    = local.backup_tag
+  backup_log_dir                = local.backup_log_dir
+  backup_access_key_id          = module.do_secrets.backup_access_key_id
+  backup_secret_access_key      = module.do_secrets.backup_secret_access_key
+  restic_password               = module.do_secrets.restic_password
+  backup_report_webhook         = module.do_secrets.maintenance_report_webhook
+  backup_alert_webhook          = module.do_secrets.maintenance_alert_webhook
+  do_token                      = var.do_token
+  region                        = local.region
+  droplet_size                  = local.couch_droplet_size
+  droplet_image                 = local.couch_droplet_image
+  couchdb_version               = local.couchdb_version
+  couchdb_volume_size           = local.couch_volume_size
+  couchdb_volume_snapshot_id    = local.couch_volume_snapshot_id
+  swap_size_gib                 = local.couch_swap_size_gib
+  certificate_name              = local.couch_certificate_name
 }
 
 module "couch_auth_proxy" {
   source = "../couch-auth-proxy"
 
-  enabled = local.couch_auth_proxy_enabled
+  enabled    = local.couch_auth_proxy_enabled
+  depends_on = [module.couchdb]
 
-  do_token       = var.do_token
-  app_name       = local.app_platform_name_couch_auth_proxy
-  region         = local.region
-  couch_url      = "https://${local.couch_domain}"
-  instance_size  = local.couch_auth_proxy_size
-  instance_count = local.couch_auth_proxy_count
+  app_name          = local.app_platform_name_couch_auth_proxy
+  region            = local.region
+  deployment_domain = local.base_domain
+  couch_domain      = local.couch_domain
+  vpc_id            = data.digitalocean_vpc.deployment.id
+  couch_url         = module.couchdb.internal_url
+  instance_size     = local.couch_auth_proxy_size
+  instance_count    = local.couch_auth_proxy_count
 
   image_registry_type = local.couch_auth_proxy_registry_type
   image_registry      = local.couch_auth_proxy_registry
@@ -286,22 +300,29 @@ resource "terraform_data" "couchdb_ready" {
     module.couchdb.droplet_id,
     module.couchdb.load_balancer_id,
     module.couchdb.load_balancer_ip,
-    local.couch_domain,
+    local.couch_auth_proxy_enabled ? local.couch_domain : module.couchdb.internal_url,
   ]
 
-  depends_on = [module.couchdb]
+  depends_on = [module.couchdb, module.couch_auth_proxy]
 
   provisioner "local-exec" {
     command = <<-EOT
       set -eu
       attempt=1
       while [ "$attempt" -le 120 ]; do
-        if curl --fail --silent --show-error \
-          --noproxy "*" \
-          --connect-timeout 5 --max-time 10 \
-          --resolve "$COUCHDB_HEALTH_HOST:443:$COUCHDB_LOAD_BALANCER_IP" \
-          "$COUCHDB_HEALTH_URL/" >/dev/null; then
-          echo "CouchDB is reachable through the load balancer at $COUCHDB_LOAD_BALANCER_IP"
+        if [ "$COUCH_AUTH_PROXY_ENABLED" = "true" ]; then
+          curl --fail --silent --show-error \
+            --connect-timeout 5 --max-time 10 \
+            "$COUCHDB_HEALTH_URL/_couch-auth-proxy/health" >/dev/null && healthy=true
+        else
+          curl --fail --silent --show-error \
+            --noproxy "*" \
+            --connect-timeout 5 --max-time 10 \
+            --resolve "$COUCHDB_HEALTH_HOST:443:$COUCHDB_LOAD_BALANCER_IP" \
+            "$COUCHDB_HEALTH_URL/" >/dev/null && healthy=true
+        fi
+        if [ "$${healthy:-false}" = "true" ]; then
+          echo "CouchDB public endpoint is reachable"
           exit 0
         fi
         echo "Waiting for CouchDB load balancer readiness ($attempt/120)"
@@ -313,7 +334,8 @@ resource "terraform_data" "couchdb_ready" {
     EOT
 
     environment = {
-      COUCHDB_HEALTH_URL       = "https://${local.couch_domain}"
+      COUCH_AUTH_PROXY_ENABLED = tostring(local.couch_auth_proxy_enabled)
+      COUCHDB_HEALTH_URL       = local.couch_auth_proxy_enabled ? "https://${local.couch_domain}" : module.couchdb.internal_url
       COUCHDB_HEALTH_HOST      = local.couch_domain
       COUCHDB_LOAD_BALANCER_IP = module.couchdb.load_balancer_ip
     }
@@ -355,6 +377,7 @@ module "api" {
   signing_private_key        = module.do_secrets.signing_private_key
   signing_public_key         = module.do_secrets.signing_public_key
   region                     = local.region
+  vpc_id                     = data.digitalocean_vpc.deployment.id
   instance_size              = local.conductor_size
   ttl_cleanup_enabled        = local.ttl_cleanup_enabled
   ttl_cleanup_instance_size  = local.ttl_cleanup_instance_size
@@ -373,6 +396,7 @@ module "capacity_manager" {
   deployment_domain          = local.base_domain
   do_token                   = var.do_token
   region                     = local.region
+  vpc_id                     = data.digitalocean_vpc.deployment.id
   env_b64                    = base64encode(local.rendered_capacity_manager_public_env)
   secret_env_b64             = base64encode(local.rendered_capacity_manager_secret_env)
   app_name                   = local.spatial_capacity_app_name

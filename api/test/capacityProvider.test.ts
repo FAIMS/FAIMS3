@@ -148,6 +148,7 @@ describe('capacity providers', () => {
       workerName: 'spatial-worker',
       workerAppName: 'worker-app-123',
       region: 'syd',
+      vpc: {id: 'vpc-123'},
       workerInstanceSize: 'basic-m',
       envSource: {
         COUCHDB_PASSWORD: 'plain-couch-secret',
@@ -155,6 +156,7 @@ describe('capacity providers', () => {
     });
 
     expect(spec.name).toBe('worker-app-123');
+    expect(spec.vpc).toEqual({id: 'vpc-123'});
     expect(spec.workers?.[0].instanceSizeSlug).toBe('basic-m');
     expect(spec.workers?.[0].envs).toEqual([
       {key: 'PUBLIC_SETTING', type: 'GENERAL', value: 'public'},

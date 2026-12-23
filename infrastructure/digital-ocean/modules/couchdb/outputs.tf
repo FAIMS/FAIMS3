@@ -9,8 +9,18 @@ output "load_balancer_id" {
 }
 
 output "load_balancer_ip" {
-  description = "Public IP of the CouchDB load balancer."
+  description = "IP of the CouchDB load balancer (private when couch-auth-proxy is enabled)."
   value       = digitalocean_loadbalancer.couchdb-lb.ip
+}
+
+output "internal_url" {
+  description = "URL used by VPC services to reach CouchDB."
+  value       = var.couch_auth_proxy_enabled ? "http://${var.couch_internal_domain}" : "https://${var.couch_domain}"
+}
+
+output "droplet_internal_domain" {
+  description = "Internal DNS name assigned to the CouchDB droplet."
+  value       = var.couch_auth_proxy_enabled ? var.couch_droplet_internal_domain : null
 }
 
 output "backup_timer_configuration" {

@@ -44,8 +44,8 @@ variable "couchdb_internal_url" {
   description = "Internal HTTPS URL used by backend services to talk directly to CouchDB"
   type        = string
   validation {
-    condition     = startswith(var.couchdb_internal_url, "https://")
-    error_message = "couchdb_internal_url must be an HTTPS URL."
+    condition     = startswith(var.couchdb_internal_url, "http://") || startswith(var.couchdb_internal_url, "https://")
+    error_message = "couchdb_internal_url must be an HTTP(S) URL."
   }
 }
 variable "couchdb_readiness_token" {
@@ -130,6 +130,11 @@ variable "region" {
     condition     = contains(["syd1", "sfo3", "nyc1", "nyc3", "fra1", "lon1", "ams3", "sgp1", "tor1", "blr1"], var.region)
     error_message = "region must be an approved DigitalOcean region slug."
   }
+}
+
+variable "vpc_id" {
+  description = "DigitalOcean VPC used to reach internal CouchDB services"
+  type        = string
 }
 
 variable "instance_size" {

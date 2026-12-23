@@ -291,6 +291,7 @@ resource "digitalocean_droplet" "couchdb" {
   image      = var.droplet_image
   name       = "couchdb-${var.deployment_domain}"
   region     = var.region
+  vpc_uuid   = var.vpc_uuid
   size       = var.droplet_size
   monitoring = true
   volume_ids = [digitalocean_volume.couchdb-volume.id]

@@ -72,6 +72,27 @@ variable "couch_domain" {
   type        = string
 }
 
+variable "couch_internal_domain" {
+  description = "Internal DNS name for the CouchDB load balancer"
+  type        = string
+}
+
+variable "couch_droplet_internal_domain" {
+  description = "Internal DNS name for the CouchDB droplet"
+  type        = string
+}
+
+variable "vpc_uuid" {
+  description = "DigitalOcean VPC containing the CouchDB resources and internal consumers"
+  type        = string
+}
+
+variable "couch_auth_proxy_enabled" {
+  description = "Whether the public CouchDB hostname is owned by couch-auth-proxy"
+  type        = bool
+  default     = false
+}
+
 variable "certificate_name" {
   description = "Optional existing DigitalOcean certificate name to reuse"
   type        = string

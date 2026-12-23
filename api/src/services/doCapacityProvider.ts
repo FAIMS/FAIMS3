@@ -64,6 +64,7 @@ export function prepareNewWorkerSpec({
   workerName,
   workerAppName,
   region,
+  vpc,
   workerInstanceSize,
   envSource = process.env,
 }: {
@@ -71,6 +72,7 @@ export function prepareNewWorkerSpec({
   workerName: string;
   workerAppName: string;
   region?: App_spec_region;
+  vpc?: App_spec['vpc'];
   workerInstanceSize?: string;
   envSource?: NodeJS.ProcessEnv;
 }): App_spec {
@@ -94,6 +96,7 @@ export function prepareNewWorkerSpec({
   return {
     name: workerAppName,
     region,
+    ...(vpc ? {vpc} : {}),
     workers: [
       {
         ...template,
@@ -215,6 +218,7 @@ export class DoAppWorkerControlPlaneHttp implements DoAppWorkerControlPlane {
       workerName,
       workerAppName,
       region: owner.spec.region ?? undefined,
+      vpc: owner.spec.vpc ?? undefined,
       workerInstanceSize,
       envSource: process.env,
     });

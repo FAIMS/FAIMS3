@@ -37,6 +37,10 @@ resource "digitalocean_app" "conductor_app_service" {
       zone = var.deployment_domain
     }
 
+    vpc {
+      id = var.vpc_id
+    }
+
     alert {
       rule = "DEPLOYMENT_FAILED"
     }

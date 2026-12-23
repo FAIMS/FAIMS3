@@ -22,8 +22,22 @@ resource "digitalocean_app" "couch_auth_proxy" {
     name   = var.app_name
     region = var.region
 
+    domain {
+      name = var.couch_domain
+      type = "PRIMARY"
+      zone = var.deployment_domain
+    }
+
+    vpc {
+      id = var.vpc_id
+    }
+
     alert {
       rule = "DEPLOYMENT_FAILED"
+    }
+
+    alert {
+      rule = "DOMAIN_FAILED"
     }
 
     service {

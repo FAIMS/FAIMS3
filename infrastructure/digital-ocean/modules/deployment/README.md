@@ -26,7 +26,13 @@ Top-level composition module for the full DigitalOcean stack.
 - Merges generated env with DigitalOcean capacity settings
 - Wires shared maintenance report/alert webhooks into backup + TTL job paths
 - When `do.json.couchAuthProxy.enabled=true`, wires API `COUCHDB_PUBLIC_URL`
-  to the proxy app URL while keeping `COUCHDB_INTERNAL_URL` pointed at CouchDB
+  to the canonical Couch hostname owned by the proxy app while keeping
+  `COUCHDB_INTERNAL_URL` pointed at the internal CouchDB load balancer
+- Makes the CouchDB load balancer internal-only and creates internal DNS names
+  for the load balancer and CouchDB Droplet; internal Couch traffic uses HTTP
+  while TLS terminates only at the public proxy
+- Attaches the API, proxy, capacity manager, and derived spatial worker apps to
+  the regional VPC
 - Gates API deployment on CouchDB load-balancer readiness
 
 ## Outputs

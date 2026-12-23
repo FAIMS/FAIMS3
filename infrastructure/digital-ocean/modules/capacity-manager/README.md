@@ -12,6 +12,8 @@ Deploys the capacity manager as a dedicated DigitalOcean App Platform worker and
 ## What it configures
 
 - Standard runtime env from generated non-secret and secret payloads
+- Attachment to the deployment VPC; dynamically created spatial-worker apps
+  inherit the same VPC configuration
 - DigitalOcean capacity-provider env for runtime control:
   - `CAPACITY_PROVIDER=DO_APP_PLATFORM`
   - `CAPACITY_DO_APP_NAME` (capacity-manager app name)

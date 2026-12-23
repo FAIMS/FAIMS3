@@ -6,6 +6,8 @@ Deploys `couch-auth-proxy` as a DigitalOcean App Platform service.
 
 - One App Platform app containing one service component (`couch-auth-proxy`)
 - Deployment failure alert policy
+- The canonical public CouchDB hostname as the primary App Platform domain
+- VPC attachment for access to the internal CouchDB load balancer
 
 ## Runtime configuration
 
@@ -26,5 +28,5 @@ secret environment variables.
 
 ## Notes
 
-- This module only deploys the proxy service. It does not change public DNS or
-  CouchDB load balancer routing on its own.
+- The parent deployment owns the cutover between external CouchDB and proxy
+  public DNS through `couchAuthProxy.enabled`.

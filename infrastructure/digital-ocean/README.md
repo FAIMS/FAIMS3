@@ -73,8 +73,13 @@ component to the API app. The job runs `node scripts/ttlCleanup.js` as a
 
 `do.json.couchAuthProxy` can enable deployment of a dedicated
 `couch-auth-proxy` App Platform service (image + scaling settings). When
-enabled, API `COUCHDB_PUBLIC_URL` is wired to that proxy service while
-`COUCHDB_INTERNAL_URL` remains pointed directly at CouchDB.
+enabled, the proxy owns the canonical public CouchDB hostname. The CouchDB
+load balancer becomes VPC-internal with internal DNS, and backend services
+use `COUCHDB_INTERNAL_URL` to reach it directly. App Platform proxy, API,
+capacity-manager, and derived spatial-worker apps are attached to the same
+regional VPC. The internal load balancer has no public IP and is isolated by
+the VPC network. DigitalOcean load-balancer firewall rules cannot identify
+individual App Platform components, so a source-CIDR rule is not used.
 
 Maintenance notifications can be configured via `do-secrets.enc.json`:
 
@@ -82,6 +87,55 @@ Maintenance notifications can be configured via `do-secrets.enc.json`:
 - `notifications.alertWebhook` for failures
 
 These are wired to both CouchDB backups and TTL cleanup runs.
+
+## Architecture
+
+When `couchAuthProxy.enabled=true`, the public CouchDB hostname terminates on
+App Platform and direct CouchDB traffic stays inside the regional VPC:
+
+```mermaid
+flowchart TB
+  client["Browser / mobile app"]
+  admin["Control Centre / dashboard"]
+
+  subgraph appPlatform["DigitalOcean App Platform"]
+    app["Field data-collection app<br/>Static site"]
+    web["Control Centre<br/>Static site"]
+    docs["User documentation<br/>Static site"]
+    api["Conductor API<br/>VPC-attached service"]
+    proxy["couch-auth-proxy<br/>VPC-attached service"]
+    capacity["Capacity manager<br/>VPC-attached worker"]
+    spatial["Spatial worker<br/>Created on demand, VPC-attached"]
+  end
+
+  subgraph vpc["Regional DigitalOcean VPC"]
+    internalLb["Internal load balancer<br/>HTTP :80 / couchdb-lb.internal"]
+    couch["CouchDB Droplet<br/>HTTP :5984 / couchdb.internal"]
+    volume["Block storage volume"]
+  end
+
+  spaces["DigitalOcean Spaces<br/>Map assets + CouchDB backups"]
+
+  client -->|"HTTPS app.domain"| app
+  client -->|"HTTPS api.domain"| api
+  client -->|"HTTPS couch.domain<br/>PouchDB sync"| proxy
+  admin -->|"HTTPS web.domain"| web
+  admin -->|"HTTPS api.domain"| api
+
+  proxy -->|"HTTP inside VPC<br/>admin + filtered requests"| internalLb
+  api -->|"HTTP inside VPC<br/>admin/backend requests"| internalLb
+  capacity -->|"HTTP inside VPC"| internalLb
+  spatial -->|"HTTP inside VPC"| internalLb
+  internalLb -->|"HTTP :5984<br/>LB UID firewall rule"| couch
+  couch --- volume
+
+  api -->|"S3-compatible HTTPS"| spaces
+  spatial -->|"S3-compatible HTTPS"| spaces
+  couch -->|"Restic over HTTPS"| spaces
+```
+
+With `couchAuthProxy.enabled=false`, the legacy path remains active: the load
+balancer is external and the public CouchDB hostname points directly to it.
 
 Validate an environment directory with:
 

@@ -35,6 +35,10 @@ resource "digitalocean_app" "capacity_manager" {
     name   = var.app_name
     region = var.region
 
+    vpc {
+      id = var.vpc_id
+    }
+
     alert {
       rule = "DEPLOYMENT_FAILED"
     }

@@ -20,6 +20,11 @@ variable "region" {
   type        = string
 }
 
+variable "vpc_id" {
+  description = "DigitalOcean VPC used to reach internal CouchDB services"
+  type        = string
+}
+
 variable "env_b64" {
   description = "Base64 encoded non-secret environment payload"
   type        = string

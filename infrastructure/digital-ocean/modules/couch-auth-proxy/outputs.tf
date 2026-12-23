@@ -5,5 +5,5 @@ output "app_id" {
 
 output "public_url" {
   description = "Public live URL for the couch-auth-proxy app"
-  value       = var.enabled ? one(digitalocean_app.couch_auth_proxy[*].live_url) : null
+  value       = var.enabled ? "https://${var.couch_domain}" : null
 }
