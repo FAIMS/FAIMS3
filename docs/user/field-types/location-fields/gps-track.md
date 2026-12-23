@@ -53,14 +53,14 @@ the track records, so it should tell one track from another.
 
 ### GPS Track-Specific Settings
 
-| Setting                              | What It Does                                                                                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| **Refresh Rate (seconds)**           | How often to record a point, from 1 to 3600 seconds. The default is 5.                                             |
-| **Auto-Save Interval (seconds)**     | How often to save new points, from 5 to 3600 seconds. The default is 30.                                           |
-| **Minimum Distance Filter (meters)** | Skips points closer than this to the previous one. The default, 0, keeps every point.                              |
+| Setting                              | What It Does                                                                                                                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Refresh Rate (seconds)**           | How often to record a point, from 1 to 3600 seconds. The default is 5.                                                                                                       |
+| **Auto-Save Interval (seconds)**     | How often to save new points, from 5 to 3600 seconds. The default is 30.                                                                                                     |
+| **Minimum Distance Filter (meters)** | Skips points closer than this to the previous one. The default, 0, keeps every point.                                                                                        |
 | **Maximum Points**                   | Stops recording at this many points, from 10 up to the maximum your administrator allows (17,280 unless changed). The default, 5760, is 8 hours at the default Refresh Rate. |
-| **Button Label Text**                | Custom text for the start button. If left empty, a default label is used.                                          |
-| **Enable high-accuracy GPS**         | Asks the device for its most accurate location, which uses more battery. On by default.                            |
+| **Button Label Text**                | Custom text for the start button. If left empty, a default label is used.                                                                                                    |
+| **Enable high-accuracy GPS**         | Asks the device for its most accurate location, which uses more battery. On by default.                                                                                      |
 
 ### Shared Field Options
 

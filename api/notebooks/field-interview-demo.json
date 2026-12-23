@@ -1,0 +1,1137 @@
+{
+  "name": "Field Interview Demo",
+  "description": "Example oral history notebook with field visits, interviews and places, using several audio recordings and GPS tracks.",
+  "uiSpecification": {
+    "uiSpec": {
+      "schemaVersion": "1.0.1",
+      "fields": {
+        "Visit-Name": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Visit-Name",
+          "component-parameters": {
+            "name": "Visit-Name",
+            "label": "Visit name",
+            "helperText": "For example, \"Riverside community, day 1\"",
+            "required": true,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Interviewer": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Visit-Interviewer",
+          "component-parameters": {
+            "name": "Visit-Interviewer",
+            "label": "Lead interviewer",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Start": {
+          "component-namespace": "faims-custom",
+          "component-name": "DateTimePicker",
+          "type-returned": "faims-core::String",
+          "exportName": "Visit-Start",
+          "component-parameters": {
+            "name": "Visit-Start",
+            "label": "Visit start",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "isAutoPick": false,
+            "show_now_button": true
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Purpose": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Visit-Purpose",
+          "component-parameters": {
+            "name": "Visit-Purpose",
+            "label": "Purpose of visit",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Track-Journey": {
+          "component-namespace": "faims-custom",
+          "component-name": "GPSTrack",
+          "type-returned": "faims-core::JSON",
+          "exportName": "Visit-Track-Journey",
+          "component-parameters": {
+            "name": "Visit-Track-Journey",
+            "label": "Journey to site",
+            "helperText": "Start when you set out and stop when you arrive.",
+            "required": false,
+            "refreshRateSeconds": 15,
+            "saveIntervalSeconds": 60,
+            "enableHighAccuracy": true,
+            "minDistanceMeters": 10,
+            "maxPoints": 5760
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Track-Day": {
+          "component-namespace": "faims-custom",
+          "component-name": "GPSTrack",
+          "type-returned": "faims-core::JSON",
+          "exportName": "Visit-Track-Day",
+          "component-parameters": {
+            "name": "Visit-Track-Day",
+            "label": "Whole visit track",
+            "helperText": "Leave this recording while you carry out interviews.",
+            "required": false,
+            "refreshRateSeconds": 10,
+            "saveIntervalSeconds": 60,
+            "enableHighAccuracy": true,
+            "minDistanceMeters": 5,
+            "maxPoints": 5760
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Audio-Arrival": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Visit-Audio-Arrival",
+          "component-parameters": {
+            "name": "Visit-Audio-Arrival",
+            "label": "Arrival notes",
+            "helperText": "First impressions, weather and setting.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Audio-Debrief": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Visit-Audio-Debrief",
+          "component-parameters": {
+            "name": "Visit-Audio-Debrief",
+            "label": "End of day debrief",
+            "helperText": "Reflections and follow-ups.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Visit-Interviews-List": {
+          "component-namespace": "faims-custom",
+          "component-name": "RelatedRecordSelector",
+          "type-returned": "faims-core::Relationship",
+          "exportName": "Visit-Interviews-List",
+          "component-parameters": {
+            "name": "Visit-Interviews-List",
+            "label": "Interviews in this visit",
+            "helperText": "Add one record per interview.",
+            "required": false,
+            "fullWidth": true,
+            "related_type": "Interview",
+            "relation_type": "faims-core::Child",
+            "multiple": true,
+            "allowLinkToExisting": false,
+            "hideCreateAnotherButton": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-ID": {
+          "component-namespace": "faims-custom",
+          "component-name": "TemplatedStringField",
+          "type-returned": "faims-core::String",
+          "exportName": "Interview-ID",
+          "component-parameters": {
+            "name": "Interview-ID",
+            "label": "Interview ID",
+            "helperText": "",
+            "required": true,
+            "fullWidth": true,
+            "template": "{{Interview-Title}} ({{Interview-Type}})",
+            "hidden": true
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Visit-Name": {
+          "component-namespace": "faims-custom",
+          "component-name": "ParentFieldDisplay",
+          "type-returned": "faims-core::String",
+          "exportName": "Interview-Visit-Name",
+          "component-parameters": {
+            "name": "Interview-Visit-Name",
+            "label": "Part of visit",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "parentFieldId": "Visit-Name"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Title": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Interview-Title",
+          "component-parameters": {
+            "name": "Interview-Title",
+            "label": "Interview title",
+            "helperText": "",
+            "required": true,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Participants": {
+          "component-namespace": "faims-custom",
+          "component-name": "RelatedRecordSelector",
+          "type-returned": "faims-core::Relationship",
+          "exportName": "Interview-Participants",
+          "component-parameters": {
+            "name": "Interview-Participants",
+            "label": "Participants",
+            "helperText": "Link an existing participant or add a new one.",
+            "required": false,
+            "fullWidth": true,
+            "related_type": "Participant",
+            "relation_type": "faims-core::Linked",
+            "multiple": true,
+            "allowLinkToExisting": true,
+            "hideCreateAnotherButton": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Start": {
+          "component-namespace": "faims-custom",
+          "component-name": "DateTimePicker",
+          "type-returned": "faims-core::String",
+          "exportName": "Interview-Start",
+          "component-parameters": {
+            "name": "Interview-Start",
+            "label": "Interview start",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "isAutoPick": false,
+            "show_now_button": true
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Type": {
+          "component-namespace": "faims-custom",
+          "component-name": "RadioGroup",
+          "type-returned": "faims-core::String",
+          "exportName": "Interview-Type",
+          "component-parameters": {
+            "name": "Interview-Type",
+            "label": "Interview type",
+            "helperText": "Walking interviews also record a route.",
+            "required": true,
+            "variant": "outlined",
+            "ElementProps": {
+              "enableOtherOption": false,
+              "expandedChecklist": true,
+              "options": [
+                {
+                  "value": "Sit-down",
+                  "label": "Sit-down"
+                },
+                {
+                  "value": "Walking",
+                  "label": "Walking"
+                }
+              ]
+            }
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Consent": {
+          "component-namespace": "faims-custom",
+          "component-name": "RadioGroup",
+          "type-returned": "faims-core::String",
+          "exportName": "Interview-Consent",
+          "component-parameters": {
+            "name": "Interview-Consent",
+            "label": "Consent to audio recording?",
+            "helperText": "The recording section appears once consent is given.",
+            "required": true,
+            "variant": "outlined",
+            "ElementProps": {
+              "enableOtherOption": false,
+              "expandedChecklist": true,
+              "options": [
+                {
+                  "value": "Yes",
+                  "label": "Yes"
+                },
+                {
+                  "value": "No",
+                  "label": "No"
+                }
+              ]
+            }
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Audio-Consent": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Interview-Audio-Consent",
+          "component-parameters": {
+            "name": "Interview-Audio-Consent",
+            "label": "Spoken consent",
+            "helperText": "Record the participant stating their consent.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Audio-Main": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Interview-Audio-Main",
+          "component-parameters": {
+            "name": "Interview-Audio-Main",
+            "label": "Main interview",
+            "helperText": "You can record more than one clip.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Audio-Followup": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Interview-Audio-Followup",
+          "component-parameters": {
+            "name": "Interview-Audio-Followup",
+            "label": "Follow-up questions",
+            "helperText": "Record any clarifications separately.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Track-Outbound": {
+          "component-namespace": "faims-custom",
+          "component-name": "GPSTrack",
+          "type-returned": "faims-core::JSON",
+          "exportName": "Interview-Track-Outbound",
+          "component-parameters": {
+            "name": "Interview-Track-Outbound",
+            "label": "Walking interview route",
+            "helperText": "Record while the participant leads the walk.",
+            "required": false,
+            "refreshRateSeconds": 5,
+            "saveIntervalSeconds": 30,
+            "enableHighAccuracy": true,
+            "minDistanceMeters": 0,
+            "maxPoints": 5760
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Track-Return": {
+          "component-namespace": "faims-custom",
+          "component-name": "GPSTrack",
+          "type-returned": "faims-core::JSON",
+          "exportName": "Interview-Track-Return",
+          "component-parameters": {
+            "name": "Interview-Track-Return",
+            "label": "Return route",
+            "helperText": "Use if you come back a different way.",
+            "required": false,
+            "refreshRateSeconds": 5,
+            "saveIntervalSeconds": 30,
+            "enableHighAccuracy": true,
+            "minDistanceMeters": 0,
+            "maxPoints": 5760
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Topics": {
+          "component-namespace": "faims-custom",
+          "component-name": "MultiSelect",
+          "type-returned": "faims-core::Array",
+          "exportName": "Interview-Topics",
+          "component-parameters": {
+            "name": "Interview-Topics",
+            "label": "Topics covered",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "select": true,
+            "SelectProps": {
+              "multiple": true
+            },
+            "ElementProps": {
+              "expandedChecklist": true,
+              "enableOtherOption": true,
+              "options": [
+                {
+                  "value": "Family history",
+                  "label": "Family history"
+                },
+                {
+                  "value": "Work and livelihood",
+                  "label": "Work and livelihood"
+                },
+                {
+                  "value": "Land and environment",
+                  "label": "Land and environment"
+                },
+                {
+                  "value": "Community events",
+                  "label": "Community events"
+                }
+              ]
+            }
+          },
+          "initialValue": [],
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Notes": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Interview-Notes",
+          "component-parameters": {
+            "name": "Interview-Notes",
+            "label": "Interviewer notes",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Interview-Places": {
+          "component-namespace": "faims-custom",
+          "component-name": "RelatedRecordSelector",
+          "type-returned": "faims-core::Relationship",
+          "exportName": "Interview-Places",
+          "component-parameters": {
+            "name": "Interview-Places",
+            "label": "Places and stories",
+            "helperText": "Add each place or story the participant describes.",
+            "required": false,
+            "fullWidth": true,
+            "related_type": "Place",
+            "relation_type": "faims-core::Child",
+            "multiple": true,
+            "allowLinkToExisting": false,
+            "hideCreateAnotherButton": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Interview-Title": {
+          "component-namespace": "faims-custom",
+          "component-name": "ParentFieldDisplay",
+          "type-returned": "faims-core::String",
+          "exportName": "Place-Interview-Title",
+          "component-parameters": {
+            "name": "Place-Interview-Title",
+            "label": "From interview",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "parentFieldId": "Interview-Title"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Name": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Place-Name",
+          "component-parameters": {
+            "name": "Place-Name",
+            "label": "Place or story name",
+            "helperText": "",
+            "required": true,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Description": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Place-Description",
+          "component-parameters": {
+            "name": "Place-Description",
+            "label": "Description",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Location": {
+          "component-namespace": "faims-custom",
+          "component-name": "TakePoint",
+          "type-returned": "faims-pos::Location",
+          "exportName": "Place-Location",
+          "component-parameters": {
+            "name": "Place-Location",
+            "label": "Location",
+            "helperText": "Stand at the place, then take a point.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Photos": {
+          "component-namespace": "faims-custom",
+          "component-name": "TakePhoto",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Place-Photos",
+          "component-parameters": {
+            "name": "Place-Photos",
+            "label": "Photos",
+            "helperText": "",
+            "required": false,
+            "minItems": null,
+            "maxItems": null
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Audio-Story": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Place-Audio-Story",
+          "component-parameters": {
+            "name": "Place-Audio-Story",
+            "label": "Story told at this place",
+            "helperText": "",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Audio-Ambient": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Place-Audio-Ambient",
+          "component-parameters": {
+            "name": "Place-Audio-Ambient",
+            "label": "Ambient sound",
+            "helperText": "A minute of background sound.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Track-Access": {
+          "component-namespace": "faims-custom",
+          "component-name": "GPSTrack",
+          "type-returned": "faims-core::JSON",
+          "exportName": "Place-Track-Access",
+          "component-parameters": {
+            "name": "Place-Track-Access",
+            "label": "Access path",
+            "helperText": "Walk the path to the place.",
+            "required": false,
+            "refreshRateSeconds": 5,
+            "saveIntervalSeconds": 30,
+            "enableHighAccuracy": true,
+            "minDistanceMeters": 0,
+            "maxPoints": 5760
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Place-Track-Boundary": {
+          "component-namespace": "faims-custom",
+          "component-name": "GPSTrack",
+          "type-returned": "faims-core::JSON",
+          "exportName": "Place-Track-Boundary",
+          "component-parameters": {
+            "name": "Place-Track-Boundary",
+            "label": "Boundary walk",
+            "helperText": "Walk around the edge of the place.",
+            "required": false,
+            "refreshRateSeconds": 2,
+            "saveIntervalSeconds": 15,
+            "enableHighAccuracy": true,
+            "minDistanceMeters": 1,
+            "maxPoints": 5760
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Participant-Name": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Participant-Name",
+          "component-parameters": {
+            "name": "Participant-Name",
+            "label": "Name or pseudonym",
+            "helperText": "",
+            "required": true,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Participant-Role": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "exportName": "Participant-Role",
+          "component-parameters": {
+            "name": "Participant-Role",
+            "label": "Role or connection to the area",
+            "helperText": "",
+            "required": false,
+            "fullWidth": true,
+            "variant": "outlined",
+            "enableSpeech": true,
+            "speechAppendMode": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Participant-Audio-Intro": {
+          "component-namespace": "faims-custom",
+          "component-name": "AudioRecorder",
+          "type-returned": "faims-attachment::Files",
+          "exportName": "Participant-Audio-Intro",
+          "component-parameters": {
+            "name": "Participant-Audio-Intro",
+            "label": "Spoken introduction",
+            "helperText": "Optional, with name pronunciation.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        }
+      },
+      "views": {
+        "Visit-Details": {
+          "label": "Visit details",
+          "fields": [
+            "Visit-Name",
+            "Visit-Interviewer",
+            "Visit-Start",
+            "Visit-Purpose"
+          ]
+        },
+        "Visit-Tracks": {
+          "label": "Visit tracks",
+          "fields": ["Visit-Track-Journey", "Visit-Track-Day"]
+        },
+        "Visit-Audio": {
+          "label": "Visit audio notes",
+          "fields": ["Visit-Audio-Arrival", "Visit-Audio-Debrief"]
+        },
+        "Visit-Interviews": {
+          "label": "Interviews",
+          "fields": ["Visit-Interviews-List"]
+        },
+        "Interview-Setup": {
+          "label": "Setup and consent",
+          "fields": [
+            "Interview-ID",
+            "Interview-Visit-Name",
+            "Interview-Title",
+            "Interview-Participants",
+            "Interview-Start",
+            "Interview-Type",
+            "Interview-Consent"
+          ]
+        },
+        "Interview-Recordings": {
+          "label": "Recordings",
+          "condition": {
+            "operator": "equal",
+            "field": "Interview-Consent",
+            "value": "Yes"
+          },
+          "fields": [
+            "Interview-Audio-Consent",
+            "Interview-Audio-Main",
+            "Interview-Audio-Followup"
+          ]
+        },
+        "Interview-Routes": {
+          "label": "Walking routes",
+          "condition": {
+            "operator": "equal",
+            "field": "Interview-Type",
+            "value": "Walking"
+          },
+          "fields": ["Interview-Track-Outbound", "Interview-Track-Return"]
+        },
+        "Interview-Notes-Section": {
+          "label": "Notes and places",
+          "fields": ["Interview-Topics", "Interview-Notes", "Interview-Places"]
+        },
+        "Place-Details": {
+          "label": "Place details",
+          "fields": [
+            "Place-Interview-Title",
+            "Place-Name",
+            "Place-Description",
+            "Place-Location",
+            "Place-Photos"
+          ]
+        },
+        "Place-Media": {
+          "label": "Audio and tracks",
+          "fields": [
+            "Place-Audio-Story",
+            "Place-Audio-Ambient",
+            "Place-Track-Access",
+            "Place-Track-Boundary"
+          ]
+        },
+        "Participant-Details": {
+          "label": "Participant details",
+          "fields": [
+            "Participant-Name",
+            "Participant-Role",
+            "Participant-Audio-Intro"
+          ]
+        }
+      },
+      "viewsets": {
+        "Visit": {
+          "label": "Field Visit",
+          "views": [
+            "Visit-Details",
+            "Visit-Tracks",
+            "Visit-Audio",
+            "Visit-Interviews"
+          ],
+          "hridField": "Visit-Name",
+          "summary_fields": ["Visit-Interviewer", "Visit-Start"],
+          "layout": "tabs"
+        },
+        "Interview": {
+          "label": "Interview",
+          "views": [
+            "Interview-Setup",
+            "Interview-Recordings",
+            "Interview-Routes",
+            "Interview-Notes-Section"
+          ],
+          "hridField": "Interview-ID",
+          "summary_fields": ["Interview-Type", "Interview-Start"],
+          "layout": "tabs"
+        },
+        "Place": {
+          "label": "Place or Story",
+          "views": ["Place-Details", "Place-Media"],
+          "hridField": "Place-Name",
+          "layout": "tabs"
+        },
+        "Participant": {
+          "label": "Participant",
+          "views": ["Participant-Details"],
+          "hridField": "Participant-Name",
+          "summary_fields": ["Participant-Role"],
+          "layout": "inline"
+        }
+      },
+      "visible_types": ["Visit", "Participant"],
+      "settings": {
+        "showQrCodeButton": false
+      }
+    },
+    "metadata": {
+      "information": {
+        "notebookVersion": "1.0",
+        "purposeMarkdown": "Example oral history notebook with field visits, interviews and places, using several audio recordings and GPS tracks.",
+        "projectLeadLabel": "FAIMS",
+        "leadInstitution": "FAIMS"
+      }
+    }
+  }
+}
