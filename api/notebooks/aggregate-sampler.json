@@ -1,0 +1,575 @@
+{
+  "name": "Aggregate Sampler",
+  "description": "Reference notebook for aggregate fields: each function over child records, ordering, a settled value with a computed tolerance, and computed fields that read aggregates.",
+  "uiSpecification": {
+    "uiSpec": {
+      "fields": {
+        "Site-HRID": {
+          "component-namespace": "faims-custom",
+          "component-name": "TemplatedStringField",
+          "type-returned": "faims-core::String",
+          "component-parameters": {
+            "label": "ID",
+            "fullWidth": true,
+            "name": "Site-HRID",
+            "helperText": "Human Readable ID",
+            "required": true,
+            "template": "{{Site-Name}}",
+            "hidden": true
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Name": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "component-parameters": {
+            "label": "Site Name",
+            "fullWidth": true,
+            "name": "Site-Name",
+            "helperText": "",
+            "required": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          },
+          "persistent": false
+        },
+        "Site-Readings": {
+          "component-namespace": "faims-custom",
+          "component-name": "RelatedRecordSelector",
+          "type-returned": "faims-core::Relationship",
+          "component-parameters": {
+            "label": "Readings",
+            "fullWidth": true,
+            "name": "Site-Readings",
+            "helperText": "",
+            "required": false,
+            "related_type": "Reading",
+            "relation_type": "faims-core::Child",
+            "multiple": true,
+            "related_type_label": "Reading",
+            "relation_linked_vocabPair": []
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          },
+          "persistent": false
+        },
+        "Site-Reading-Count": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Reading Count",
+            "fullWidth": true,
+            "name": "Site-Reading-Count",
+            "helperText": "Count of readings with a depth.",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "count"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Mean-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Mean Depth",
+            "fullWidth": true,
+            "name": "Site-Mean-Depth",
+            "helperText": "Mean of the readings' depths.",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "mean"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Min-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Minimum Depth",
+            "fullWidth": true,
+            "name": "Site-Min-Depth",
+            "helperText": "",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "min"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Max-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Maximum Depth",
+            "fullWidth": true,
+            "name": "Site-Max-Depth",
+            "helperText": "",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "max"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Total-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Total Depth",
+            "fullWidth": true,
+            "name": "Site-Total-Depth",
+            "helperText": "",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "sum"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-First-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "First Depth",
+            "fullWidth": true,
+            "name": "Site-First-Depth",
+            "helperText": "Depth of the reading with the lowest Minutes.",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "first",
+            "orderByFieldId": "Reading-Minutes"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Last-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Last Depth",
+            "fullWidth": true,
+            "name": "Site-Last-Depth",
+            "helperText": "Depth of the reading with the highest Minutes.",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "last",
+            "orderByFieldId": "Reading-Minutes"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Depth-Range": {
+          "component-namespace": "faims-custom",
+          "component-name": "ComputedNumber",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Depth Range",
+            "fullWidth": true,
+            "name": "Site-Depth-Range",
+            "helperText": "Computed from two aggregates.",
+            "required": false,
+            "expression": "{Site-Max-Depth} - {Site-Min-Depth}"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Precision": {
+          "component-namespace": "faims-custom",
+          "component-name": "NumberField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Precision",
+            "fullWidth": true,
+            "name": "Site-Precision",
+            "helperText": "Input to the computed tolerance.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          },
+          "persistent": false
+        },
+        "Site-Tolerance": {
+          "component-namespace": "faims-custom",
+          "component-name": "ComputedNumber",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Tolerance",
+            "fullWidth": true,
+            "name": "Site-Tolerance",
+            "helperText": "Computed. The settled depth reads it.",
+            "required": false,
+            "expression": "{Site-Precision} / 10"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Settled-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "AggregateField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Settled Depth",
+            "fullWidth": true,
+            "name": "Site-Settled-Depth",
+            "helperText": "First depth within the tolerance of a reading at least 10 minutes earlier.",
+            "required": false,
+            "relationFieldId": "Site-Readings",
+            "childFieldId": "Reading-Depth",
+            "aggregate": "settled",
+            "orderByFieldId": "Reading-Minutes",
+            "toleranceFieldId": "Site-Tolerance",
+            "minimumOrderGap": 10
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Site-Summary": {
+          "component-namespace": "faims-custom",
+          "component-name": "TemplatedStringField",
+          "type-returned": "faims-core::String",
+          "component-parameters": {
+            "label": "Summary",
+            "fullWidth": true,
+            "name": "Site-Summary",
+            "helperText": "",
+            "required": false,
+            "template": "{{Site-Reading-Count}} readings, mean {{Site-Mean-Depth}}"
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Reading-HRID": {
+          "component-namespace": "faims-custom",
+          "component-name": "TemplatedStringField",
+          "type-returned": "faims-core::String",
+          "component-parameters": {
+            "label": "ID",
+            "fullWidth": true,
+            "name": "Reading-HRID",
+            "helperText": "Human Readable ID",
+            "required": true,
+            "template": "{{Reading-Name}}",
+            "hidden": true
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        },
+        "Reading-Name": {
+          "component-namespace": "faims-custom",
+          "component-name": "TextField",
+          "type-returned": "faims-core::String",
+          "component-parameters": {
+            "label": "Reading Name",
+            "fullWidth": true,
+            "name": "Reading-Name",
+            "helperText": "",
+            "required": false
+          },
+          "initialValue": "",
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          },
+          "persistent": false
+        },
+        "Reading-Depth": {
+          "component-namespace": "faims-custom",
+          "component-name": "NumberField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Depth",
+            "fullWidth": true,
+            "name": "Reading-Depth",
+            "helperText": "",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          },
+          "persistent": false
+        },
+        "Reading-Minutes": {
+          "component-namespace": "faims-custom",
+          "component-name": "NumberField",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Minutes",
+            "fullWidth": true,
+            "name": "Reading-Minutes",
+            "helperText": "Minutes since the first reading. Orders the readings.",
+            "required": false
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          },
+          "persistent": false
+        },
+        "Reading-Offset": {
+          "component-namespace": "faims-custom",
+          "component-name": "ComputedNumber",
+          "type-returned": "faims-core::Number",
+          "component-parameters": {
+            "label": "Offset From Mean",
+            "fullWidth": true,
+            "name": "Reading-Offset",
+            "helperText": "Reads the parent Site's aggregate.",
+            "required": false,
+            "expression": "{Reading-Depth} - {_PARENT.Site-Mean-Depth}"
+          },
+          "initialValue": null,
+          "meta": {
+            "annotation": {
+              "include": false,
+              "label": "annotation"
+            },
+            "uncertainty": {
+              "include": false,
+              "label": "uncertainty"
+            }
+          }
+        }
+      },
+      "views": {
+        "Site-Main": {
+          "label": "Main",
+          "fields": [
+            "Site-HRID",
+            "Site-Name",
+            "Site-Readings",
+            "Site-Reading-Count",
+            "Site-Mean-Depth",
+            "Site-Min-Depth",
+            "Site-Max-Depth",
+            "Site-Total-Depth",
+            "Site-First-Depth",
+            "Site-Last-Depth",
+            "Site-Depth-Range",
+            "Site-Precision",
+            "Site-Tolerance",
+            "Site-Settled-Depth",
+            "Site-Summary"
+          ]
+        },
+        "Reading-Main": {
+          "label": "Main",
+          "fields": [
+            "Reading-HRID",
+            "Reading-Name",
+            "Reading-Depth",
+            "Reading-Minutes",
+            "Reading-Offset"
+          ]
+        }
+      },
+      "viewsets": {
+        "Site": {
+          "label": "Site",
+          "views": ["Site-Main"],
+          "hridField": "Site-HRID"
+        },
+        "Reading": {
+          "label": "Reading",
+          "views": ["Reading-Main"],
+          "hridField": "Reading-HRID"
+        }
+      },
+      "visible_types": ["Site"],
+      "settings": {
+        "showQrCodeButton": false
+      },
+      "schemaVersion": "1.0.0"
+    },
+    "metadata": {
+      "information": {
+        "notebookVersion": "1.0",
+        "purposeMarkdown": "Reference notebook for aggregate fields, for checking them in the app.",
+        "projectLeadLabel": "FAIMS",
+        "leadInstitution": "FAIMS"
+      }
+    }
+  }
+}
