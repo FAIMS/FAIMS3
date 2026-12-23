@@ -5,7 +5,6 @@
 import * as cdk from 'aws-cdk-lib';
 import {Match, Template} from 'aws-cdk-lib/assertions';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
-import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sm from 'aws-cdk-lib/aws-secretsmanager';
@@ -139,11 +138,7 @@ function wireMinimalStack(options: WireOptions): Template {
     localhostWhitelist: false,
   });
 
-  couchDb.securityGroup.connections.allowFrom(
-    conductor.serviceSecurityGroup,
-    ec2.Port.tcp(couchDb.internalPort),
-    'Allow Conductor to CouchDB (internal)'
-  );
+  couchDb.wireConductor(conductor);
 
   if (proxy) {
     proxy.wireConductor(conductor);
@@ -313,7 +308,7 @@ describe('couch-auth-proxy CDK wiring (enabled)', () => {
       IpProtocol: 'tcp',
       FromPort: 5984,
       ToPort: 5984,
-      Description: 'Allow Conductor to CouchDB (internal)',
+      Description: 'Allow traffic from Conductor tasks to CouchDB',
     });
 
     const ingress = template.findResources('AWS::EC2::SecurityGroupIngress');
@@ -389,3 +384,36 @@ describe('couch-auth-proxy CDK wiring (disabled)', () => {
     expect(proxyRules).toHaveLength(0);
   });
 });
+
+describe.each([{proxyEnabled: true}, {proxyEnabled: false}])(
+  'Conductor waits for in-VPC Couch access (proxyEnabled: $proxyEnabled)',
+  options => {
+    const template = wireMinimalStack(options);
+    const [, service] = Object.entries(
+      template.findResources('AWS::ECS::Service')
+    ).find(([logicalId]) => logicalId.includes('conductorservice'))!;
+
+    it('depends on the private Couch DNS record', () => {
+      const [recordId] = Object.keys(
+        template.findResources('AWS::Route53::RecordSet', {
+          Properties: {Name: 'couchdb.internal.example.com.'},
+        })
+      );
+      expect(recordId).toBeDefined();
+      expect(service.DependsOn).toContain(recordId);
+    });
+
+    it('depends on the Conductor → Couch :5984 ingress rule', () => {
+      const [ruleId] = Object.keys(
+        template.findResources('AWS::EC2::SecurityGroupIngress', {
+          Properties: {
+            FromPort: 5984,
+            Description: 'Allow traffic from Conductor tasks to CouchDB',
+          },
+        })
+      );
+      expect(ruleId).toBeDefined();
+      expect(service.DependsOn).toContain(ruleId);
+    });
+  }
+);
