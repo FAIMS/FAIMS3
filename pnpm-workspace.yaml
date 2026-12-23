@@ -55,4 +55,4 @@ trustPolicyExclude:
   - 'undici-types@6.21.0'
 
 patchedDependencies:
-  '@capgo/capacitor-compass@7.1.1': patches/@capgo__capacitor-compass@7.1.1.patch
+  '@capgo/capacitor-compass@8.1.26': patches/@capgo__capacitor-compass@8.1.26.patch

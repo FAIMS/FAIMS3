@@ -13,6 +13,11 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- Capacitor's SystemBars paints this behind the status and navigation
+             bars. The app has no dark theme, so keep it light in night mode:
+             the bar icons are always dark (SystemBars.style in
+             capacitor.config.dist.json). -->
+        <item name="android:windowBackground">@color/systemBarsBackground</item>
     </style>
 
 

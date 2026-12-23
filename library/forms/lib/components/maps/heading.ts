@@ -5,10 +5,11 @@
  *   Pure heading helpers for the live map cursor.
  *
  *   The triangle means "which way the device is pointing", not travel
- *   direction. Compass wins; GPS `coords.heading` (course-over-ground) is
- *   only used when the compass is missing. W3C/Capacitor often report GPS
- *   heading as null, NaN, or (iOS) -1 when course is unknown — treat
- *   those as missing, but keep 0 (north).
+ *   direction. Compass wins; GPS `coords.course` (course-over-ground) is
+ *   only used when the compass is missing. Not `coords.heading`: since
+ *   @capacitor/geolocation 8.2 that prefers the plugin's own compass. An
+ *   unknown course can be null, NaN, or -1 — treat those as missing, but
+ *   keep 0 (north).
  *
  *   OpenLayers / OSM are true-north. iOS Capgo already emits true heading;
  *   Android and web compass readings are magnetic, so they need WMM

@@ -23,6 +23,7 @@
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
+		9582B6852FE996820072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6842FE996800072D4E8 /* SceneDelegate.swift */; };
 		A1B2C3D4E5F60718293A4B02 /* MapFileRangePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B01 /* MapFileRangePlugin.swift */; };
 		A1B2C3D4E5F60718293A4B04 /* FAIMSBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B03 /* FAIMSBridgeViewController.swift */; };
 		B238A46D0C7E91F352AB6410 /* IOSCompassAvailabilityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B238A46D0C7E91F352AB640F /* IOSCompassAvailabilityPlugin.swift */; };
@@ -49,6 +50,7 @@
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		9582B6842FE996800072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B01 /* MapFileRangePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapFileRangePlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B03 /* FAIMSBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FAIMSBridgeViewController.swift; sourceTree = "<group>"; };
 		B238A46D0C7E91F352AB640F /* IOSCompassAvailabilityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCompassAvailabilityPlugin.swift; sourceTree = "<group>"; };
@@ -107,6 +109,7 @@
 				D3B5AC54272CCB9F00F361AD /* App.entitlements */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
+				9582B6842FE996800072D4E8 /* SceneDelegate.swift */,
 				A1B2C3D4E5F60718293A4B03 /* FAIMSBridgeViewController.swift */,
 				A1B2C3D4E5F60718293A4B01 /* MapFileRangePlugin.swift */,
 				B238A46D0C7E91F352AB640F /* IOSCompassAvailabilityPlugin.swift */,
@@ -252,6 +255,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
+				9582B6852FE996820072D4E8 /* SceneDelegate.swift in Sources */,
 				A1B2C3D4E5F60718293A4B02 /* MapFileRangePlugin.swift in Sources */,
 				A1B2C3D4E5F60718293A4B04 /* FAIMSBridgeViewController.swift in Sources */,
 				B238A46D0C7E91F352AB6410 /* IOSCompassAvailabilityPlugin.swift in Sources */,

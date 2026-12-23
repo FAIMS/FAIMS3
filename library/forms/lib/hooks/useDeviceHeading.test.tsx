@@ -179,6 +179,21 @@ describe('useDeviceHeading', () => {
     expect(mocks.startListening).toHaveBeenCalled();
   });
 
+  it('turns down the native throttle so a still phone keeps reporting', async () => {
+    mocks.getPlatform.mockReturnValue('android');
+    mockGrantedNativeListener();
+
+    renderHook(() => useDeviceHeading());
+    await flushNativeStart();
+
+    // Zero or omitted means Capgo's defaults: 2 degrees and 100 ms.
+    const options = mocks.startListening.mock.calls[0][0];
+    expect(options.minHeadingChange).toBeGreaterThan(0);
+    expect(options.minHeadingChange).toBeLessThan(0.1);
+    expect(options.minInterval).toBeGreaterThan(0);
+    expect(options.minInterval).toBeLessThan(33);
+  });
+
   it('starts Capgo when Android reports both required sensors', async () => {
     mocks.getPlatform.mockReturnValue('android');
     mockGrantedNativeListener();

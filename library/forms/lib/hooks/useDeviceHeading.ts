@@ -4,10 +4,9 @@
  * Description:
  *   Subscribe to the device compass for the life of a mounted map.
  *
- *   Native (iOS/Android): @capgo/capacitor-compass v7. iOS CoreLocation
+ *   Native (iOS/Android): @capgo/capacitor-compass. iOS CoreLocation
  *   reports true heading; Android accel+magnetometer reports magnetic
- *   heading. v7 `startListening()` has no throttle options (those are
- *   v8). Android sensor access needs no extra permission; iOS heading
+ *   heading. Android sensor access needs no extra permission; iOS heading
  *   uses the same location permission as GPS.
  *
  *   Web: DeviceOrientationEvent. iOS Safari only starts after
@@ -47,6 +46,15 @@ export const ANDROID_HEADING_STALE_AFTER_MS = 1500;
 const HEADING_UPDATE_THRESHOLD_DEG = 0.1;
 // Limit compass publishes to avoid excessive map renders.
 const HEADING_MIN_PUBLISH_INTERVAL_MS = 33;
+
+/**
+ * Effectively turns off Capgo's native throttle (2 degrees / 100 ms by default),
+ * because this hook does its own smoothing and rate limiting. With the default,
+ * a phone held still sends nothing on Android, which the stale timer reads as a
+ * dead sensor, and iOS can drop the last sample of a turn. Capgo treats 0 as
+ * "use the default", so these are the smallest useful values.
+ */
+const NATIVE_COMPASS_OPTIONS = {minInterval: 1, minHeadingChange: 0.001};
 
 /**
  * Compass startup state.
@@ -202,7 +210,7 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
   });
   try {
     // Remove the event listener if the sensor session fails to start.
-    await CapgoCompass.startListening();
+    await CapgoCompass.startListening(NATIVE_COMPASS_OPTIONS);
   } catch (error) {
     active = false;
     await handle.remove();
@@ -392,7 +400,7 @@ export function useDeviceHeading(
       }
       armAndroidStaleTimer();
       if (platform === 'android' && ignoreInitialAndroidSampleRef.current) {
-        // Capgo v7 may calculate its first event before both sensor vectors
+        // Capgo may calculate its first event before both sensor vectors
         // have been populated. Discard one Android sample during warm-up.
         ignoreInitialAndroidSampleRef.current = false;
         return;
