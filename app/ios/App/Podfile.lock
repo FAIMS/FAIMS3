@@ -154,22 +154,22 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/@capgo+capacitor-speech-recognition@8.1.3_@capacitor+core@8.7.1/node_modules/@capgo/capacitor-speech-recognition"
 
 SPEC CHECKSUMS:
-  Capacitor: 7dec053f0335f7597c51fcb4c0fb13d8c2fb8e08
-  CapacitorApp: 542f92c179e3e08ed5d787846bcfa1b377e9745e
-  CapacitorAppLauncher: fc7c313549920528d0f28493b60d20de679deba4
-  CapacitorBrowser: c54567fdaba0ddb67dad113ad12b8ccb910b0a30
-  CapacitorCamera: 9650945ce7ecec759b68eee5df899646cf520329
-  CapacitorCommunityExif: 2bfda450d8af6e1b123db0792ab174a90b784a1b
+  Capacitor: 940dbaa610c82a8fbb8124e2df3b8d96bb83895d
+  CapacitorApp: 7b7e43debe505bc61beedb83796aa1368c86078b
+  CapacitorAppLauncher: 43949ccc5aaa5139a1ebe27a98c0a4d76c883fa7
+  CapacitorBrowser: f94f92654e92a97981bf346b3681af76527dace0
+  CapacitorCamera: 9d907700d47fd278e437aa49fdfdba54fc02ad42
+  CapacitorCommunityExif: 69792c812abe7a21929a7a565ef6b6341eab81fc
   CapacitorCordova: f92923f1220293d3ea658126657856f5b7c84ba2
-  CapacitorDevice: e5599fa82274e59220170995826a16095ad20c40
-  CapacitorFilesystem: ea9fae669c8573638db511df5290b3f44ef78edf
-  CapacitorGeolocation: 183586749b7aa474bbfe35597f3499a4e8be4ea2
-  CapacitorMlkitBarcodeScanning: 8209125077e851d131cf848621ceed9791460fa3
-  CapacitorShare: c19ef886b846555a4eca4f085d4414b6cac91d4b
-  CapacitorStatusBar: 9b98299f3d119657ea338c047e0b876714c213ad
-  CapgoCapacitorAudioRecorder: fa947670b49c37d67d7280138200fba71173f532
-  CapgoCapacitorCompass: 7afce0e88874b16f8919ad3e5fcc4e97210152b7
-  CapgoCapacitorSpeechRecognition: f9df67dc4f3a705e4709dca726a145413957ecd2
+  CapacitorDevice: 708e742b60a61572cd593e44c809592e8f31da14
+  CapacitorFilesystem: 28403f5e7aeb696ca961372e3e1506c38c7e0add
+  CapacitorGeolocation: 592e52d1758a3bf03206d695b5febe6fec291405
+  CapacitorMlkitBarcodeScanning: 43ac9fce0c369f823f364e3cc0f8012024cf6f6a
+  CapacitorShare: 5b5e53347556bee89ae6163ed20b5b3c25fe75f1
+  CapacitorStatusBar: ff844df1f126da6c4fbc4028272425fa3a91e7e3
+  CapgoCapacitorAudioRecorder: d1288bb395be818609cd08b7d0237936392d29b3
+  CapgoCapacitorCompass: 6dc7e029310b02ff10d2bbbb9b99fa9215953110
+  CapgoCapacitorSpeechRecognition: 229f09c9e0ee1f05b25755f56b9ea05853153cad
   GoogleDataTransport: a24e58982ab3ba2f64d79613e027fe7f57e88539
   GoogleMLKit: ddd51d7dff36ff28defa69afedd9cdce684fd857
   GoogleToolboxForMac: d1a2cbf009c453f4d6ded37c105e2f67a32206d8
