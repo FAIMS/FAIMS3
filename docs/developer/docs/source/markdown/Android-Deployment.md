@@ -227,7 +227,7 @@ Here are the initial setup steps, others are described in more detail below.
   Set up and/or restore a cache of gradle packages for the app build
 - **Use Node.js $version**
   Selects the version of Node to use, currently version 20 (from matrix setting above)
-- **Set up adopt JDK 1.17**:
+- **Set up adopt JDK 1.21**:
   Get the right Java version for the build
 - **Set up ruby env**:
   Ruby is used for running `fastlane` to automate the upload to the app store.

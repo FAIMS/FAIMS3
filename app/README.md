@@ -22,7 +22,24 @@ recording, and the recents thumbnail. The setting has no effect on iOS.
 ADB live-reload uses `CAP_ANDROID_ADB_FORWARD` /
 `CAP_SERVER_URL` (see `adb-guide.md`).
 
-We use JSON rather than `capacitor.config.ts` because Capacitor v7 cannot load a
-TypeScript config under TypeScript 7. Once we upgrade to Capacitor v8 (which
-fixes that incompatibility), we can return to a `capacitor.config.ts` that reads
-env directly and drop this generate-from-dist step.
+The config is JSON because Capacitor v7 could not load a `capacitor.config.ts`
+under TypeScript 7. Capacitor v8 can, so a `capacitor.config.ts` that reads env
+directly could replace this generate-from-dist step.
+
+## Native build requirements
+
+Capacitor v8 needs at least:
+
+| Tool           | Minimum                             |
+| -------------- | ----------------------------------- |
+| Xcode          | 26.0 (iOS deployment target 15.0)   |
+| Android Studio | 2025.2.1 (minSdk 24, compileSdk 36) |
+| JDK            | 21                                  |
+
+Capacitor packages must share a major version. After changing one, run
+`npx cap sync` in `app/` and commit the regenerated `Podfile`, `Podfile.lock` and
+`capacitor.settings.gradle`: they contain versioned `node_modules` paths. On
+macOS, `cap sync` also runs `pod install`, which updates `Podfile.lock`.
+
+Do not run `npx cap migrate`. It does not support monorepos, and it would replace
+the custom iOS view controller that registers our local plugins.
