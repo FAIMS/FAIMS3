@@ -11,6 +11,7 @@ hidden: true
 
 take-gps-point.md
 gps-track.md
+take-bearing.md
 map-input.md
 
 ```
@@ -19,5 +20,7 @@ map-input.md
   returning a GeoJSON point with accuracy metadata.
 - **[GPS Track](gps-track.md)** — Records the path walked or driven, while
   the collector carries on with other work.
+- **[Take bearing](take-bearing.md)** — Compass bearing capture (`0–360°`)
+  using the device compass with manual fallback and configurable precision.
 - **[Map field](map-input.md)** — Interactive map for drawing points, lines,
   and polygons on base map tiles.

@@ -4,24 +4,18 @@ import {useMemo, useState} from 'react';
 import {
   buildParentFieldTypes,
   buildRelatedFieldTypes,
-  compileComputedExpressionForForm,
-  computedFieldOrder,
-  decodeMetadataRef,
   decodeParentRef,
   encodeMetadataRef,
-  ExpressionError,
-  ExprType,
-  extractExpressionReferences,
-  FAIMS_TYPE_TO_EXPR_TYPE,
+  getFieldExprType,
   fieldIdsForViewset,
   isComputedFieldName,
   isDerivedFieldName,
   isReferenceableMetadataKey,
   splitRelatedReference,
-  UiSpecModel,
 } from '@faims3/data-model';
 import {useAppDispatch, useAppSelector} from '../../state/hooks';
 import {withUpdatedField} from '../../features/fields/shared/updateField';
+import {useFormValidationContext} from '../../features/fields/shared/validateField';
 import {fieldUpdated} from '../../store/slices/uiSpec';
 import {config} from '@/constants';
 import {computedFieldDocsUrl} from '@/lib/computed-field-docs';
@@ -73,17 +67,18 @@ type PropType = {
 };
 
 /**
- * Whether a field can appear in `{ref}`: its `type-returned` maps to an
- * expression type and it is not a templated string. Computed fields are
- * allowed; the form evaluates them in dependency order.
+ * Whether a field can appear in `{ref}`: it resolves to an expression type
+ * (via `type-returned` or a field value mapper) and is not a templated string.
+ * Computed fields are allowed; the form evaluates them in dependency order.
  */
 const isReferenceableField = (field: {
   'type-returned'?: string;
+  'component-namespace'?: string;
   'component-name'?: string;
 }) => {
   const componentName = field['component-name'] ?? '';
   return (
-    FAIMS_TYPE_TO_EXPR_TYPE[field['type-returned'] ?? ''] !== undefined &&
+    getFieldExprType(field) !== undefined &&
     (!isDerivedFieldName(componentName) || isComputedFieldName(componentName))
   );
 };
@@ -92,8 +87,9 @@ const isReferenceableField = (field: {
  * Property editor shared by ComputedNumber and ComputedText.
  *
  * Adds a chip expression editor under {@link BaseFieldEditor}. The stored
- * value is still `{storageId}`; chips and the `@` popup are display/insert only.
- * The expression is compiled on change and errors show inline.
+ * value is still `{storageId}`; chips, the `@` popup, and the fixed-vocab
+ * option popup are display/insert only. The expression is compiled on change
+ * and errors and vocab warnings show inline.
  */
 export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   const field = useAppSelector(
@@ -105,9 +101,9 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   const viewsets = useAppSelector(selectUiViewSets);
   const dispatch = useAppDispatch();
 
-  /** Designer slices cast to the data-model uiSpec shape for compile helpers. */
+  /** Designer slices passed to parent/related field-type helpers. */
   const uiSpecForCompile = useMemo(
-    () => ({fields: allFields, views, viewsets}) as unknown as UiSpecModel,
+    () => ({fields: allFields, views, viewsets}),
     [allFields, views, viewsets]
   );
 
@@ -119,7 +115,6 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   const expression =
     (field['component-parameters'].expression as string | undefined) || '';
   const isText = field['component-name'] === 'ComputedText';
-  const requiredType: ExprType = isText ? 'string' : 'number';
 
   const referenceableFieldFilters = useMemo(
     () => ({
@@ -185,55 +180,19 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
   );
 
   /**
-   * Compile error (or missing/unsafe metadata). Empty source is not an error.
-   * Uses the per-form wrapper so `{_PARENT…}` is checked against this form.
+   * Compile error, metadata/cycle checks, and fixed-vocab option validation,
+   * read from the shared per-form validation context so FieldEditor and an
+   * expanded ComputedFieldEditor compute each field at most once per edit.
    */
-  const validationError = useMemo(() => {
-    if (expression.trim() === '') return null;
-    try {
-      compileComputedExpressionForForm({
-        source: expression,
-        uiSpecification: uiSpecForCompile,
-        formId: viewsetId,
-        requiredType,
-      });
-      // The compile pass types any key; only the designer knows which exist.
-      const metadataKeys = extractExpressionReferences(expression)
-        .map(decodeMetadataRef)
-        .filter((key): key is string => key !== null);
-      const missing = metadataKeys.find(key => !(key in custom));
-      if (missing) {
-        return `{${encodeMetadataRef(missing)}}: "${missing}" is not a custom metadata key on this notebook (see the Info panel)`;
-      }
-      const unsafe = metadataKeys.find(key => !isReferenceableMetadataKey(key));
-      if (unsafe) {
-        return `{${encodeMetadataRef(unsafe)}}: "${unsafe}" cannot be referenced - rename it to use only letters, numbers, hyphens and underscores`;
-      }
-      // A cycle through this field has no evaluation order.
-      const cycle = computedFieldOrder({
-        fields: uiSpecForCompile.fields,
-        fieldIds: fieldIdsForViewset({views, viewsets}, viewsetId),
-      }).cycles.find(path => path.includes(fieldName));
-      if (!cycle) return null;
-      // Show the chain starting and ending at this field.
-      const loop = cycle.slice(0, -1);
-      const start = loop.indexOf(fieldName);
-      const chain = [...loop.slice(start), ...loop.slice(0, start), fieldName];
-      return `Circular reference: ${chain.map(getFieldLabelFor).join(' -> ')}. These fields depend on each other, so none of them can be calculated.`;
-    } catch (e) {
-      return e instanceof ExpressionError ? e.message : 'Invalid expression';
-    }
-  }, [
-    expression,
-    uiSpecForCompile,
-    viewsetId,
-    requiredType,
-    custom,
+  const formValidation = useFormValidationContext({
     allFields,
     views,
     viewsets,
-    fieldName,
-  ]);
+    viewsetId,
+    customMetadata: custom,
+  });
+  const {error: validationError, warnings: validationWarnings} =
+    formValidation.getComputedValidation(fieldName);
 
   /** Label/kind lookup for chips; rebuilt when fields or metadata change. */
   const catalog = useMemo(
@@ -326,6 +285,17 @@ export const ComputedFieldEditor = ({fieldName, viewsetId}: PropType) => {
             {validationError}
           </Alert>
         )}
+        {!validationError &&
+          validationWarnings.map((warning, index) => (
+            <Alert
+              key={index}
+              severity="warning"
+              sx={{mt: 1}}
+              data-testid="expression-warning"
+            >
+              {warning}
+            </Alert>
+          ))}
         <ExpressionSyntaxHelp
           isText={isText}
           docsUrl={computedFieldDocsUrl(config.docsUrl, isText)}

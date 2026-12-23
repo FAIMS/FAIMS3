@@ -80,6 +80,7 @@ export const computedNumberSpec: FieldInfo<ComputedFieldFullProps> = {
   component: ComputedField,
   fieldPropsSchema: ComputedFieldPropsSchema,
   fieldDataSchemaFunction: numberValueSchema,
+  conditionValueKind: 'ordered',
   view: {component: DefaultRenderer, config: {}},
 };
 

@@ -17,6 +17,7 @@ import {OptionsEditor} from '../../components/Fields/OptionsEditor';
 import {PercentageSliderFieldEditor} from '../../components/Fields/PercentageSliderFieldEditor';
 import {RelatedRecordEditor} from '../../components/Fields/RelatedRecordEditor';
 import {RichTextEditor} from '../../components/Fields/RichTextEditor';
+import {TakeBearingFieldEditor} from '../../components/Fields/TakeBearingFieldEditor';
 import {TakePhotoFieldEditor} from '../../components/Fields/TakePhotoField';
 import {TakePointFieldEditor} from '../../components/Fields/TakePointFieldEditor';
 import {GPSTrackFieldEditor} from '../../components/Fields/GPSTrackFieldEditor';
@@ -66,6 +67,9 @@ export const fieldEditorRegistry: Record<string, FieldEditorRenderer> = {
   AddressField: ({fieldName}) => <AddressFieldEditor fieldName={fieldName} />,
   TakePoint: ({fieldName}) => <TakePointFieldEditor fieldName={fieldName} />,
   GPSTrack: ({fieldName}) => <GPSTrackFieldEditor fieldName={fieldName} />,
+  TakeBearing: ({fieldName}) => (
+    <TakeBearingFieldEditor fieldName={fieldName} />
+  ),
   NumberField: ({fieldName}) => <NumberFieldEditor fieldName={fieldName} />,
   PercentageSlider: ({fieldName}) => (
     <PercentageSliderFieldEditor fieldName={fieldName} />

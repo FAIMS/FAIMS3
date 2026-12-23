@@ -13,7 +13,8 @@
  *   pickers, and the forms runtime.
  */
 
-import {ExprType, FAIMS_TYPE_TO_EXPR_TYPE} from './expressions';
+import {ExprType} from './expressions';
+import {getFieldExprType} from '../derivedFields/fieldValueMappers';
 import {fieldIdsForViewset, ParentScanUiSpec} from './formScan';
 import {
   FieldDefinition,
@@ -126,8 +127,7 @@ export const buildRelatedFieldTypes = ({
       uiSpecification,
       info.relatedFormId
     )) {
-      const declared = uiSpecification.fields[fieldId]?.['type-returned'];
-      const exprType = FAIMS_TYPE_TO_EXPR_TYPE[declared ?? ''];
+      const exprType = getFieldExprType(uiSpecification.fields[fieldId]);
       if (exprType) {
         types.set(
           `${relFieldId}${RELATED_REFERENCE_SEPARATOR}${fieldId}`,

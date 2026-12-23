@@ -435,6 +435,28 @@ const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
     order: 23,
   },
 
+  TakeBearing: {
+    'component-namespace': 'faims-custom',
+    'component-name': 'TakeBearing',
+    'type-returned': 'faims-core::JSON',
+    'component-parameters': {
+      name: 'take-bearing-field',
+      helperText: '',
+      advancedHelperText: '',
+      label: 'Take bearing',
+      required: false,
+      precision: 0,
+      allowManualOverride: true,
+    },
+    initialValue: null,
+    humanReadableName: 'Take bearing',
+    humanReadableDescription:
+      'Capture a compass bearing in degrees using device compass or manual entry',
+    category: CategoryKey.LOCATION,
+    showInChooser: true,
+    order: 22.5,
+  },
+
   TemplatedStringField: {
     'component-namespace': 'faims-custom',
     'component-name': 'TemplatedStringField',

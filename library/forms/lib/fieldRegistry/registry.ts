@@ -20,6 +20,7 @@ import {qrCodeFieldSpec} from './fields/QRCodeFormField';
 import {radioGroupFieldSpec, selectFieldSpec} from './fields/RadioGroup';
 import {relatedRecordFieldSpec} from './fields/RelatedRecord';
 import {richTextFieldSpec} from './fields/RichText';
+import {takeBearingFieldSpec} from './fields/TakeBearing';
 import {takePhotoFieldSpec} from './fields/TakePhoto';
 import {takePointFieldSpec} from './fields/TakePoint';
 import {templatedStringFieldSpec} from './fields/TemplatedStringField';
@@ -33,7 +34,13 @@ import {FieldInfo} from './types';
 import {parentFieldDisplaySpec} from './fields/ParentFieldDisplay';
 
 // Re-export the lookup API so existing `from './registry'` imports keep working.
-export {FORCE_IGNORED_FIELDS, getFieldInfo} from './registryApi';
+export {
+  FORCE_IGNORED_FIELDS,
+  getFieldConditionValueKind,
+  getFieldInfo,
+  getFieldVocabFromRegistry,
+} from './registryApi';
+export type {FieldConditionValueKind} from './types';
 
 // Canonical field specifications. Each spec is registered under its own
 // `namespace::name`. To add a new field type, add it here.
@@ -52,6 +59,7 @@ const FieldSpecList: FieldInfo<FullFieldProps & any>[] = [
   radioGroupFieldSpec,
   takePointFieldSpec,
   gpsTrackFieldSpec,
+  takeBearingFieldSpec,
   mapFieldSpec,
   qrCodeFieldSpec,
   datePickerFieldSpec,

@@ -6,7 +6,11 @@
 
 import {
   compileExpression,
+  getConditionOperatorMeta,
   getDependantFields,
+  isFreeformConditionOperator,
+  isGroupConditionOperator,
+  isMultiValueConditionOperator,
   isStringArray,
 } from '../src/uiSpecification/conditionals';
 
@@ -64,6 +68,36 @@ describe('compiling expressions', () => {
     expect(fn({surveyArea: 'Zone Alpha; '})).toBe(false);
     expect(fn({surveyArea: 'Zone Beta; '})).toBe(true);
   });
+
+  it.each([
+    // numbers match their numeric string form, in either direction
+    [90, 90, true],
+    ['90', 90, true],
+    ['90.0', 90, true],
+    [90, '90', true],
+    ['91', 90, false],
+    // but blank, null, boolean and non-numeric values never match a number
+    ['', 0, false],
+    [' ', 0, false],
+    [0, '', false],
+    [0, null, false],
+    [0, false, false],
+    ['abc', 90, false],
+    // two strings are still compared exactly
+    ['90.0', '90', false],
+  ])(
+    'equality of condition value %j and field value %j is %s',
+    (value, fieldValue, expected) => {
+      const equal = compileExpression({operator: 'equal', field: 'n', value});
+      const notEqual = compileExpression({
+        operator: 'not-equal',
+        field: 'n',
+        value,
+      });
+      expect(equal({n: fieldValue})).toBe(expected);
+      expect(notEqual({n: fieldValue})).toBe(!expected);
+    }
+  );
 
   it('compiles a string-contains expression', () => {
     const expr = {
@@ -454,5 +488,59 @@ describe('compiling expressions', () => {
       const res = isStringArray(shouldNot);
       expect(res).toBe(false);
     }
+  });
+
+  it('exposes operator metadata flags registered with compilers', () => {
+    for (const op of [
+      'regex',
+      'contains-regex',
+      'does-not-contain-regex',
+      'string-contains',
+      'string-does-not-contain',
+    ]) {
+      expect(isFreeformConditionOperator(op)).toBe(true);
+      expect(isMultiValueConditionOperator(op)).toBe(false);
+      expect(isGroupConditionOperator(op)).toBe(false);
+    }
+
+    for (const op of [
+      'is-one-of',
+      'is-not-one-of',
+      'contains-one-of',
+      'does-not-contain-any-of',
+      'contains-all-of',
+      'does-not-contain-all-of',
+    ]) {
+      expect(isMultiValueConditionOperator(op)).toBe(true);
+      expect(isFreeformConditionOperator(op)).toBe(false);
+      expect(isGroupConditionOperator(op)).toBe(false);
+    }
+
+    for (const op of ['and', 'or']) {
+      expect(isGroupConditionOperator(op)).toBe(true);
+      expect(isFreeformConditionOperator(op)).toBe(false);
+      expect(isMultiValueConditionOperator(op)).toBe(false);
+    }
+
+    for (const op of [
+      'equal',
+      'not-equal',
+      'greater',
+      'greater-equal',
+      'less',
+      'less-equal',
+      'contains',
+      'does-not-contain',
+    ]) {
+      expect(getConditionOperatorMeta(op)).toBeDefined();
+      expect(isFreeformConditionOperator(op)).toBe(false);
+      expect(isMultiValueConditionOperator(op)).toBe(false);
+      expect(isGroupConditionOperator(op)).toBe(false);
+    }
+
+    expect(getConditionOperatorMeta('unknown-op')).toBeUndefined();
+    expect(isFreeformConditionOperator(undefined)).toBe(false);
+    expect(isMultiValueConditionOperator(undefined)).toBe(false);
+    expect(isGroupConditionOperator(undefined)).toBe(false);
   });
 });

@@ -32,11 +32,13 @@ import {
   type HeadingSmoothingState,
 } from '../components/maps/heading';
 import {
-  headingFromDeviceOrientation,
-  screenOrientationAngle,
+  requestWebOrientationPermission,
+  subscribeWebOrientationHeading,
 } from '../components/maps/webHeading';
-import {getAndroidCompassSensorAvailability} from '../native/androidCompassSensors';
-import {getIOSCompassAvailability} from '../native/iosCompassAvailability';
+import {
+  getCachedAndroidCompassSensorAvailability,
+  getCachedIOSCompassAvailability,
+} from '../native/compassAvailabilityCache';
 import {logWarn} from '../logging';
 
 /** Clear Android compass data after this long without a valid sensor update. */
@@ -46,6 +48,24 @@ const HEADING_UPDATE_THRESHOLD_DEG = 0.1;
 // Limit compass publishes to avoid excessive map renders.
 const HEADING_MIN_PUBLISH_INTERVAL_MS = 33;
 
+/**
+ * Compass startup state.
+ * - `starting`: checking hardware, awaiting permission, or starting sensors.
+ * - `listening`: sensors started; a reading should follow shortly.
+ * - `permission-denied`: the user or OS refused native compass access.
+ * - `unavailable`: the device confirmed it has no compass hardware.
+ * - `error`: startup failed for another reason.
+ *
+ * On web this is `listening` once event handlers are attached; the browser
+ * permission prompt is requested separately from a user gesture.
+ */
+export type DeviceHeadingStatus =
+  | 'starting'
+  | 'listening'
+  | 'permission-denied'
+  | 'unavailable'
+  | 'error';
+
 /** Live compass reading consumed by the map heading triangle. */
 export interface DeviceHeading {
   // Smoothed heading in degrees, or null before a valid sensor reading.
@@ -54,12 +74,20 @@ export interface DeviceHeading {
   source: 'compass' | null;
   // North reference used to decide whether magnetic declination is needed.
   reference: CompassReference | null;
+  // Startup progress, so consumers can tell a pending prompt from no signal.
+  status: DeviceHeadingStatus;
   // iOS Safari permission request; call from a user gesture.
   requestWebPermission: () => void;
 }
 
 /** Heading fields sent to consumers when a compass sample changes. */
-export type DeviceHeadingUpdate = Omit<DeviceHeading, 'requestWebPermission'>;
+export type DeviceHeadingUpdate = Omit<
+  DeviceHeading,
+  'requestWebPermission' | 'status'
+>;
+
+/** Native compass access was refused, as opposed to failing to start. */
+class CompassPermissionDeniedError extends Error {}
 
 /**
  * Capgo iOS uses CLHeading.trueHeading. Android and the web APIs are
@@ -87,10 +115,12 @@ const nativeHeadingListeners = new Set<NativeHeadingListener>();
 let nativeStartPromise: Promise<NativeCompassSession | null> | null = null;
 // Wait for the previous global sensor session to stop before starting another.
 let nativeStopPromise: Promise<void> | null = null;
-// Sensor hardware does not change while the app is running.
-let androidSensorAvailabilityPromise: ReturnType<
-  typeof getAndroidCompassSensorAvailability
-> | null = null;
+/**
+ * Latest heading from the running session. iOS sends one heading at startup and
+ * then only after the device turns past Core Location's 1° filter, so a consumer
+ * joining while the device is still needs this value to get a reading at all.
+ */
+let lastNativeHeading: number | null = null;
 
 /** Check access, start Capgo's shared sensor listener, and return its handle. */
 async function startNativeCompassSession(): Promise<NativeCompassSession | null> {
@@ -99,12 +129,8 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
   if (platform === 'android') {
     // Capgo can produce plausible readings without a magnetometer, so check
     // the actual hardware before treating its output as a compass heading.
-    const availabilityPromise =
-      androidSensorAvailabilityPromise ??
-      (androidSensorAvailabilityPromise =
-        getAndroidCompassSensorAvailability());
     try {
-      const availability = await availabilityPromise;
+      const availability = await getCachedAndroidCompassSensorAvailability();
       const missingSensors: string[] = [];
       if (!availability.accelerometerAvailable) {
         missingSensors.push('accelerometer');
@@ -119,10 +145,6 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
         return null;
       }
     } catch (error) {
-      // Clear a failed check so later sessions can retry rather than caching a rejection.
-      if (androidSensorAvailabilityPromise === availabilityPromise) {
-        androidSensorAvailabilityPromise = null;
-      }
       // A failed bridge check does not confirm missing hardware; retain the
       // existing Capgo startup path and report the check failure separately.
       logWarn(
@@ -134,7 +156,7 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
 
   if (platform === 'ios') {
     try {
-      const availability = await getIOSCompassAvailability();
+      const availability = await getCachedIOSCompassAvailability();
       if (!availability.headingAvailable) {
         logWarn(
           'iOS compass unavailable; device heading is not supported. Using GPS course-over-ground.'
@@ -158,10 +180,12 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
   ) {
     const requested = await CapgoCompass.requestPermissions();
     if (requested.compass !== 'granted') {
-      throw new Error('Compass permission was not granted');
+      throw new CompassPermissionDeniedError(
+        'Compass permission was not granted'
+      );
     }
   } else if (current.compass === 'denied') {
-    throw new Error('Compass permission denied');
+    throw new CompassPermissionDeniedError('Compass permission denied');
   }
 
   // Disable this session's callback even if native listener removal fails.
@@ -171,6 +195,7 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
     if (!active || nativeStopPromise || !isFiniteHeading(event.value)) {
       return;
     }
+    lastNativeHeading = event.value;
     for (const listener of nativeHeadingListeners) {
       listener(event.value);
     }
@@ -191,10 +216,17 @@ async function startNativeCompassSession(): Promise<NativeCompassSession | null>
   };
 }
 
-/** Add a map to the shared sensor session and return a function to release it. */
+/** A consumer's membership of the shared native sensor session. */
+interface NativeHeadingSubscription {
+  // False when the device has no compass hardware, so nothing was started.
+  started: boolean;
+  release: () => Promise<void>;
+}
+
+/** Add a map to the shared sensor session and return a handle to release it. */
 async function subscribeNativeHeading(
   listener: NativeHeadingListener
-): Promise<() => Promise<void>> {
+): Promise<NativeHeadingSubscription> {
   nativeHeadingListeners.add(listener);
   if (!nativeStartPromise) {
     nativeStartPromise = nativeStopPromise
@@ -214,6 +246,7 @@ async function subscribeNativeHeading(
     }
     const pending = nativeStartPromise;
     nativeStartPromise = null;
+    lastNativeHeading = null;
     if (!pending) {
       return;
     }
@@ -253,13 +286,21 @@ async function subscribeNativeHeading(
   };
 
   try {
-    await nativeStartPromise;
+    const session = await nativeStartPromise;
+    // Android streams continuously and discards each consumer's first sample,
+    // so silence there means a stale sensor rather than a still device.
+    if (
+      Capacitor.getPlatform() === 'ios' &&
+      lastNativeHeading !== null &&
+      nativeHeadingListeners.has(listener)
+    ) {
+      listener(lastNativeHeading);
+    }
+    return {started: session !== null, release};
   } catch (error) {
     await release();
     throw error;
   }
-
-  return release;
 }
 
 /**
@@ -271,6 +312,7 @@ export function useDeviceHeading(
 ): DeviceHeading {
   // Use React state only for consumers without an update callback.
   const [headingDeg, setHeadingDeg] = useState<number | null>(null);
+  const [status, setStatus] = useState<DeviceHeadingStatus>('starting');
   const platform = Capacitor.getPlatform();
 
   // Retain smoothing history and the last published value between samples.
@@ -390,37 +432,10 @@ export function useDeviceHeading(
   );
 
   /** Listen to browser orientation events and return a cleanup function. */
-  const startWebCompass = useCallback(() => {
-    /** Convert a browser event to a usable bearing and pass it to the filter. */
-    const handleOrientation = (event: DeviceOrientationEvent) => {
-      const heading = headingFromDeviceOrientation(
-        event,
-        screenOrientationAngle()
-      );
-      if (!isFiniteHeading(heading)) {
-        return;
-      }
-      receiveHeading(heading);
-    };
-
-    // Chrome Android fires the non-standard absolute event; Safari uses
-    // deviceorientation + webkitCompassHeading. Listen to both.
-    window.addEventListener(
-      'deviceorientationabsolute',
-      handleOrientation,
-      true
-    );
-    window.addEventListener('deviceorientation', handleOrientation, true);
-
-    return () => {
-      window.removeEventListener(
-        'deviceorientationabsolute',
-        handleOrientation,
-        true
-      );
-      window.removeEventListener('deviceorientation', handleOrientation, true);
-    };
-  }, [receiveHeading]);
+  const startWebCompass = useCallback(
+    () => subscribeWebOrientationHeading(receiveHeading),
+    [receiveHeading]
+  );
 
   /** Request browser compass access once, from a user gesture on iOS Safari. */
   const requestWebPermission = useCallback(() => {
@@ -432,33 +447,13 @@ export function useDeviceHeading(
     }
     webPermissionRequestedRef.current = true;
 
-    // Only some browsers require an explicit, gesture-triggered permission call.
-    const OrientationEvent = window.DeviceOrientationEvent as
-      | (typeof DeviceOrientationEvent & {
-          requestPermission?: () => Promise<PermissionState>;
-        })
-      | undefined;
-
-    // Other browsers do not expose this permission API and need no prompt.
-    if (typeof OrientationEvent?.requestPermission !== 'function') {
-      return;
-    }
-
-    try {
-      void OrientationEvent.requestPermission()
-        .then(state => {
-          if (state !== 'granted') {
-            logWarn('Device orientation permission was not granted');
-          }
-        })
-        .catch((error: unknown) => {
-          webPermissionRequestedRef.current = false;
-          logWarn('Failed to request device orientation permission:', error);
-        });
-    } catch (error: unknown) {
-      webPermissionRequestedRef.current = false;
-      logWarn('Failed to request device orientation permission:', error);
-    }
+    void requestWebOrientationPermission().then(result => {
+      if (result === 'error') {
+        webPermissionRequestedRef.current = false;
+      } else if (result === 'denied') {
+        logWarn('Device orientation permission was not granted');
+      }
+    });
   }, []);
 
   /** Start the platform compass listener and stop it when this hook unmounts. */
@@ -479,30 +474,41 @@ export function useDeviceHeading(
         // still releases (and stops sensors if this was the last map).
         /** Release this map's subscription after startup completes. */
         releaseNative = async () => {
-          let release: (() => Promise<void>) | undefined;
+          let subscription: NativeHeadingSubscription;
           try {
-            release = await subscribe;
+            subscription = await subscribe;
           } catch {
             // Start failed; subscribeNativeHeading already released.
             return;
           }
-          await release();
+          await subscription.release();
         };
-        await subscribe;
+        const {started} = await subscribe;
         if (cancelled) {
           await releaseNative();
+          return;
         }
+        setStatus(started ? 'listening' : 'unavailable');
       } catch (error) {
         if (!cancelled) {
           logWarn('Failed to start native compass:', error);
+          setStatus(
+            error instanceof CompassPermissionDeniedError
+              ? 'permission-denied'
+              : 'error'
+          );
         }
       }
     };
 
+    setStatus('starting');
     if (platform === 'ios' || platform === 'android') {
       void startNative();
     } else if (platform === 'web') {
       removeWeb = startWebCompass();
+      setStatus('listening');
+    } else {
+      setStatus('unavailable');
     }
 
     /** Clear timers and release this map's sensor subscription on unmount. */
@@ -530,6 +536,7 @@ export function useDeviceHeading(
     headingDeg,
     source: headingDeg == null ? null : 'compass',
     reference: headingDeg == null ? null : reference,
+    status,
     requestWebPermission,
   };
 }

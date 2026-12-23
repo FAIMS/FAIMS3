@@ -680,4 +680,89 @@ describe('ConditionControl', () => {
       ]);
     });
   });
+
+  test.each([
+    'NumberField',
+    'PercentageSlider',
+    'TakeBearing',
+    'ComputedNumber',
+  ])('%s condition values are stored as numbers', componentName => {
+    const store = createDesignerStore();
+    const {migrated: notebook} = migrateNotebook(sampleNotebook);
+    const uiSpec = structuredClone(notebook.uiSpec) as NotebookUISpec;
+    uiSpec.fields['Numeric'] = {
+      'component-namespace': 'faims-custom',
+      'component-name': componentName,
+      'type-returned': 'faims-core::Number',
+      'component-parameters': {name: 'Numeric', label: 'Numeric'},
+      initialValue: null,
+    } as NotebookUISpec['fields'][string];
+    Object.values(uiSpec.views)[0].fields.push('Numeric');
+    store.dispatch(loaded(uiSpec));
+
+    const onChangeFn = vi.fn();
+    render(
+      <WithProviders store={store}>
+        <ConditionControl
+          // a string value, as saved by older Designer versions
+          initial={{operator: 'equal', field: 'Numeric', value: '90'}}
+          onChange={onChangeFn}
+        />
+      </WithProviders>
+    );
+
+    const input = screen
+      .getByTestId('value-input')
+      .querySelector('input') as HTMLInputElement;
+    expect(input.value).toBe('90');
+
+    fireEvent.change(input, {target: {value: '45.5'}});
+    expect(onChangeFn.mock.lastCall?.[0].value).toBe(45.5);
+
+    // Clearing must not turn into 0.
+    fireEvent.change(input, {target: {value: ''}});
+    expect(onChangeFn.mock.lastCall?.[0].value).toBe('');
+  });
+
+  test('TakeBearing field exposes numeric condition operators', () => {
+    const store = createDesignerStore();
+    const {migrated: notebook} = migrateNotebook(sampleNotebook);
+    const uiSpec = structuredClone(notebook.uiSpec) as NotebookUISpec;
+    uiSpec.fields['Bearing'] = {
+      'component-namespace': 'faims-custom',
+      'component-name': 'TakeBearing',
+      'type-returned': 'faims-core::JSON',
+      exportName: 'Bearing',
+      'component-parameters': {
+        name: 'Bearing',
+        label: 'Bearing',
+        precision: 0,
+      },
+      initialValue: null,
+    } as NotebookUISpec['fields'][string];
+    const firstView = Object.values(uiSpec.views)[0];
+    firstView.fields.push('Bearing');
+    store.dispatch(loaded(uiSpec));
+
+    const condition: ConditionType = {
+      operator: 'greater',
+      field: 'Bearing',
+      value: 90,
+    };
+
+    const onChangeFn = vi.fn();
+    render(
+      <WithProviders store={store}>
+        <ConditionControl initial={condition} onChange={onChangeFn} />
+      </WithProviders>
+    );
+
+    const operatorControl = screen.getByTestId('operator-input');
+    fireEvent.mouseDown(within(operatorControl).getByRole('combobox'));
+
+    expect(
+      screen.getByRole('option', {name: /^greater than\b/i})
+    ).toBeDefined();
+    expect(screen.getByRole('option', {name: /^less than\b/i})).toBeDefined();
+  });
 });

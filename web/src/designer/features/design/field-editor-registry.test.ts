@@ -24,6 +24,7 @@ describe('field editor registry', () => {
       'function'
     );
     expect(getFieldEditorRenderer('PercentageSlider')).toBeTypeOf('function');
+    expect(getFieldEditorRenderer('TakeBearing')).toBeTypeOf('function');
   });
 
   it('returns undefined for unknown field components', () => {

@@ -315,4 +315,5 @@ export const percentageSliderFieldSpec: FieldInfo<PercentageSliderFullProps> = {
     config: {},
     attributes: {singleColumn: false},
   },
+  conditionValueKind: 'ordered',
 };

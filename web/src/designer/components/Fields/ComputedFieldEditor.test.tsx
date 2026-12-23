@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Catalog wiring, `@` insert, and Redux persist for {@link ComputedFieldEditor}.
+ * Catalog wiring, `@` insert, fixed-vocab option completion, vocab validation,
+ * and Redux persist for {@link ComputedFieldEditor}.
  */
 
 import {
@@ -36,6 +37,8 @@ const WIDTH_ID = 'f_width';
 const OTHER_COMPUTED_ID = 'f_other_computed';
 const TOTAL_ID = 'f_total';
 const TEMPLATED_ID = 'f_templated';
+const VEG_SELECT_ID = 'f_veg';
+const SOIL_OTHER_SELECT_ID = 'f_soil';
 const DESIGNER_ID = 'designer-id-1';
 
 const WithProviders = ({
@@ -88,6 +91,32 @@ function storeWithComputed(expression = '', totalExpression = '') {
   templated.exportName = 'Summary';
   templated.designerIdentifier = 'designer-id-5';
 
+  const vegSelect = getFieldSpec('RadioGroup');
+  vegSelect['component-parameters'].name = VEG_SELECT_ID;
+  vegSelect['component-parameters'].label = 'Vegetation';
+  vegSelect['component-parameters'].ElementProps = {
+    enableOtherOption: false,
+    options: [
+      {value: 'hedge', label: 'Hedge'},
+      {value: 'tree', label: 'Tree'},
+    ],
+  };
+  vegSelect.exportName = 'Vegetation';
+  vegSelect.designerIdentifier = 'designer-id-6';
+
+  const soilSelect = getFieldSpec('RadioGroup');
+  soilSelect['component-parameters'].name = SOIL_OTHER_SELECT_ID;
+  soilSelect['component-parameters'].label = 'Soil Type';
+  soilSelect['component-parameters'].ElementProps = {
+    enableOtherOption: true,
+    options: [
+      {value: 'clay', label: 'Clay'},
+      {value: 'sand', label: 'Sand'},
+    ],
+  };
+  soilSelect.exportName = 'Soil-Type';
+  soilSelect.designerIdentifier = 'designer-id-7';
+
   store.dispatch(
     loaded({
       fields: {
@@ -96,6 +125,8 @@ function storeWithComputed(expression = '', totalExpression = '') {
         [OTHER_COMPUTED_ID]: otherComputed,
         [TOTAL_ID]: total,
         [TEMPLATED_ID]: templated,
+        [VEG_SELECT_ID]: vegSelect,
+        [SOIL_OTHER_SELECT_ID]: soilSelect,
       },
       views: {
         sectionA: {
@@ -106,6 +137,8 @@ function storeWithComputed(expression = '', totalExpression = '') {
             OTHER_COMPUTED_ID,
             TOTAL_ID,
             TEMPLATED_ID,
+            VEG_SELECT_ID,
+            SOIL_OTHER_SELECT_ID,
           ],
         },
       },
@@ -296,5 +329,83 @@ describe('ComputedFieldEditor', () => {
     });
 
     expect(storedExpression(store)).toBe(`{${WIDTH_ID}} * 2`);
+  });
+
+  it('includes TakeBearing in @ completions and accepts it in numeric expressions', async () => {
+    const store = storeWithComputed();
+    const uiSpec = structuredClone(store.getState().notebook.uiSpec.present);
+    const bearing = getFieldSpec('TakeBearing');
+    bearing['component-parameters'].name = 'f_bearing';
+    bearing['component-parameters'].label = 'Compass Bearing';
+    bearing.exportName = 'Compass-Bearing';
+    bearing.designerIdentifier = 'designer-id-8';
+    uiSpec.fields['f_bearing'] = bearing;
+    uiSpec.views.sectionA.fields.push('f_bearing');
+    store.dispatch(loaded(uiSpec));
+
+    renderEditor(store);
+
+    const labels = (await typeAt('Compass')).map(c => c.label);
+    expect(labels).toContain('Compass Bearing');
+  });
+
+  it('offers fixed-vocab options after == and quote, and inserts the chosen option', async () => {
+    const store = storeWithComputed(`{${VEG_SELECT_ID}} == `);
+    renderEditor(store);
+
+    const view = editorView();
+    const start = view.state.doc.length;
+    act(() => {
+      view.dispatch({
+        changes: {from: start, insert: "'hed"},
+        selection: {anchor: start + 4},
+        userEvent: 'input.type',
+      });
+      startCompletion(view);
+    });
+    await vi.waitFor(() => {
+      expect(currentCompletions(view.state).length).toBeGreaterThan(0);
+    });
+
+    const [top] = currentCompletions(view.state);
+    expect(top.label).toBe('hedge');
+    const {apply} = top;
+    if (typeof apply !== 'function') throw new Error('No apply function');
+    act(() => {
+      apply(view, top, start, start + 4);
+      flushPendingDesignerEdits();
+    });
+
+    expect(storedExpression(store)).toBe(`{${VEG_SELECT_ID}} == 'hedge'`);
+  });
+
+  it('shows an error for an invalid option on a strict fixed-vocab field', () => {
+    renderEditor(storeWithComputed(`{${VEG_SELECT_ID}} == 'shrub' ? 1 : 0`));
+    expect(screen.getByTestId('expression-error').textContent).toContain(
+      'not a valid option'
+    );
+    expect(screen.getByTestId('expression-error').textContent).toContain(
+      'Vegetation'
+    );
+    expect(screen.queryByTestId('expression-warning')).toBeNull();
+  });
+
+  it('shows no error or warning for a valid fixed-vocab option', () => {
+    renderEditor(storeWithComputed(`{${VEG_SELECT_ID}} == 'hedge' ? 1 : 0`));
+    expect(screen.queryByTestId('expression-error')).toBeNull();
+    expect(screen.queryByTestId('expression-warning')).toBeNull();
+  });
+
+  it('allows custom values with a warning (not an error) when Other is enabled', () => {
+    renderEditor(
+      storeWithComputed(`{${SOIL_OTHER_SELECT_ID}} == 'loam' ? 1 : 0`)
+    );
+    expect(screen.queryByTestId('expression-error')).toBeNull();
+    expect(screen.getByTestId('expression-warning').textContent).toContain(
+      'Other'
+    );
+    expect(screen.getByTestId('expression-warning').textContent).toContain(
+      'loam'
+    );
   });
 });

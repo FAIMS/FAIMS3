@@ -2,6 +2,7 @@
 export * from './computedFields';
 export * from './conditionValues';
 export * from './derivedFieldPasses';
+export * from './fieldValueMappers';
 export * from './parentFieldScan';
 export * from './recordContext';
 export * from './resolveComputedValues';

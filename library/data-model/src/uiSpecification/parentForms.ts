@@ -18,15 +18,18 @@ import {
   ExpressionError,
   ExprType,
   extractExpressionReferences,
-  FAIMS_TYPE_TO_EXPR_TYPE,
 } from './expressions';
+import {getFieldExprType} from '../derivedFields/fieldValueMappers';
 import {fieldIdsForViewset, ParentScanUiSpec} from './formScan';
-import {buildRelatedFieldTypes, splitRelatedReference} from './relatedForms';
+import {
+  buildRelatedFieldTypes,
+  RelatedFieldInfo,
+  splitRelatedReference,
+} from './relatedForms';
 import {
   FieldDefinition,
   RELATED_RECORD_SELECTOR,
   relatedRecordSelectorComponentParamsSchema,
-  UiSpecModel,
 } from './types';
 import {
   decodeMetadataRef,
@@ -125,7 +128,7 @@ export const buildParentFieldTypes = ({
   uiSpecification,
   formId,
 }: {
-  uiSpecification: UiSpecModel;
+  uiSpecification: ParentScanUiSpec;
   formId: string;
 }): {
   /** _PARENT.<Field-ID> -> expression type, for unambiguous references. */
@@ -143,8 +146,7 @@ export const buildParentFieldTypes = ({
   >();
   for (const parentFormId of parentForms) {
     for (const fieldId of fieldIdsForViewset(uiSpecification, parentFormId)) {
-      const declared = uiSpecification.fields[fieldId]?.['type-returned'];
-      const exprType = FAIMS_TYPE_TO_EXPR_TYPE[declared ?? ''];
+      const exprType = getFieldExprType(uiSpecification.fields[fieldId]);
       const entry = seen.get(fieldId) ?? {forms: [], types: new Set()};
       entry.forms.push(parentFormId);
       entry.types.add(exprType);
@@ -172,23 +174,35 @@ export const buildParentFieldTypes = ({
 };
 
 /**
- * Compiles an expression for a computed field on the given form, resolving
- * _PARENT.<Field-ID> references against the form's possible parent forms.
- * Pre-checks parent references so failures produce targeted errors rather
- * than a bare "Unknown field". Local fields keep the existing behaviour.
+ * Precomputed form-level expression typing context shared when compiling
+ * multiple computed fields on the same form without rescanning the notebook.
  */
-export const compileComputedExpressionForForm = ({
-  source,
+export type FormExpressionContext = {
+  /** Base local + parent + related field types (excluding per-expression metadata refs). */
+  baseFieldTypes: Map<string, ExprType>;
+  /** Reserved-prefix error found while scanning local fields, if any. */
+  reservedPrefixError: ExpressionError | null;
+  parentTypes: Map<string, ExprType>;
+  ambiguous: Map<string, string[]>;
+  parentForms: string[];
+  relatedTypes: Map<string, ExprType>;
+  relatedFields: Map<string, RelatedFieldInfo>;
+};
+
+/**
+ * Scans local, parent, and linked-record field types once for `formId` so
+ * {@link compileComputedExpressionWithContext} can compile every computed
+ * field on that form without repeating notebook-wide scans or Zod parses.
+ */
+export const buildFormExpressionContext = ({
   uiSpecification,
   formId,
-  requiredType,
 }: {
-  source: string;
-  uiSpecification: UiSpecModel;
+  uiSpecification: ParentScanUiSpec;
   formId: string;
-  requiredType?: ExprType;
-}): CompiledExpression => {
-  const fieldTypes = new Map<string, ExprType>();
+}): FormExpressionContext => {
+  const baseFieldTypes = new Map<string, ExprType>();
+  let reservedPrefixError: ExpressionError | null = null;
   for (const [id, f] of Object.entries(uiSpecification.fields)) {
     for (const prefix of [
       PARENT_REFERENCE_PREFIX,
@@ -197,13 +211,15 @@ export const compileComputedExpressionForForm = ({
     ]) {
       if (id.startsWith(prefix)) {
         // Reserved prefix - a real field with this ID would be shadowed.
-        throw new ExpressionError(
+        reservedPrefixError = new ExpressionError(
           `Field ID "${id}" uses the reserved prefix "${prefix}"`
         );
+        break;
       }
     }
-    const t = FAIMS_TYPE_TO_EXPR_TYPE[f['type-returned'] ?? ''];
-    if (t) fieldTypes.set(id, t);
+    if (reservedPrefixError) break;
+    const t = getFieldExprType(f);
+    if (t) baseFieldTypes.set(id, t);
   }
 
   const {
@@ -214,18 +230,56 @@ export const compileComputedExpressionForForm = ({
     uiSpecification,
     formId,
   });
+  for (const [k, v] of parentTypes) baseFieldTypes.set(k, v);
+
+  const {types: relatedTypes, relatedFields} = buildRelatedFieldTypes({
+    uiSpecification,
+    formId,
+  });
+  for (const [k, v] of relatedTypes) baseFieldTypes.set(k, v);
+
+  return {
+    baseFieldTypes,
+    reservedPrefixError,
+    parentTypes,
+    ambiguous,
+    parentForms,
+    relatedTypes,
+    relatedFields,
+  };
+};
+
+/**
+ * Compiles one computed expression against a precomputed
+ * {@link FormExpressionContext}. Produces identical errors and evaluators to
+ * {@link compileComputedExpressionForForm} without rescanning the notebook.
+ */
+export const compileComputedExpressionWithContext = ({
+  source,
+  context,
+  requiredType,
+}: {
+  source: string;
+  context: FormExpressionContext;
+  requiredType?: ExprType;
+}): CompiledExpression => {
+  if (context.reservedPrefixError) {
+    throw context.reservedPrefixError;
+  }
+
+  const refs = extractExpressionReferences(source);
 
   // Targeted errors for parent references the merged map won't cover.
-  for (const ref of extractExpressionReferences(source)) {
+  for (const ref of refs) {
     if (!ref.startsWith(PARENT_REFERENCE_PREFIX)) continue;
-    if (parentTypes.has(ref)) continue;
+    if (context.parentTypes.has(ref)) continue;
     const fieldId = ref.slice(PARENT_REFERENCE_PREFIX.length);
-    if (parentForms.length === 0) {
+    if (context.parentForms.length === 0) {
       throw new ExpressionError(
         `{${ref}}: this form has no parent form, so parent references cannot be used`
       );
     }
-    const forms = ambiguous.get(fieldId);
+    const forms = context.ambiguous.get(fieldId);
     if (forms) {
       throw new ExpressionError(
         `{${ref}}: field "${fieldId}" exists on multiple possible parent forms ` +
@@ -234,39 +288,35 @@ export const compileComputedExpressionForForm = ({
     }
     throw new ExpressionError(
       `{${ref}}: field "${fieldId}" was not found on any parent form ` +
-        `(${parentForms.join(', ')})`
+        `(${context.parentForms.join(', ')})`
     );
   }
-
-  for (const [k, v] of parentTypes) fieldTypes.set(k, v);
 
   // Metadata references: _METADATA.<key> reads the notebook's custom metadata.
   // Keys are not known to the uiSpec, so any key types as string; a key the
   // notebook does not define reads as blank at runtime.
-  for (const ref of extractExpressionReferences(source)) {
+  let fieldTypes = context.baseFieldTypes;
+  for (const ref of refs) {
     if (!isMetadataRef(ref)) continue;
     if (decodeMetadataRef(ref) === null) {
       throw new ExpressionError(
         `{${ref}}: a metadata reference needs a key after "${METADATA_REFERENCE_PREFIX}"`
       );
     }
+    if (fieldTypes === context.baseFieldTypes) {
+      fieldTypes = new Map(context.baseFieldTypes);
+    }
     fieldTypes.set(ref, METADATA_EXPR_TYPE);
   }
 
-  // Related record references: <Rel-Field-ID>.<Field-ID> reads a field on the
-  // record linked through a single-link Linked Related Records field on this
-  // form. Targeted errors first, then merge the typed references.
-  const {types: relatedTypes, relatedFields} = buildRelatedFieldTypes({
-    uiSpecification,
-    formId,
-  });
-  for (const ref of extractExpressionReferences(source)) {
+  // Related record references: targeted errors for unknown/multi-link refs.
+  for (const ref of refs) {
     if (ref.startsWith(PARENT_REFERENCE_PREFIX) || isConstantRef(ref)) continue;
-    if (fieldTypes.has(ref) || relatedTypes.has(ref)) continue;
+    if (fieldTypes.has(ref) || context.relatedTypes.has(ref)) continue;
     const parts = splitRelatedReference(ref);
     if (!parts) continue; // plain unknown local ref: compiler reports it
     const {relFieldId, fieldId} = parts;
-    const rel = relatedFields.get(relFieldId);
+    const rel = context.relatedFields.get(relFieldId);
     if (!rel) {
       throw new ExpressionError(
         `{${ref}}: "${relFieldId}" is not a Linked Related Records field on this form`
@@ -282,7 +332,27 @@ export const compileComputedExpressionForForm = ({
       `{${ref}}: field "${fieldId}" was not found on form "${rel.relatedFormId}"`
     );
   }
-  for (const [k, v] of relatedTypes) fieldTypes.set(k, v);
 
   return compileComputedExpression(source, fieldTypes, requiredType);
+};
+
+/**
+ * Compiles an expression for a computed field on the given form, resolving
+ * _PARENT.<Field-ID> references against the form's possible parent forms.
+ * Pre-checks parent references so failures produce targeted errors rather
+ * than a bare "Unknown field". Local fields keep the existing behaviour.
+ */
+export const compileComputedExpressionForForm = ({
+  source,
+  uiSpecification,
+  formId,
+  requiredType,
+}: {
+  source: string;
+  uiSpecification: ParentScanUiSpec;
+  formId: string;
+  requiredType?: ExprType;
+}): CompiledExpression => {
+  const context = buildFormExpressionContext({uiSpecification, formId});
+  return compileComputedExpressionWithContext({source, context, requiredType});
 };

@@ -16,7 +16,14 @@
  *   overwrite `deviceorientationabsolute`. Desktop typically has no heading.
  */
 
+import {logWarn} from '../../logging';
 import {isFiniteHeading, normalizeHeading} from './heading';
+
+/** DeviceOrientationEvent constructor augmented with iOS Safari's permission API. */
+export type DeviceOrientationEventWithPermission =
+  typeof DeviceOrientationEvent & {
+    requestPermission?: () => Promise<PermissionState>;
+  };
 
 /** Fields we read from DeviceOrientationEvent (plus Safari's extra heading). */
 export interface DeviceOrientationHeadingEvent {
@@ -59,4 +66,75 @@ export function screenOrientationAngle(): number {
   }
   const legacy = (window as Window & {orientation?: number}).orientation;
   return typeof legacy === 'number' && Number.isFinite(legacy) ? legacy : 0;
+}
+
+/** True when the browser exposes iOS Safari's user-gesture orientation permission API. */
+export function hasWebCompassPermissionPrompt(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const OrientationEvent = window.DeviceOrientationEvent as
+    | DeviceOrientationEventWithPermission
+    | undefined;
+  return typeof OrientationEvent?.requestPermission === 'function';
+}
+
+/**
+ * Request browser DeviceOrientation permission from a user gesture (iOS Safari).
+ * Returns `'not-required'` when the browser does not expose `requestPermission`,
+ * or `'error'` if the permission request throws or rejects.
+ */
+export async function requestWebOrientationPermission(): Promise<
+  'granted' | 'denied' | 'not-required' | 'error'
+> {
+  if (typeof window === 'undefined') {
+    return 'not-required';
+  }
+  const OrientationEvent = window.DeviceOrientationEvent as
+    | DeviceOrientationEventWithPermission
+    | undefined;
+  if (typeof OrientationEvent?.requestPermission !== 'function') {
+    return 'not-required';
+  }
+
+  try {
+    const state = await OrientationEvent.requestPermission();
+    return state === 'granted' ? 'granted' : 'denied';
+  } catch (error: unknown) {
+    logWarn('Failed to request device orientation permission:', error);
+    return 'error';
+  }
+}
+
+/**
+ * Subscribe to browser compass heading events (`deviceorientationabsolute` and
+ * `deviceorientation`) and invoke `onHeading` for each finite heading reading.
+ * Returns a cleanup function that removes both listeners.
+ */
+export function subscribeWebOrientationHeading(
+  onHeading: (heading: number) => void
+): () => void {
+  const handleOrientation = (event: DeviceOrientationEvent) => {
+    const heading = headingFromDeviceOrientation(
+      event,
+      screenOrientationAngle()
+    );
+    if (isFiniteHeading(heading)) {
+      onHeading(heading);
+    }
+  };
+
+  // Chrome Android fires the non-standard absolute event; Safari uses
+  // deviceorientation + webkitCompassHeading. Listen to both.
+  window.addEventListener('deviceorientationabsolute', handleOrientation, true);
+  window.addEventListener('deviceorientation', handleOrientation, true);
+
+  return () => {
+    window.removeEventListener(
+      'deviceorientationabsolute',
+      handleOrientation,
+      true
+    );
+    window.removeEventListener('deviceorientation', handleOrientation, true);
+  };
 }

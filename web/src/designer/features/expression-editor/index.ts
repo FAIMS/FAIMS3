@@ -24,6 +24,19 @@ export type {
   InsertSearchResult,
 } from './insertOptions';
 export {
+  applyOptionValue,
+  escapeOptionLiteral,
+  findReplaceEnd,
+  matchOptionComparison,
+  optionCompletionSource,
+  searchVocabOptions,
+} from './optionCompletion';
+export type {
+  OptionComparisonMatch,
+  QuoteChar,
+  VocabSearchResult,
+} from './optionCompletion';
+export {
   CHIP_LABEL_MAX_LENGTH,
   EXPR_CHIP_CLASS,
   truncateChipLabel,

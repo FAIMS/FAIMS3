@@ -9,6 +9,10 @@
 
 import {CompiledUiSpecModel, ExprValue, ValuesObject} from '../uiSpecification';
 import {recomputeComputedFields} from './computedFields';
+import {
+  FieldValueMapperLookup,
+  getBuiltinFieldValueMapper,
+} from './fieldValueMappers';
 import {RecordContext} from './recordContext';
 import {recomputeDerivedFields} from './templatedFields';
 import {
@@ -35,6 +39,7 @@ export function runDerivedFieldPasses({
   formId,
   context,
   getTemplateFunction = getBuiltinTemplateFunction,
+  getValueMapper = getBuiltinFieldValueMapper,
   templated = true,
 }: {
   values: ValuesObject;
@@ -42,6 +47,7 @@ export function runDerivedFieldPasses({
   formId: string;
   context: RecordContext;
   getTemplateFunction?: TemplateFunctionLookup;
+  getValueMapper?: FieldValueMapperLookup;
   templated?: boolean;
 }): {changes: boolean; updates: Record<string, ExprValue | null>} {
   let current = values;
@@ -57,7 +63,13 @@ export function runDerivedFieldPasses({
   };
 
   apply(
-    recomputeComputedFields({values: current, uiSpecification, formId, context})
+    recomputeComputedFields({
+      values: current,
+      uiSpecification,
+      formId,
+      context,
+      getValueMapper,
+    })
   );
   if (templated) {
     apply(

@@ -6,8 +6,16 @@ import {
   slugify,
   uniqueExportColumnName,
 } from '../utils';
-import {compileExpression} from './conditionals';
-import {ExprType, FAIMS_TYPE_TO_EXPR_TYPE} from './expressions';
+import {compileExpression, ConditionValueMapper} from './conditionals';
+import {
+  FieldValueMapperLookup,
+  getBuiltinFieldValueMapper,
+  getFieldExprType,
+  mapFieldValueForEvaluation,
+} from '../derivedFields/fieldValueMappers';
+import {ExprType} from './expressions';
+import {decodeParentRef, isParentRef} from './parentReferences';
+import {splitRelatedReference} from './relatedForms';
 import {
   CompiledChoiceOption,
   CompiledFieldDefinition,
@@ -289,6 +297,7 @@ export const EXTRA_EXPORT_COLUMN_SUFFIXES: Record<string, readonly string[]> = {
     '_end_latitude',
     '_end_longitude',
   ],
+  'faims-custom::TakeBearing': ['_value', '_source'],
   'faims-custom::AddressField': [
     '_house_number',
     '_road',
@@ -663,14 +672,15 @@ const choiceOptionsOnField = (
  */
 const compileChoiceOptionConditionFns = (
   fieldDef: CompiledFieldDefinition,
-  fieldId: string
+  fieldId: string,
+  mapFieldValue?: ConditionValueMapper
 ) => {
   const options = choiceOptionsOnField(fieldDef);
   if (!options) return;
   for (const option of options) {
     if (option?.condition == null) continue;
     try {
-      option.conditionFn = compileExpression(option.condition);
+      option.conditionFn = compileExpression(option.condition, mapFieldValue);
     } catch (e) {
       option.conditionFn = () => false;
       console.warn(
@@ -681,11 +691,38 @@ const compileChoiceOptionConditionFns = (
   }
 };
 
+/**
+ * Build a condition value mapper for a UI spec: resolves local, `_PARENT.*`,
+ * and `<rel>.*` field references to their field definition and applies any
+ * registered `FieldValueMapper`.
+ */
+function createUiSpecConditionValueMapper(
+  uiSpecification: UiSpecModel | NotebookUiSpec,
+  getValueMapper: FieldValueMapperLookup
+): ConditionValueMapper {
+  return (fieldRef: string, rawValue: unknown) => {
+    let fieldId = fieldRef;
+    if (isParentRef(fieldRef)) {
+      const decoded = decodeParentRef(fieldRef);
+      if (decoded === null) return rawValue;
+      fieldId = decoded;
+    } else {
+      const parts = splitRelatedReference(fieldRef);
+      if (parts) {
+        fieldId = parts.fieldId;
+      }
+    }
+    const fieldDef = uiSpecification.fields[fieldId];
+    return mapFieldValueForEvaluation(rawValue, fieldDef, getValueMapper);
+  };
+}
+
 // compile all conditional expressions in this UiSpec and store the
 // compiled versions as a property `conditionFn` on the field, view, or
 // choice option (when that option defines a condition)
 export function compileUiSpecConditionals(
-  uiSpecification: UiSpecModel | NotebookUiSpec
+  uiSpecification: UiSpecModel | NotebookUiSpec,
+  getValueMapper: FieldValueMapperLookup = getBuiltinFieldValueMapper
 ) {
   // conditionals can appear on views, fields, or choice options
   // compile each one and add compiled fn as a property on the field/view/option
@@ -694,11 +731,15 @@ export function compileUiSpecConditionals(
   // choice options only get a conditionFn when `condition` is defined;
   // a bad option AST hides that option instead of failing the whole compile
 
+  const mapConditionValue = createUiSpecConditionValueMapper(
+    uiSpecification,
+    getValueMapper
+  );
+
   // Compiled functions are attached in place; the function returns nothing.
   const expressionFieldTypes = new Map<string, ExprType>();
   for (const field in uiSpecification.fields) {
-    const t =
-      FAIMS_TYPE_TO_EXPR_TYPE[uiSpecification.fields[field]['type-returned']];
+    const t = getFieldExprType(uiSpecification.fields[field], getValueMapper);
     if (t) expressionFieldTypes.set(field, t);
   }
 
@@ -710,8 +751,11 @@ export function compileUiSpecConditionals(
 
   for (const field in uiSpecification.fields) {
     const fieldDef = uiSpecification.fields[field] as CompiledFieldDefinition;
-    fieldDef.conditionFn = compileExpression(fieldDef.condition);
-    compileChoiceOptionConditionFns(fieldDef, field);
+    fieldDef.conditionFn = compileExpression(
+      fieldDef.condition,
+      mapConditionValue
+    );
+    compileChoiceOptionConditionFns(fieldDef, field, mapConditionValue);
 
     // Compile computed field expressions at notebook load, attaching the
     // evaluator and its references in place (mirrors conditionFn above).
@@ -747,7 +791,10 @@ export function compileUiSpecConditionals(
 
   for (const view in uiSpecification.views) {
     const viewDef = uiSpecification.views[view];
-    viewDef.conditionFn = compileExpression(viewDef.condition);
+    viewDef.conditionFn = compileExpression(
+      viewDef.condition,
+      mapConditionValue
+    );
   }
   attachComputedOrder(uiSpecification);
 }

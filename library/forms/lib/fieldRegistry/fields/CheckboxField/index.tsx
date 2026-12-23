@@ -121,4 +121,5 @@ export const checkboxFieldSpec: FieldInfo<FieldProps> = {
   fieldDataSchemaFunction: valueSchema,
   // TODO improve this
   view: {component: DefaultRenderer, config: {}},
+  conditionValueKind: 'boolean',
 };

@@ -9,12 +9,20 @@
 
 import {
   CompiledUiSpecModel,
+  FieldValueMapperLookup,
   RecordContext,
   runDerivedFieldPasses,
 } from '@faims3/data-model';
+import {getFieldInfo} from '../../fieldRegistry/registry';
 import {formDataExtractor, writeFieldUpdates} from '../../utils';
 import {FaimsForm} from '../types';
 import {registryTemplateFunctionLookup} from './templatedFields';
+
+/** Looks up a field's valueMapper from the forms field registry. */
+export const registryValueMapperLookup: FieldValueMapperLookup = ({
+  namespace,
+  name,
+}) => getFieldInfo({namespace, name}).fieldInfo.valueMapper;
 
 /**
  * Form-ready onChange entrypoint for derived fields. Runs the passes and
@@ -46,6 +54,7 @@ export function onChangeDerivedFields({
     values: formDataExtractor({fullData: form.state.values}),
     context,
     getTemplateFunction: registryTemplateFunctionLookup,
+    getValueMapper: registryValueMapperLookup,
   });
 
   writeFieldUpdates({form, updates, runListeners});

@@ -153,4 +153,5 @@ export const numberFieldSpec: FieldInfo<NumberFieldFullProps> = {
   fieldPropsSchema: NumberFieldPropsSchema,
   fieldDataSchemaFunction: valueSchema,
   view: {component: DefaultRenderer, config: {}},
+  conditionValueKind: 'ordered',
 };

@@ -25,6 +25,7 @@ import {
 import type {FullFormConfig} from '../../../formModule/formManagers/types';
 import {
   addressValueForTemplate,
+  addressValueMapper,
   BaseFieldParametersSchema,
   INPUT_LIMITS,
 } from '@faims3/data-model';
@@ -633,6 +634,7 @@ export const addressFieldSpec: FieldInfo<AddressFieldFullProps> = {
   fieldPropsSchema: AddressFieldPropsSchema,
   fieldDataSchemaFunction: valueSchema,
   templateFunction: addressValueForTemplate,
+  valueMapper: addressValueMapper,
   view: {
     component: AddressFieldRenderer,
     config: {},

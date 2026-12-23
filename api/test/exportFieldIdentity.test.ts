@@ -111,9 +111,33 @@ describe('export identity split', () => {
     expect(filenames[0]).not.toContain(PHOTO_STORAGE_ID);
   });
 
+  it('csvFormatValue emits raw JSON blob plus _value and _source columns for TakeBearing', () => {
+    const bearingPayload = {
+      value: 142.5,
+      source: 'device-compass',
+      type: 'magnetic',
+    };
+    const row = csvFormatValue({
+      componentNamespace: 'faims-custom',
+      componentName: 'TakeBearing',
+      exportName: 'Site-Bearing',
+      value: bearingPayload,
+      hrid: 'REC-1',
+      filenames: [],
+      viewsetId: 'Survey',
+    });
+
+    expect(row).toEqual({
+      'Site-Bearing': bearingPayload,
+      'Site-Bearing_value': 142.5,
+      'Site-Bearing_source': 'device-compass',
+    });
+  });
+
   it.each([
     ['faims-custom', 'TakePoint', null],
     ['faims-custom', 'GPSTrack', null],
+    ['faims-custom', 'TakeBearing', null],
     ['faims-custom', 'AddressField', {display_name: '1 Main St', address: {}}],
     ['mapping-plugin', 'MapFormField', null],
   ])(

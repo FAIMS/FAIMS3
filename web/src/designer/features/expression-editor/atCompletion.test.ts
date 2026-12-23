@@ -121,6 +121,21 @@ describe('atCompletionSource', () => {
     expect(offered('avg(@wid')?.from).toBe(4);
   });
 
+  it('treats @ as a literal inside open or closed string literals', () => {
+    expect(offered("{f_1} == '@")).toBeNull();
+    expect(offered("{f_1} == 'user@example")).toBeNull();
+    expect(offered('{f_1} == "user@')).toBeNull();
+    // Caret inside a closed string literal
+    const closed = editorWith("{f_1} == 'user@example.com'");
+    expect(
+      atCompletionSource(new CompletionContext(closed.state, 15, false))
+    ).toBeNull();
+    // Does not reach back into an earlier closed string containing @
+    expect(offered("'user@example.com' & ")).toBeNull();
+    // Still works normally after a closed string literal
+    expect(offered("{f_1} == 'user@example.com' && @wid")?.from).toBe(31);
+  });
+
   it('uses options swapped in later', () => {
     const view = editorWith('@wid');
     view.dispatch({effects: reconfigureInsertOptions([])});

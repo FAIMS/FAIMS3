@@ -47,6 +47,8 @@ const LOCATION_COMPONENT = 'faims-custom::TakePoint';
 
 /** Component key for multi-point GPS track (Point or LineString GeoJSON Feature). */
 const GPS_TRACK_COMPONENT = 'faims-custom::GPSTrack';
+/** Component key for compass bearing (raw JSON blob + value + source). */
+const BEARING_COMPONENT = 'faims-custom::TakeBearing';
 
 /** Component key for structured address (display_name, address pieces, manual). */
 const ADDRESS_COMPONENT = 'faims-custom::AddressField';
@@ -205,6 +207,25 @@ export const csvFormatValue = ({
       result[`${columnName}_start_longitude`] = '';
       result[`${columnName}_end_latitude`] = '';
       result[`${columnName}_end_longitude`] = '';
+    }
+    return result;
+  }
+
+  // Handle compass bearing fields (raw JSON blob + value + source columns).
+  if (componentKey === BEARING_COMPONENT) {
+    if (
+      value instanceof Object &&
+      typeof value.value === 'number' &&
+      Number.isFinite(value.value)
+    ) {
+      result[columnName] = value;
+      result[`${columnName}_value`] = value.value;
+      result[`${columnName}_source`] =
+        typeof value.source === 'string' ? value.source : '';
+    } else {
+      result[columnName] = value;
+      result[`${columnName}_value`] = '';
+      result[`${columnName}_source`] = '';
     }
     return result;
   }

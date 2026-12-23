@@ -1,8 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-import {FormDataEntry} from '@faims3/data-model';
+import {
+  FieldValueMapper,
+  FieldVocabExtractor,
+  FormDataEntry,
+} from '@faims3/data-model';
 import z from 'zod';
 import {FullFieldProps} from '../formModule/types';
 import {DataViewFieldRegistryEntry} from '../rendering/types';
+
+/**
+ * How a field's values behave in visibility conditions:
+ * - `'choice'`: single-select from `ElementProps.options` (RadioGroup, Select)
+ * - `'multi-choice'`: multi-select array from `ElementProps.options` (MultiSelect)
+ * - `'boolean'`: true/false toggle (Checkbox)
+ * - `'ordered'`: numeric or date/time value supporting order comparisons
+ *   without string-only operators (NumberField, PercentageSlider, Date* pickers)
+ * - `'text'` (default when omitted): freeform text comparisons
+ */
+export type FieldConditionValueKind =
+  | 'choice'
+  | 'multi-choice'
+  | 'boolean'
+  | 'ordered'
+  | 'text';
 
 export type FieldReturnType =
   | 'faims-attachment::Files'
@@ -45,6 +65,15 @@ export interface FieldInfo<T extends FullFieldProps = FullFieldProps> {
    */
   templateFunction?: (value: unknown) => string;
   /**
+   * When set, maps the field's raw stored value (e.g. a JSON object) to a
+   * scalar value (`number` | `string` | `boolean` | `null`) for conditional
+   * logic and computed expressions, and declares its expression type.
+   * Define the mapper in `@faims3/data-model`'s builtin value mapper map
+   * (`derivedFields/fieldValueMappers.ts`) and reference it here so
+   * server-side, designer, and form evaluation stay identical.
+   */
+  valueMapper?: FieldValueMapper;
+  /**
    * When true, this field type is not offered as a source for
    * ParentFieldDisplay (e.g. relationship fields, display-only fields with
    * no meaningful single value). Defaults to false.
@@ -57,4 +86,16 @@ export interface FieldInfo<T extends FullFieldProps = FullFieldProps> {
    * state. Defaults to false.
    */
   consumesConditionValues?: boolean;
+  /**
+   * How this field's values behave in visibility conditions (allowed operators,
+   * value editor, and option validation). Defaults to `'text'`.
+   */
+  conditionValueKind?: FieldConditionValueKind;
+  /**
+   * When set, extracts the field's fixed vocabulary for expression validation
+   * and option autocomplete. Define the extractor in `@faims3/data-model`
+   * (`uiSpecification/expressionVocab.ts`) and reference it here so both
+   * packages share one implementation.
+   */
+  extractVocab?: FieldVocabExtractor;
 }

@@ -26,7 +26,12 @@ import Paper from '@mui/material/Paper';
 import React from 'react';
 import {z} from 'zod';
 import {schemaWithAbsent} from '../../../validationModule/readableErrors';
-import {BaseFieldParametersSchema} from '@faims3/data-model';
+import {
+  BaseFieldParametersSchema,
+  extractOptionTreeVocab,
+  formatOptionTreeFullPath,
+  formatOptionTreeNodeValue,
+} from '@faims3/data-model';
 import {FullFieldProps} from '../../../formModule/types';
 import {DefaultRenderer} from '../../../rendering/fields/fallback';
 import {FieldInfo} from '../../types';
@@ -182,17 +187,13 @@ export const AdvancedSelect = (props: FieldProps) => {
     name: string,
     nodeLabel: string | undefined
   ) => {
-    if (valuetype === 'child') {
-      // For child mode, store just the name (with label for images)
-      let childValue = name;
-      if (type === 'image' && nodeLabel) {
-        childValue = `${nodeLabel}(${name})`;
-      }
-      setFieldData(childValue);
-    } else {
-      // For full mode, store the full path (nodeId contains the full path)
-      setFieldData(newValue);
-    }
+    setFieldData(
+      formatOptionTreeNodeValue(
+        newValue,
+        valuetype === 'child' ? 'child' : 'full',
+        {name, label: nodeLabel, type}
+      )
+    );
   };
 
   /**
@@ -205,18 +206,7 @@ export const AdvancedSelect = (props: FieldProps) => {
     parentNodePath: string
   ): React.ReactNode => {
     const singleKey = parentKey !== '' ? `${parentKey}.${key}` : `${key}`;
-
-    // Build the full path for this node
-    let nodePath: string;
-    if (node.type === 'image' && node.label !== undefined) {
-      nodePath =
-        parentNodePath !== ''
-          ? `${parentNodePath} > ${node.label}(${node.name})`
-          : `${node.label}(${node.name})`;
-    } else {
-      nodePath =
-        parentNodePath !== '' ? `${parentNodePath} > ${node.name}` : node.name;
-    }
+    const nodePath = formatOptionTreeFullPath(parentNodePath, node);
 
     return (
       <CustomTreeItem
@@ -305,4 +295,5 @@ export const advancedSelectFieldSpec: FieldInfo<FieldProps> = {
   fieldPropsSchema: AdvancedSelectFieldPropsSchema,
   fieldDataSchemaFunction: valueSchema,
   view: {component: DefaultRenderer, config: {}},
+  extractVocab: extractOptionTreeVocab,
 };
