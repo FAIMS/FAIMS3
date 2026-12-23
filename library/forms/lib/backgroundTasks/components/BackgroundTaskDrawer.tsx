@@ -126,7 +126,52 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
           <TaskList tasks={tasks} origin={origins[0][1]} onClose={onClose} />
         )}
       </Box>
+      <StopAllFooter tasks={tasks} />
     </Drawer>
+  );
+};
+
+/**
+ * Stops and saves every task that has its own Stop button, and tries again to
+ * save any that failed. Hidden when that is only one task, as its own button
+ * does the same.
+ */
+const StopAllFooter: React.FC<{tasks: BackgroundTaskSnapshot[]}> = ({
+  tasks,
+}) => {
+  const store = useBackgroundTaskStore();
+  const stoppable = tasks.filter(
+    task =>
+      isActiveTaskStatus(task.status) &&
+      task.controls.some(control => control.id === 'stop' && !control.disabled)
+  );
+  const unsaved = tasks.filter(
+    task => task.status === 'failed' && task.hasUnsavedData
+  );
+  if (stoppable.length === 0 || stoppable.length + unsaved.length < 2) {
+    return null;
+  }
+
+  const stopAll = () => {
+    const ids = [...stoppable, ...unsaved].map(task => task.id);
+    store.stopAndCommitTaskIds(ids).catch(() => {
+      // Each task that could not be saved shows its own error and Retry button
+    });
+  };
+
+  return (
+    <Box sx={{p: 2, borderTop: 1, borderColor: 'divider', flexShrink: 0}}>
+      <Button
+        fullWidth
+        variant="contained"
+        color="error"
+        startIcon={renderTaskControlIcon('stop')}
+        sx={{minHeight: 44}}
+        onClick={stopAll}
+      >
+        Stop & save all
+      </Button>
+    </Box>
   );
 };
 

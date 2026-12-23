@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import '@testing-library/jest-dom/vitest';
-import {render, screen, within} from '@testing-library/react';
+import {cleanup, render, screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import type {BackgroundTaskSnapshot} from '../types';
 import {BackgroundTaskDrawer} from './BackgroundTaskDrawer';
@@ -105,6 +105,23 @@ describe('BackgroundTaskDrawer', () => {
     expect(within(audio).getByTestId('mic')).toBeInTheDocument();
     expect(within(gps).getByText('GPS track')).toBeVisible();
     expect(within(untyped).getByText('Running')).toBeVisible();
+  });
+
+  it('offers to stop all only when more than one task can be stopped', () => {
+    const controls = [{id: 'stop', label: 'Stop & Save'}];
+    const stopAll = () => screen.queryByRole('button', {name: /save all/});
+
+    renderDrawer(
+      {controls},
+      {status: 'completing'},
+      {kind: 'finite'},
+      {status: 'completed'}
+    );
+    expect(stopAll()).toBeNull();
+    cleanup();
+
+    renderDrawer({controls}, {controls, status: 'paused'});
+    expect(stopAll()).toBeVisible();
   });
 
   it('names a single record on its tasks, without a heading', () => {

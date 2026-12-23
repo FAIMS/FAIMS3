@@ -318,6 +318,77 @@ describe('BackgroundTaskBar & BackgroundTaskDrawer', () => {
     );
   });
 
+  it('stops and saves every task at once, and retries any that failed', async () => {
+    const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+    const saved: string[] = [];
+    /** Runs until stopped, then saves, failing the first `failures` times. */
+    const record = (label: string, failures = 0) => {
+      let stopped = false;
+      return store.registerTask({
+        recordId: `rec-${label}`,
+        formId: 'site',
+        fieldId: 'field',
+        label,
+        kind: 'continuous',
+        scope: 'notebook',
+        onLeaveScope: 'confirm',
+        controls: [{id: 'stop', label: 'Stop & Save'}],
+        initialMeta: {},
+        run: async ctx => {
+          if (!stopped) {
+            await new Promise<void>(resolve => {
+              ctx.onAction(id => {
+                if (id === 'stop') resolve();
+              });
+            });
+            stopped = true;
+            ctx.setHasUnsavedData(true);
+          }
+          if (failures-- > 0) throw new Error('disk full');
+          saved.push(label);
+        },
+      });
+    };
+    const stopAll = () => screen.queryByRole('button', {name: /save all/});
+    const failing = record('failing', 1);
+    await store.stopTask(failing);
+    const broken = record('broken', 5);
+    render(
+      <BackgroundTaskProvider projectId="p" mode="preview" store={store}>
+        <BackgroundTaskBar />
+      </BackgroundTaskProvider>
+    );
+    fireEvent.click(screen.getByLabelText('Open background tasks drawer'));
+    expect(stopAll()).toBeVisible();
+
+    // Nothing to stop: a failed task has its own Retry
+    act(() => {
+      void store.cancelTask(broken);
+    });
+    await waitFor(() => expect(stopAll()).toBeNull());
+
+    const audio = record('audio');
+    const track = record('track');
+    const bad = record('bad', 5);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', {name: /save all/}));
+    });
+
+    // One failure does not hold up the others
+    await waitFor(() =>
+      expect(saved.sort()).toEqual(['audio', 'failing', 'track'])
+    );
+    for (const id of [audio, track, failing]) {
+      expect(store.getTaskSnapshot(id)?.status).toBe('completed');
+    }
+    expect(store.getTaskSnapshot(bad)?.status).toBe('failed');
+    expect(screen.getByTestId(`bg-task-item-${bad}`)).toHaveTextContent(
+      'disk full'
+    );
+    expect(stopAll()).toBeNull();
+    await act(() => store.disposeAll());
+  });
+
   it('sticks below the app header and under full-screen overlays', () => {
     const appBar = document.createElement('div');
     appBar.id = 'app-bar';

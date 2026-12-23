@@ -85,6 +85,9 @@ progress:
   first task began.
 - Saved and discarded tasks leave the list after 5 seconds. Failed ones stay
   until the user retries or dismisses them.
+- "Stop & save all" in the drawer stops every task that has a `stop` control,
+  and retries failed tasks that hold unsaved data. It only appears when that
+  covers more than one task, and at least one of them can be stopped.
 
 All GPS tracks get their locations from one shared `locationSource`
 (`GPSTrack/locationSource.ts`). If any track samples more often than every 15
