@@ -39,7 +39,8 @@ export interface BackgroundTaskDrawerProps {
 }
 
 /**
- * Detailed list of active, failed, and recently completed background tasks.
+ * Detailed list of active and failed background tasks, and for a few seconds
+ * those that have just finished.
  * Renders as a bottom sheet on mobile and a right-side drawer on desktop.
  */
 export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
@@ -49,11 +50,6 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
 }) => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
-  const store = useBackgroundTaskStore();
-
-  const hasFinished = tasks.some(
-    t => t.status === 'completed' || t.status === 'cancelled'
-  );
   const origins = [...getTaskOrigins(tasks)];
 
   return (
@@ -96,21 +92,14 @@ export const BackgroundTaskDrawer: React.FC<BackgroundTaskDrawerProps> = ({
         <Typography variant="subtitle1" sx={{fontWeight: 600}}>
           Background Tasks ({tasks.length})
         </Typography>
-        <Stack direction="row" spacing={1} sx={{alignItems: 'center'}}>
-          {hasFinished && (
-            <Button size="small" onClick={() => store.clearCompleted()}>
-              Clear finished
-            </Button>
-          )}
-          <IconButton
-            size="small"
-            sx={{p: 1}}
-            onClick={onClose}
-            aria-label="Close background tasks"
-          >
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </Stack>
+        <IconButton
+          size="small"
+          sx={{p: 1}}
+          onClick={onClose}
+          aria-label="Close background tasks"
+        >
+          <CloseIcon fontSize="small" />
+        </IconButton>
       </Box>
 
       <Box sx={{p: 2, overflowY: 'auto', flex: 1}}>

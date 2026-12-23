@@ -69,6 +69,9 @@ export interface BackgroundTaskStoreOptions {
 /** Longest a background save waits for a form that is loading. */
 const ATTACH_BARRIER_TIMEOUT_MS = 10_000;
 
+/** How long a task stays listed once it is saved or discarded. */
+export const FINISHED_TASK_LINGER_MS = 5_000;
+
 let alertIdCounter = 0;
 let taskIdCounter = 0;
 function nextTaskId(): string {
@@ -97,6 +100,8 @@ export class BackgroundTaskStore {
   private readonly mountedFields = new Map<string, number>();
   /** Latest known HRID of each record, by record ID. See `setRecordLabel`. */
   private readonly recordLabels = new Map<string, string>();
+  /** When each record's first task began, by record ID */
+  private readonly recordFirstTaskAt = new Map<string, number>();
   private readonly recordMutexes = new Map<
     string,
     ReturnType<typeof createAsyncMutex>
@@ -208,6 +213,7 @@ export class BackgroundTaskStore {
       error: task.error,
       degradedReason: task.degradedReason,
       createdAt: task.createdAt,
+      recordFirstTaskAt: this.recordFirstTaskAt.get(task.config.recordId),
       updatedAt: task.updatedAt,
       completedAt: task.completedAt,
       hasUnsavedData: task.hasUnsavedData,
@@ -790,6 +796,9 @@ export class BackgroundTaskStore {
     };
 
     this.tasks.set(id, task);
+    if (!this.recordFirstTaskAt.has(config.recordId)) {
+      this.recordFirstTaskAt.set(config.recordId, now);
+    }
     if (config.exclusiveKey) {
       this.exclusiveOwners.set(config.exclusiveKey, id);
     }
@@ -970,6 +979,19 @@ export class BackgroundTaskStore {
     );
 
     task.resolveCompletion();
+    this.emitChange();
+
+    // A failed task stays until the user retries or dismisses it
+    if (status !== 'failed') {
+      setTimeout(() => this.removeFinishedTask(task), FINISHED_TASK_LINGER_MS);
+    }
+  }
+
+  /** Unlike dismissing it, this leaves open any alerts that outlive the task. */
+  private removeFinishedTask(task: InternalTask<any, any>): void {
+    if (this.tasks.get(task.id) !== task) return;
+    this.disposeTaskResources(task);
+    this.tasks.delete(task.id);
     this.emitChange();
   }
 
@@ -1162,21 +1184,6 @@ export class BackgroundTaskStore {
     this.tasks.delete(taskId);
     this.releaseLeaseIfUnused(task.config.recordId);
     this.emitChange();
-  }
-
-  /** Removes completed and cancelled tasks. Failed ones stay, to be retried. */
-  clearCompleted(): void {
-    let changed = false;
-    for (const [id, task] of this.tasks.entries()) {
-      if (task.status === 'completed' || task.status === 'cancelled') {
-        this.disposeTaskResources(task);
-        this.tasks.delete(id);
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.emitChange();
-    }
   }
 
   private disposeTaskResources(task: InternalTask<any, any>): void {
@@ -1420,6 +1427,7 @@ export class BackgroundTaskStore {
     this.sessions.clear();
     this.leases.clear();
     this.recordLabels.clear();
+    this.recordFirstTaskAt.clear();
     this.exclusiveOwners.clear();
     this.emitChange();
   }

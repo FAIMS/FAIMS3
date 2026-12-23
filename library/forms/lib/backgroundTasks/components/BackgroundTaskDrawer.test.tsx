@@ -115,16 +115,32 @@ describe('BackgroundTaskDrawer', () => {
   });
 
   it('groups tasks by record, telling apart records that read the same', () => {
+    const at = (hour: number, minute: number) =>
+      new Date(2026, 0, 1, hour, minute).getTime();
+    const time = (ms: number) =>
+      new Date(ms).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    const unnamed = (recordId: string, createdAt: number) => ({
+      recordId,
+      recordLabel: recordId,
+      createdAt,
+    });
     renderDrawer(
       {recordId: 'rec-1', recordLabel: 'S-1'},
-      {recordId: 'rec-aaaaaaaa', recordLabel: 'rec-aaaaaaaa'},
+      // The record's first task has gone from the list, but still names it
+      {...unnamed('rec-aaaaaaaa', at(17, 30)), recordFirstTaskAt: at(17, 21)},
       {recordId: 'rec-1', recordLabel: 'S-1'},
-      {recordId: 'rec-bbbbbbbb', recordLabel: 'rec-bbbbbbbb'}
+      unnamed('rec-bbbbbbbb', at(17, 40)),
+      unnamed('rec-cccccccc', at(17, 40))
     );
     const groups = screen.getAllByRole('group');
     expect(
       groups.map(g => within(g).getByRole('heading', {level: 3}).textContent)
-    ).toEqual(['Site · S-1', 'Site · #aaaaaa', 'Site · #bbbbbb']);
+    ).toEqual([
+      'Site · S-1',
+      `Site · Unnamed (started ${time(at(17, 21))})`,
+      `Site · Unnamed (started ${time(at(17, 40))}, #bbbbbb)`,
+      `Site · Unnamed (started ${time(at(17, 40))}, #cccccc)`,
+    ]);
     expect(
       within(groups[0]).getAllByRole('button', {name: 'Go to field'})
     ).toHaveLength(2);

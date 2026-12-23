@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {describe, expect, it, vi} from 'vitest';
-import {BackgroundTaskStore} from './store';
+import {BackgroundTaskStore, FINISHED_TASK_LINGER_MS} from './store';
 import type {
   BackgroundTaskConfig,
   BackgroundTaskServices,
@@ -942,5 +942,70 @@ describe('BackgroundTaskStore', () => {
     await ctx.field.updateData(() => 'point');
     expect(getTask(store, first)?.recordLabel).toBe('Site 43');
     await store.disposeAll();
+  });
+});
+
+describe('BackgroundTaskStore finished tasks', () => {
+  const config = (
+    overrides: Partial<BackgroundTaskConfig> = {}
+  ): BackgroundTaskConfig => ({
+    recordId: 'rec-1',
+    formId: 'Survey',
+    fieldId: 'field',
+    label: 'Task',
+    kind: 'continuous',
+    scope: 'notebook',
+    onLeaveScope: 'confirm',
+    initialMeta: {},
+    run: async () => {},
+    ...overrides,
+  });
+
+  it('removes saved and discarded tasks after a few seconds, but not failed ones', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+      const onDispose = vi.fn();
+      const saved = store.registerTask(config({onDispose}));
+      const discarded = store.registerTask(
+        config({run: () => new Promise(() => {})})
+      );
+      const failed = store.registerTask(
+        config({run: () => Promise.reject(new Error('no'))})
+      );
+      await store.cancelTask(discarded);
+      await vi.advanceTimersByTimeAsync(FINISHED_TASK_LINGER_MS - 1);
+      expect(store.getSnapshots()).toHaveLength(3);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.getTaskSnapshot(saved)).toBeUndefined();
+      expect(store.getSnapshots().map(t => t.id)).toEqual([failed]);
+      expect(onDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an alert that outlives its task open once the task is removed', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new BackgroundTaskStore({projectId: 'p', mode: 'preview'});
+      store.registerTask(
+        config({
+          run: async ctx => {
+            void ctx.alert({
+              severity: 'info',
+              title: 'Limit reached',
+              outlivesTask: true,
+            });
+          },
+        })
+      );
+      await vi.advanceTimersByTimeAsync(FINISHED_TASK_LINGER_MS);
+      expect(store.getSnapshots()).toHaveLength(0);
+      expect(store.getAlerts().map(a => a.title)).toEqual(['Limit reached']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

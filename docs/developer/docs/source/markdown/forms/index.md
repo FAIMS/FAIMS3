@@ -81,7 +81,10 @@ progress:
   again when it finishes.
 - Tasks are named by their record's current HRID, which the open form passes to
   `setRecordLabel` after each save. The `recordLabel` a task registers with is
-  only a starting point.
+  only a starting point. Records that would read the same also show when their
+  first task began.
+- Saved and discarded tasks leave the list after 5 seconds. Failed ones stay
+  until the user retries or dismisses them.
 
 All GPS tracks get their locations from one shared `locationSource`
 (`GPSTrack/locationSource.ts`). If any track samples more often than every 15

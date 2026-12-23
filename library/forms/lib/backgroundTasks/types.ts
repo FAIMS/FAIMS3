@@ -347,6 +347,8 @@ export interface BackgroundTaskSnapshot<TMeta = unknown> {
   error?: string;
   degradedReason?: string | null;
   createdAt: number;
+  /** When the record's first task began, to help name a record with no HRID */
+  recordFirstTaskAt?: number;
   updatedAt: number;
   completedAt?: number;
   /** The task holds captured data that is not stored yet */
@@ -430,30 +432,56 @@ function shortRecordId(recordId: string): string {
   return recordId.replace(/^rec-/, '').slice(0, 6);
 }
 
-/**
- * The origin of each listed task, by record ID. Records that would read the
- * same, such as two of one form with no HRID yet, also get the start of their
- * IDs to tell them apart.
- */
-export function getTaskOrigins(
-  tasks: TaskRecordFields[]
-): Map<string, TaskOrigin> {
-  const byRecord = new Map(tasks.map(task => [task.recordId, task]));
+/** Counts how many of the given records read the same as each other. */
+function countOrigins(origins: Iterable<TaskOrigin>): Map<string, number> {
   const uses = new Map<string, number>();
-  for (const task of byRecord.values()) {
-    const text = describeTaskRecord(task);
+  for (const origin of origins) {
+    const text = describeTaskOrigin(origin);
     uses.set(text, (uses.get(text) ?? 0) + 1);
   }
+  return uses;
+}
 
+/**
+ * The origin of each listed task, by record ID. Records that would read the
+ * same, such as two of one form with no HRID yet, are told apart by when they
+ * began. If that is the same too, they also get the start of their IDs.
+ */
+export function getTaskOrigins(
+  tasks: Array<
+    TaskRecordFields &
+      Pick<BackgroundTaskSnapshot, 'createdAt' | 'recordFirstTaskAt'>
+  >
+): Map<string, TaskOrigin> {
+  const byRecord = new Map(tasks.map(task => [task.recordId, task]));
   const origins = new Map<string, TaskOrigin>();
   for (const [recordId, task] of byRecord) {
-    const name = getTaskRecordName(task);
-    const isShared = (uses.get(describeTaskRecord(task)) ?? 0) > 1;
     origins.set(recordId, {
       formLabel: task.formLabel,
-      recordName: isShared
-        ? [name, `#${shortRecordId(recordId)}`].filter(Boolean).join(' ')
-        : name,
+      recordName: getTaskRecordName(task),
+    });
+  }
+
+  const startTimes = new Map<string, string>();
+  const uses = countOrigins(origins.values());
+  for (const [recordId, origin] of origins) {
+    if (uses.get(describeTaskOrigin(origin)) === 1) continue;
+    const {recordFirstTaskAt, createdAt} = byRecord.get(recordId)!;
+    const time = new Date(recordFirstTaskAt ?? createdAt).toLocaleTimeString(
+      [],
+      {hour: 'numeric', minute: '2-digit'}
+    );
+    const name = origin.recordName ?? 'Unnamed';
+    startTimes.set(recordId, `${name} (started ${time}`);
+    origins.set(recordId, {...origin, recordName: `${name} (started ${time})`});
+  }
+
+  const usesWithTime = countOrigins(origins.values());
+  for (const [recordId, origin] of origins) {
+    if (usesWithTime.get(describeTaskOrigin(origin)) === 1) continue;
+    origins.set(recordId, {
+      ...origin,
+      recordName: `${startTimes.get(recordId)}, #${shortRecordId(recordId)})`,
     });
   }
   return origins;
