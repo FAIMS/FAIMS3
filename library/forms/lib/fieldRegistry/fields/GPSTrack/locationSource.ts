@@ -18,7 +18,8 @@ interface PendingFix {
 
 interface LastFix {
   highAccuracy: boolean;
-  receivedAt: number;
+  /** When it was asked for, so a slow fix does not count as newer than it is */
+  requestedAt: number;
   position: Position;
 }
 
@@ -44,7 +45,7 @@ export class LocationSource {
       fix.highAccuracy || !enableHighAccuracy;
 
     if (this.last && isAccurateEnough(this.last)) {
-      const age = now - this.last.receivedAt;
+      const age = now - this.last.requestedAt;
       // Age is negative if the device clock has been put back
       if (age >= 0 && age < maxAgeMs) return this.last.position;
     }
@@ -72,7 +73,7 @@ export class LocationSource {
       const position = await request.promise;
       this.last = {
         highAccuracy: enableHighAccuracy,
-        receivedAt: Date.now(),
+        requestedAt: request.startedAt,
         position,
       };
       return position;

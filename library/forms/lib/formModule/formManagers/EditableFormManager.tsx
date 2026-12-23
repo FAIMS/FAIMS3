@@ -998,10 +998,10 @@ export const EditableFormManager: React.FC<
     [flushSave, dataEngine.uiSpec, form, visibleMap, props.formId]
   );
 
-  // On Finish: resolve scope-crossing background tasks first, then flush pending
-  // saves and check for unresolved issues.
-  const guardFinish = useCallback(
-    (onClick: () => void | Promise<void>) => async () => {
+  // Resolve background tasks that leaving would affect, then carry on. Nothing
+  // is done if the user chooses to stay.
+  const guardTasks = useCallback(
+    (proceed: () => Promise<void>) => async () => {
       if (guardInFlightRef.current) return;
       guardInFlightRef.current = true;
       try {
@@ -1031,15 +1031,14 @@ export const EditableFormManager: React.FC<
         }
         await taskStore.applyAutomaticExitPolicies(boundary);
         if (boundary.confirmTasks.length > 0) {
-          pendingScopeFinishRef.current = () =>
-            runFinishValidationAndNavigate(onClick);
+          pendingScopeFinishRef.current = proceed;
           setScopeConfirmTasks(boundary.confirmTasks);
           return;
         }
 
-        await runFinishValidationAndNavigate(onClick);
+        await proceed();
       } catch (err) {
-        logWarn('[guardFinish] Failed to finish', {err});
+        logWarn('[guardTasks] Failed to leave form', {err});
         handleError('Could not finish this form. Please try again.');
       } finally {
         guardInFlightRef.current = false;
@@ -1051,8 +1050,15 @@ export const EditableFormManager: React.FC<
       props.navigationContext,
       taskStore,
       handleError,
-      runFinishValidationAndNavigate,
     ]
+  );
+
+  // On Finish: resolve background tasks first, then flush pending saves and
+  // check for unresolved issues.
+  const guardFinish = useCallback(
+    (onClick: () => void | Promise<void>) =>
+      guardTasks(() => runFinishValidationAndNavigate(onClick)),
+    [guardTasks, runFinishValidationAndNavigate]
   );
 
   // Lock nav buttons while an attachment saves; finish buttons go via guardFinish.
@@ -1066,11 +1072,15 @@ export const EditableFormManager: React.FC<
             statusText: 'saving attachment…',
           }
         : b;
-      return b.requiresFinishGuard
-        ? {...base, onClick: guardFinish(b.onClick)}
-        : base;
+      if (b.requiresFinishGuard) {
+        return {...base, onClick: guardFinish(b.onClick)};
+      }
+      if (b.requiresTaskGuard) {
+        return {...base, onClick: guardTasks(async () => b.onClick())};
+      }
+      return base;
     });
-  }, [navigationButtons, isAttachmentSaving, guardFinish]);
+  }, [navigationButtons, isAttachmentSaving, guardFinish, guardTasks]);
 
   const onCompleteHandlerWithAttachmentLock = useMemo(() => {
     if (isAttachmentSaving) {

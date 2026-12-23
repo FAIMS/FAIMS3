@@ -12,7 +12,8 @@ import {
 } from '../../constants/routes';
 import {EditRecordPage} from './editRecord';
 
-const {notebook, project, user, uiSpec} = vi.hoisted(() => ({
+const {notebook, project, user, uiSpec, revision} = vi.hoisted(() => ({
+  revision: {deleted: false, parents: [] as string[]},
   notebook: {serverId: 'server', projectId: 'project'},
   project: {projectId: 'project', uiSpecificationId: 'spec'},
   user: {username: 'tester', parsedToken: {}},
@@ -21,8 +22,16 @@ const {notebook, project, user, uiSpec} = vi.hoisted(() => ({
 
 vi.mock('@faims3/forms', async importOriginal => ({
   ...(await importOriginal<typeof import('@faims3/forms')>()),
-  EditableFormManager: ({initialEdited}: {initialEdited?: boolean}) => (
-    <div data-edited={Boolean(initialEdited)}>the form</div>
+  EditableFormManager: ({
+    initialEdited,
+    mode,
+  }: {
+    initialEdited?: boolean;
+    mode: string;
+  }) => (
+    <div data-edited={Boolean(initialEdited)} data-mode={mode}>
+      the form
+    </div>
   ),
 }));
 vi.mock('@faims3/data-model', async importOriginal => ({
@@ -33,7 +42,7 @@ vi.mock('@faims3/data-model', async importOriginal => ({
         formId: 'Form',
         data: {},
         revisionId: 'rev-1',
-        context: {hrid: 'Site 1', record: {}, revision: {deleted: false}},
+        context: {hrid: 'Site 1', record: {}, revision},
       }),
     };
   },
@@ -256,4 +265,39 @@ describe('reopening a record whose recording kept running', () => {
       expect(form.dataset.edited).toBe(isEdited);
     }
   );
+});
+
+describe('opening a record with a link from when it was being created', () => {
+  it.each([
+    {parents: [], mode: 'new'},
+    {parents: ['rev-0'], mode: 'parent'},
+  ])('uses $mode mode when its parents are $parents', async expected => {
+    revision.parents = expected.parents;
+    try {
+      const router = createMemoryRouter(
+        [
+          {
+            path: NOTEBOOK_ROUTE_PATH,
+            children: [
+              {path: EDIT_RECORD_ROUTE_PATH, element: <EditRecordPage />},
+            ],
+          },
+        ],
+        {
+          initialEntries: [
+            getEditRecordRoute({...notebook, recordId: 'rec-1', mode: 'new'}),
+          ],
+        }
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      );
+      const form = await screen.findByText('the form');
+      expect(form.dataset.mode).toBe(expected.mode);
+    } finally {
+      revision.parents = [];
+    }
+  });
 });

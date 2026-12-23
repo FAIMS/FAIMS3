@@ -126,6 +126,11 @@ export interface NavigationButtonConfig {
    * validation errors before allowing the record to close.
    */
   requiresFinishGuard?: boolean;
+  /**
+   * When true, background tasks that leaving would affect are resolved before
+   * `onClick` runs. Implied by `requiresFinishGuard`.
+   */
+  requiresTaskGuard?: boolean;
 }
 
 /**

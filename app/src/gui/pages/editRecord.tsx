@@ -105,7 +105,7 @@ export const EditRecordPage = () => {
 
   // Get mode=XXX from the query params
   const [searchParams] = useSearchParams();
-  const mode = searchParams.get('mode') as AvpUpdateMode;
+  const requestedMode = searchParams.get('mode') as AvpUpdateMode;
 
   const navigate = useNavigate();
   const activeUser = useAppSelector(selectActiveUser);
@@ -340,6 +340,14 @@ export const EditRecordPage = () => {
     staleTime: 0,
     gcTime: 0,
   });
+
+  // A link made while the record was being created still asks for 'new', but the
+  // record may have been revised since, such as by "Go to field". Only a
+  // revision with no parent can be saved in 'new' mode.
+  const mode: AvpUpdateMode =
+    requestedMode === 'new' && formData?.context.revision.parents.length
+      ? 'parent'
+      : requestedMode;
 
   // Release any pending attach barrier if the page unmounts before EditableFormManager mounts
   useEffect(() => {

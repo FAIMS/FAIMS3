@@ -77,6 +77,16 @@ describe('LocationSource', () => {
     expect(requests).toHaveLength(2);
   });
 
+  it('ages a slow fix from when it was asked for', async () => {
+    const first = source.getPosition(high);
+    vi.advanceTimersByTime(3000);
+    requests[0].resolve('slow fix');
+    await first;
+
+    void source.getPosition({...high, maxAgeMs: 2500});
+    expect(requests).toHaveLength(2);
+  });
+
   it('does not wait on a request that never came back', () => {
     void source.getPosition(high);
     vi.advanceTimersByTime(10_000);

@@ -36,7 +36,21 @@ const textField = (name: string) => ({
 });
 
 const uiSpec = {
-  fields: {first: textField('first'), second: textField('second')},
+  fields: {
+    first: textField('first'),
+    second: textField('second'),
+    children: {
+      ...textField('children'),
+      'component-name': 'RelatedRecordSelector',
+      'component-parameters': {
+        label: 'children',
+        name: 'children',
+        related_type: 'FORM',
+        relation_type: 'faims-core::Child',
+        multiple: true,
+      },
+    },
+  },
   views: {
     'FORM-1': {label: 'Section one', fields: ['first']},
     'FORM-2': {label: 'Section two', fields: ['second']},
@@ -46,19 +60,37 @@ const uiSpec = {
 } as unknown as UiSpecModel;
 
 /** Renders a real form for rec-1, sharing its task store with the test. */
-function renderForm() {
+function renderForm(navigationContext: object = {mode: 'root'}) {
   const hydrated = {
     hrid: 'REC-1',
     record: {_id: 'rec-1', formId: 'FORM', type: 'FORM'},
-    revision: {_id: 'rev-1', deleted: false, relationship: {parent: []}},
+    revision: {
+      _id: 'rev-1',
+      deleted: false,
+      parents: ['rev-0'],
+      relationship: {parent: []},
+    },
   };
   const updateRevision = vi.fn(async (_args: {update: any}) => undefined);
   const leaveForm = vi.fn();
+  const createRelatedRecord = vi.fn(async () => ({
+    record: {_id: 'child-2'},
+    linked: [],
+  }));
   const dataEngine = {
     uiSpec,
     form: {
       createRevision: vi.fn(async () => ({_id: 'rev-2'})),
       updateRevision,
+      createRelatedRecord,
+      getExistingFormData: vi.fn(async () => ({
+        revisionId: 'parent-rev-2',
+        data: {children: {data: []}},
+        context: {
+          record: {_id: 'parent-1'},
+          revision: {parents: ['parent-rev-1']},
+        },
+      })),
       stampUpdatedAtIfNewer: vi.fn(async () => undefined),
     },
     hydrated: {getHydratedRecord: vi.fn(async () => hydrated)},
@@ -76,7 +108,7 @@ function renderForm() {
           mode="parent"
           existingRecord={hydrated as never}
           initialData={{first: {data: ''}, second: {data: ''}}}
-          navigationContext={{mode: 'root'}}
+          navigationContext={navigationContext as never}
           config={
             {
               mode: 'full',
@@ -109,7 +141,7 @@ function renderForm() {
       </BackgroundTaskProvider>
     </QueryClientProvider>
   );
-  return {store, updateRevision, leaveForm};
+  return {store, updateRevision, leaveForm, createRelatedRecord};
 }
 
 describe('background task writes to a field in another section', () => {
@@ -219,5 +251,44 @@ describe('finishing a form with a recording in progress', () => {
     });
     expect(store.getTaskSnapshot(id)?.status).toBe('failed');
     expect(leaveForm).not.toHaveBeenCalled();
+  });
+
+  it('does not create another child until the recording is dealt with', async () => {
+    const {store, leaveForm, createRelatedRecord, updateRevision} = renderForm({
+      mode: 'child',
+      lineage: [
+        {
+          recordId: 'parent-1',
+          fieldId: 'children',
+          // Out of date: the parent has been revised since
+          parentMode: 'new',
+          relationType: 'parent',
+          explorationType: 'created-new-child',
+        },
+      ],
+    });
+    const id = startRecording(store, async () => undefined);
+    const clickCreate = async () => {
+      const [button] = await screen.findAllByRole('button', {
+        name: /create another/i,
+      });
+      await act(async () => {
+        fireEvent.click(button);
+      });
+    };
+
+    await clickCreate();
+    fireEvent.click(screen.getByRole('button', {name: /Stay/}));
+    expect(createRelatedRecord).not.toHaveBeenCalled();
+    expect(store.getTaskSnapshot(id)?.status).toBe('running');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await clickCreate();
+    fireEvent.click(screen.getByRole('button', {name: /Stop & save/}));
+    await vi.waitFor(() => expect(leaveForm).toHaveBeenCalledTimes(1));
+    expect(createRelatedRecord).toHaveBeenCalledTimes(1);
+    expect(updateRevision).toHaveBeenCalledWith(
+      expect.objectContaining({revisionId: 'parent-rev-2', mode: 'parent'})
+    );
   });
 });

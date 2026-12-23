@@ -309,10 +309,16 @@ export function useNavigationDataPreparation({
             // stored with the legacy empty vocab pair comes back through here.
             parentFormData.data[head.fieldId].data = created.linked;
 
+            // The parent may have been revised since this child was opened, and
+            // only a revision with no parent can be saved in 'new' mode
+            const parentMode = parentFormData.context.revision.parents.length
+              ? 'parent'
+              : (activeLease?.mode ?? head.parentMode);
+
             // Update parent revision
             await dataEngine.form.updateRevision({
               revisionId: parentFormData.revisionId,
-              mode: activeLease?.mode ?? head.parentMode,
+              mode: parentMode,
               recordId: parentFormData.context.record._id,
               update: parentFormData.data,
               updatedBy: activeUser,
