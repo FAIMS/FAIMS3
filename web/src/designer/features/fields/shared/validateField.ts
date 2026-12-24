@@ -29,6 +29,7 @@
  */
 
 import {
+  AGGREGATE_FIELD_NAME,
   buildFormExpressionContext,
   compileComputedExpressionWithContext,
   computedFieldOrder,
@@ -55,6 +56,7 @@ import {
 } from '../../../domain/conditions/conditionReferences';
 import type {FieldType, NotebookUISpec} from '../../../state/initial';
 import type {ConditionType} from '../../../types/condition';
+import {getAggregateConfigErrors} from './aggregateConfig';
 
 /** Form-scoped inputs shared across all fields in a section/viewset. */
 export type FormValidationScope = {
@@ -326,6 +328,18 @@ export const createFormValidationContext = (
           'The selected parent field no longer exists on a parent form.'
         );
       }
+    }
+
+    if (componentName === AGGREGATE_FIELD_NAME) {
+      errors.push(
+        ...getAggregateConfigErrors({
+          field,
+          allFields,
+          views,
+          viewsets,
+          viewsetId,
+        })
+      );
     }
 
     if (componentName === RELATED_RECORD_SELECTOR.name) {

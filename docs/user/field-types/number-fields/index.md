@@ -13,6 +13,7 @@ controlled-number.md
 percentage-slider.md
 auto-incrementing-field.md
 computed-number-field.md
+aggregate-field.md
 
 ```
 
@@ -29,3 +30,5 @@ computed-number-field.md
 - **[Computed Number](computed-number-field.md)** — Calculates a number
   from a typed expression over other fields, shown read-only to data
   collectors.
+- **[Aggregate of Related Records](aggregate-field.md)** — Calculates a
+  mean, sum, count or other value from a number field on related records.

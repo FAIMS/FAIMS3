@@ -361,4 +361,28 @@ describe('FieldEditor header error chip', () => {
       'Error'
     );
   });
+
+  it('shows an Error chip when AggregateField references a missing related records field', () => {
+    const aggregate = getFieldSpec('AggregateField');
+    aggregate['component-parameters'].name = STORAGE_ID;
+    aggregate['component-parameters'].label = 'Mean Depth';
+    aggregate['component-parameters'].relationFieldId = 'deletedRelation';
+    aggregate.designerIdentifier = DESIGNER_ID;
+
+    const store = buildStoreWithFields({[STORAGE_ID]: aggregate});
+    renderEditor(store, {});
+    expect(screen.getByTestId('field-error-chip').textContent).toContain(
+      'Error'
+    );
+  });
+
+  it('shows no Error chip for a newly added AggregateField', () => {
+    const aggregate = getFieldSpec('AggregateField');
+    aggregate['component-parameters'].name = STORAGE_ID;
+    aggregate.designerIdentifier = DESIGNER_ID;
+
+    const store = buildStoreWithFields({[STORAGE_ID]: aggregate});
+    renderEditor(store, {});
+    expect(screen.queryByTestId('field-error-chip')).toBeNull();
+  });
 });

@@ -3,9 +3,9 @@
 /*
  * Filename: resolveComputedValues.ts
  * Description:
- *   Resolves a record's computed field values at read time, so a value
- *   follows its inputs when a parent or linked record changes after the
- *   record's last save.
+ *   Resolves a record's computed and aggregate field values at read time,
+ *   so a value follows its inputs when a parent or linked record changes
+ *   after the record's last save.
  */
 
 import {
@@ -18,28 +18,44 @@ import {
   splitRelatedReference,
   ValuesObject,
 } from '../uiSpecification';
+import {
+  aggregateRelationFieldId,
+  aggregateRelationFields,
+} from './aggregateFields';
 import {isComputedFieldName} from './computedFields';
 import {runDerivedFieldPasses} from './derivedFieldPasses';
 import {
   DerivedReadCache,
   DerivedReadEngine,
 } from '../databaseEngine/derivedRead';
+import {resolveAggregateRecords} from './resolveAggregateRecords';
 import {resolveParentValues} from './resolveParentValues';
 import {linkedRecordId, resolveRelatedValues} from './resolveRelatedValues';
 
 /**
- * Evaluates the computed fields of one record against its current inputs.
+ * Records whose aggregates are being resolved, per run. A linked record
+ * that reads back through one of them gets its stored aggregate values,
+ * which ends the loop after one pass.
+ */
+const aggregating = new WeakMap<DerivedReadCache, Set<string>>();
+
+/**
+ * Evaluates the computed and aggregate fields of one record against its
+ * current inputs.
  *
  * Reads the parent or linked records only when an expression in the form
- * references them. A field whose inputs could not be read keeps its stored
- * value: a parent or linked record that has not synced yet must not blank it.
+ * references them, and the records an aggregate reads only when the form
+ * has aggregate fields. A field whose inputs could not be read keeps its
+ * stored value: a parent or linked record that has not synced yet must not
+ * blank it.
  *
  * @param values The record's raw stored values
  * @param parents The record's parent links, when the caller already holds them; an empty list means the record has no parent
  * @param metadataValues Notebook metadata; omitted leaves _METADATA fields stored
  * @param derivedDepth Hops already resolved to reach this record
  * @param derivedCache Records already resolved in this list or export run
- * @returns Computed values that differ from the stored ones, keyed by field
+ * @returns Computed and aggregate values that differ from the stored ones,
+ * keyed by field
  */
 export const resolveComputedValues = async ({
   engine,
@@ -70,7 +86,9 @@ export const resolveComputedValues = async ({
       refsByField.set(fieldId, field.expressionRefs);
     }
   }
-  if (refsByField.size === 0) {
+  // Relation fields the form's aggregate fields read through.
+  const aggregateRelations = aggregateRelationFields({uiSpecification, formId});
+  if (refsByField.size === 0 && aggregateRelations.size === 0) {
     return {};
   }
 
@@ -100,6 +118,34 @@ export const resolveComputedValues = async ({
       : {},
   ]);
 
+  // Runs after the reads above so every read made while this record is
+  // marked finishes before the mark is lifted.
+  let aggregateRecords: Record<string, ValuesObject[]> = {};
+  if (aggregateRelations.size > 0) {
+    // Linked records share this run's reads, so a parent they all reference
+    // is read once.
+    const cache: DerivedReadCache = derivedCache ?? new Map();
+    const inFlight = aggregating.get(cache) ?? new Set<string>();
+    aggregating.set(cache, inFlight);
+    if (!inFlight.has(recordId)) {
+      inFlight.add(recordId);
+      const before = cache.get(recordId);
+      try {
+        aggregateRecords = await resolveAggregateRecords({
+          engine,
+          values,
+          formId,
+          derivedDepth: derivedDepth + 1,
+          derivedCache: cache,
+        });
+      } finally {
+        inFlight.delete(recordId);
+        // A read of this record made meanwhile holds its stored aggregates.
+        if (cache.get(recordId) !== before) cache.delete(recordId);
+      }
+    }
+  }
+
   // Templated strings stay as stored on read
   const {updates} = runDerivedFieldPasses({
     values,
@@ -108,6 +154,7 @@ export const resolveComputedValues = async ({
     context: {
       parentValues: parentValues ?? undefined,
       relatedValues,
+      aggregateRecords,
       metadataValues,
     },
     templated: false,
@@ -130,7 +177,21 @@ export const resolveComputedValues = async ({
   // field is unresolved too, and keeps its stored value with it.
   const rank = (fieldId: string) =>
     uiSpecification.fields[fieldId]?.expressionOrder ?? Number.MAX_SAFE_INTEGER;
+  // An aggregate whose linked records were not read keeps its stored value,
+  // and so does a computed field that reads it.
   const unresolvedFields = new Set<string>();
+  for (const fieldId of fieldIdsForViewset(uiSpecification, formId)) {
+    const relationFieldId = aggregateRelationFieldId(
+      uiSpecification.fields[fieldId]
+    );
+    if (
+      relationFieldId !== null &&
+      aggregateRelations.has(relationFieldId) &&
+      !(relationFieldId in aggregateRecords)
+    ) {
+      unresolvedFields.add(fieldId);
+    }
+  }
   for (const [fieldId, refs] of Array.from(refsByField).sort(
     ([a], [b]) => rank(a) - rank(b)
   )) {

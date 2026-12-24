@@ -24,6 +24,7 @@ import {TemplatedStringFieldEditor} from '../../components/Fields/TemplatedStrin
 import {TextFieldEditor} from '../../components/Fields/TextFieldEditor';
 import {ComputedFieldEditor} from '@/designer/components/Fields/ComputedFieldEditor';
 import {ParentFieldDisplayEditor} from '../../components/Fields/ParentFieldDisplayEditor';
+import {AggregateFieldEditor} from '../../components/Fields/AggregateFieldEditor';
 import {FileUploaderFieldEditor} from '@/designer/components/Fields/FileUploaderFieldEditor';
 
 /** Identifiers passed into type-specific editors (e.g. HRID / related record context). */
@@ -88,6 +89,13 @@ export const fieldEditorRegistry: Record<string, FieldEditorRenderer> = {
   ),
   ParentFieldDisplay: ({fieldName, viewId, viewSetId}) => (
     <ParentFieldDisplayEditor
+      fieldName={fieldName}
+      viewId={viewId}
+      viewsetId={viewSetId}
+    />
+  ),
+  AggregateField: ({fieldName, viewId, viewSetId}) => (
+    <AggregateFieldEditor
       fieldName={fieldName}
       viewId={viewId}
       viewsetId={viewSetId}

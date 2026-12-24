@@ -2,6 +2,7 @@
 import {FullFieldProps} from '../formModule/types';
 import {addressFieldSpec} from './fields/AddressField';
 import {advancedSelectFieldSpec} from './fields/AdvancedSelect';
+import {aggregateFieldSpec} from './fields/AggregateField';
 import {audioRecorderFieldSpec} from './fields/AudioRecorder';
 import {checkboxFieldSpec} from './fields/CheckboxField';
 import {computedNumberSpec, computedTextSpec} from './fields/ComputedFields';
@@ -70,6 +71,7 @@ const FieldSpecList: FieldInfo<FullFieldProps & any>[] = [
   addressFieldSpec,
   audioRecorderFieldSpec,
   parentFieldDisplaySpec,
+  aggregateFieldSpec,
 ];
 
 /**

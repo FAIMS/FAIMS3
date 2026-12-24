@@ -27,6 +27,10 @@ export interface RecordContext {
   // Raw field values of records linked through single-link Related Records
   // fields, keyed by that field's ID (see resolveRelatedValues)
   relatedValues?: Record<string, ValuesObject>;
+  // Raw field values of the live records linked through each Related Records
+  // field an aggregate field reads, keyed by that field's ID, in link order.
+  // A missing key means the records were not read (see resolveAggregateRecords)
+  aggregateRecords?: Record<string, ValuesObject[]>;
   // The notebook's custom metadata, referenced as _METADATA.<key>
   metadataValues?: Record<string, string>;
 }
