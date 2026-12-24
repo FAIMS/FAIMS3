@@ -196,6 +196,27 @@ describe('offline tiles', () => {
     expect((await store.tileStore.tileDB.get(key))?.sets).toEqual(['second']);
   });
 
+  it('keeps later batches but reports failure when a tile is unavailable', async () => {
+    await store.createTileSet(WORLD_EXTENT, 'region', 2, 2);
+    vi.mocked(store.getTileBlob).mockResolvedValueOnce(undefined);
+    const activity: string[] = [];
+    const listener = (event: Event) =>
+      activity.push((event as CustomEvent).detail.state);
+    addEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, listener);
+    try {
+      await expect(store.downloadTileSet('region')).rejects.toThrow(
+        /incomplete/i
+      );
+      expect(activity).toEqual(['started', 'failed']);
+      const partial = await store.getTileSet('region');
+      expect(partial?.expectedTileCount).toBe(16);
+      expect(partial?.tileKeys).toHaveLength(15);
+      expect(await store.tileStore.tileDB.getAll()).toHaveLength(15);
+    } finally {
+      removeEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, listener);
+    }
+  });
+
   it('drains the rest of a failed batch before unlocking the partial map', async () => {
     const editor = new VectorTileStore(OSM_CONFIG);
     await store.createTileSet([-1000, 1000, 1000, 2000], 'region', 2, 2);

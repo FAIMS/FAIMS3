@@ -6,11 +6,11 @@
  */
 
 import {
+  deriveTileSetDownloadStatus,
   formatOfflineMapSizeBytes,
   OFFLINE_MAP_DOWNLOAD_ACTIVITY,
   ProgressBar,
   tileSetDisplayName,
-  tileSetDownloadProgress,
   VectorTileStore,
   type StoredTileSet,
 } from '@faims3/forms';
@@ -158,9 +158,9 @@ export const OfflineMapManager = () => {
 
               <Stack spacing={1}>
                 {tileSets.map(tileSet => {
-                  const progress = tileSetDownloadProgress(tileSet) ?? 0;
-                  const isDownloading = tileStore.isDownloadTileSetActive(
-                    tileSet.setName
+                  const status = deriveTileSetDownloadStatus(
+                    tileSet,
+                    tileStore.isDownloadTileSetActive(tileSet.setName)
                   );
 
                   return (
@@ -178,18 +178,20 @@ export const OfflineMapManager = () => {
                       </Typography>
 
                       <Typography variant="body2" color="text.secondary">
-                        {progress < 1 ? 'Created on' : 'Downloaded on'}:{' '}
-                        {tileSet.created.toLocaleDateString()}
+                        {status.state === 'downloaded'
+                          ? 'Downloaded on'
+                          : 'Created on'}
+                        : {tileSet.created.toLocaleDateString()}
                       </Typography>
 
-                      {!isDownloading && progress < 1 && (
+                      {status.state === 'incomplete' && (
                         <Typography variant="body2" color="warning.main">
                           Download incomplete
                         </Typography>
                       )}
-                      {isDownloading && (
+                      {status.state === 'downloading' && (
                         <Box sx={{mt: 1}}>
-                          <ProgressBar completion={progress} />
+                          <ProgressBar completion={status.progress} />
                         </Box>
                       )}
                     </OutlinedListingCard>

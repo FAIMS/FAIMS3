@@ -814,6 +814,7 @@ abstract class TileStoreBase {
    * downloadTileSet - download tiles for a tileSet if not already cached.
    *
    * Runs in batches and dispatches `offline-map-download` events as tiles land.
+   * Missing tiles leave the saved tiles intact and reject after the last batch.
    * Call {@link requestCancelDownloadTileSet} to abort; cancellation removes the
    * partial tile set and throws {@link OfflineMapDownloadCancelledError}.
    *
@@ -853,6 +854,7 @@ abstract class TileStoreBase {
       return ranges;
     });
 
+    let missingTiles = false;
     for (const batch of tileBatches(ranges)) {
       if (signal.aborted) break;
       // Promise.all would release the activity guard on the first failure,
@@ -861,7 +863,11 @@ abstract class TileStoreBase {
         batch.map(async ([z, x, y]) => {
           const url = this.getURLForTile({z, x, y});
           const blob = await this.getTileBlob(url, signal);
-          if (!url || !blob || signal.aborted) return;
+          if (signal.aborted) return;
+          if (!url || !blob) {
+            missingTiles = true;
+            return;
+          }
 
           const {tileSet: updated} = await this.storeTileRecord(
             url,
@@ -884,6 +890,9 @@ abstract class TileStoreBase {
     if (signal.aborted) {
       await this.deleteTileSet(setName);
       throw new OfflineMapDownloadCancelledError(setName);
+    }
+    if (missingTiles) {
+      throw new Error('Download incomplete. Some map tiles were unavailable.');
     }
   }
 

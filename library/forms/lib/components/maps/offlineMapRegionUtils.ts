@@ -12,10 +12,11 @@ import {transformExtent} from 'ol/proj';
 import type {MapConfig} from './types';
 import {StoredTileSet, VectorTileStore} from './tileDB';
 
-/** Download lifecycle state derived from a stored tile set record. */
+/** Download lifecycle state based on stored tiles and current activity. */
 export type TileSetDownloadStatus =
   | {state: 'not_downloaded'}
   | {state: 'downloading'; progress: number}
+  | {state: 'incomplete'}
   | {state: 'downloaded'; sizeBytes: number};
 
 /** Convert a stored offline map region polygon to an EPSG:4326 extent. */
@@ -131,29 +132,25 @@ export function isTileSetDownloadComplete(tileSet: StoredTileSet): boolean {
   );
 }
 
-/**
- * Derive download status from a stored tile set record (or absence thereof).
- *
- * Shared by project-level status queries and UI handlers that subscribe to
- * `offline-map-download` events carrying `StoredTileSet` snapshots.
- */
+/** Partial records can outlive a failed download or an app restart. */
 export function deriveTileSetDownloadStatus(
-  tileSet: StoredTileSet | undefined | null
+  tileSet: StoredTileSet | undefined | null,
+  isActive = false
 ): TileSetDownloadStatus {
   if (!tileSet) {
     return {state: 'not_downloaded'};
   }
 
-  if (isTileSetDownloadComplete(tileSet)) {
-    return {state: 'downloaded', sizeBytes: tileSet.size};
+  if (isActive) {
+    return {
+      state: 'downloading',
+      progress: tileSetDownloadProgress(tileSet) ?? 0,
+    };
   }
 
-  const progress = tileSetDownloadProgress(tileSet);
-  if (progress !== null) {
-    return {state: 'downloading', progress};
-  }
-
-  return {state: 'not_downloaded'};
+  return isTileSetDownloadComplete(tileSet)
+    ? {state: 'downloaded', sizeBytes: tileSet.size}
+    : {state: 'incomplete'};
 }
 
 /** Estimated download size for an offline map region, in megabytes. */

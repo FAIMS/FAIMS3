@@ -73,7 +73,7 @@ export default function NotebookOfflineMapSettings({
     if (!mapArea) {
       return;
     }
-    // Refresh when tile batches land or when projectOfflineMap notifies completion.
+    // Refresh as tiles arrive and when the download starts or stops.
     const handleDownloadProgress = (event: Event) => {
       const tileSet = (event as CustomEvent<StoredTileSet>).detail;
       if (tileSet?.projectId === project.projectId) {
@@ -185,15 +185,18 @@ export default function NotebookOfflineMapSettings({
         </Box>
       )}
 
-      {status?.state === 'not_downloaded' && (
+      {(status?.state === 'not_downloaded' ||
+        status?.state === 'incomplete') && (
         <Box>
           <Alert severity="warning" sx={{mb: 2}}>
-            A recommended offline map area is configured for this{' '}
-            {config.notebookName}, but it has not been downloaded to this device
-            yet.
+            {status.state === 'incomplete'
+              ? 'Download incomplete. Some map tiles are missing from this device.'
+              : `A recommended offline map area is configured for this ${config.notebookName}, but it has not been downloaded to this device yet.`}
           </Alert>
           <Button variant="contained" onClick={handleDownloadClick}>
-            Download offline map
+            {status.state === 'incomplete'
+              ? 'Retry download'
+              : 'Download offline map'}
           </Button>
         </Box>
       )}

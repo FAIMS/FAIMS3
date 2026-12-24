@@ -37,7 +37,7 @@ function getSharedTileStore(
   return sharedTileStore;
 }
 
-/** DOM event name fired when a project download completes, is removed, or is cancelled. */
+/** Fired when a project download starts, settles or is removed. */
 export const OFFLINE_MAP_DOWNLOAD_STATUS_CHANGED_EVENT =
   'offline-map-download-status-changed';
 
@@ -96,8 +96,14 @@ export async function downloadProjectOfflineMap({
       offlineMapRegion: region,
     }
   );
-  await tileStore.downloadTileSet(offlineMapId);
+  const download = tileStore.downloadTileSet(offlineMapId);
   notifyOfflineMapDownloadStatusChanged(projectId);
+  try {
+    await download;
+  } finally {
+    // A failed or cancelled download may never emit a tile progress event.
+    notifyOfflineMapDownloadStatusChanged(projectId);
+  }
 }
 
 /** Cancel an in-progress project download and remove any partial tile set. */
@@ -113,10 +119,10 @@ export async function cancelProjectOfflineMapDownload(
 
   if (tileStore.isDownloadTileSetActive(tileSet.setName)) {
     await tileStore.cancelDownloadTileSet(tileSet.setName);
-  } else {
-    // An interrupted download has no active task to clean up its partial map.
-    await tileStore.removeTileSet(tileSet.setName);
+    return;
   }
+  // An interrupted download has no active task to clean up its partial map.
+  await tileStore.removeTileSet(tileSet.setName);
   notifyOfflineMapDownloadStatusChanged(projectId);
 }
 
@@ -142,7 +148,10 @@ export async function getProjectOfflineMapStatus(
   await tileStore.tileStore.initDB();
 
   const tileSet = await tileStore.getTileSetForProject(projectId);
-  return deriveTileSetDownloadStatus(tileSet);
+  return deriveTileSetDownloadStatus(
+    tileSet,
+    tileSet && tileStore.isDownloadTileSetActive(tileSet.setName)
+  );
 }
 
 /** Read the offline map region stored on a completed or in-progress project download. */
