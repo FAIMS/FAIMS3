@@ -163,6 +163,9 @@ export interface MapComponentProps {
   /** Whether to auto-fly to the first valid current location. Defaults to true. */
   autoFlyToCurrentLocation?: boolean;
 
+  // Allow view rotation by default. Fixed selection frames require north-up.
+  enableRotation?: boolean;
+
   /** When true, disables user map navigation such as pan, zoom, and rotation. */
   lockNavigation?: boolean;
 
@@ -327,6 +330,7 @@ const MapComponentImpl = (props: MapComponentProps) => {
 
     const view = new View({
       projection: defaultMapProjection,
+      enableRotation: props.enableRotation ?? true,
       zoom: props.zoom || MIN_ZOOM,
       minZoom: 0,
       maxZoom: MAX_ZOOM,

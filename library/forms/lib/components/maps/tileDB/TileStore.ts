@@ -22,6 +22,7 @@ import VectorTileSource from 'ol/source/VectorTile';
 import Tile from 'ol/Tile';
 import TileState from 'ol/TileState';
 import {TileCoord} from 'ol/tilecoord';
+import type TileRange from 'ol/TileRange';
 import VectorTile from 'ol/VectorTile';
 import {IDBObjectStore} from '../IDBObjectStore';
 import {
@@ -50,6 +51,24 @@ import {
 const START_ZOOM = 2;
 // the highest zoom level we will download
 const MAX_ZOOM = 14;
+
+/** Yield download batches without allocating every coordinate up front. */
+function* tileBatches(ranges: {z: number; range: TileRange}[]) {
+  const batchSize = 10;
+  let batch: TileCoord[] = [];
+  for (const {z, range} of ranges) {
+    for (let x = range.minX; x <= range.maxX; x++) {
+      for (let y = range.minY; y <= range.maxY; y++) {
+        batch.push([z, x, y]);
+        if (batch.length === batchSize) {
+          yield batch;
+          batch = [];
+        }
+      }
+    }
+  }
+  if (batch.length) yield batch;
+}
 
 // Table of map tile sources for raster and vector tiles
 // based on configuration settings we select which of these to use
@@ -529,31 +548,83 @@ abstract class TileStoreBase {
     return osm.getTileGrid();
   }
 
-  /**
-   * estimateSizeForRegion
-   *
-   * Estimates the size of a region in MB.
-   * @param {Extent} extent The extent of the region to estimate the size of.
-   * @return {Promise<number>} The estimated size of the region in MB.
-   */
-  async estimateSizeForRegion(extent: Extent) {
-    const tileGrid = this.getTileGrid();
-    const averageSize = 100; // kb
-
-    const tileSet = new Set<string>();
-    const startZoom = START_ZOOM;
-    for (let zoom = startZoom; zoom <= MAX_ZOOM; zoom += 1) {
-      tileGrid?.forEachTileCoord(
-        extent,
-        Math.ceil(zoom),
-        ([z, x, y]: number[]) => {
-          tileSet.add(`${z}|${x}|${y}`);
-        }
+  /** Validate every zoom before saving or enumerating any offline tiles. */
+  private getOfflineTileRanges(
+    extent: Extent,
+    minZoom: number,
+    maxZoom: number
+  ) {
+    if (
+      !Array.isArray(extent) ||
+      extent.length !== 4 ||
+      !extent.every(Number.isFinite) ||
+      !(extent[0] < extent[2] && extent[1] < extent[3])
+    ) {
+      throw new Error(
+        'Invalid offline map extent. Please select another area.'
       );
     }
-    const counter = tileSet.size;
-    const estimatedSize = Math.round((counter * averageSize) / 1024);
-    return estimatedSize;
+
+    const tileGrid = this.getTileGrid();
+    if (
+      !tileGrid ||
+      !Number.isFinite(minZoom) ||
+      !Number.isFinite(maxZoom) ||
+      minZoom > maxZoom
+    ) {
+      throw new Error('Invalid offline map zoom range.');
+    }
+
+    const ranges = [];
+    let count = 0;
+    const invalidRangeMessage =
+      'Invalid offline map tile range. Please select another area.';
+
+    // Keep the original fractional steps and bound each rounded zoom to the grid.
+    for (let zoom = minZoom; zoom <= maxZoom; zoom += 1) {
+      const z = Math.ceil(zoom);
+      if (
+        !Number.isSafeInteger(z) ||
+        z < tileGrid.getMinZoom() ||
+        z > tileGrid.getMaxZoom()
+      ) {
+        throw new Error('Invalid offline map zoom range.');
+      }
+
+      const range = tileGrid.getTileRangeForExtentAndZ(extent, z);
+      const {minX, minY, maxX, maxY} = range;
+      const [width, height] = range.getSize();
+
+      // Incrementing an infinite or unsafe tile index can stall the main thread.
+      if (
+        ![minX, minY, maxX, maxY].every(Number.isSafeInteger) ||
+        width < 0 ||
+        height < 0
+      ) {
+        throw new Error(invalidRangeMessage);
+      }
+      // Like OpenLayers forEachTileCoord, skip zooms where a narrow extent
+      // rounds to an empty range.
+      if (width === 0 || height === 0) {
+        continue;
+      }
+      count += width * height;
+      if (!Number.isSafeInteger(count)) {
+        throw new Error(
+          'Offline map is too large. Please select a smaller area.'
+        );
+      }
+      ranges.push({z, range});
+    }
+    if (count === 0) throw new Error(invalidRangeMessage);
+    return {ranges, count};
+  }
+
+  /** Estimate the download size in MB from the inclusive tile ranges. */
+  async estimateSizeForRegion(extent: Extent) {
+    const {count} = this.getOfflineTileRanges(extent, START_ZOOM, MAX_ZOOM);
+    const averageSize = 100; // kb
+    return Math.round((count * averageSize) / 1024);
   }
 
   /**
@@ -604,6 +675,7 @@ abstract class TileStoreBase {
       offlineMapRegion?: import('@faims3/data-model').OfflineMapRegion;
     }
   ) {
+    this.getOfflineTileRanges(extent, minZoom, maxZoom);
     const existingTileSet = await this.tileStore.tileSetDB.get([setName]);
     if (existingTileSet) {
       if (options?.replaceIfExists) {
@@ -656,31 +728,21 @@ abstract class TileStoreBase {
     this.activeDownloads.set(setName, control);
 
     try {
-      const tileGrid = this.getTileGrid();
-      const tileCoords: number[][] = [];
-      for (let zoom = tileSet.minZoom; zoom <= tileSet.maxZoom; zoom += 1) {
-        tileGrid?.forEachTileCoord(
-          tileSet.extent,
-          Math.ceil(zoom),
-          (tileCoord: TileCoord) => {
-            tileCoords.push(tileCoord);
-          }
-        );
-      }
+      const {ranges, count} = this.getOfflineTileRanges(
+        tileSet.extent,
+        tileSet.minZoom,
+        tileSet.maxZoom
+      );
 
       // update the record with the tile count
-      tileSet.expectedTileCount = tileCoords.length;
+      tileSet.expectedTileCount = count;
       await this.tileStore.tileSetDB.put(tileSet);
 
-      // Create batches of downloads to avoid overwhelming the browser
-      const BATCH_SIZE = 10;
-      for (let i = 0; i < tileCoords.length; i += BATCH_SIZE) {
+      for (const batch of tileBatches(ranges)) {
         if (control.cancelled) {
           await this.removePartialDownloadTileSet(setName);
           throw new OfflineMapDownloadCancelledError(setName);
         }
-
-        const batch = tileCoords.slice(i, i + BATCH_SIZE);
 
         await Promise.all(
           batch.map(async tileCoord => {

@@ -9,6 +9,7 @@
 import {Position} from '@capacitor/geolocation';
 import {act, fireEvent, render, waitFor} from '@testing-library/react';
 import Polygon from 'ol/geom/Polygon';
+import {DragPan, PinchZoom} from 'ol/interaction';
 import Map from 'ol/Map';
 import {toLonLat} from 'ol/proj';
 import {getDistance} from 'ol/sphere';
@@ -160,7 +161,7 @@ async function renderMap(): Promise<Map> {
   return created!;
 }
 
-describe('MapComponent heading', () => {
+describe('MapComponent', () => {
   beforeAll(() => {
     vi.stubGlobal(
       'ResizeObserver',
@@ -176,6 +177,39 @@ describe('MapComponent heading', () => {
     headingState.requestWebPermission.mockReset();
     headingState.onHeadingChange = undefined;
     watchState.callback = undefined;
+  });
+
+  it('allows rotation by default', async () => {
+    const map = await renderMap();
+    map.getView().setRotation(Math.PI / 3);
+    expect(map.getView().getRotation()).toBeCloseTo(Math.PI / 3);
+  });
+
+  it('keeps a north-up view when navigation is locked and unlocked', async () => {
+    const onMap = vi.fn<(map: Map) => void>();
+    const props = {
+      config: MAP_CONFIG,
+      parentSetMap: onMap,
+      showControls: false,
+      enableRotation: false,
+      autoFlyToCurrentLocation: false,
+    };
+    const {rerender} = render(
+      <MapComponent {...props} lockNavigation={false} />
+    );
+    await waitFor(() => expect(onMap).toHaveBeenCalled());
+    const map = onMap.mock.calls[0][0];
+    const interactions = map.getInteractions().getArray();
+    for (const locked of [false, true, false]) {
+      rerender(<MapComponent {...props} lockNavigation={locked} />);
+      for (const interaction of [DragPan, PinchZoom]) {
+        expect(
+          interactions.find(i => i instanceof interaction)?.getActive()
+        ).toBe(!locked);
+      }
+      map.getView().setRotation(Math.PI / 2);
+      expect(map.getView().getRotation()).toBe(0);
+    }
   });
 
   it('renders accuracy in metres and only changes geometry for a changed fix', async () => {
