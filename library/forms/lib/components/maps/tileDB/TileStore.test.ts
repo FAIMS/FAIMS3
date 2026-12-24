@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import 'fake-indexeddb/auto';
 import type {FeatureLike} from 'ol/Feature';
 import {get as getProjection, transformExtent} from 'ol/proj';
 import TileRange from 'ol/TileRange';
@@ -6,6 +7,7 @@ import TileState from 'ol/TileState';
 import type VectorTile from 'ol/VectorTile';
 import {
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -20,8 +22,12 @@ import {
   TILE_LOAD_PRIORITY,
   tileLoadController,
 } from '../tileLoadControl';
-import {VectorTileStore} from './TileStore';
-import {IDBObjectStore} from '../IDBObjectStore';
+import {
+  initialiseMaps,
+  OFFLINE_MAP_DOWNLOAD_ACTIVITY,
+  OfflineMapDownloadCancelledError,
+  VectorTileStore,
+} from './TileStore';
 import type {StoredTileSet} from './types';
 
 vi.mock('ol-mapbox-style', () => ({
@@ -84,17 +90,17 @@ function fakeVectorTile(coord: [number, number, number]) {
   return tile;
 }
 
-describe('offline tile enumeration', () => {
+describe('offline tiles', () => {
   let store: VectorTileStore;
-  let originalDB: IDBObjectStore<StoredTileSet>;
   let tileSet: StoredTileSet;
+
+  beforeAll(async () => {
+    await initialiseMaps();
+  });
 
   beforeEach(() => {
     vi.spyOn(VectorTileStore.prototype, 'preCacheSprites').mockResolvedValue();
     store = new VectorTileStore(OSM_CONFIG);
-    originalDB = store.tileStore.tileSetDB;
-    const db = new IDBObjectStore<StoredTileSet>(null, 'tileSets', ['setName']);
-    store.tileStore.tileSetDB = db;
     tileSet = {
       setName: 'region',
       extent: [1000, 1000, 8000, 6000],
@@ -105,30 +111,124 @@ describe('offline tile enumeration', () => {
       size: 0,
       created: new Date(),
     };
-    vi.spyOn(db, 'get').mockResolvedValue(tileSet);
-    vi.spyOn(db, 'put').mockResolvedValue(tileSet.setName);
     vi.spyOn(store, 'getTileBlob').mockResolvedValue(new Blob(['tile']));
-    vi.spyOn(store, 'storeTileRecord').mockImplementation(async url => ({
-      tileKey: url,
-      size: 4,
-    }));
   });
 
-  afterEach(() => {
-    store.tileStore.tileSetDB = originalDB;
+  afterEach(async () => {
     vi.restoreAllMocks();
+    await store.tileStore.tileSetDB.clear();
+    await store.tileStore.tileDB.clear();
   });
+
+  /** Exercise the same stored record path as a background download. */
+  async function downloadRegion() {
+    await store.tileStore.tileSetDB.put(tileSet);
+    await store.downloadTileSet(tileSet.setName);
+    return (await store.getTileSet(tileSet.setName))!;
+  }
 
   /** Check both new selections and previously persisted tile sets. */
   async function expectRejectedRegion(message: RegExp) {
     const {extent, setName} = tileSet;
     await expect(store.estimateSizeForRegion(extent)).rejects.toThrow(message);
     await expect(store.createTileSet(extent, setName)).rejects.toThrow(message);
+    expect(await store.getTileSet(setName)).toBeUndefined();
+    await store.tileStore.tileSetDB.put(tileSet);
     await expect(store.downloadTileSet(setName)).rejects.toThrow(message);
     expect(store.isDownloadTileSetActive(setName)).toBe(false);
-    expect(store.tileStore.tileSetDB.put).not.toHaveBeenCalled();
+    expect(await store.getTileSet(setName)).toEqual(tileSet);
     expect(store.getTileBlob).not.toHaveBeenCalled();
   }
+
+  it('protects an active map across stores and waits for a late write before cancelling', async () => {
+    const editor = new VectorTileStore(OSM_CONFIG);
+    await store.createTileSet(tileSet.extent, 'region', 2, 2);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const write = store.storeTileRecord.bind(store);
+    vi.spyOn(store, 'storeTileRecord').mockImplementationOnce(
+      async (...args) => {
+        entered.resolve();
+        await release.promise;
+        return write(...args);
+      }
+    );
+
+    const download = store.downloadTileSet('region');
+    const rejected = expect(download).rejects.toBeInstanceOf(
+      OfflineMapDownloadCancelledError
+    );
+    await expect(editor.downloadTileSet('region')).rejects.toThrow(
+      /downloading/
+    );
+    await entered.promise;
+    await expect(editor.renameTileSet('region', 'New')).rejects.toThrow(
+      /downloading/
+    );
+    await expect(editor.removeTileSet('region')).rejects.toThrow(/downloading/);
+    const cancelled = editor.cancelDownloadTileSet('region');
+    expect(editor.isDownloadTileSetActive('region')).toBe(true);
+    release.resolve();
+    await rejected;
+    await expect(cancelled).resolves.toBe(true);
+    expect(editor.isDownloadTileSetActive('region')).toBe(false);
+    expect(await editor.getTileSet('region')).toBeUndefined();
+    expect(await store.tileStore.tileDB.getAll()).toEqual([]);
+  });
+
+  it('preserves shared and unrelated tiles when a partial map contains stale keys', async () => {
+    await store.createTileSet(tileSet.extent, 'first', 2, 2);
+    await store.createTileSet(tileSet.extent, 'second', 2, 2);
+    await Promise.all([
+      store.downloadTileSet('first'),
+      store.downloadTileSet('second'),
+    ]);
+    const first = (await store.getTileSet('first'))!;
+    const [key] = first.tileKeys;
+    expect((await store.tileStore.tileDB.get(key))?.sets.sort()).toEqual([
+      'first',
+      'second',
+    ]);
+    await store.removeTileSet('first');
+    // Simulate an old record pointing to a tile now owned only by another map.
+    await store.tileStore.tileSetDB.put(first);
+    await store.removeTileSet('first');
+    expect((await store.tileStore.tileDB.get(key))?.sets).toEqual(['second']);
+  });
+
+  it('drains the rest of a failed batch before unlocking the partial map', async () => {
+    const editor = new VectorTileStore(OSM_CONFIG);
+    await store.createTileSet([-1000, 1000, 1000, 2000], 'region', 2, 2);
+    const release = Promise.withResolvers<Blob>();
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(store.getTileBlob)
+      .mockRejectedValueOnce(new Error('Network error'))
+      .mockImplementationOnce(() => {
+        pending.resolve();
+        return release.promise;
+      });
+    const activity: string[] = [];
+    const listener = (event: Event) =>
+      activity.push((event as CustomEvent).detail.state);
+    addEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, listener);
+    try {
+      const failed = expect(store.downloadTileSet('region')).rejects.toThrow(
+        'Network error'
+      );
+      await pending.promise;
+      await expect(editor.removeTileSet('region')).rejects.toThrow(
+        /downloading/
+      );
+      release.resolve(new Blob(['tile']));
+      await failed;
+      expect(activity).toEqual(['started', 'failed']);
+      expect((await editor.getTileSet('region'))?.tileKeys).toHaveLength(1);
+      await editor.removeTileSet('region');
+      expect(await store.tileStore.tileDB.getAll()).toEqual([]);
+    } finally {
+      removeEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, listener);
+    }
+  });
 
   it.each([
     [0, 0, Infinity, 1],
@@ -176,6 +276,7 @@ describe('offline tile enumeration', () => {
     'rejects unsafe stored zoom %s',
     async maxZoom => {
       tileSet.maxZoom = maxZoom;
+      await store.tileStore.tileSetDB.put(tileSet);
       await expect(store.downloadTileSet(tileSet.setName)).rejects.toThrow(
         /zoom range/
       );
@@ -186,20 +287,29 @@ describe('offline tile enumeration', () => {
   it('rounds each fractional zoom up after checking the original bounds', async () => {
     tileSet.minZoom = 2.5;
     tileSet.maxZoom = 4.25;
-    await store.downloadTileSet(tileSet.setName);
+    tileSet = await downloadRegion();
     expect(tileSet.tileKeys).toEqual([
-      store.getURLForTile({z: 3, x: 4, y: 3}),
-      store.getURLForTile({z: 4, x: 8, y: 7}),
+      [store.getURLForTile({z: 3, x: 4, y: 3})],
+      [store.getURLForTile({z: 4, x: 8, y: 7})],
     ]);
   });
 
-  it('supports the whole-world baseline at zooms zero through two', async () => {
-    tileSet.extent = store.getTileGrid()!.getExtent()!;
-    tileSet.minZoom = 0;
-    tileSet.maxZoom = 2;
-    await store.downloadTileSet(tileSet.setName);
-    expect(tileSet.expectedTileCount).toBe(1 + 4 + 16);
-    expect(tileSet.tileKeys).toHaveLength(21);
+  it('creates and downloads the whole-world baseline once across concurrent stores', async () => {
+    const other = new VectorTileStore(OSM_CONFIG);
+    const create = vi.spyOn(VectorTileStore.prototype, 'createTileSet');
+    const download = vi.spyOn(VectorTileStore.prototype, 'downloadTileSet');
+
+    await Promise.all([
+      store.createBaselineTileSet(),
+      other.createBaselineTileSet(),
+    ]);
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledTimes(1);
+    await download.mock.results[0].value;
+    const baseline = await other.getTileSet('_baseline');
+    expect(baseline?.expectedTileCount).toBe(1 + 4 + 16);
+    expect(baseline?.tileKeys).toHaveLength(21);
   });
 
   it.each([
@@ -233,9 +343,9 @@ describe('offline tile enumeration', () => {
     await expect(store.estimateSizeForRegion(tileSet.extent)).resolves.toBe(
       Math.round((expected.length * 100) / 1024)
     );
-    await store.downloadTileSet(tileSet.setName);
+    tileSet = await downloadRegion();
     expect(tileSet.expectedTileCount).toBe(expected.length);
-    expect(tileSet.tileKeys).toEqual(expected);
+    expect(tileSet.tileKeys).toEqual(expected.map(url => [url]));
     expect(store.isDownloadTileSetActive(tileSet.setName)).toBe(false);
   });
 });

@@ -7,6 +7,7 @@
 
 import {
   formatOfflineMapSizeBytes,
+  OFFLINE_MAP_DOWNLOAD_ACTIVITY,
   ProgressBar,
   tileSetDisplayName,
   tileSetDownloadProgress,
@@ -86,10 +87,15 @@ export const OfflineMapManager = () => {
 
     // when something happens, get the new tileSets
     addEventListener('offline-map-download', handleOfflineMapUpdate);
+    addEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, handleOfflineMapUpdate);
     // clean up when we go
     return () => {
       active = false;
       removeEventListener('offline-map-download', handleOfflineMapUpdate);
+      removeEventListener(
+        OFFLINE_MAP_DOWNLOAD_ACTIVITY,
+        handleOfflineMapUpdate
+      );
     };
   }, [tileStore, updateTileSets]);
 
@@ -152,8 +158,10 @@ export const OfflineMapManager = () => {
 
               <Stack spacing={1}>
                 {tileSets.map(tileSet => {
-                  const progress = tileSetDownloadProgress(tileSet);
-                  const isDownloading = progress !== null && progress < 1;
+                  const progress = tileSetDownloadProgress(tileSet) ?? 0;
+                  const isDownloading = tileStore.isDownloadTileSetActive(
+                    tileSet.setName
+                  );
 
                   return (
                     <OutlinedListingCard
@@ -170,9 +178,15 @@ export const OfflineMapManager = () => {
                       </Typography>
 
                       <Typography variant="body2" color="text.secondary">
-                        Downloaded on: {tileSet.created.toLocaleDateString()}
+                        {progress < 1 ? 'Created on' : 'Downloaded on'}:{' '}
+                        {tileSet.created.toLocaleDateString()}
                       </Typography>
 
+                      {!isDownloading && progress < 1 && (
+                        <Typography variant="body2" color="warning.main">
+                          Download incomplete
+                        </Typography>
+                      )}
                       {isDownloading && (
                         <Box sx={{mt: 1}}>
                           <ProgressBar completion={progress} />
