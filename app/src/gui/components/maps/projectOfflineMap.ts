@@ -15,7 +15,7 @@ import {
   VectorTileStore,
   createOfflineMapId,
   deriveTileSetDownloadStatus,
-  isOfflineMapDownloadCancelledError,
+  isTileSetDownloadComplete,
   offlineMapRegionToExtent3857,
   offlineMapRegionsEqual,
   type TileSetDownloadStatus,
@@ -23,12 +23,6 @@ import {
 import {getMapConfig} from '../../../buildconfig';
 
 let sharedTileStore: VectorTileStore | undefined;
-/** In-flight project downloads keyed by project id for cancel coordination. */
-type ActiveProjectDownload = {
-  offlineMapId: string;
-  promise: Promise<void>;
-};
-const activeProjectDownloads = new Map<string, ActiveProjectDownload>();
 
 /** Lazily create the singleton tile store used for all project offline maps. */
 function getSharedTileStore(
@@ -36,12 +30,14 @@ function getSharedTileStore(
 ): VectorTileStore {
   if (!sharedTileStore) {
     sharedTileStore = new VectorTileStore(config);
-    void sharedTileStore.createBaselineTileSet();
+    void sharedTileStore.createBaselineTileSet().catch(error => {
+      console.error('Baseline map setup failed', error);
+    });
   }
   return sharedTileStore;
 }
 
-/** DOM event name fired when a project download completes, is removed, or is cancelled. */
+/** Fired when a project download starts, settles or is removed. */
 export const OFFLINE_MAP_DOWNLOAD_STATUS_CHANGED_EVENT =
   'offline-map-download-status-changed';
 
@@ -100,16 +96,13 @@ export async function downloadProjectOfflineMap({
       offlineMapRegion: region,
     }
   );
-  const downloadPromise = tileStore.downloadTileSet(offlineMapId);
-  activeProjectDownloads.set(projectId, {
-    offlineMapId,
-    promise: downloadPromise,
-  });
+  const download = tileStore.downloadTileSet(offlineMapId);
+  notifyOfflineMapDownloadStatusChanged(projectId);
   try {
-    await downloadPromise;
-    notifyOfflineMapDownloadStatusChanged(projectId);
+    await download;
   } finally {
-    activeProjectDownloads.delete(projectId);
+    // A failed or cancelled download may never emit a tile progress event.
+    notifyOfflineMapDownloadStatusChanged(projectId);
   }
 }
 
@@ -120,26 +113,17 @@ export async function cancelProjectOfflineMapDownload(
   const tileStore = getSharedTileStore();
   await tileStore.tileStore.initDB();
 
-  const pendingDownload = activeProjectDownloads.get(projectId);
-  if (pendingDownload) {
-    tileStore.requestCancelDownloadTileSet(pendingDownload.offlineMapId);
-    try {
-      await pendingDownload.promise;
-    } catch (error) {
-      if (!isOfflineMapDownloadCancelledError(error)) {
-        throw error;
-      }
-    }
-    // In-flight tile writes may recreate a partial record after the download loop
-    // removes it — always sweep once the download promise has settled.
-    await removeProjectOfflineMaps(projectId);
+  const tileSet = await tileStore.getTileSetForProject(projectId);
+  // The download may have completed while the cancel action was pending.
+  if (!tileSet || isTileSetDownloadComplete(tileSet)) return;
+
+  if (tileStore.isDownloadTileSetActive(tileSet.setName)) {
+    await tileStore.cancelDownloadTileSet(tileSet.setName);
     return;
   }
-
-  const tileSet = await tileStore.getTileSetForProject(projectId);
-  if (tileSet) {
-    await removeProjectOfflineMaps(projectId);
-  }
+  // An interrupted download has no active task to clean up its partial map.
+  await tileStore.removeTileSet(tileSet.setName);
+  notifyOfflineMapDownloadStatusChanged(projectId);
 }
 
 /** Estimated download size for a region, in megabytes (same units as {@link VectorTileStore.estimateSizeForRegion}). */
@@ -164,7 +148,10 @@ export async function getProjectOfflineMapStatus(
   await tileStore.tileStore.initDB();
 
   const tileSet = await tileStore.getTileSetForProject(projectId);
-  return deriveTileSetDownloadStatus(tileSet);
+  return deriveTileSetDownloadStatus(
+    tileSet,
+    tileSet && tileStore.isDownloadTileSetActive(tileSet.setName)
+  );
 }
 
 /** Read the offline map region stored on a completed or in-progress project download. */

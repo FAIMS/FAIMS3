@@ -37,7 +37,7 @@ import {getMapStylesheet} from '../styles';
 import {InitTileDbResult} from './tileStoreUtils';
 import {MapConfig} from '../types';
 import {StoredTile, StoredTileSet} from './types';
-import {deleteDatabase} from '../IDBUtils';
+import {deleteDatabase, requestAsPromise} from '../IDBUtils';
 import {
   TILE_LOAD_CONTROLLER,
   TILE_LOAD_GATE,
@@ -136,6 +136,44 @@ class MapTileDatabase {
       MapTileDatabase.#instance = new MapTileDatabase();
     }
     return MapTileDatabase.#instance;
+  }
+
+  /** Commit tile ownership and the corresponding map record together. */
+  async write<T>(update: (tx: IDBTransaction) => Promise<T>): Promise<T> {
+    const tx = MapTileDatabase.db.transaction(
+      ['tiles', 'tileSets'],
+      'readwrite'
+    );
+    const committed = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('Tile update aborted'));
+    });
+    try {
+      const result = await update(tx);
+      await committed;
+      return result;
+    } catch (error) {
+      // A failed request may already have aborted the transaction.
+      try {
+        tx.abort();
+      } catch {
+        // Already settled.
+      }
+      await committed.catch(() => {});
+      throw error;
+    }
+  }
+
+  /** Read the current map within the transaction that will update it. */
+  async requireTileSet(
+    tx: IDBTransaction,
+    setName: string
+  ): Promise<StoredTileSet> {
+    const tileSet: StoredTileSet | undefined = await requestAsPromise(
+      tx.objectStore('tileSets').get([setName])
+    );
+    if (!tileSet) throw new Error(`Offline map '${setName}' does not exist`);
+    return tileSet;
   }
 
   // Initialise the database and object-store wrappers.
@@ -290,10 +328,36 @@ export function isOfflineMapDownloadCancelledError(
   return error instanceof OfflineMapDownloadCancelledError;
 }
 
+// The download page and the edit page use separate stores for the same database.
+const activeDownloads = new Map<
+  string,
+  {
+    // Abort outstanding network requests as soon as cancellation is requested.
+    controller: AbortController;
+    // Includes any pending writes and cancellation cleanup.
+    promise: Promise<void>;
+  }
+>();
+
+// Cover the lookup and creation before the baseline enters activeDownloads.
+let baselineSetup: Promise<StoredTileSet | undefined> | undefined;
+
+export const OFFLINE_MAP_DOWNLOAD_ACTIVITY = 'offline-map-download-activity';
+export type OfflineMapDownloadActivity = {
+  // The internal offline map ID.
+  setName: string;
+  // Progress events still carry the stored tile set.
+  state: 'started' | 'completed' | 'cancelled' | 'failed';
+};
+
+/** Notify views even when no tile was downloaded or the map was removed. */
+function notifyDownloadActivity(detail: OfflineMapDownloadActivity) {
+  dispatchEvent(new CustomEvent(OFFLINE_MAP_DOWNLOAD_ACTIVITY, {detail}));
+}
+
 abstract class TileStoreBase {
   tileStore: MapTileDatabase;
   config: MapConfig;
-  private activeDownloads = new Map<string, {cancelled: boolean}>();
   protected readonly satelliteLoads = createTileLoadController();
 
   constructor(config: MapConfig) {
@@ -303,17 +367,38 @@ abstract class TileStoreBase {
 
   /** Request cancellation of an in-progress {@link downloadTileSet} call. */
   requestCancelDownloadTileSet(setName: string): boolean {
-    const active = this.activeDownloads.get(setName);
+    const active = activeDownloads.get(setName);
     if (!active) {
       return false;
     }
-    active.cancelled = true;
+    active.controller.abort();
     return true;
   }
 
   /** Whether {@link downloadTileSet} is currently running for `setName`. */
   isDownloadTileSetActive(setName: string): boolean {
-    return this.activeDownloads.has(setName);
+    return activeDownloads.has(setName);
+  }
+
+  /** Wait for the owning store to drain its writes and remove the partial map. */
+  async cancelDownloadTileSet(setName: string) {
+    const active = activeDownloads.get(setName);
+    if (!active) return false;
+    this.requestCancelDownloadTileSet(setName);
+    try {
+      await active.promise;
+    } catch (error) {
+      if (!isOfflineMapDownloadCancelledError(error)) throw error;
+      return true;
+    }
+    return false;
+  }
+
+  /** Protect an active download from edits by any store instance. */
+  private assertInactive(setName: string) {
+    if (this.isDownloadTileSetActive(setName)) {
+      throw new Error('This offline map is still downloading.');
+    }
   }
 
   getVectorZoomRange(): {minZoom: number; maxZoom: number} {
@@ -448,22 +533,32 @@ abstract class TileStoreBase {
     return '';
   }
 
-  /**
-   * Store a tile in the database
-   * @returns the key of the tile in the database
-   */
-  async storeTileRecord(url: string, data: Blob, set: string) {
-    // don't want the map key in the stored URL
+  /** Update tile membership without racing another map using the same URL. */
+  async storeTileRecord(
+    url: string,
+    data: Blob,
+    set: string,
+    trackProgress = false
+  ) {
     const cleanURL = url.replace(this.config.mapSourceKey, '');
-    const tile = {url: cleanURL, data, sets: [set]};
-    const existingTile = await this.tileStore.tileDB.get([cleanURL]);
-    if (existingTile) {
-      // setName should already be unique, but avoid storing duplicate references
-      tile.sets = [...new Set([...existingTile.sets, set])];
-    }
-    const tileKey = await this.tileStore.tileDB.put(tile);
-    const size = tile.data.size;
-    return {tileKey, size};
+    return this.tileStore.write(async tx => {
+      const tiles = tx.objectStore('tiles');
+      const existing: StoredTile | undefined = await requestAsPromise(
+        tiles.get([cleanURL])
+      );
+      const sets = [...new Set([...(existing?.sets ?? []), set])];
+      const tileKey = await requestAsPromise(
+        tiles.put({url: cleanURL, data, sets})
+      );
+
+      // Cache-only records such as style sprites have no associated tile set.
+      if (!trackProgress) return {tileKey, size: data.size};
+      const tileSet = await this.tileStore.requireTileSet(tx, set);
+      tileSet.tileKeys.push(tileKey);
+      tileSet.size += data.size;
+      await requestAsPromise(tx.objectStore('tileSets').put(tileSet));
+      return {tileKey, size: data.size, tileSet};
+    });
   }
 
   /**
@@ -627,30 +722,36 @@ abstract class TileStoreBase {
     return Math.round((count * averageSize) / 1024);
   }
 
-  /**
-   * createBaselineTileSet
-   *
-   * Create a baseline tileset containing tiles from zoom level 0 to N for the whole planet.
-   *
-   */
+  /** Share baseline setup across stores without waiting for the background download. */
   async createBaselineTileSet() {
-    const BASELINE_ZOOM = 2;
-    const tileGrid = this.getTileGrid();
-    const worldExtent = tileGrid?.getExtent();
-    const setName = '_baseline';
+    if (baselineSetup) return baselineSetup;
 
-    if (worldExtent && this.tileStore.tileSetDB) {
-      const existingTileSet = await this.tileStore.tileSetDB.get([setName]);
-      if (!existingTileSet) {
-        const tileSet = await this.createTileSet(
-          worldExtent,
-          setName,
-          0,
-          BASELINE_ZOOM
-        );
-        this.downloadTileSet(setName);
-        return tileSet;
-      }
+    const BASELINE_ZOOM = 2;
+    const setName = '_baseline';
+    if (!this.tileStore.tileSetDB || this.isDownloadTileSetActive(setName))
+      return;
+    const worldExtent = this.getTileGrid()?.getExtent();
+    if (!worldExtent) return;
+
+    baselineSetup = this.getTileSet(setName).then(async existing => {
+      if (existing) return;
+      const tileSet = await this.createTileSet(
+        worldExtent,
+        setName,
+        0,
+        BASELINE_ZOOM
+      );
+      void this.downloadTileSet(setName).catch(error => {
+        if (!isOfflineMapDownloadCancelledError(error)) {
+          console.error('Baseline map download failed', error);
+        }
+      });
+      return tileSet;
+    });
+    try {
+      return await baselineSetup;
+    } finally {
+      baselineSetup = undefined;
     }
   }
 
@@ -713,89 +814,85 @@ abstract class TileStoreBase {
    * downloadTileSet - download tiles for a tileSet if not already cached.
    *
    * Runs in batches and dispatches `offline-map-download` events as tiles land.
+   * Missing tiles leave the saved tiles intact and reject after the last batch.
    * Call {@link requestCancelDownloadTileSet} to abort; cancellation removes the
    * partial tile set and throws {@link OfflineMapDownloadCancelledError}.
    *
    * @param setName The name of the set to download tiles for
    */
   async downloadTileSet(setName: string) {
-    const tileSet = await this.tileStore.tileSetDB.get([setName]);
-    if (!tileSet) {
-      throw new Error(`No offline map '${setName}' found`);
-    }
-
-    const control = {cancelled: false};
-    this.activeDownloads.set(setName, control);
-
+    this.assertInactive(setName);
+    const controller = new AbortController();
+    const promise = this.runDownload(setName, controller.signal);
+    activeDownloads.set(setName, {controller, promise});
+    notifyDownloadActivity({setName, state: 'started'});
+    let state: OfflineMapDownloadActivity['state'] = 'completed';
     try {
+      await promise;
+    } catch (error) {
+      state = isOfflineMapDownloadCancelledError(error)
+        ? 'cancelled'
+        : 'failed';
+      throw error;
+    } finally {
+      activeDownloads.delete(setName);
+      notifyDownloadActivity({setName, state});
+    }
+  }
+
+  /** Keep the download active until every started write has settled. */
+  private async runDownload(setName: string, signal: AbortSignal) {
+    const ranges = await this.tileStore.write(async tx => {
+      const tileSet = await this.tileStore.requireTileSet(tx, setName);
       const {ranges, count} = this.getOfflineTileRanges(
         tileSet.extent,
         tileSet.minZoom,
         tileSet.maxZoom
       );
-
-      // update the record with the tile count
       tileSet.expectedTileCount = count;
-      await this.tileStore.tileSetDB.put(tileSet);
+      await requestAsPromise(tx.objectStore('tileSets').put(tileSet));
+      return ranges;
+    });
 
-      for (const batch of tileBatches(ranges)) {
-        if (control.cancelled) {
-          await this.removePartialDownloadTileSet(setName);
-          throw new OfflineMapDownloadCancelledError(setName);
-        }
+    let missingTiles = false;
+    for (const batch of tileBatches(ranges)) {
+      if (signal.aborted) break;
+      // Promise.all would release the activity guard on the first failure,
+      // while other tiles in the same batch could still be writing.
+      const results = await Promise.allSettled(
+        batch.map(async ([z, x, y]) => {
+          const url = this.getURLForTile({z, x, y});
+          const blob = await this.getTileBlob(url, signal);
+          if (signal.aborted) return;
+          if (!url || !blob) {
+            missingTiles = true;
+            return;
+          }
 
-        await Promise.all(
-          batch.map(async tileCoord => {
-            if (control.cancelled) {
-              return;
-            }
-
-            const [z, x, y] = tileCoord;
-            const url = this.getURLForTile({z, x, y});
-            const tileBlob = await this.getTileBlob(url);
-
-            if (control.cancelled) {
-              return;
-            }
-
-            if (tileBlob && url) {
-              const {tileKey, size} = await this.storeTileRecord(
-                url,
-                tileBlob,
-                tileSet.setName
-              );
-              if (tileKey && !control.cancelled) {
-                tileSet.tileKeys.push(tileKey);
-                tileSet.size += size;
-                await this.tileStore.tileSetDB.put(tileSet);
-
-                dispatchEvent(
-                  // eslint-disable-next-line n/no-unsupported-features/node-builtins
-                  new CustomEvent('offline-map-download', {
-                    detail: tileSet,
-                  })
-                );
-              }
-            }
-          })
-        );
-      }
-
-      if (control.cancelled) {
-        await this.removePartialDownloadTileSet(setName);
-        throw new OfflineMapDownloadCancelledError(setName);
-      }
-    } finally {
-      this.activeDownloads.delete(setName);
+          const {tileSet: updated} = await this.storeTileRecord(
+            url,
+            blob,
+            setName,
+            true
+          );
+          if (!signal.aborted) {
+            dispatchEvent(
+              new CustomEvent('offline-map-download', {detail: updated})
+            );
+          }
+        })
+      );
+      if (signal.aborted) break;
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
     }
-  }
 
-  /** Remove a partially downloaded tile set, ignoring missing records. */
-  private async removePartialDownloadTileSet(setName: string) {
-    try {
-      await this.removeTileSet(setName);
-    } catch {
-      // Tile set may already have been removed.
+    if (signal.aborted) {
+      await this.deleteTileSet(setName);
+      throw new OfflineMapDownloadCancelledError(setName);
+    }
+    if (missingTiles) {
+      throw new Error('Download incomplete. Some map tiles were unavailable.');
     }
   }
 
@@ -819,16 +916,14 @@ abstract class TileStoreBase {
 
   /** Update the user-visible name of a stored tile set. */
   async renameTileSet(setName: string, label: string): Promise<StoredTileSet> {
-    const tileSet = await this.tileStore.tileSetDB.get([setName]);
-
-    if (!tileSet) {
-      throw new Error(`Offline map '${setName}' does not exist`);
-    }
-
-    tileSet.label = label;
-    await this.tileStore.tileSetDB.put(tileSet);
-
-    return tileSet;
+    this.assertInactive(setName);
+    return this.tileStore.write(async tx => {
+      const sets = tx.objectStore('tileSets');
+      const tileSet = await this.tileStore.requireTileSet(tx, setName);
+      tileSet.label = label;
+      await requestAsPromise(sets.put(tileSet));
+      return tileSet;
+    });
   }
 
   /** Get the stored offline map associated with a project. */
@@ -842,27 +937,33 @@ abstract class TileStoreBase {
       .sort((a, b) => b.created.getTime() - a.created.getTime())[0];
   }
 
+  /** Only the download owner may remove a map during cancellation. */
   async removeTileSet(setName: string) {
-    const tileSet = await this.tileStore.tileSetDB.get([setName]);
-    if (!tileSet) {
-      throw new Error(`Offline map '${setName}' does not exist`);
-    }
-    // delete the tile set
-    await this.tileStore.tileSetDB.delete([setName]);
-    // delete the tiles if they are not part of another set
-    for (const tileKey of tileSet.tileKeys) {
-      const tileRecord = await this.tileStore.tileDB.get(tileKey);
-      if (tileRecord) {
-        const tileSetNames = tileRecord.sets;
-        if (tileSetNames.length === 1) {
-          await this.tileStore.tileDB.delete(tileKey);
+    this.assertInactive(setName);
+    await this.deleteTileSet(setName);
+  }
+
+  /** Drop this map's ownership and delete only tiles with no remaining owner. */
+  private async deleteTileSet(setName: string) {
+    await this.tileStore.write(async tx => {
+      const sets = tx.objectStore('tileSets');
+      const tiles = tx.objectStore('tiles');
+      const tileSet = await this.tileStore.requireTileSet(tx, setName);
+
+      for (const key of tileSet.tileKeys) {
+        const tile: StoredTile | undefined = await requestAsPromise(
+          tiles.get(key)
+        );
+        if (!tile?.sets.includes(setName)) continue;
+        tile.sets = tile.sets.filter(owner => owner !== setName);
+        if (tile.sets.length) {
+          await requestAsPromise(tiles.put(tile));
         } else {
-          // remove the tile set name from the tile record
-          tileSetNames.splice(tileSetNames.indexOf(setName), 1);
-          await this.tileStore.tileDB.put(tileRecord);
+          await requestAsPromise(tiles.delete(key));
         }
       }
-    }
+      await requestAsPromise(sets.delete([setName]));
+    });
   }
 
   /** Remove all tile sets tagged with `projectId` (see {@link StoredTileSet.projectId}). */
@@ -872,9 +973,10 @@ abstract class TileStoreBase {
       return;
     }
     for (const tileSet of tileSets) {
-      if (tileSet.projectId === projectId) {
-        await this.removeTileSet(tileSet.setName);
-      }
+      if (tileSet.projectId !== projectId) continue;
+      // Active downloads remove their partial map as part of cancellation.
+      if (await this.cancelDownloadTileSet(tileSet.setName)) continue;
+      await this.removeTileSet(tileSet.setName);
     }
   }
 

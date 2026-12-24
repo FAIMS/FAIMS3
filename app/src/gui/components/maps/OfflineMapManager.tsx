@@ -6,10 +6,11 @@
  */
 
 import {
+  deriveTileSetDownloadStatus,
   formatOfflineMapSizeBytes,
+  OFFLINE_MAP_DOWNLOAD_ACTIVITY,
   ProgressBar,
   tileSetDisplayName,
-  tileSetDownloadProgress,
   VectorTileStore,
   type StoredTileSet,
 } from '@faims3/forms';
@@ -86,10 +87,15 @@ export const OfflineMapManager = () => {
 
     // when something happens, get the new tileSets
     addEventListener('offline-map-download', handleOfflineMapUpdate);
+    addEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, handleOfflineMapUpdate);
     // clean up when we go
     return () => {
       active = false;
       removeEventListener('offline-map-download', handleOfflineMapUpdate);
+      removeEventListener(
+        OFFLINE_MAP_DOWNLOAD_ACTIVITY,
+        handleOfflineMapUpdate
+      );
     };
   }, [tileStore, updateTileSets]);
 
@@ -152,8 +158,10 @@ export const OfflineMapManager = () => {
 
               <Stack spacing={1}>
                 {tileSets.map(tileSet => {
-                  const progress = tileSetDownloadProgress(tileSet);
-                  const isDownloading = progress !== null && progress < 1;
+                  const status = deriveTileSetDownloadStatus(
+                    tileSet,
+                    tileStore.isDownloadTileSetActive(tileSet.setName)
+                  );
 
                   return (
                     <OutlinedListingCard
@@ -170,12 +178,20 @@ export const OfflineMapManager = () => {
                       </Typography>
 
                       <Typography variant="body2" color="text.secondary">
-                        Downloaded on: {tileSet.created.toLocaleDateString()}
+                        {status.state === 'downloaded'
+                          ? 'Downloaded on'
+                          : 'Created on'}
+                        : {tileSet.created.toLocaleDateString()}
                       </Typography>
 
-                      {isDownloading && (
+                      {status.state === 'incomplete' && (
+                        <Typography variant="body2" color="warning.main">
+                          Download incomplete
+                        </Typography>
+                      )}
+                      {status.state === 'downloading' && (
                         <Box sx={{mt: 1}}>
-                          <ProgressBar completion={progress} />
+                          <ProgressBar completion={status.progress} />
                         </Box>
                       )}
                     </OutlinedListingCard>

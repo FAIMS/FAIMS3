@@ -95,12 +95,27 @@ describe('deriveTileSetDownloadStatus', () => {
     });
   });
 
-  it('reports downloading while tiles remain', () => {
-    expect(
-      deriveTileSetDownloadStatus(
-        makeTileSet({expectedTileCount: 10, tileKeys: Array.from({length: 4})})
-      )
-    ).toEqual({state: 'downloading', progress: 0.4});
+  it('distinguishes an active download from an interrupted one with the same tiles', () => {
+    const partial = makeTileSet({
+      projectId: 'project',
+      expectedTileCount: 10,
+      tileKeys: Array.from({length: 4}),
+    });
+    expect(deriveTileSetDownloadStatus(partial, true)).toEqual({
+      state: 'downloading',
+      progress: 0.4,
+    });
+    expect(deriveTileSetDownloadStatus(partial, false)).toEqual({
+      state: 'incomplete',
+    });
+  });
+
+  it('reports activity before the first tile count is stored', () => {
+    const pending = makeTileSet({expectedTileCount: 0});
+    expect(deriveTileSetDownloadStatus(pending, true)).toEqual({
+      state: 'downloading',
+      progress: 0,
+    });
   });
 
   it('reports downloaded when all expected tiles are present', () => {

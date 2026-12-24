@@ -9,6 +9,8 @@ import {INPUT_LIMITS} from '@faims3/data-model';
 import {
   extent3857ToOfflineMapRegion,
   formatOfflineMapSizeBytes,
+  OFFLINE_MAP_DOWNLOAD_ACTIVITY,
+  type OfflineMapDownloadActivity,
   OfflineMapRegionEditor,
   ProgressBar,
   STATIC_MAP_LAYER_PREVIEW_HEIGHT,
@@ -31,17 +33,30 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useReducer, useState} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import {getMapConfig} from '../../../buildconfig';
 import * as ROUTES from '../../../constants/routes';
+import {useNotification} from '../../../context/popup';
 import BackButton from '../ui/BackButton';
 import {ListingPage, ListingPageHeader} from '../ui/listing-page';
 
 export function EditOfflineMap() {
   const navigate = useNavigate();
+  const {showError} = useNotification();
   const {offlineMapId} = useParams<{offlineMapId: string}>();
   const [tileSet, setTileSet] = useState<StoredTileSet | null>(null);
+  // Failed cleanup can leave committed tiles that emitted no progress event.
+  const [reloadKey, reloadTileSet] = useReducer((key: number) => key + 1, 0);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  // Only the live counters change per tile. Keep the preview and rename draft stable.
+  const [liveProgress, setLiveProgress] = useState<{
+    // Downloaded bytes.
+    size: number;
+    // Fraction of expected tiles stored.
+    progress: number;
+  }>();
   // Whether the offline map is still loading.
   const [loading, setLoading] = useState(true);
   // Error message shown on the page.
@@ -67,6 +82,38 @@ export function EditOfflineMap() {
 
   useEffect(() => {
     let active = true;
+    setLiveProgress(undefined);
+    setCancelling(false);
+    setIsDownloading(
+      Boolean(offlineMapId && tileStore.isDownloadTileSetActive(offlineMapId))
+    );
+
+    /** Track only this map, including writes that finish during the initial read. */
+    const handleProgress = (event: Event) => {
+      const updated = (event as CustomEvent<StoredTileSet>).detail;
+      if (updated?.setName !== offlineMapId) return;
+      setLiveProgress({
+        size: updated.size,
+        progress: tileSetDownloadProgress(updated) ?? 0,
+      });
+    };
+
+    /** Unlock editing only after all pending writes and cleanup have settled. */
+    const handleActivity = (event: Event) => {
+      const {setName, state} = (
+        event as CustomEvent<OfflineMapDownloadActivity>
+      ).detail;
+      if (setName !== offlineMapId) return;
+      setIsDownloading(state === 'started');
+      if (state === 'started') {
+        setMessage('');
+        setLiveProgress(undefined);
+      } else if (state === 'cancelled') {
+        navigate(ROUTES.OFFLINE_MAP_REGIONS, {replace: true});
+      } else if (state === 'failed') {
+        setMessage('Download failed. The offline map may be incomplete.');
+      }
+    };
 
     const loadTileSet = async () => {
       setLoading(true);
@@ -96,7 +143,6 @@ export function EditOfflineMap() {
         }
 
         setTileSet(tileSet);
-        setRenameValue(tileSetDisplayName(tileSet));
       } catch (loadError) {
         if (active) {
           setMessage(
@@ -112,15 +158,46 @@ export function EditOfflineMap() {
       }
     };
 
+    addEventListener('offline-map-download', handleProgress);
+    addEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, handleActivity);
     void loadTileSet();
 
     return () => {
       active = false;
+      removeEventListener('offline-map-download', handleProgress);
+      removeEventListener(OFFLINE_MAP_DOWNLOAD_ACTIVITY, handleActivity);
     };
-  }, [offlineMapId, tileStore]);
+  }, [offlineMapId, tileStore, navigate, reloadKey]);
+
+  /** Cancel only user-created maps. Project downloads have their own controls. */
+  const handleCancelDownload = async () => {
+    if (!offlineMapId || tileSet?.projectId || cancelling) return;
+    setCancelling(true);
+    setMessage('');
+    try {
+      const cancelled = await tileStore.cancelDownloadTileSet(offlineMapId);
+      if (!cancelled) {
+        showError(
+          'Could not cancel download. The download is no longer active.'
+        );
+        reloadTileSet();
+      }
+    } catch (error) {
+      showError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not cancel download'
+      );
+      reloadTileSet();
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const editingDisabled = isDownloading || cancelling || deleting || renaming;
 
   const handleRename = async () => {
-    if (!offlineMapId || !renameValue.trim()) {
+    if (!offlineMapId || editingDisabled || !renameValue.trim()) {
       return;
     }
 
@@ -145,7 +222,7 @@ export function EditOfflineMap() {
   };
 
   const handleDelete = async () => {
-    if (!offlineMapId) {
+    if (!offlineMapId || editingDisabled) {
       return;
     }
 
@@ -155,16 +232,41 @@ export function EditOfflineMap() {
       await tileStore.removeTileSet(offlineMapId);
       navigate(ROUTES.OFFLINE_MAP_REGIONS);
     } catch (deleteError) {
-      setMessage(
-        deleteError instanceof Error
+      showError(
+        deleteError instanceof Error && deleteError.message
           ? deleteError.message
           : 'Could not delete offline map'
       );
+      reloadTileSet();
     } finally {
       setDeleting(false);
       setDeleteOpen(false);
     }
   };
+
+  // Refitting the preview on every progress event interrupts map rendering.
+  const preview = useMemo(
+    () =>
+      tileSet && (
+        <OfflineMapRegionEditor
+          config={mapConfig}
+          region={
+            tileSet.offlineMapRegion ??
+            extent3857ToOfflineMapRegion(tileSet.extent)
+          }
+          onRegionChange={() => {}}
+          readOnly
+          showRegionStatus={false}
+          showMapControls={false}
+          mapHeight={STATIC_MAP_LAYER_PREVIEW_HEIGHT}
+          mapComponentProps={{
+            autoFlyToCurrentLocation: false,
+            lockNavigation: true,
+          }}
+        />
+      ),
+    [mapConfig, tileSet]
+  );
 
   if (loading) {
     return (
@@ -185,10 +287,8 @@ export function EditOfflineMap() {
     );
   }
 
-  const displayRegion =
-    tileSet.offlineMapRegion ?? extent3857ToOfflineMapRegion(tileSet.extent);
-  const progress = tileSetDownloadProgress(tileSet);
-  const isDownloading = progress !== null && progress < 1;
+  const progress =
+    liveProgress?.progress ?? tileSetDownloadProgress(tileSet) ?? 0;
 
   return (
     <ListingPage>
@@ -219,7 +319,7 @@ export function EditOfflineMap() {
               Size
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              {formatOfflineMapSizeBytes(tileSet.size)}
+              {formatOfflineMapSizeBytes(liveProgress?.size ?? tileSet.size)}
             </Typography>
           </Box>
           <Box>
@@ -228,7 +328,7 @@ export function EditOfflineMap() {
               color="text.secondary"
               sx={{fontWeight: 'bold'}}
             >
-              Downloaded on
+              Created on
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {tileSet.created.toLocaleDateString()}
@@ -237,11 +337,25 @@ export function EditOfflineMap() {
         </Stack>
 
         {isDownloading && <ProgressBar completion={progress} />}
+        {isDownloading && !tileSet.projectId && (
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={handleCancelDownload}
+            disabled={cancelling}
+          >
+            {cancelling ? 'Cancelling…' : 'Cancel download'}
+          </Button>
+        )}
+        {!isDownloading && progress < 1 && !message && (
+          <Alert severity="warning">Download incomplete</Alert>
+        )}
 
         <Stack direction="row" spacing={1}>
           <Button
             variant="contained"
             size="small"
+            disabled={editingDisabled}
             endIcon={<EditIcon />}
             onClick={() => {
               setRenameValue(tileSetDisplayName(tileSet));
@@ -254,6 +368,7 @@ export function EditOfflineMap() {
             variant="contained"
             size="small"
             color="error"
+            disabled={editingDisabled}
             endIcon={<DeleteIcon />}
             onClick={() => setDeleteOpen(true)}
           >
@@ -263,19 +378,7 @@ export function EditOfflineMap() {
 
         {message && <Alert severity="error">{message}</Alert>}
 
-        <OfflineMapRegionEditor
-          config={mapConfig}
-          region={displayRegion}
-          onRegionChange={() => {}}
-          readOnly
-          showRegionStatus={false}
-          showMapControls={false}
-          mapHeight={STATIC_MAP_LAYER_PREVIEW_HEIGHT}
-          mapComponentProps={{
-            autoFlyToCurrentLocation: false,
-            lockNavigation: true,
-          }}
-        />
+        {preview}
       </Stack>
 
       {/* Dialog - Rename map name / label */}
@@ -303,7 +406,7 @@ export function EditOfflineMap() {
           <Button
             variant="contained"
             onClick={handleRename}
-            disabled={!renameValue.trim() || renaming}
+            disabled={!renameValue.trim() || editingDisabled}
           >
             {renaming ? 'Renaming…' : 'Rename'}
           </Button>
@@ -329,7 +432,7 @@ export function EditOfflineMap() {
             variant="contained"
             color="error"
             onClick={handleDelete}
-            disabled={deleting}
+            disabled={editingDisabled}
           >
             {deleting ? 'Deleting…' : 'Delete'}
           </Button>

@@ -11,6 +11,7 @@ import {
   createOfflineMapId,
   estimateOfflineMapRegionSizeMb,
   formatOfflineMapSizeMb,
+  isOfflineMapDownloadCancelledError,
   OfflineMapRegionEditor,
   offlineMapRegionToExtent3857,
   VectorTileStore,
@@ -191,7 +192,9 @@ export function DownloadOfflineMap() {
       // start the download and return to the management screen
       // while progress continues in the background.
       void tileStore.downloadTileSet(offlineMapId).catch(downloadError => {
-        console.error('Offline map download failed', downloadError);
+        if (!isOfflineMapDownloadCancelledError(downloadError)) {
+          console.error('Offline map download failed', downloadError);
+        }
       });
 
       allowNavigationRef.current = true;
