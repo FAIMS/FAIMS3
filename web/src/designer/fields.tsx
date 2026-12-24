@@ -5,6 +5,10 @@
  * Used by the field chooser and `fieldAdded` reducer via {@link getFieldSpec}.
  */
 
+import {
+  AGGREGATE_FIELD_NAME,
+  AGGREGATE_PARAMETER_DEFAULTS,
+} from '@faims3/data-model';
 import {CategoryKey} from './field-categories';
 import {FieldType} from './state/initial';
 
@@ -625,6 +629,26 @@ const fields: {[key: string]: Omit<FieldType, 'exportName'>} = {
     category: CategoryKey.DISPLAY,
     showInChooser: true,
     order: 30,
+  },
+  AggregateField: {
+    'component-namespace': 'faims-custom',
+    'component-name': AGGREGATE_FIELD_NAME,
+    'type-returned': 'faims-core::Number',
+    'component-parameters': {
+      label: 'Aggregate of Related Records',
+      fullWidth: true,
+      name: 'aggregate-field',
+      helperText: '',
+      required: false,
+      ...AGGREGATE_PARAMETER_DEFAULTS,
+    },
+    initialValue: null,
+    humanReadableName: 'Aggregate of Related Records',
+    humanReadableDescription:
+      'Calculates a mean, sum, count or other value from a number field on related records',
+    category: CategoryKey.NUMBERS,
+    showInChooser: true,
+    order: 31,
   },
 };
 
