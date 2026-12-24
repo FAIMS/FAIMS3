@@ -103,6 +103,7 @@ export const MobileOfflineMapRegionSelector = ({
         config={config}
         showControls={false}
         autoFlyToCurrentLocation={false}
+        enableRotation={false}
         lockNavigation={locked}
       />
 

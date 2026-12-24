@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {FeatureLike} from 'ol/Feature';
-import {get as getProjection} from 'ol/proj';
+import {get as getProjection, transformExtent} from 'ol/proj';
+import TileRange from 'ol/TileRange';
 import TileState from 'ol/TileState';
 import type VectorTile from 'ol/VectorTile';
 import {
@@ -20,6 +21,8 @@ import {
   tileLoadController,
 } from '../tileLoadControl';
 import {VectorTileStore} from './TileStore';
+import {IDBObjectStore} from '../IDBObjectStore';
+import type {StoredTileSet} from './types';
 
 vi.mock('ol-mapbox-style', () => ({
   applyStyle: vi.fn().mockResolvedValue(undefined),
@@ -80,6 +83,162 @@ function fakeVectorTile(coord: [number, number, number]) {
   };
   return tile;
 }
+
+describe('offline tile enumeration', () => {
+  let store: VectorTileStore;
+  let originalDB: IDBObjectStore<StoredTileSet>;
+  let tileSet: StoredTileSet;
+
+  beforeEach(() => {
+    vi.spyOn(VectorTileStore.prototype, 'preCacheSprites').mockResolvedValue();
+    store = new VectorTileStore(OSM_CONFIG);
+    originalDB = store.tileStore.tileSetDB;
+    const db = new IDBObjectStore<StoredTileSet>(null, 'tileSets', ['setName']);
+    store.tileStore.tileSetDB = db;
+    tileSet = {
+      setName: 'region',
+      extent: [1000, 1000, 8000, 6000],
+      minZoom: 2,
+      maxZoom: 14,
+      expectedTileCount: 0,
+      tileKeys: [],
+      size: 0,
+      created: new Date(),
+    };
+    vi.spyOn(db, 'get').mockResolvedValue(tileSet);
+    vi.spyOn(db, 'put').mockResolvedValue(tileSet.setName);
+    vi.spyOn(store, 'getTileBlob').mockResolvedValue(new Blob(['tile']));
+    vi.spyOn(store, 'storeTileRecord').mockImplementation(async url => ({
+      tileKey: url,
+      size: 4,
+    }));
+  });
+
+  afterEach(() => {
+    store.tileStore.tileSetDB = originalDB;
+    vi.restoreAllMocks();
+  });
+
+  /** Check both new selections and previously persisted tile sets. */
+  async function expectRejectedRegion(message: RegExp) {
+    const {extent, setName} = tileSet;
+    await expect(store.estimateSizeForRegion(extent)).rejects.toThrow(message);
+    await expect(store.createTileSet(extent, setName)).rejects.toThrow(message);
+    await expect(store.downloadTileSet(setName)).rejects.toThrow(message);
+    expect(store.isDownloadTileSetActive(setName)).toBe(false);
+    expect(store.tileStore.tileSetDB.put).not.toHaveBeenCalled();
+    expect(store.getTileBlob).not.toHaveBeenCalled();
+  }
+
+  it.each([
+    [0, 0, Infinity, 1],
+    [-Infinity, 0, 1, 1],
+    [0, NaN, 1, 1],
+    [2, 0, 1, 1],
+    [0, 2, 1, 1],
+    [0, 0, 0, 1],
+    [0, 0, 1, 0],
+    [0, 0, 1],
+  ])('rejects invalid extent %#', async (...extent) => {
+    tileSet.extent = extent;
+    const grid = store.getTileGrid()!;
+    const derive = vi
+      .spyOn(grid, 'getTileRangeForExtentAndZ')
+      .mockImplementation(() => {
+        throw new Error('Unexpected grid access');
+      });
+    await expectRejectedRegion(/Invalid offline map extent/);
+    expect(derive).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new TileRange(-Infinity, Infinity, NaN, NaN),
+    new TileRange(2, 0, 0, 1),
+    new TileRange(0, 1, 2, 0),
+    new TileRange(2, 1, 0, 1),
+    new TileRange(0, 0.5, 0, 1),
+    new TileRange(0, Number.MAX_SAFE_INTEGER + 1, 0, 1),
+  ])('rejects invalid tile range %j', async range => {
+    vi.spyOn(store.getTileGrid()!, 'getTileRangeForExtentAndZ').mockReturnValue(
+      range
+    );
+    await expectRejectedRegion(/Invalid offline map tile range/);
+  });
+
+  it('rejects unsafe counts even when the tile indices are safe', async () => {
+    vi.spyOn(store.getTileGrid()!, 'getTileRangeForExtentAndZ').mockReturnValue(
+      new TileRange(0, Number.MAX_SAFE_INTEGER - 1, 0, 0)
+    );
+    await expectRejectedRegion(/too large/);
+  });
+
+  it.each([Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects unsafe stored zoom %s',
+    async maxZoom => {
+      tileSet.maxZoom = maxZoom;
+      await expect(store.downloadTileSet(tileSet.setName)).rejects.toThrow(
+        /zoom range/
+      );
+      expect(store.isDownloadTileSetActive(tileSet.setName)).toBe(false);
+    }
+  );
+
+  it('rounds each fractional zoom up after checking the original bounds', async () => {
+    tileSet.minZoom = 2.5;
+    tileSet.maxZoom = 4.25;
+    await store.downloadTileSet(tileSet.setName);
+    expect(tileSet.tileKeys).toEqual([
+      store.getURLForTile({z: 3, x: 4, y: 3}),
+      store.getURLForTile({z: 4, x: 8, y: 7}),
+    ]);
+  });
+
+  it('supports the whole-world baseline at zooms zero through two', async () => {
+    tileSet.extent = store.getTileGrid()!.getExtent()!;
+    tileSet.minZoom = 0;
+    tileSet.maxZoom = 2;
+    await store.downloadTileSet(tileSet.setName);
+    expect(tileSet.expectedTileCount).toBe(1 + 4 + 16);
+    expect(tileSet.tileKeys).toHaveLength(21);
+  });
+
+  it.each([
+    {area: 'ordinary region', extent: [1000, 1000, 8000, 6000]},
+    {area: 'small region across a tile boundary', extent: [-20, -20, 20, 20]},
+    {
+      area: 'narrow region with an empty zoom level',
+      extent: transformExtent(
+        [134.999775, -34, 135.00018, -33.995],
+        'EPSG:4326',
+        'EPSG:3857'
+      ),
+    },
+    {
+      area: 'region crossing the antimeridian',
+      extent: transformExtent(
+        [179.99, -1, 180.01, -0.99],
+        'EPSG:4326',
+        'EPSG:3857'
+      ),
+    },
+  ])('matches OpenLayers across batches for a $area', async ({extent}) => {
+    tileSet.extent = extent;
+    const expected: string[] = [];
+    for (let z = tileSet.minZoom; z <= tileSet.maxZoom; z++) {
+      store.getTileGrid()!.forEachTileCoord(tileSet.extent, z, ([z, x, y]) => {
+        expected.push(store.getURLForTile({z, x, y})!);
+      });
+    }
+    expect(expected.length).toBeGreaterThan(10);
+    await expect(store.estimateSizeForRegion(tileSet.extent)).resolves.toBe(
+      Math.round((expected.length * 100) / 1024)
+    );
+    await store.downloadTileSet(tileSet.setName);
+    expect(tileSet.expectedTileCount).toBe(expected.length);
+    expect(tileSet.tileKeys).toEqual(expected);
+    expect(store.isDownloadTileSetActive(tileSet.setName)).toBe(false);
+  });
+});
 
 describe('VectorTileStore.tileLoader', () => {
   let getTileBlob: MockInstance<VectorTileStore['getTileBlob']>;
